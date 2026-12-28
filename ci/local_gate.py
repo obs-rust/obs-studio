@@ -1150,32 +1150,88 @@ def test_threads() -> int:
     return DEFAULT_TEST_THREADS
 
 
+def is_ci() -> bool:
+    """True when running in GitHub Actions or generic CI (`CI=true`, #8220)."""
+    return (
+        os.environ.get("GITHUB_ACTIONS", "").strip().lower() == "true"
+        or os.environ.get("CI", "").strip().lower() == "true"
+    )
+
+
+def nextest_verbose() -> bool:
+    """Opt-out back to verbose local Nextest/libtest output in CI (#8220)."""
+    return os.environ.get("OBS_NEXTEST_VERBOSE", "").strip().lower() in ("1", "true", "yes")
+
+
+def cargo_test_quiet_args() -> list[str]:
+    """Pass `-- --quiet` to non-nextest `cargo test` invocations in CI (#8220)."""
+    return ["--", "--quiet"] if is_ci() and not nextest_verbose() else []
+
+
 def nextest_profile() -> str:
     """`default` carries the per-test time budget for the reduced parity level
     (PR, queue, master push); a `full` run (unset locally, nightly, release)
-    uses `full`, which keeps SLOW reports but never times a test out (#2888)."""
+    uses `full`, which keeps SLOW reports but never times a test out (#2888).
+    Under CI (`CI=true` or `GITHUB_ACTIONS=true`), switch to `ci` / `ci-full`
+    for compact logs + JUnit XML unless `OBS_NEXTEST_VERBOSE=1` is set (#8220)."""
     level = os.environ.get("OBS_PARITY_CASES", "").strip()
-    return "full" if level in ("", "full", "100") else "default"
+    full = level in ("", "full", "100")
+    if is_ci() and not nextest_verbose():
+        return "ci-full" if full else "ci"
+    return "full" if full else "default"
+
+
+def nextest_junit_path(profile: str) -> Path:
+    """Location where cargo-nextest writes `[profile.<profile>.junit]` XML (#8220)."""
+    raw_target = os.environ.get("CARGO_TARGET_DIR", "").strip()
+    target_dir = Path(raw_target) if raw_target else ROOT / "target"
+    if not target_dir.is_absolute():
+        target_dir = ROOT / target_dir
+    return target_dir / "nextest" / profile / "junit-ci.xml"
+
+
+def publish_nextest_summary(profile: str, packages: list[str]) -> None:
+    """Append a Markdown summary of Nextest's JUnit XML to $GITHUB_STEP_SUMMARY (fail-open, #8220)."""
+    summary_path = os.environ.get("GITHUB_STEP_SUMMARY", "").strip()
+    if not summary_path:
+        return
+    junit_path = nextest_junit_path(profile)
+    if not junit_path.is_file():
+        return
+    scope = " ".join(packages) if packages else "workspace"
+    title = f"Nextest Summary ({scope}, profile={profile})"
+    try:
+        import render_nextest_summary
+
+        render_nextest_summary.main(
+            ["--junit", str(junit_path), "--summary-file", summary_path, "--append", "--title", title]
+        )
+    except Exception as exc:
+        print(f"warning: failed to render nextest summary from {junit_path}: {exc}", file=sys.stderr, flush=True)
 
 
 def rust_tests(packages: list[str]) -> None:
     """Schedule unchanged category binaries globally; retain Cargo doctests."""
+    quiet = cargo_test_quiet_args()
     nextest_env = managed_nextest_env()
     if nextest_env is None:
-        soldr_cargo(["test", *packages, "--locked"], native_linker_env())
+        soldr_cargo(["test", *packages, "--locked", *quiet], native_linker_env())
         return
     # soldr fetches its pinned cargo-nextest from the soldr-toolchain catalogue (#7251).
     env = {**nextest_env, **native_linker_env()}
+    profile = nextest_profile()
     failure = None
     try:
         soldr_cargo(["nextest", "run", *packages, "--locked", "--no-fail-fast",
                      "--test-threads", str(test_threads()),
-                     "--profile", nextest_profile(), "--config-file", str(Path(__file__).with_name("nextest.toml")),
+                     "--profile", profile, "--config-file", str(Path(__file__).with_name("nextest.toml")),
                      "--user-config-file", "none", "--ignore-default-filter", "--retries", "0",
                      "--no-tests", "pass" if "-p" in packages else "fail"], env)
     except subprocess.CalledProcessError as error:
         failure = error
-    soldr_cargo(["test", *packages, "--locked", "--doc"])
+    finally:
+        publish_nextest_summary(profile, packages)
+    soldr_cargo(["test", *packages, "--locked", "--doc", *quiet])
     if failure is not None:
         raise failure
 
@@ -1260,7 +1316,7 @@ def native_host(lane: str) -> bool:
 
 def native_rust_checks() -> None:
     """The Rust steps of both native jobs: tests, clippy, formatting."""
-    soldr_cargo(["test", "--workspace", "--locked"], native_linker_env())
+    soldr_cargo(["test", "--workspace", "--locked", *cargo_test_quiet_args()], native_linker_env())
     soldr_cargo(["clippy", "--locked", "--workspace", "--all-targets", "--", "-D", "warnings"])
     soldr_cargo(["fmt", "--all", "--check"])
     native_registration_fmt(False)

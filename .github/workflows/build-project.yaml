@@ -3521,7 +3521,7 @@ jobs:
 
       - name: Run Rust Tests 🧪
         if: github.event_name == 'merge_group' || needs.check-event.outputs.deferred != 'true'
-        run: soldr cargo test --workspace --locked
+        run: soldr cargo test --workspace --locked -- --quiet
 
       - name: Run Clippy 📎
         if: github.event_name != 'merge_group'

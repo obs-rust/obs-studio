@@ -50,3 +50,49 @@ slow-timeout = { period = "60s" }
 [[profile.full.overrides]]
 filter = "test(/native_build::/)"
 test-group = "native-build"
+
+# Compact CI profile (#8220): suppresses per-test PASS lines in GitHub Actions
+# logs and emits JUnit XML for $GITHUB_STEP_SUMMARY. Inherits [profile.default]'s
+# #2888 slow-timeout budgets, retries = 0, #3071 native-build cap, and #4896
+# priority = 100 overrides.
+[profile.ci]
+fail-fast = false
+status-level = "fail"
+final-status-level = "slow"
+failure-output = "immediate-final"
+success-output = "never"
+hide-progress-bar = true
+
+[profile.ci.junit]
+path = "junit-ci.xml"
+report-name = "obs-studio-ci"
+store-success-output = false
+store-failure-output = true
+
+# Full-parity CI profile (OBS_PARITY_CASES unset/full/100 in CI, #8220):
+# combines [profile.full]'s non-terminating slow-timeout (#2888) and
+# native-build cap (#3071) with [profile.ci]'s compact output and JUnit XML.
+[profile.ci-full]
+fail-fast = false
+slow-timeout = { period = "60s" }
+status-level = "fail"
+final-status-level = "slow"
+failure-output = "immediate-final"
+success-output = "never"
+hide-progress-bar = true
+
+[profile.ci-full.junit]
+path = "junit-ci.xml"
+report-name = "obs-studio-ci-full"
+store-success-output = false
+store-failure-output = true
+
+# #2888: no timeout at the full level (mirrors [profile.full]).
+[[profile.ci-full.overrides]]
+filter = "all()"
+slow-timeout = { period = "60s" }
+
+# #3071: the native_build group is a global cap, so ci-full keeps it too.
+[[profile.ci-full.overrides]]
+filter = "test(/native_build::/)"
+test-group = "native-build"
