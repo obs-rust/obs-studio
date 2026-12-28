@@ -638,11 +638,17 @@ not get a line.
   512-frame chunks instead of reusing one timestamp per callback (fixing fake
   async clock-drift warping on larger quanta), PipeWire capture clamps
   negotiated channels to its initialized ring count, and PipeWire audio output
-  sizes its buffers for server quanta up to 8192 frames.
+  sizes its buffers for server quanta up to 8192 frames. On macOS, CoreAudio
+  capture now stops its AudioUnit cleanly on disconnect or teardown, honors the
+  `CoreAudio (Legacy AudioQueue)` override, maps multi-channel layouts via
+  `convert_ca_speaker_layout`, and CoreAudio HAL monitoring resamples to the
+  output device's channel layout (falling back to AudioQueue on unsupported
+  layouts) instead of dropping channels on mono headsets.
   *Windows, Linux, macOS*, 2026-12-09. Issues
   [#6353](https://github.com/obs-rust/obs-studio/issues/6353),
   [#8000](https://github.com/obs-rust/obs-studio/issues/8000),
-  [#8111](https://github.com/obs-rust/obs-studio/issues/8111), PRs
+  [#8111](https://github.com/obs-rust/obs-studio/issues/8111),
+  [#8114](https://github.com/obs-rust/obs-studio/issues/8114), PRs
   [#6360](https://github.com/obs-rust/obs-studio/pull/6360),
   [#6377](https://github.com/obs-rust/obs-studio/pull/6377),
   [#8009](https://github.com/obs-rust/obs-studio/pull/8009),

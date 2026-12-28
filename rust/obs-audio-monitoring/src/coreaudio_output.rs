@@ -68,7 +68,9 @@
 
 use crate::coreaudio_pacing::{self, usize_from};
 use crate::pulse_monitor::DO_NOT_SELF_MONITOR;
-use obs_media_io::audio_io::{audio_channels, speaker_layout_from_c};
+use obs_media_io::audio_io::{
+    SpeakerLayout, audio_channels, speaker_layout_from_c, speaker_layout_to_c,
+};
 
 /// `MAX_AUDIO_CHANNELS` (`media-io/audio-io.h`): the ring slots and the
 /// channel clamp of every HAL loop.
@@ -419,10 +421,29 @@ fn rate_from_f64(rate: f64) -> u32 {
     rate as u32
 }
 
+/// Map a CoreAudio HAL output device's `mChannelsPerFrame` to OBS's
+/// `enum speaker_layout`, returning `None` when the device exposes a channel
+/// count without a standard OBS speaker layout (0, 7, or >8) so
+/// [`init_hal()`] falls back to AudioQueue.
+#[must_use]
+pub fn hal_speaker_layout(channels: u32) -> Option<i32> {
+    let layout = match channels {
+        1 => SpeakerLayout::Mono,
+        2 => SpeakerLayout::Stereo,
+        3 => SpeakerLayout::TwoPointOne,
+        4 => SpeakerLayout::FourPointZero,
+        5 => SpeakerLayout::FourPointOne,
+        6 => SpeakerLayout::FivePointOne,
+        8 => SpeakerLayout::SevenPointOne,
+        _ => return None,
+    };
+    Some(speaker_layout_to_c(layout))
+}
+
 /// The C's `fail:` label of `audio_monitor_init_hal()`: active off, the
-/// resampler gone if it was created, every ring slot destroyed and the
-/// device cleared.
-fn init_hal_fail<H: Host>(host: &mut H, monitor: H::Monitor) -> bool {
+/// resampler gone if it was created, every ring slot destroyed, the device
+/// cleared, and `monitor->channels` restored for the AudioQueue fallback.
+fn init_hal_fail<H: Host>(host: &mut H, monitor: H::Monitor, prev_channels: u32) -> bool {
     host.set_active(monitor, false);
     if host.has_resampler(monitor) {
         host.destroy_resampler(monitor);
@@ -431,6 +452,7 @@ fn init_hal_fail<H: Host>(host: &mut H, monitor: H::Monitor) -> bool {
         host.destroy_ring(monitor, i);
     }
     host.clear_hal_device(monitor);
+    host.set_channels(monitor, prev_channels);
     false
 }
 
@@ -492,10 +514,15 @@ pub fn init_hal<H: Host>(host: &mut H, monitor: H::Monitor, info: OutputInfo) ->
         return false;
     }
 
-    let ch = channels_clamped(host.channels(monitor));
+    let Some(hal_speakers) = hal_speaker_layout(hal_desc.channels) else {
+        return false;
+    };
+
+    let prev_channels = host.channels(monitor);
+    let ch = hal_desc.channels;
     for i in 0..ch {
         if !host.create_ring(monitor, i) {
-            return init_hal_fail(host, monitor);
+            return init_hal_fail(host, monitor, prev_channels);
         }
     }
 
@@ -506,26 +533,27 @@ pub fn init_hal<H: Host>(host: &mut H, monitor: H::Monitor, info: OutputInfo) ->
     };
     let to = ResampleFormat {
         sample_rate: rate_from_f64(hal_desc.sample_rate),
-        speakers: info.speakers,
+        speakers: hal_speakers,
         planar: true,
     };
     host.create_resampler(monitor, to, from);
     if !host.has_resampler(monitor) {
-        return init_hal_fail(host, monitor);
+        return init_hal_fail(host, monitor, prev_channels);
     }
 
+    host.set_channels(monitor, ch);
     host.set_hal_device(monitor, dev_id, hal_desc.channels);
     host.set_active(monitor, true);
 
     let stat = host.create_io_proc(monitor, dev_id);
     if stat != NO_ERR {
-        return init_hal_fail(host, monitor);
+        return init_hal_fail(host, monitor, prev_channels);
     }
 
     let stat = host.start_device(monitor);
     if stat != NO_ERR {
         host.destroy_io_proc(monitor);
-        return init_hal_fail(host, monitor);
+        return init_hal_fail(host, monitor, prev_channels);
     }
 
     host.set_hal(monitor, true);

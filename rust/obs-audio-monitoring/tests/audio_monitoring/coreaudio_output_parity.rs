@@ -16,6 +16,7 @@
 //! `fill_buffer_enqueue_failure_recovers`.
 use core::ffi::c_char;
 use std::ffi::CStr;
+use std::sync::Mutex;
 
 use obs_audio_monitoring::coreaudio_output::{
     Log, buffer_audio, create, destroy, on_audio_pause, on_audio_playback, reset,
@@ -71,6 +72,8 @@ struct State {
     queue: bool,
     buffers: u32,
     resampler: bool,
+    resampler_to_speakers: i32,
+    resampler_from_speakers: i32,
     empty_buffers: usize,
     new_data: usize,
     buffer_size: usize,
@@ -107,7 +110,16 @@ fn strings(count: usize, at: unsafe extern "C" fn(usize) -> *const c_char) -> Ve
         .collect()
 }
 
+/// The C oracle (`oracle/coreaudio_output.c`) stores its fake objects, trace
+/// buffer, and captured state in file-scope statics. Serialize all calls into
+/// `oracle_coreaudio_out_run()` and its state getters so parallel test threads
+/// cannot race on `fake_obs` / `fake_source`.
+static ORACLE_LOCK: Mutex<()> = Mutex::new(());
+
 fn oracle_outcome(scenario: i32) -> Outcome {
+    let _guard = ORACLE_LOCK
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
     unsafe { oracle::oracle_coreaudio_out_run(scenario) };
     Outcome {
         trace: strings(
@@ -130,6 +142,10 @@ fn oracle_outcome(scenario: i32) -> Outcome {
             buffers: u32::try_from(unsafe { oracle::oracle_coreaudio_out_buffer_count() })
                 .unwrap_or(0),
             resampler: unsafe { oracle::oracle_coreaudio_out_resampler() } != 0,
+            resampler_to_speakers: unsafe { oracle::oracle_coreaudio_out_resampler_to_speakers() },
+            resampler_from_speakers: unsafe {
+                oracle::oracle_coreaudio_out_resampler_from_speakers()
+            },
             empty_buffers: unsafe { oracle::oracle_coreaudio_out_empty_buffers() },
             new_data: unsafe { oracle::oracle_coreaudio_out_new_data() },
             buffer_size: unsafe { oracle::oracle_coreaudio_out_buffer_size() },
@@ -165,6 +181,8 @@ fn outcome(fake: &mut Fake, monitor: Option<MonitorId>, source: SourceId) -> Out
                 queue: mon.queue,
                 buffers: u32::try_from(mon.buffers.iter().filter(|&&buf| buf).count()).unwrap_or(0),
                 resampler: mon.resampler,
+                resampler_to_speakers: mon.resampler_to.map_or(0, |r| r.speakers),
+                resampler_from_speakers: mon.resampler_from.map_or(0, |r| r.speakers),
                 empty_buffers: mon.empty_buffers.len() * core::mem::size_of::<BufferId>(),
                 new_data: mon.new_data.len(),
                 buffer_size: mon.buffer_size,
@@ -320,6 +338,26 @@ fn rust_outcome(scenario: i32) -> Outcome {
             })
         }
 
+        oracle::HAL_MONO_FROM_STEREO_MIX => {
+            fake.stream_format.channels = 1;
+            let s = plain(&mut fake);
+            created(&mut fake, s, |fake, m| {
+                on_audio_playback(fake, m, s, ());
+                on_audio_pause(fake, m);
+            })
+        }
+        oracle::HAL_UNSUPPORTED_7CH_FALLS_BACK => {
+            fake.stream_format.channels = 7;
+            let s = plain(&mut fake);
+            created(&mut fake, s, |_, _| {})
+        }
+        oracle::HAL_MONO_IO_PROC_FAILS_FALLBACK => {
+            fake.stream_format.channels = 1;
+            fake.io_proc_create_status = -1;
+            let s = plain(&mut fake);
+            created(&mut fake, s, |_, _| {})
+        }
+
         other => panic!("unknown scenario {other}"),
     }
 }
@@ -344,6 +382,9 @@ fn every_scenario_matches_the_c_oracle() {
         oracle::HAL_PLAYBACK,
         oracle::HAL_PAUSE,
         oracle::QUEUE_PLAYBACK_AND_BUFFERS,
+        oracle::HAL_MONO_FROM_STEREO_MIX,
+        oracle::HAL_UNSUPPORTED_7CH_FALLS_BACK,
+        oracle::HAL_MONO_IO_PROC_FAILS_FALLBACK,
         // oracle::QUEUE_ENQUEUE_FAILS is left out on purpose: see the module
         // docs, the C's and the Rust pacing's recovery answers differ.
     ];
@@ -353,4 +394,35 @@ fn every_scenario_matches_the_c_oracle() {
         let actual = rust_outcome(scenario);
         assert_eq!(actual, expected, "scenario {scenario}");
     }
+}
+
+#[test]
+fn hal_channel_mapping_scenarios_match_expected_layout_and_oracle() {
+    let mono = oracle_outcome(oracle::HAL_MONO_FROM_STEREO_MIX);
+    assert_eq!(rust_outcome(oracle::HAL_MONO_FROM_STEREO_MIX), mono);
+    assert!(mono.state.use_hal);
+    assert_eq!(mono.state.channels, 1);
+    assert_eq!(mono.state.rings, 1);
+    assert_eq!(mono.state.resampler_from_speakers, 2);
+    assert_eq!(mono.state.resampler_to_speakers, 1);
+
+    let fallback = oracle_outcome(oracle::HAL_UNSUPPORTED_7CH_FALLS_BACK);
+    assert_eq!(
+        rust_outcome(oracle::HAL_UNSUPPORTED_7CH_FALLS_BACK),
+        fallback
+    );
+    assert!(!fallback.state.use_hal);
+    assert!(fallback.state.queue);
+    assert_eq!(fallback.state.channels, 2);
+    assert_eq!(fallback.state.resampler_to_speakers, 2);
+
+    let io_fail = oracle_outcome(oracle::HAL_MONO_IO_PROC_FAILS_FALLBACK);
+    assert_eq!(
+        rust_outcome(oracle::HAL_MONO_IO_PROC_FAILS_FALLBACK),
+        io_fail
+    );
+    assert!(!io_fail.state.use_hal);
+    assert!(io_fail.state.queue);
+    assert_eq!(io_fail.state.channels, 2);
+    assert_eq!(io_fail.state.resampler_to_speakers, 2);
 }

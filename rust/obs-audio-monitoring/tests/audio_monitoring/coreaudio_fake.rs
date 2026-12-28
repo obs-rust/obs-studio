@@ -66,6 +66,8 @@ pub struct FakeMonitor {
     pub queue: bool,
     pub buffers: [bool; 3],
     pub resampler: bool,
+    pub resampler_to: Option<ResampleFormat>,
+    pub resampler_from: Option<ResampleFormat>,
     pub buffer_size: usize,
     pub wait_size: usize,
     pub channels: u32,
@@ -89,6 +91,8 @@ impl Default for FakeMonitor {
             queue: false,
             buffers: [false; 3],
             resampler: false,
+            resampler_to: None,
+            resampler_from: None,
             buffer_size: 0,
             wait_size: 0,
             channels: 0,
@@ -464,17 +468,28 @@ impl Host for Fake {
     fn clear_ring(&mut self, _monitor: MonitorId, _index: u32) {
         self.t("ring_clear");
     }
-    fn create_resampler(&mut self, monitor: MonitorId, _to: ResampleFormat, _from: ResampleFormat) {
+    fn create_resampler(&mut self, monitor: MonitorId, to: ResampleFormat, from: ResampleFormat) {
         self.t("resampler_create");
         let ok = self.resampler_create_ok;
-        self.monitor_mut(monitor).resampler = ok;
+        let m = self.monitor_mut(monitor);
+        m.resampler = ok;
+        if ok {
+            m.resampler_to = Some(to);
+            m.resampler_from = Some(from);
+        } else {
+            m.resampler_to = None;
+            m.resampler_from = None;
+        }
     }
     fn has_resampler(&mut self, monitor: MonitorId) -> bool {
         self.monitor(monitor).resampler
     }
     fn destroy_resampler(&mut self, monitor: MonitorId) {
         self.t("resampler_destroy");
-        self.monitor_mut(monitor).resampler = false;
+        let m = self.monitor_mut(monitor);
+        m.resampler = false;
+        m.resampler_to = None;
+        m.resampler_from = None;
     }
     fn set_hal_device(&mut self, monitor: MonitorId, device: Device, channels: u32) {
         let m = self.monitor_mut(monitor);
