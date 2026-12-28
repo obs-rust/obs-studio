@@ -137,6 +137,15 @@ class SettingsPageOwnershipTest(unittest.TestCase):
         self.assertEqual([slot for slot in slots
                           if self.pages.get(slot) in PAGE_FORMS and PAGE_FORMS[self.pages[slot]].exists()], [])
 
+    def test_the_remux_text_follows_the_selected_output_mode(self):
+        """The checks of both output modes run when the Output page opens, so
+        neither may decide the text for its own format (#8182)."""
+        for name in ("AdvOutRecCheckWarnings", "SimpleRecordingEncoderChanged"):
+            self.assertNotRegex(body(self.source, name), r"recordsMp4OrMov|autoRemux")
+        self.assertIn("CurrentIsSimpleOutputMode()", body(self.source, "UpdateAutoRemuxText"))
+        self.assertRegex(self.source, r"connect\(outputUi->outputMode, &QComboBox::currentIndexChanged, this,\s*"
+                                      r"&OBSBasicSettings::UpdateAutoRemuxText\);")
+
     def test_the_audio_page_fills_the_monitoring_devices(self):
         self.assertIn("FillAudioMonitoringDevices();", body(self.source, "InitAudioPage"))
         self.assertNotIn("FillAudioMonitoringDevices();", body(self.source, "InitAdvancedPage"))

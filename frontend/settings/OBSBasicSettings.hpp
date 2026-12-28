@@ -66,8 +66,6 @@ private:
 	std::unique_ptr<Ui::OBSBasicSettingsAudio> audioUi;
 	/* The Advanced page; null until BuildAdvancedPage(). */
 	std::unique_ptr<Ui::OBSBasicSettingsAdvanced> advancedUi;
-	/* What the Output page last said about the recording format. */
-	bool recordsMp4OrMov = false;
 
 	std::shared_ptr<Auth> auth;
 
