@@ -26,6 +26,7 @@ if(OS_LINUX)
       test_pipewire_camera_resolution_restart
       test_pipewire_camera_unload
       test_pipewire_camera_unplug
+      test_e2e_audio_pipeline
       test_pipewire_context_fail
       test_pipewire_cursor_hdr
       test_pipewire_screencast_resume
