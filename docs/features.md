@@ -3549,6 +3549,12 @@ area.
   longer crashes OBS. *All*, pending merge. Issue
   [#7893](https://github.com/obs-rust/obs-studio/issues/7893)
   (obsproject/obs-studio#14379).
+- In the Add Source dialog, hovering a source or scene shows its whole name,
+  so sources whose names start the same can be told apart; the name under
+  the thumbnail is cut off. Screen readers get the new name after a rename.
+  *All*, pending merge. Issue
+  [#8209](https://github.com/obs-rust/obs-studio/issues/8209)
+  (obsproject/obs-studio#14391).
 - A spin box no longer cuts off its own text when its window is made small:
   at the main window's minimum size, Scene Transitions showed `300 r`
   instead of `300 ms`. A spin box is now never narrower than Qt's own
