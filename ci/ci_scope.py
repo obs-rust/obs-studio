@@ -207,6 +207,7 @@ LANES: dict[str, tuple[str, ...]] = {
 }
 
 
+@functools.cache
 def _glob(pattern: str) -> re.Pattern[str]:
     out = ""
     i = 0
@@ -716,10 +717,15 @@ def cross_dirs(read: Callable[[str], str]) -> frozenset[str]:
     return frozenset({"libobs", *re.findall(r"\bDIR ([\w./-]+)", read(CROSS_LISTS))})
 
 
-def cross_targets(files: list[str], read: Callable[[str], str]) -> str:
+def cross_targets(
+    files: list[str],
+    read: Callable[[str], str],
+    *,
+    dirs: frozenset[str] | None = None,
+) -> str:
     """The cross aliases a change needs: a Windows or macOS file in a component
     the check compiles, or the check itself (both)."""
-    dirs = cross_dirs(read)
+    dirs = cross_dirs(read) if dirs is None else dirs
     oses: set[str] = set()
     for path in files:
         if path.startswith(CROSS_SELF):
@@ -769,6 +775,43 @@ def native_core_inputs(files: list[str], event: str, core: bool) -> bool:
     )
 
 
+@dataclass(frozen=True)
+class ScopeContext:
+    """Repo-invariant crate, plugin and cross-compile tables reused across
+    repeated `scope()` calls over the same checkout (#8230)."""
+
+    libobs_crates: frozenset[str]
+    plugin_crates: frozenset[str]
+    linked: tuple[str, ...]
+    plugin_linked: tuple[str, ...]
+    all_linked: tuple[str, ...]
+    crate_targets: dict[str, tuple[str, ...]]
+    cross_dirs: frozenset[str]
+
+    @classmethod
+    def from_read(cls, read: Callable[[str], str]) -> ScopeContext:
+        libobs_crates = frozenset(linked_crates(read))
+        plugin_roots = _plugin_staticlib_roots(read)
+        plugin_crates: set[str] = set()
+        mapping: dict[str, set[str]] = {}
+        for root in plugin_roots:
+            root_crates = linked_crates(read, root)
+            plugin_crates |= root_crates
+            linux_targets = PLUGIN_STATICLIB_LINUX_TARGETS.get(root, ())
+            if linux_targets:
+                for crate in root_crates - libobs_crates:
+                    mapping.setdefault(crate, set()).update(linux_targets)
+        return cls(
+            libobs_crates=libobs_crates,
+            plugin_crates=frozenset(plugin_crates),
+            linked=tuple(f"rust/{c}/**" for c in sorted(libobs_crates)),
+            plugin_linked=tuple(f"rust/{c}/**" for c in sorted(plugin_crates)),
+            all_linked=tuple(f"rust/{c}/**" for c in sorted(libobs_crates | plugin_crates)),
+            crate_targets={crate: tuple(sorted(ts)) for crate, ts in mapping.items()},
+            cross_dirs=cross_dirs(read),
+        )
+
+
 def scope(
     files: list[str],
     exists: Callable[[str], bool] = lambda path: False,
@@ -777,6 +820,8 @@ def scope(
     cmocka_paths: tuple[str, ...] = (),
     event: str = "",
     ref: str = "",
+    *,
+    context: ScopeContext | None = None,
 ) -> Scope:
     """`exists(path)` says whether a file exists in the checkout, `read(path)`
     returns its text ("" when missing). `submodules` is accepted for callers
@@ -784,12 +829,11 @@ def scope(
     workflow's, and add native core validation on PRs and master pushes."""
     core = macos = windows = qt = tier2 = qt_sdk = False
     targets: set[str] = set()
-    libobs_crates = linked_crates(read)
-    plugin_crates = plugin_linked_crates(read)
-    linked = tuple(f"rust/{c}/**" for c in sorted(libobs_crates))
-    plugin_linked = tuple(f"rust/{c}/**" for c in sorted(plugin_crates))
-    all_linked = tuple(f"rust/{c}/**" for c in sorted(libobs_crates | plugin_crates))
-    crate_targets = plugin_crate_linux_targets(read, libobs_crates)
+    ctx = context or ScopeContext.from_read(read)
+    linked = ctx.linked
+    plugin_linked = ctx.plugin_linked
+    all_linked = ctx.all_linked
+    crate_targets = ctx.crate_targets
     for path in files:
         qt |= is_qt(path, read)
         plat = path_platforms(path)
@@ -851,7 +895,7 @@ def scope(
         ",".join(sorted(targets)),
         qt_sdk,
         docs_only,
-        cross_targets(files, read),
+        cross_targets(files, read, dirs=ctx.cross_dirs),
         windows_link=bool(files) and not docs_only,
         cmocka_link=not docs_only and _cmocka_link_hit(files, linked, plugin_linked),
         # Exercise the cross lane when its own implementation/orchestration changes.
