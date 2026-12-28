@@ -13,6 +13,7 @@ use core::ffi::{CStr, c_char, c_int, c_void};
 use core::marker::PhantomData;
 
 use crate::audio_init::{self as audio, Host};
+use crate::source_output_gate::SOURCE_OUTPUT;
 
 /// `LOG_ERROR` (`util/base.h`).
 pub const LOG_ERROR: c_int = 100;
@@ -206,7 +207,12 @@ pub unsafe fn obs_free_audio_with<L: Calls>() {
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn obs_init_audio(ai: *mut c_void) -> bool {
     // SAFETY: the caller's contract.
-    unsafe { obs_init_audio_with::<Libobs>(ai) }
+    let opened = unsafe { obs_init_audio_with::<Libobs>(ai) };
+    // Packets may read the output from here on (#7877).
+    if opened {
+        SOURCE_OUTPUT.open();
+    }
+    opened
 }
 
 /// Closes the core's audio output, when there is one.
@@ -215,6 +221,8 @@ pub unsafe extern "C" fn obs_init_audio(ai: *mut c_void) -> bool {
 /// As for the C function: the core is live.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn stop_audio() {
+    // No packet reads the output while it closes (#7877).
+    SOURCE_OUTPUT.close();
     // SAFETY: the caller's contract.
     unsafe { stop_audio_with::<Libobs>() }
 }
@@ -225,6 +233,8 @@ pub unsafe extern "C" fn stop_audio() {
 /// As for the C function: the core is live and its audio thread stopped.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn obs_free_audio() {
+    // No packet reads the output while it closes (#7877).
+    SOURCE_OUTPUT.close();
     // SAFETY: the caller's contract.
     unsafe { obs_free_audio_with::<Libobs>() }
 }

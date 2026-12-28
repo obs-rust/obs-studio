@@ -58,6 +58,10 @@ impl Packet {
 
 impl Pair {
     fn new(init: Init) -> Self {
+        // The core's gate (#7877) is open in a libobs with audio; the C here
+        // is the path alone, with a gate that is always open. Nothing in this
+        // binary closes it.
+        obs_core::source_output_gate::SOURCE_OUTPUT.open();
         // SAFETY: plain values.
         unsafe {
             Self {

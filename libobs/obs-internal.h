@@ -822,6 +822,14 @@ bool obs_init_audio(struct audio_output_info *ai);
 void stop_audio(void);
 void obs_free_audio(void);
 void set_audio_thread(void *unused);
+/* obs-audio-init.c: obs_source_output_audio() reads the core's audio output
+ * with no lock. It enters before it reads and leaves when it is done; an
+ * enter fails while there is no open output. stop_audio() and
+ * obs_free_audio() close the gate and wait for the packets inside before
+ * they close the output, and a successful obs_init_audio() opens it (#7877).
+ * The audio thread never blocks on it. */
+bool obs_audio_source_output_enter(void);
+void obs_audio_source_output_leave(void);
 /* obs.c: obs_reset_audio2() calls it before obs_free_audio(). A source
  * destroy queued on the destruction thread reads the monitoring mix and
  * destroys the source's audio monitor; it finishes before the audio it uses

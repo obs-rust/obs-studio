@@ -361,7 +361,11 @@ impl Source for Seam {
 /// planes that its format and speakers say.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn obs_source_output_audio(source: *mut c_void, audio_in: *const c_void) {
-    core::output_audio(&Seam(source), audio_in);
+    // Only while the core's audio output is open, and not closed under the
+    // packet (#7877).
+    core::output_audio_entered(&Seam(source), audio_in, || {
+        obs_core::source_output_gate::SOURCE_OUTPUT.enter()
+    });
 }
 
 /// The layout of `struct obs_source_audio` as the shim reads it, for the parity

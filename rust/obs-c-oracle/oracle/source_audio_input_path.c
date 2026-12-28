@@ -28,6 +28,10 @@
 #define obs_source_get_balance_value oracle_audio_input_path_balance_value
 #define filter_async_audio oracle_audio_input_path_filter
 #define source_output_audio_data oracle_audio_input_path_output
+/* The core's gate (#7877) is the Rust shim's caller's, not the path's: the
+ * candidate here is the path only, so the gate always lets the packet in. */
+#define obs_audio_source_output_enter oracle_audio_input_path_gate_enter
+#define obs_audio_source_output_leave oracle_audio_input_path_gate_leave
 
 #define obs_source_audio_input_discontinuous oracle_obs_source_audio_input_discontinuous
 #define obs_source_audio_input_reset_needed oracle_obs_source_audio_input_reset_needed
@@ -44,6 +48,13 @@
 #include "obs-source-audio-input-path.c.h"
 
 #undef obs_source_output_audio
+
+bool oracle_audio_input_path_gate_enter(void)
+{
+	return true;
+}
+
+void oracle_audio_input_path_gate_leave(void) {}
 
 #include "obs-source-audio-input-path-seam.h"
 #include "obs-source-audio-input-path-seam.c.h"

@@ -4390,6 +4390,12 @@ area.
   A plugin that answers late no longer causes a second "stop" signal. *All*,
   pending merge. Issue
   [#7927](https://github.com/obs-rust/obs-studio/issues/7927).
+- A program or plugin that resets the audio (`obs_reset_audio()`,
+  `obs_reset_audio2()`) while sources send audio no longer crashes: the
+  reset waits for the audio packets already on their way, and a packet sent
+  while the audio is closed is dropped. Before, a packet could read the
+  freed audio output. *All*, pending merge. Issue
+  [#7877](https://github.com/obs-rust/obs-studio/issues/7877).
 - Stopping a stream at the very moment its connection drops now stops it.
   Before, OBS could reconnect a few seconds later and go on streaming after
   the stop. *All*, pending merge. Issue

@@ -331,11 +331,25 @@ fn process_audio<S: Source>(source: &S, audio: &Audio<S::Plane>) {
     }
 }
 
-/// `obs_source_output_audio()`.
+/// `obs_source_output_audio()`, the path alone.
 pub fn output_audio<S: Source>(source: &S, input: S::Input) {
+    output_audio_entered(source, input, || Some(()));
+}
+
+/// `obs_source_output_audio()`: after the checks, `enter` lets the packet
+/// read the core's audio output, or `None` drops it (#7877). What `enter`
+/// returns is held until the packet is done.
+pub fn output_audio_entered<S: Source, G>(
+    source: &S,
+    input: S::Input,
+    enter: impl FnOnce() -> Option<G>,
+) {
     if !source.valid() || source.destroying() || !source.input_valid(input) {
         return;
     }
+    let Some(_entered) = enter() else {
+        return;
+    };
 
     // Sets unused data pointers to NULL automatically because apparently some
     // filter plugins aren't checking the actual channel count, and instead are

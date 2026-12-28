@@ -11,7 +11,9 @@
 use std::cell::{Cell, RefCell};
 
 use obs_source::audio_input::{FORCE_MONO, Format, SPEAKERS_STEREO};
-use obs_source::audio_input_path::{Audio, MAX_PLANES, Planes, Resampled, Source, output_audio};
+use obs_source::audio_input_path::{
+    Audio, MAX_PLANES, Planes, Resampled, Source, output_audio, output_audio_entered,
+};
 use proptest::prelude::*;
 
 const FLOAT_PLANAR: i32 = 8;
@@ -376,6 +378,44 @@ fn a_null_packet_stops_at_the_third_check() {
     audio.frames = u32::MAX;
     fake.input.set(audio);
     assert_eq!(fake.run(), ["valid", "destroying", "input_valid"]);
+}
+
+/// With the core's audio output closed (#7877), the packet is dropped after
+/// the checks and before it reads anything of the output.
+#[test]
+fn a_closed_gate_drops_the_packet_after_the_checks() {
+    let fake = Fake::default();
+    let asked = Cell::new(0);
+    output_audio_entered(&fake, (), || {
+        asked.set(asked.get() + 1);
+        fake.rec("enter");
+        None::<()>
+    });
+    assert_eq!(asked.get(), 1);
+    assert_eq!(fake.take(), ["valid", "destroying", "input_valid", "enter"]);
+}
+
+/// The packet is inside the gate from before its first read of the output
+/// until after its last unlock (#7877).
+#[test]
+fn an_open_gate_is_held_until_the_packet_is_done() {
+    struct Inside<'a>(&'a Fake);
+    impl Drop for Inside<'_> {
+        fn drop(&mut self) {
+            self.0.rec("leave");
+        }
+    }
+    let fake = Fake::default();
+    output_audio_entered(&fake, (), || {
+        fake.rec("enter");
+        Some(Inside(&fake))
+    });
+    let log = fake.take();
+    assert_eq!(log[..4], ["valid", "destroying", "input_valid", "enter"]);
+    assert_eq!(log[log.len() - 2..], ["unlock filter", "leave"]);
+    let mut without = log.clone();
+    without.retain(|line| line != "enter" && line != "leave");
+    assert_eq!(without, Fake::default().run());
 }
 
 #[test]
