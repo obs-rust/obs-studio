@@ -8,10 +8,11 @@
 //! fields - and every other libobs service is one method of [`Libobs`], so
 //! the Tier 3 oracle runs this same host on its fake libobs.
 //!
-//! `audio_monitor_create()`, `audio_monitor_reset()` and
-//! `audio_monitor_destroy()` are the C names `obs-internal.h` declares
-//! without `EXPORT`; the existing hidden-symbol list
-//! (`obs-audio-monitoring-wasapi_monitor.txt`) covers all three. They need
+//! `audio_monitor_create()`, `audio_monitor_reset()`,
+//! `audio_monitor_reset_finish()` and `audio_monitor_destroy()` are the C
+//! names `obs-internal.h` declares without `EXPORT`; the existing
+//! hidden-symbol list (`obs-audio-monitoring-wasapi_monitor.txt`) covers all
+//! four. They need
 //! libobs itself, so they come with the `libobs-adapters` feature.
 
 #![cfg(all(
@@ -40,7 +41,7 @@ use super::pulse_context::{
     pulseaudio_unlock, pulseaudio_unref,
 };
 use super::pulse_format::{pulseaudio_channel_map, pulseaudio_monitor_process_volume};
-use super::pulse_monitor_state::{AudioMonitor, Config, Playback as PlaybackState};
+use super::pulse_monitor_state::{AudioMonitor, Config, NotedReset, Playback as PlaybackState};
 pub use super::pulse_monitor_state::{RawLock, SinkEvents};
 use super::pulse_stream::{Buffer, Stream};
 use crate::pulse_format::{self, DropSplit};
@@ -186,6 +187,11 @@ impl Monitor {
         unsafe { &(*self.0).playback_lock }
     }
 
+    fn opening(&self) -> &AtomicU64 {
+        // SAFETY: a live monitor; the atomic is shared by every thread.
+        unsafe { &(*self.0).opening }
+    }
+
     fn config<R>(self, read: impl FnOnce(&Config) -> R) -> R {
         // SAFETY: a live monitor. Whoever writes the configuration has it to
         // itself (see `pulse_monitor_state`), and `read` calls nothing that
@@ -235,6 +241,9 @@ impl<L: Libobs> Adapter<L> {
     }
 }
 
+/// The next opening number: one no other opening has.
+static OPENINGS: AtomicU64 = AtomicU64::new(1);
+
 /// The bytes of a string C lends, copied.
 fn owned(string: *const c_char) -> Option<Vec<u8>> {
     if string.is_null() {
@@ -280,11 +289,14 @@ impl<L: Libobs> Host for Adapter<L> {
     type Info = Info;
 
     fn new_monitor(&mut self) -> Monitor {
-        static OPENINGS: AtomicU64 = AtomicU64::new(1);
         let monitor = Monitor(Box::into_raw(Box::default()));
-        let opening = OPENINGS.fetch_add(1, Relaxed);
-        monitor.set_config(|config| config.opening = opening);
+        self.renumber(monitor);
         monitor
+    }
+
+    fn renumber(&mut self, monitor: Monitor) {
+        let opening = OPENINGS.fetch_add(1, Relaxed);
+        monitor.opening().store(opening, Relaxed);
     }
 
     fn duplicate_monitor(&mut self, monitor: Monitor) -> Monitor {
@@ -299,6 +311,9 @@ impl<L: Libobs> Host for Adapter<L> {
         let playback = new_monitor.playback(mem::take);
         monitor.set_config(|old| *old = config);
         monitor.playback(|old| *old = playback);
+        monitor
+            .opening()
+            .store(new_monitor.opening().load(Relaxed), Relaxed);
     }
 
     fn release_monitor(&mut self, monitor: Monitor) {
@@ -315,6 +330,8 @@ impl<L: Libobs> Host for Adapter<L> {
             };
         });
         monitor.playback(|playback| *playback = PlaybackState::default());
+        // `*monitor = (struct audio_monitor){...}` zeroes the opening too.
+        monitor.opening().store(0, Relaxed);
     }
 
     fn source(&mut self, monitor: Monitor) -> Option<Source> {
@@ -462,7 +479,7 @@ impl<L: Libobs> Host for Adapter<L> {
     }
 
     fn opening(&mut self, monitor: Monitor) -> u64 {
-        monitor.config(|config| config.opening)
+        monitor.opening().load(Relaxed)
     }
 
     fn fallback(&mut self, monitor: Monitor) -> bool {
@@ -855,6 +872,38 @@ impl<L: Libobs> Host for Adapter<L> {
 
     fn source_release(&mut self, source: Source) {
         L::source_release(source.0);
+    }
+
+    fn note_reset(&mut self, monitor: Monitor, opening: u64, source: Source) {
+        let reset = NotedReset {
+            monitor: monitor.0.cast(),
+            opening,
+            source: source.0,
+        };
+        Self::events()
+            .resets
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .push(reset);
+    }
+
+    fn take_resets(&mut self) -> Vec<(Monitor, u64, Source)> {
+        let resets = mem::take(
+            &mut *Self::events()
+                .resets
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner),
+        );
+        resets
+            .into_iter()
+            .map(|reset| {
+                (
+                    Monitor(reset.monitor.cast()),
+                    reset.opening,
+                    Source(reset.source),
+                )
+            })
+            .collect()
     }
 
     fn devices_match(&mut self, id1: Option<&[u8]>, id2: Option<&[u8]>) -> bool {
@@ -1465,6 +1514,17 @@ pub unsafe fn reset<L: Libobs>(monitor: *mut c_void) {
     core::reset(&mut Adapter::<L>::new(), Monitor(monitor.cast()));
 }
 
+/// `audio_monitor_reset_finish()` on libobs `L`: opens the monitors [`reset`]
+/// noted again.
+///
+/// # Safety
+///
+/// The caller does not hold the monitors' lock, or holds it knowing that the
+/// reopen waits for the server with it.
+pub unsafe fn reset_finish<L: Libobs>() {
+    core::reset_finish(&mut Adapter::<L>::new());
+}
+
 /// `audio_monitor_destroy()` on libobs `L`.
 ///
 /// # Safety
@@ -1745,6 +1805,17 @@ mod live {
     pub unsafe extern "C" fn audio_monitor_reset(monitor: *mut c_void) {
         // SAFETY: the caller's contract.
         unsafe { super::reset::<Live>(monitor) };
+    }
+
+    /// `audio_monitor_reset_finish()`.
+    ///
+    /// # Safety
+    ///
+    /// The core is live; the caller does not hold `monitoring_mutex`.
+    #[unsafe(no_mangle)]
+    pub unsafe extern "C" fn audio_monitor_reset_finish() {
+        // SAFETY: the caller's contract.
+        unsafe { super::reset_finish::<Live>() };
     }
 
     /// `audio_monitor_destroy()`.

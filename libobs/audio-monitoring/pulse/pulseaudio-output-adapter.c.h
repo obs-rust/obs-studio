@@ -162,12 +162,19 @@ void pulse_out_set_fallback(struct audio_monitor *monitor, bool fallback)
 	monitor->fallback = fallback;
 }
 
+/* A number no other opening has. */
+static volatile long pulse_out_openings;
+
 struct audio_monitor *pulse_out_zero_monitor(void)
 {
-	static volatile long openings;
 	struct audio_monitor *monitor = bzalloc(sizeof(struct audio_monitor));
-	monitor->opening = os_atomic_inc_long(&openings);
+	monitor->opening = os_atomic_inc_long(&pulse_out_openings);
 	return monitor;
+}
+
+void pulse_out_renumber(struct audio_monitor *monitor)
+{
+	monitor->opening = os_atomic_inc_long(&pulse_out_openings);
 }
 
 long pulse_out_opening(const struct audio_monitor *monitor)

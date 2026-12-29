@@ -27,6 +27,9 @@ void audio_monitor_reset(struct audio_monitor *monitor)
 	obs_null_audio_monitor_reset(monitor);
 }
 
+/* Nothing to finish: a reset does nothing. */
+void audio_monitor_reset_finish(void) {}
+
 void audio_monitor_destroy(struct audio_monitor *monitor)
 {
 	obs_null_audio_monitor_destroy(monitor);

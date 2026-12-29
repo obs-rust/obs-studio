@@ -25,6 +25,7 @@ enum Step {
     Store(String, String),
     Count,
     Reset(usize),
+    ResetFinish,
     Enum,
     Flags(usize),
     Notify(usize, String),
@@ -117,6 +118,10 @@ impl Monitors for Model {
         monitor.0 = id;
         monitor.1 += 1;
     }
+    fn reset_finish(&mut self) {
+        assert!(!self.locked, "the resets finish without the lock");
+        self.steps.push(Step::ResetFinish);
+    }
 }
 
 impl Device for Model {
@@ -185,7 +190,13 @@ fn reset_without_monitors_is_noop() {
     model.take_steps();
     reset_monitoring(&mut model);
     reset_monitoring(&mut model);
-    let once = [Step::Available, Step::Lock, Step::Count, Step::Unlock];
+    let once = [
+        Step::Available,
+        Step::Lock,
+        Step::Count,
+        Step::Unlock,
+        Step::ResetFinish,
+    ];
     assert_eq!(model.take_steps(), [once.clone(), once].concat());
     assert_eq!(model.device(), ("Sink A", "sink_a"));
 }
@@ -387,6 +398,7 @@ fn new_device_runs_every_step_in_order() {
             Step::Reset(1),
             Step::Count,
             Step::Unlock,
+            Step::ResetFinish,
             Step::Enum,
             Step::Flags(0),
             Step::Notify(0, s("x")),
@@ -418,6 +430,9 @@ fn monitoring_lost_between_store_and_reset_skips_the_resets() {
         }
         fn reset(&mut self, index: usize) {
             self.0.reset(index);
+        }
+        fn reset_finish(&mut self) {
+            self.0.reset_finish();
         }
     }
     impl Device for Flaky {

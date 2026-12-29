@@ -241,6 +241,16 @@ pub unsafe extern "C" fn audio_monitor_reset(monitor: *mut c_void) {
     unsafe { port::reset::<Oracle>(monitor) }
 }
 
+/// `audio_monitor_reset_finish()` on the oracle's libobs.
+///
+/// # Safety
+///
+/// The fixture is live.
+pub unsafe extern "C" fn audio_monitor_reset_finish() {
+    // SAFETY: the caller's contract.
+    unsafe { port::reset_finish::<Oracle>() }
+}
+
 /// `audio_monitor_destroy()` on the oracle's libobs.
 ///
 /// # Safety

@@ -159,6 +159,14 @@ static void amd_monitor_reset(struct audio_monitor *monitor)
 	amd_event('?');
 }
 
+/* 'W' finishes the resets; 'R' marks the lock held (#7981). */
+static void amd_monitor_reset_finish(void)
+{
+	if (amd_locked)
+		amd_event('R');
+	amd_event('W');
+}
+
 static size_t amd_source_index(const obs_source_t *source)
 {
 	for (size_t i = 0; i < AMD_SOURCES; i++) {
@@ -251,6 +259,7 @@ bool oracle_obs_set_audio_monitoring_device(const char *name, const char *id);
 #define bfree amd_bfree
 #define bstrdup amd_bstrdup
 #define audio_monitor_reset amd_monitor_reset
+#define audio_monitor_reset_finish amd_monitor_reset_finish
 #define obs_enum_sources amd_enum_sources
 #define obs_source_get_settings amd_get_settings
 #define obs_data_get_string amd_get_string
@@ -267,6 +276,7 @@ bool oracle_obs_set_audio_monitoring_device(const char *name, const char *id);
 #undef obs_data_get_string
 #undef obs_source_get_settings
 #undef obs_enum_sources
+#undef audio_monitor_reset_finish
 #undef audio_monitor_reset
 #undef bstrdup
 #undef bfree
