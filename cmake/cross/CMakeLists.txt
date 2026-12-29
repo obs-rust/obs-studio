@@ -641,7 +641,7 @@ if(_host STREQUAL WINDOWS)
   _obs_cross_plugin(
     win-capture-cross
     DIR plugins/win-capture
-    SOURCES build/win-capture.windows+.h.c build/win-capture.window-capture-windows+.h.c
+    SOURCES build/win-capture.windows+.h.c build/win-capture.window-capture-windows+.h.c build/win-capture.inject-helper-windows+.h.c
     INCLUDES shared/obs-hook-config shared/obs-inject-library shared/ipc-util shared/file-updater libobs-winrt
     DEFINES COMPAT_URL="cross-check"
   )

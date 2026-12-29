@@ -869,51 +869,27 @@ static inline bool hook_direct(struct game_capture *gc, const char *hook_path_re
 
 static inline bool create_inject_process(struct game_capture *gc, const char *inject_path, const char *hook_dll)
 {
-	wchar_t *command_line_w = NULL;
-	wchar_t *inject_path_w = NULL;
-	wchar_t *hook_dll_w = NULL;
 	bool anti_cheat = use_anticheat(gc);
-	PROCESS_INFORMATION pi = {0};
-	STARTUPINFO si = {0};
-	bool success = false;
+	HANDLE process = NULL;
+	DWORD error = 0;
 
-	char *abs_inject_path = os_get_abs_path_ptr(inject_path);
-	char *abs_hook_dll = os_get_abs_path_ptr(hook_dll);
-
-	os_utf8_to_wcs_ptr(abs_inject_path, 0, &inject_path_w);
-	os_utf8_to_wcs_ptr(abs_hook_dll, 0, &hook_dll_w);
-
-	bfree(abs_inject_path);
-	bfree(abs_hook_dll);
-
-	if (!inject_path_w || !hook_dll_w) {
+	switch (obs_gc_start_inject_helper(inject_path, hook_dll, anti_cheat,
+					   anti_cheat ? gc->thread_id : gc->process_id, &process, &error)) {
+	case OBS_GC_INJECT_STARTED:
+		gc->injector_process = process;
+		return true;
+	case OBS_GC_INJECT_PATHS_NOT_CONVERTED:
 		warn("Failed to convert inject helper paths");
-		goto cleanup;
-	}
-
-	command_line_w = obs_gc_build_inject_command_line(inject_path_w, hook_dll_w, anti_cheat,
-							  anti_cheat ? gc->thread_id : gc->process_id);
-	if (!command_line_w) {
+		return false;
+	case OBS_GC_INJECT_NO_COMMAND_LINE:
 		warn("Failed to build inject helper command line");
-		goto cleanup;
+		return false;
+	case OBS_GC_INJECT_CREATE_FAILED:
+		break;
 	}
 
-	si.cb = sizeof(si);
-
-	success = !!CreateProcessW(inject_path_w, command_line_w, NULL, NULL, false, CREATE_NO_WINDOW, NULL, NULL, &si,
-				   &pi);
-	if (success) {
-		CloseHandle(pi.hThread);
-		gc->injector_process = pi.hProcess;
-	} else {
-		warn("Failed to create inject helper process: %lu", GetLastError());
-	}
-
-cleanup:
-	free(command_line_w);
-	bfree(inject_path_w);
-	bfree(hook_dll_w);
-	return success;
+	warn("Failed to create inject helper process: %lu", error);
+	return false;
 }
 
 extern char *get_hook_path(bool b64);

@@ -130,6 +130,8 @@ pub mod image_rgba64;
 pub mod image_route;
 pub mod image_wic_checks;
 #[cfg(windows)]
+pub mod inject_helper_start;
+#[cfg(windows)]
 pub mod ipc_pipe_server;
 pub mod key_combination_host_posix;
 pub mod lexer;
