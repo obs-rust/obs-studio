@@ -96,10 +96,10 @@ typedef struct {
 	mfxU16 nWidth;       /* source picture width */
 	mfxU16 nHeight;      /* source picture height */
 	mfxU16 nAsyncDepth;
-	mfxU16 nFpsNum;
-	mfxU16 nFpsDen;
-	mfxU16 nTargetBitRate;
-	mfxU16 nMaxBitRate;
+	mfxU32 nFpsNum;
+	mfxU32 nFpsDen;
+	mfxU32 nTargetBitRate; /* in kbps, as nMaxBitRate */
+	mfxU32 nMaxBitRate;
 	mfxU16 nCodecProfile;
 	mfxU16 nRateControl;
 	mfxU16 nAccuracy;
