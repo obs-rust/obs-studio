@@ -25,7 +25,6 @@ _Static_assert(PULSEAUDIO_MONITOR_DO_NOT_SELF_MONITOR == OBS_SOURCE_DO_NOT_SELF_
  * being created (obs-rust/obs-studio#8045). */
 #define PULSEAUDIO_MONITOR_CREATE_ATTEMPTS 8
 
-
 static void sink_events_start(void);
 static void on_stream_lost(void);
 static void reopen_note(struct pulse_out_reopen **list, size_t *count, struct audio_monitor *monitor);
@@ -232,8 +231,7 @@ static void pulseaudio_stop_playback(struct audio_monitor *monitor)
 	pulse_out_clear_counts(monitor);
 }
 
-static bool audio_monitor_init_with_id(struct audio_monitor *monitor, obs_source_t *source,
-				       const char *id)
+static bool audio_monitor_init_with_id(struct audio_monitor *monitor, obs_source_t *source, const char *id)
 {
 	pulse_out_init_mutex(monitor);
 

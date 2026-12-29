@@ -593,7 +593,10 @@ fn create_retries_when_selection_changes_during_open() {
     assert_eq!(fake.releases, vec![0]);
     assert_eq!(fake.sources[s].callbacks, 1);
     assert!(fake.monitor(m).use_hal);
-    assert_eq!(fake.trace.iter().filter(|&&t| t == "add_callback").count(), 1);
+    assert_eq!(
+        fake.trace.iter().filter(|&&t| t == "add_callback").count(),
+        1
+    );
     assert!(fake.locked_server_calls.is_empty());
 }
 
@@ -615,8 +618,14 @@ fn create_retries_when_selection_changes_during_audioqueue_start() {
     assert!(fake.monitor(m).use_hal);
     assert!(!fake.trace.contains(&"remove_callback"));
     assert_eq!(fake.trace.iter().filter(|&&t| t == "queue_stop").count(), 1);
-    assert_eq!(fake.trace.iter().filter(|&&t| t == "queue_dispose").count(), 1);
-    assert_eq!(fake.trace.iter().filter(|&&t| t == "add_callback").count(), 1);
+    assert_eq!(
+        fake.trace.iter().filter(|&&t| t == "queue_dispose").count(),
+        1
+    );
+    assert_eq!(
+        fake.trace.iter().filter(|&&t| t == "add_callback").count(),
+        1
+    );
     assert!(fake.locked_server_calls.is_empty());
 }
 
@@ -635,7 +644,10 @@ fn create_rejects_monitor_when_selection_changes_before_registration() {
     assert_eq!(fake.registered, vec![m]);
     assert_eq!(fake.releases, vec![0]);
     assert!(!fake.trace.contains(&"remove_callback"));
-    assert_eq!(fake.trace.iter().filter(|&&t| t == "add_callback").count(), 1);
+    assert_eq!(
+        fake.trace.iter().filter(|&&t| t == "add_callback").count(),
+        1
+    );
     assert!(fake.monitor(m).use_hal);
     assert_eq!(fake.sources[s].callbacks, 1);
     assert!(fake.locked_server_calls.is_empty());
@@ -692,8 +704,17 @@ fn create_gives_up_after_bounded_attempts_when_selection_keeps_changing() {
     assert_eq!(fake.sources[s].callbacks, 0);
     assert!(!fake.trace.contains(&"add_callback"));
     assert!(!fake.trace.contains(&"remove_callback"));
-    assert_eq!(fake.trace.iter().filter(|&&t| t == "io_proc_destroy").count(), 8);
-    assert_eq!(fake.trace.iter().filter(|&&t| t == "device_stop").count(), 8);
+    assert_eq!(
+        fake.trace
+            .iter()
+            .filter(|&&t| t == "io_proc_destroy")
+            .count(),
+        8
+    );
+    assert_eq!(
+        fake.trace.iter().filter(|&&t| t == "device_stop").count(),
+        8
+    );
     assert!(fake.locked_server_calls.is_empty());
 }
 
@@ -729,8 +750,17 @@ fn reset_retries_when_selection_changes_during_reopen() {
     assert_eq!(fake.registered, vec![m]);
     assert_eq!(fake.releases.len(), 0);
     assert_eq!(fake.sources[s].callbacks, 1);
-    assert_eq!(fake.trace.iter().filter(|&&t| t == "remove_callback").count(), 1);
-    assert_eq!(fake.trace.iter().filter(|&&t| t == "add_callback").count(), 2);
+    assert_eq!(
+        fake.trace
+            .iter()
+            .filter(|&&t| t == "remove_callback")
+            .count(),
+        1
+    );
+    assert_eq!(
+        fake.trace.iter().filter(|&&t| t == "add_callback").count(),
+        2
+    );
     assert!(fake.locked_server_calls.is_empty());
 }
 

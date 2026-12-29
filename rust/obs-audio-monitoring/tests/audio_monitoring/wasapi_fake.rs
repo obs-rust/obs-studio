@@ -421,10 +421,10 @@ impl Fake {
     }
 
     fn apply_device_change(&mut self, operation: &'static str) {
-        if matches!(self.device_changes.front(), Some((at, _)) if *at == operation) {
-            if let Some((_, id)) = self.device_changes.pop_front() {
-                self.device_id = id;
-            }
+        if matches!(self.device_changes.front(), Some((at, _)) if *at == operation)
+            && let Some((_, id)) = self.device_changes.pop_front()
+        {
+            self.device_id = id;
         }
     }
 }
@@ -498,12 +498,12 @@ impl Host for Fake {
     }
 
     fn device_id_is_current(&mut self, id: Option<&[u8]>) -> bool {
-        self.device_id.as_deref() == id
+        self.device_id == id
     }
 
     fn register_monitor_if_current(&mut self, monitor: Self::Monitor, id: Option<&[u8]>) -> bool {
         self.apply_device_change("register");
-        let current = self.device_id.as_deref() == id;
+        let current = self.device_id == id;
         if current {
             self.registered.push(monitor);
         }
@@ -527,7 +527,7 @@ impl Host for Fake {
     fn self_monitor_matches(&mut self, source: Self::Source, id: Option<&[u8]>) -> bool {
         self.trace.push("self_monitor_matches");
         self.apply_device_change("self_monitor");
-        Fake::source(self, source).settings_device_id.as_deref() == id
+        Fake::source(self, source).settings_device_id == id
     }
 
     fn add_capture_callback(&mut self, monitor: Self::Monitor) {
@@ -588,7 +588,10 @@ impl Host for Fake {
 
     fn get_default_endpoint(&mut self) -> i32 {
         self.trace.push("get_default_endpoint");
-        let result = self.endpoint_results.pop_front().unwrap_or(self.default_endpoint);
+        let result = self
+            .endpoint_results
+            .pop_front()
+            .unwrap_or(self.default_endpoint);
         let opened = self.default_open_id.take();
         if result >= 0 {
             self.opened_ids.push(opened);

@@ -233,10 +233,7 @@ fn the_c_and_the_core_agree_on_every_lifecycle_scenario() {
     assert_eq!(c_opened_device_id(), b"new-device");
     assert_eq!(
         fake.opened_ids,
-        vec![
-            Some(b"speaker-id".to_vec()),
-            Some(b"new-device".to_vec()),
-        ]
+        vec![Some(b"speaker-id".to_vec()), Some(b"new-device".to_vec()),]
     );
 
     // 6: the device changes while reset's Start() opens its replacement; the
@@ -257,10 +254,7 @@ fn the_c_and_the_core_agree_on_every_lifecycle_scenario() {
     assert_eq!(c_opened_device_id(), b"new-device");
     assert_eq!(
         fake.opened_ids,
-        vec![
-            Some(b"speaker-id".to_vec()),
-            Some(b"new-device".to_vec()),
-        ]
+        vec![Some(b"speaker-id".to_vec()), Some(b"new-device".to_vec()),]
     );
 
     // 7: the first device open fails while the device changes; the stale

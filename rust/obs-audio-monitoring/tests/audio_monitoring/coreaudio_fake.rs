@@ -221,14 +221,17 @@ impl Fake {
     }
 
     pub fn change_device_on(&mut self, event: &'static str, id: DeviceIdSetting) {
-        self.device_id_changes.entry(event).or_default().push_back(id);
+        self.device_id_changes
+            .entry(event)
+            .or_default()
+            .push_back(id);
     }
 
     fn run_hook(&mut self, event: &'static str) {
-        if let Some(queue) = self.device_id_changes.get_mut(event) {
-            if let Some(id) = queue.pop_front() {
-                self.device_id = id;
-            }
+        if let Some(queue) = self.device_id_changes.get_mut(event)
+            && let Some(id) = queue.pop_front()
+        {
+            self.device_id = id;
         }
     }
 

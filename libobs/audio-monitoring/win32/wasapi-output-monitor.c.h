@@ -276,7 +276,7 @@ enum audio_monitor_init_result {
 };
 
 static enum audio_monitor_init_result audio_monitor_init_with_id(struct audio_monitor *monitor, obs_source_t *source,
-								  const char *id)
+								 const char *id)
 {
 	monitor->source = source;
 

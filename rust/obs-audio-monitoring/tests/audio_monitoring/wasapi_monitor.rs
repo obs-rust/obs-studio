@@ -807,10 +807,7 @@ fn monitoring_device_id_preserves_null_and_empty() {
     assert_eq!(Host::monitoring_device_id(&mut fake), None);
 
     fake.device_id = Some(b"");
-    assert_eq!(
-        Host::monitoring_device_id(&mut fake),
-        Some(Vec::new())
-    );
+    assert_eq!(Host::monitoring_device_id(&mut fake), Some(Vec::new()));
 }
 
 #[test]
@@ -881,10 +878,7 @@ fn create_retries_and_plays_on_the_new_device_after_a_change_during_start() {
     assert_eq!(fake.trace, expected);
     assert_eq!(
         fake.opened_ids,
-        vec![
-            Some(b"speaker-id".to_vec()),
-            Some(b"new-device".to_vec()),
-        ]
+        vec![Some(b"speaker-id".to_vec()), Some(b"new-device".to_vec()),]
     );
     assert_eq!(fake.count("create_enumerator"), 2);
     assert_eq!(fake.registered, vec![monitor]);
@@ -972,10 +966,7 @@ fn reset_retries_and_installs_the_new_device_after_a_change_during_open() {
     assert_eq!(fake.trace, expected);
     assert_eq!(
         fake.opened_ids,
-        vec![
-            Some(b"speaker-id".to_vec()),
-            Some(b"new-device".to_vec()),
-        ]
+        vec![Some(b"speaker-id".to_vec()), Some(b"new-device".to_vec()),]
     );
     assert_eq!(fake.count("create_enumerator"), 2);
     assert_eq!(fake.registered, vec![monitor]);

@@ -966,10 +966,11 @@ fn snapshot_preserves_null_and_empty_device_ids() {
     assert_eq!(f.monitors_max_lock_depth, 2);
     assert_eq!(f.monitors_lock_depth, 0);
     assert!(!f.monitors_locked);
-    assert!(f
-        .logs
-        .iter()
-        .any(|l| l.starts_with("started:") && l.ends_with(":false")));
+    assert!(
+        f.logs
+            .iter()
+            .any(|l| l.starts_with("started:") && l.ends_with(":false"))
+    );
 }
 
 #[test]
@@ -1008,9 +1009,10 @@ fn change_during_open_retries_and_registers_current_device() {
     assert_eq!(f.m(m).device, Some(b"new".to_vec()));
     assert_eq!(steps(&f, "connect_playback"), 2);
     assert_eq!(steps(&f, "add_capture_callback"), 1);
-    assert!(f
-        .logs
-        .contains(&format!("started:{:?}:false", Some(&b"new"[..]))));
+    assert!(
+        f.logs
+            .contains(&format!("started:{:?}:false", Some(&b"new"[..])))
+    );
     assert_eq!(f.monitors_max_lock_depth, 2);
     assert_eq!(f.monitors_lock_depth, 0);
     assert!(!f.monitors_locked);
@@ -1121,9 +1123,10 @@ fn init_snapshots_once_and_keeps_id_when_global_changes_during_open() {
     assert_eq!(f.device_current_checks, 0);
     assert_eq!(f.m(m).device, Some(b"dev".to_vec()));
     assert_eq!(f.monitoring_id, Some(b"new".to_vec()));
-    assert!(f
-        .logs
-        .contains(&format!("started:{:?}:false", Some(&b"dev"[..]))));
+    assert!(
+        f.logs
+            .contains(&format!("started:{:?}:false", Some(&b"dev"[..])))
+    );
     assert_eq!(f.monitors_lock_depth, 0);
 }
 
@@ -1146,10 +1149,11 @@ fn create_fallback_lookup_uses_snapshot_instead_of_default_device() {
     assert_eq!(f.registration_checks, 1);
     assert_eq!(f.registered, vec![m]);
     assert!(f.logs.iter().any(|l| l.starts_with("fallback:")));
-    assert!(f
-        .logs
-        .iter()
-        .any(|l| l.starts_with("started:") && l.ends_with(":true")));
+    assert!(
+        f.logs
+            .iter()
+            .any(|l| l.starts_with("started:") && l.ends_with(":true"))
+    );
     assert_eq!(f.monitors_lock_depth, 0);
     assert!(!f.monitors_locked);
 }

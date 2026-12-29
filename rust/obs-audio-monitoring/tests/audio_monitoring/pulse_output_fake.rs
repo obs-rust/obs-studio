@@ -703,10 +703,10 @@ impl Host for Fake {
         if !self.sink_ok {
             return -1;
         }
-        if self.m(monitor).fallback {
-            if let Some(format) = self.fallback_format {
-                self.mm(monitor).format = format;
-            }
+        if self.m(monitor).fallback
+            && let Some(format) = self.fallback_format
+        {
+            self.mm(monitor).format = format;
         }
         0
     }

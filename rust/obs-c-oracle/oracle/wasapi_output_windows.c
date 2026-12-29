@@ -443,7 +443,6 @@ static HRESULT STDMETHODCALLTYPE enumerator_enum(IMMDeviceEnumerator *self, EDat
 	return E_NOTIMPL;
 }
 
-
 static void record_opened_device_id(LPCWSTR id)
 {
 	size_t i = 0;
