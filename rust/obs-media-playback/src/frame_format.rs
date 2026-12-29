@@ -2,13 +2,15 @@
 //! (`shared/media-playback/media-playback/frame-format.c.h`, #7691 step 3a):
 //! what a decoded FFmpeg frame's format, color values, line sizes and sample
 //! rate become in the `obs_source_frame` and `obs_source_audio` that
-//! `mp_media_next_video()` and `mp_media_next_audio()` send.
+//! `mp_media_next_video()` and `mp_media_next_audio()` send, and what the
+//! scaler does for each frame (step 3b).
 //!
 //! Plain values in and out. The FFmpeg values are the [`av`] constants,
 //! which `media.c.h` checks against libavutil's at compile time; the libobs
 //! enums are `u32`s, as in the other ports.
 
-/// The FFmpeg values the description reads (`frame-format.h`'s `MP_AV*`).
+/// The FFmpeg values the description reads (`frame-format.h`'s `MP_AV*` and
+/// `MP_SWS_CS_*`).
 pub mod av {
     // enum AVPixelFormat
     pub const PIX_FMT_NONE: i32 = -1;
@@ -64,6 +66,14 @@ pub mod av {
 
     // enum AVColorRange
     pub const COL_RANGE_JPEG: i32 = 2;
+
+    // The SWS_CS_* color spaces of libswscale/swscale.h
+    pub const SWS_CS_ITU709: i32 = 1;
+    pub const SWS_CS_FCC: i32 = 4;
+    pub const SWS_CS_ITU624: i32 = 5;
+    pub const SWS_CS_SMPTE170M: i32 = 5;
+    pub const SWS_CS_SMPTE240M: i32 = 7;
+    pub const SWS_CS_BT2020: i32 = 9;
 }
 
 /// The libobs values the description returns (`media-io/video-io.h` and
@@ -262,4 +272,78 @@ pub const fn flipped(linesize0: i32, linesize1: i32) -> bool {
 #[must_use]
 pub const fn audio_rate(sample_rate: i32, speed: i32) -> u32 {
     (sample_rate.wrapping_mul(speed) / 100).cast_unsigned()
+}
+
+// The scaler of the media thread converts a frame OBS does not take to the
+// closest format it does (`mp_media_check_scaling()` in `media.c.h`).
+
+/// The `SWS_CS_*` color space the scaler uses for an `AVColorSpace`: BT.709
+/// for one it has none for.
+#[must_use]
+pub const fn sws_colorspace(av_space: i32) -> i32 {
+    match av_space {
+        av::COL_SPC_FCC => av::SWS_CS_FCC,
+        av::COL_SPC_BT470BG => av::SWS_CS_ITU624,
+        av::COL_SPC_SMPTE170M => av::SWS_CS_SMPTE170M,
+        av::COL_SPC_SMPTE240M => av::SWS_CS_SMPTE240M,
+        av::COL_SPC_BT2020_NCL => av::SWS_CS_BT2020,
+        // AVCOL_SPC_BT709 and every space the scaler has no matrix for.
+        _ => av::SWS_CS_ITU709,
+    }
+}
+
+/// The scaler's range of an `AVColorRange`: 1 (full) for `AVCOL_RANGE_JPEG`,
+/// else 0.
+#[must_use]
+pub const fn sws_range(av_range: i32) -> i32 {
+    if av_range == av::COL_RANGE_JPEG { 1 } else { 0 }
+}
+
+/// A frame as the scaler sees it, or the frame the scaler was built for
+/// (`struct mp_format_scale_src`): its `AVPixelFormat`, size, and
+/// [`sws_colorspace`] and [`sws_range`].
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct ScaleSrc {
+    pub format: i32,
+    pub width: i32,
+    pub height: i32,
+    pub space: i32,
+    pub range: i32,
+}
+
+/// What the scaler does for a frame (`enum mp_format_scale`).
+pub mod scale {
+    /// The frame is in the scale format: no scaler, drop one there is.
+    pub const NONE: u32 = 0;
+    /// The scaler converts the frame as it is.
+    pub const KEEP: u32 = 1;
+    /// Same format and size, new color details: set them on the scaler.
+    pub const COLOR: u32 = 2;
+    /// No scaler, or one for another format or size: build a new one.
+    pub const REBUILD: u32 = 3;
+}
+
+/// What the scaler does for `frame` ([`scale`]). `scale_format` is the
+/// closest format OBS takes to the frame's; `scaler` is the frame the scaler
+/// was built for, `None` while there is no scaler. Each frame is checked: the
+/// format, size and color details of a stream can change from one frame to
+/// the next.
+#[must_use]
+pub const fn scale_action(scale_format: i32, frame: ScaleSrc, scaler: Option<ScaleSrc>) -> u32 {
+    if scale_format == frame.format {
+        return scale::NONE;
+    }
+    match scaler {
+        Some(s)
+            if s.format == frame.format && s.width == frame.width && s.height == frame.height =>
+        {
+            if s.space == frame.space && s.range == frame.range {
+                scale::KEEP
+            } else {
+                scale::COLOR
+            }
+        }
+        _ => scale::REBUILD,
+    }
 }

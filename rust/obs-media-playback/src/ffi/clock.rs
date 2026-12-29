@@ -189,3 +189,19 @@ pub extern "C" fn mp_clock_next_ts(
 pub extern "C" fn mp_clock_cache_ts(decoded: u64, start_ns: i64) -> u64 {
     clock::cache_ts(decoded, start_ns)
 }
+
+#[unsafe(no_mangle)]
+pub extern "C" fn mp_clock_duration(header_duration: i64, measured_duration: i64) -> i64 {
+    clock::duration(header_duration, measured_duration)
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn mp_clock_frames(
+    nb_frames: i64,
+    duration: i64,
+    rate_num: core::ffi::c_int,
+    rate_den: core::ffi::c_int,
+    measured_frames: i64,
+) -> i64 {
+    clock::frames(nb_frames, duration, rate_num, rate_den, measured_frames)
+}

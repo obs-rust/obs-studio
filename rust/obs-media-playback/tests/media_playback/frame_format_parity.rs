@@ -4,18 +4,22 @@
 //!
 //! The mappings take every value of their FFmpeg enum and more: each runs
 //! over a range well past the largest FFmpeg value it reads, plus the `int`
-//! extremes. The channel count runs over every `u8`.
+//! extremes. The channel count runs over every `u8`. The scaler decision runs
+//! over every combination of two values per field of the frame and the
+//! scaler, with and without a scaler.
 //!
 //! Where the port differs on purpose: `mp_format_audio_rate` wraps when
 //! `sample_rate * speed` overflows an `int`, which is undefined in the C.
 //! The parity cases stay where the product fits (Tier 1 covers the wrap).
 
 use obs_c_oracle::media_frame_format::{
-    oracle_mp_format_audio, oracle_mp_format_audio_rate, oracle_mp_format_color_range,
-    oracle_mp_format_color_space, oracle_mp_format_flipped, oracle_mp_format_speakers,
-    oracle_mp_format_trc, oracle_mp_format_video,
+    OracleScaleSrc, oracle_mp_format_audio, oracle_mp_format_audio_rate,
+    oracle_mp_format_color_range, oracle_mp_format_color_space, oracle_mp_format_flipped,
+    oracle_mp_format_scale, oracle_mp_format_speakers, oracle_mp_format_sws_colorspace,
+    oracle_mp_format_sws_range, oracle_mp_format_trc, oracle_mp_format_video,
 };
 use obs_media_playback::ffi::frame_format as rust;
+use obs_media_playback::frame_format::ScaleSrc;
 use proptest::prelude::*;
 
 /// Past every value of the FFmpeg enums the description reads (the largest
@@ -143,5 +147,88 @@ proptest! {
         // SAFETY: a pure C function; |rate * speed| < 2^28, no overflow.
         let c = unsafe { oracle_mp_format_audio_rate(rate, speed) };
         prop_assert_eq!(rust::mp_format_audio_rate(rate, speed), c);
+    }
+}
+
+#[test]
+fn sws_colorspace_matches_the_c_for_every_value() {
+    for av_space in enum_values() {
+        // SAFETY: a pure C function.
+        let c = unsafe { oracle_mp_format_sws_colorspace(av_space) };
+        assert_eq!(
+            rust::mp_format_sws_colorspace(av_space),
+            c,
+            "AVColorSpace {av_space}"
+        );
+    }
+}
+
+#[test]
+fn sws_range_matches_the_c_for_every_value() {
+    for av_range in enum_values() {
+        // SAFETY: a pure C function.
+        let c = unsafe { oracle_mp_format_sws_range(av_range) };
+        assert_eq!(
+            rust::mp_format_sws_range(av_range),
+            c,
+            "AVColorRange {av_range}"
+        );
+    }
+}
+
+/// Every frame from two values of each field: each pair of frames is the
+/// same in some fields and differs in the others.
+fn scale_srcs() -> impl Iterator<Item = ScaleSrc> + Clone {
+    [0, 1].into_iter().flat_map(|format| {
+        [0, 1920].into_iter().flat_map(move |width| {
+            [0, 1080].into_iter().flat_map(move |height| {
+                [1, 5].into_iter().flat_map(move |space| {
+                    [0, 1].into_iter().map(move |range| ScaleSrc {
+                        format,
+                        width,
+                        height,
+                        space,
+                        range,
+                    })
+                })
+            })
+        })
+    })
+}
+
+const fn oracle_src(src: ScaleSrc) -> OracleScaleSrc {
+    OracleScaleSrc {
+        format: src.format,
+        width: src.width,
+        height: src.height,
+        space: src.space,
+        range: src.range,
+    }
+}
+
+#[test]
+fn scale_matches_the_c_for_every_combination() {
+    for scale_format in [0, 1, 2] {
+        for frame in scale_srcs() {
+            for has_scaler in [false, true] {
+                for scaler in scale_srcs() {
+                    // SAFETY: a pure C function, the structs by value.
+                    let c = unsafe {
+                        oracle_mp_format_scale(
+                            scale_format,
+                            oracle_src(frame),
+                            has_scaler,
+                            oracle_src(scaler),
+                        )
+                    };
+                    assert_eq!(
+                        rust::mp_format_scale(scale_format, frame, has_scaler, scaler),
+                        c,
+                        "scale format {scale_format}, frame {frame:?}, \
+                         scaler {has_scaler} {scaler:?}"
+                    );
+                }
+            }
+        }
     }
 }

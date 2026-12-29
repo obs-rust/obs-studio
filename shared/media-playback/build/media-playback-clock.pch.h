@@ -9,3 +9,4 @@
 #include "media-playback/clock.h"
 
 #include <assert.h>
+#include <math.h>

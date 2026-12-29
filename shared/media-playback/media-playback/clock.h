@@ -20,7 +20,8 @@
  * media.c. The hybrid build links the Rust port (rust/obs-media-playback,
  * #7691); the C backend compiles clock.c. The preload cache (cache.c) uses
  * it too, with the mp_clock_seek* and mp_clock_next_ts/cache_ts functions
- * for its cached frames. All times are in nanoseconds. */
+ * for its cached frames. All times are in nanoseconds, except the duration
+ * and frame count of mp_media_get_duration() and _get_frames() at the end. */
 
 #pragma once
 
@@ -82,6 +83,15 @@ uint64_t mp_clock_shift(uint64_t next_ns, int64_t offset);
 /* The position in milliseconds of the media for base_pts, counted from the
  * file's start time (in microseconds), at speed percent. 0 at the least. */
 int64_t mp_clock_position_ms(int64_t base_pts, int speed, int64_t start_time);
+
+/* The duration of the media in microseconds: the header's (0 for none), or
+ * the measured one where that is longer. */
+int64_t mp_clock_duration(int64_t header_duration, int64_t measured_duration);
+
+/* The number of video frames: the header's count, or where it has none (0
+ * or less) an estimate from the duration in microseconds and the average
+ * frame rate rate_num / rate_den; the measured count where that is larger. */
+int64_t mp_clock_frames(int64_t nb_frames, int64_t duration, int rate_num, int rate_den, int64_t measured_frames);
 
 /* The preload cache (cache.c). Its cached frames count from 0, like the
  * media time and seek positions. */

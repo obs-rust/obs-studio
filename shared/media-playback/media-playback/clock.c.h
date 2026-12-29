@@ -171,6 +171,27 @@ int64_t mp_clock_position_ms(int64_t base_pts, int speed, int64_t start_time)
 	return t > 0 ? t : 0;
 }
 
+/* The duration and frame count of mp_media_get_duration() and
+ * mp_media_get_frames() (media.c.h), moved out of it unchanged; durations
+ * are in AV_TIME_BASE units (microseconds). */
+
+int64_t mp_clock_duration(int64_t header_duration, int64_t measured_duration)
+{
+	return measured_duration > header_duration ? measured_duration : header_duration;
+}
+
+int64_t mp_clock_frames(int64_t nb_frames, int64_t duration, int rate_num, int rate_den, int64_t measured_frames)
+{
+	int64_t frames;
+
+	if (nb_frames > 0)
+		frames = nb_frames;
+	else
+		frames = (int64_t)ceil((double)duration / 1000000.0 * (double)rate_num / (double)rate_den);
+
+	return frames > measured_frames ? frames : measured_frames;
+}
+
 /* The preload cache (cache.c.h), moved out of it unchanged. */
 
 int64_t mp_clock_seek_ns(int64_t pos, int speed)

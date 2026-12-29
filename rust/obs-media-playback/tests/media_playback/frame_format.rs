@@ -2,7 +2,7 @@
 //! `mp_media_next_video()` and `mp_media_next_audio()` in `media.c.h` make of
 //! a decoded frame.
 
-use obs_media_playback::frame_format::{self, av, obs};
+use obs_media_playback::frame_format::{self, ScaleSrc, av, obs};
 
 #[test]
 fn every_pixel_format_obs_takes_maps_to_its_obs_format() {
@@ -277,4 +277,146 @@ fn a_negative_or_overflowing_rate_wraps() {
         frame_format::audio_rate(i32::MAX, 200),
         (product / 100).cast_unsigned()
     );
+}
+
+#[test]
+fn every_color_space_the_scaler_has_maps_to_its_own() {
+    let table = [
+        (av::COL_SPC_BT709, av::SWS_CS_ITU709),
+        (av::COL_SPC_FCC, av::SWS_CS_FCC),
+        (av::COL_SPC_BT470BG, av::SWS_CS_ITU624),
+        (av::COL_SPC_SMPTE170M, av::SWS_CS_SMPTE170M),
+        (av::COL_SPC_SMPTE240M, av::SWS_CS_SMPTE240M),
+        (av::COL_SPC_BT2020_NCL, av::SWS_CS_BT2020),
+    ];
+    for (av_space, expected) in table {
+        assert_eq!(
+            frame_format::sws_colorspace(av_space),
+            expected,
+            "AVColorSpace {av_space}"
+        );
+    }
+}
+
+#[test]
+fn the_scaler_uses_bt709_for_any_other_color_space() {
+    // AVCOL_SPC_RGB, _UNSPECIFIED, _RESERVED, _YCGCO, _BT2020_CL, _ICTCP and
+    // values past the enum.
+    for av_space in [0, 2, 3, 8, 10, 14, 17, -1, i32::MIN, i32::MAX] {
+        assert_eq!(
+            frame_format::sws_colorspace(av_space),
+            av::SWS_CS_ITU709,
+            "AVColorSpace {av_space}"
+        );
+    }
+}
+
+#[test]
+fn the_scaler_range_is_full_only_for_jpeg_range() {
+    assert_eq!(frame_format::sws_range(av::COL_RANGE_JPEG), 1);
+    // AVCOL_RANGE_UNSPECIFIED, _MPEG, _NB and beyond.
+    for av_range in [0, 1, 3, -1, i32::MIN, i32::MAX] {
+        assert_eq!(
+            frame_format::sws_range(av_range),
+            0,
+            "AVColorRange {av_range}"
+        );
+    }
+}
+
+const NV12_1080P: ScaleSrc = ScaleSrc {
+    format: av::PIX_FMT_NV12,
+    width: 1920,
+    height: 1080,
+    space: av::SWS_CS_ITU709,
+    range: 0,
+};
+
+/// AV_PIX_FMT_YUV420P12LE, which OBS takes as I420 after conversion.
+const YUV420P12: ScaleSrc = ScaleSrc {
+    format: 123,
+    ..NV12_1080P
+};
+
+#[test]
+fn a_frame_in_the_scale_format_needs_no_scaler() {
+    let none = frame_format::scale::NONE;
+    assert_eq!(
+        frame_format::scale_action(av::PIX_FMT_NV12, NV12_1080P, None),
+        none
+    );
+    // A scaler built for an earlier frame is dropped.
+    assert_eq!(
+        frame_format::scale_action(av::PIX_FMT_NV12, NV12_1080P, Some(YUV420P12)),
+        none
+    );
+}
+
+#[test]
+fn a_frame_without_a_scaler_gets_one() {
+    assert_eq!(
+        frame_format::scale_action(av::PIX_FMT_YUV420P, YUV420P12, None),
+        frame_format::scale::REBUILD
+    );
+}
+
+#[test]
+fn the_scaler_is_kept_for_a_frame_like_the_last() {
+    assert_eq!(
+        frame_format::scale_action(av::PIX_FMT_YUV420P, YUV420P12, Some(YUV420P12)),
+        frame_format::scale::KEEP
+    );
+}
+
+#[test]
+fn new_color_details_are_set_on_the_scaler() {
+    let color = frame_format::scale::COLOR;
+    let full = ScaleSrc {
+        range: 1,
+        ..YUV420P12
+    };
+    let bt601 = ScaleSrc {
+        space: av::SWS_CS_SMPTE170M,
+        ..YUV420P12
+    };
+    assert_eq!(
+        frame_format::scale_action(av::PIX_FMT_YUV420P, full, Some(YUV420P12)),
+        color
+    );
+    assert_eq!(
+        frame_format::scale_action(av::PIX_FMT_YUV420P, bt601, Some(YUV420P12)),
+        color
+    );
+}
+
+#[test]
+fn a_new_format_or_size_rebuilds_the_scaler() {
+    let rebuild = frame_format::scale::REBUILD;
+    // Each change also comes with new color details: the size or format
+    // decides.
+    for frame in [
+        ScaleSrc {
+            format: 124,
+            ..YUV420P12
+        },
+        ScaleSrc {
+            width: 1280,
+            ..YUV420P12
+        },
+        ScaleSrc {
+            height: 720,
+            ..YUV420P12
+        },
+        ScaleSrc {
+            width: 1280,
+            range: 1,
+            ..YUV420P12
+        },
+    ] {
+        assert_eq!(
+            frame_format::scale_action(av::PIX_FMT_YUV420P, frame, Some(YUV420P12)),
+            rebuild,
+            "{frame:?}"
+        );
+    }
 }

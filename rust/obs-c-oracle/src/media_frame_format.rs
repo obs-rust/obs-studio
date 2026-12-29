@@ -5,6 +5,17 @@
 
 use core::ffi::c_int;
 
+/// `struct mp_format_scale_src`.
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct OracleScaleSrc {
+    pub format: c_int,
+    pub width: c_int,
+    pub height: c_int,
+    pub space: c_int,
+    pub range: c_int,
+}
+
 unsafe extern "C" {
     pub fn oracle_mp_format_video(av_format: c_int) -> u32;
     pub fn oracle_mp_format_audio(av_format: c_int) -> u32;
@@ -15,4 +26,12 @@ unsafe extern "C" {
     pub fn oracle_mp_format_trc(av_trc: c_int) -> u32;
     pub fn oracle_mp_format_flipped(linesize0: c_int, linesize1: c_int) -> bool;
     pub fn oracle_mp_format_audio_rate(sample_rate: c_int, speed: c_int) -> u32;
+    pub fn oracle_mp_format_sws_colorspace(av_space: c_int) -> c_int;
+    pub fn oracle_mp_format_sws_range(av_range: c_int) -> c_int;
+    pub fn oracle_mp_format_scale(
+        scale_format: c_int,
+        frame: OracleScaleSrc,
+        has_scaler: bool,
+        scaler: OracleScaleSrc,
+    ) -> u32;
 }

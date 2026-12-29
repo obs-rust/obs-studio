@@ -18,8 +18,8 @@
 
 static int64_t base_sys_ts = 0;
 
-/* frame-format.h names the FFmpeg values it maps (#7691): they must be
- * libavutil's. */
+/* frame-format.h names the FFmpeg and libswscale values it maps (#7691):
+ * they must be theirs. */
 _Static_assert(MP_AV_PIX_FMT_NONE == AV_PIX_FMT_NONE, "AV_PIX_FMT_NONE");
 _Static_assert(MP_AV_PIX_FMT_YUV420P == AV_PIX_FMT_YUV420P, "AV_PIX_FMT_YUV420P");
 _Static_assert(MP_AV_PIX_FMT_YUYV422 == AV_PIX_FMT_YUYV422, "AV_PIX_FMT_YUYV422");
@@ -63,6 +63,14 @@ _Static_assert(MP_AVCOL_TRC_SMPTE2084 == AVCOL_TRC_SMPTE2084, "AVCOL_TRC_SMPTE20
 _Static_assert(MP_AVCOL_TRC_ARIB_STD_B67 == AVCOL_TRC_ARIB_STD_B67, "AVCOL_TRC_ARIB_STD_B67");
 _Static_assert(MP_AVCOL_PRI_BT2020 == AVCOL_PRI_BT2020, "AVCOL_PRI_BT2020");
 _Static_assert(MP_AVCOL_RANGE_JPEG == AVCOL_RANGE_JPEG, "AVCOL_RANGE_JPEG");
+_Static_assert(MP_SWS_CS_ITU709 == SWS_CS_ITU709, "SWS_CS_ITU709");
+_Static_assert(MP_SWS_CS_FCC == SWS_CS_FCC, "SWS_CS_FCC");
+_Static_assert(MP_SWS_CS_ITU624 == SWS_CS_ITU624, "SWS_CS_ITU624");
+_Static_assert(MP_SWS_CS_SMPTE170M == SWS_CS_SMPTE170M, "SWS_CS_SMPTE170M");
+_Static_assert(MP_SWS_CS_SMPTE240M == SWS_CS_SMPTE240M, "SWS_CS_SMPTE240M");
+_Static_assert(MP_SWS_CS_BT2020 == SWS_CS_BT2020, "SWS_CS_BT2020");
+/* mp_clock_duration() and _frames() count in microseconds. */
+_Static_assert(AV_TIME_BASE == 1000000, "AV_TIME_BASE");
 
 static inline struct mp_decode *get_packet_decoder(mp_media_t *media, const AVPacket *pkt)
 {
@@ -125,33 +133,6 @@ static inline bool mp_decode_frame(struct mp_decode *d)
 	return d->frame_ready || mp_decode_next(d);
 }
 
-static inline int get_sws_colorspace(enum AVColorSpace cs)
-{
-	switch (cs) {
-	case AVCOL_SPC_BT709:
-		return SWS_CS_ITU709;
-	case AVCOL_SPC_FCC:
-		return SWS_CS_FCC;
-	case AVCOL_SPC_BT470BG:
-		return SWS_CS_ITU624;
-	case AVCOL_SPC_SMPTE170M:
-		return SWS_CS_SMPTE170M;
-	case AVCOL_SPC_SMPTE240M:
-		return SWS_CS_SMPTE240M;
-	case AVCOL_SPC_BT2020_NCL:
-		return SWS_CS_BT2020;
-	default:
-		break;
-	}
-
-	return SWS_CS_ITU709;
-}
-
-static inline int get_sws_range(enum AVColorRange r)
-{
-	return r == AVCOL_RANGE_JPEG ? 1 : 0;
-}
-
 #define FIXED_1_0 (1 << 16)
 
 static void mp_media_free_scaling(mp_media_t *m)
@@ -164,8 +145,8 @@ static void mp_media_free_scaling(mp_media_t *m)
 
 static bool mp_media_init_scaling(mp_media_t *m, const AVFrame *f)
 {
-	int space = get_sws_colorspace(f->colorspace);
-	int range = get_sws_range(f->color_range);
+	int space = mp_format_sws_colorspace(f->colorspace);
+	int range = mp_format_sws_range(f->color_range);
 	const int *coeff = sws_getCoefficients(space);
 
 	m->swscale = sws_getCachedContext(NULL, f->width, f->height, f->format, f->width, f->height, m->scale_format,
@@ -211,24 +192,40 @@ static bool mp_media_check_scaling(mp_media_t *m)
 	const AVFrame *f = m->v.frame;
 
 	m->scale_format = closest_format(f->format);
-	if (m->scale_format == f->format) {
+
+	struct mp_format_scale_src frame = {
+		.format = f->format,
+		.width = f->width,
+		.height = f->height,
+		.space = mp_format_sws_colorspace(f->colorspace),
+		.range = mp_format_sws_range(f->color_range),
+	};
+	struct mp_format_scale_src scaler = {
+		.format = m->scale_src_format,
+		.width = m->scale_src_width,
+		.height = m->scale_src_height,
+		.space = m->scale_space,
+		.range = m->scale_range,
+	};
+
+	switch (mp_format_scale(m->scale_format, frame, m->swscale != NULL, scaler)) {
+	case MP_FORMAT_SCALE_NONE:
 		if (m->swscale)
 			mp_media_free_scaling(m);
 		return true;
-	}
-
-	if (m->swscale && f->format == m->scale_src_format && f->width == m->scale_src_width &&
-	    f->height == m->scale_src_height) {
-		int space = get_sws_colorspace(f->colorspace);
-		int range = get_sws_range(f->color_range);
-		if (space != m->scale_space || range != m->scale_range) {
-			const int *coeff = sws_getCoefficients(space);
-			sws_setColorspaceDetails(m->swscale, coeff, range, coeff, range, 0, FIXED_1_0, FIXED_1_0);
-			m->scale_space = space;
-			m->scale_range = range;
-			m->scale_ready = false;
-		}
+	case MP_FORMAT_SCALE_KEEP:
 		return true;
+	case MP_FORMAT_SCALE_COLOR: {
+		const int *coeff = sws_getCoefficients(frame.space);
+		sws_setColorspaceDetails(m->swscale, coeff, frame.range, coeff, frame.range, 0, FIXED_1_0, FIXED_1_0);
+		m->scale_space = frame.space;
+		m->scale_range = frame.range;
+		m->scale_ready = false;
+		return true;
+	}
+	case MP_FORMAT_SCALE_REBUILD:
+	default:
+		break;
 	}
 
 	mp_media_free_scaling(m);
@@ -1172,14 +1169,11 @@ static int64_t media_duration_locked(const mp_media_t *m)
 	if (!m->fmt)
 		return 0;
 
-	int64_t duration = m->header_duration;
-	return m->measured_duration > duration ? m->measured_duration : duration;
+	return mp_clock_duration(m->header_duration, m->measured_duration);
 }
 
 int64_t mp_media_get_frames(mp_media_t *m)
 {
-	int64_t frames = 0;
-
 	pthread_mutex_lock(&m->mutex);
 	if (!m->fmt) {
 		pthread_mutex_unlock(&m->mutex);
@@ -1199,16 +1193,11 @@ int64_t mp_media_get_frames(mp_media_t *m)
 	int64_t measured_frames = m->measured_frames;
 	pthread_mutex_unlock(&m->mutex);
 
-	if (nb_frames > 0) {
-		frames = nb_frames;
-	} else {
+	if (nb_frames <= 0)
 		blog(LOG_DEBUG, "MP: nb_frames not set, estimating using frame "
 				"rate and duration");
-		frames = (int64_t)ceil((double)duration / (double)AV_TIME_BASE * (double)avg_frame_rate.num /
-				       (double)avg_frame_rate.den);
-	}
 
-	return frames > measured_frames ? frames : measured_frames;
+	return mp_clock_frames(nb_frames, duration, avg_frame_rate.num, avg_frame_rate.den, measured_frames);
 }
 
 int64_t mp_media_get_duration(mp_media_t *m)

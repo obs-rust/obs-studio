@@ -82,4 +82,12 @@ unsafe extern "C" {
         final_duration: i64,
     ) -> i64;
     pub fn oracle_mp_clock_cache_ts(decoded: u64, start_ns: i64) -> u64;
+    pub fn oracle_mp_clock_duration(header_duration: i64, measured_duration: i64) -> i64;
+    pub fn oracle_mp_clock_frames(
+        nb_frames: i64,
+        duration: i64,
+        rate_num: c_int,
+        rate_den: c_int,
+        measured_frames: i64,
+    ) -> i64;
 }

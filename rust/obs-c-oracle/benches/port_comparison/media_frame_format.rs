@@ -1,15 +1,18 @@
 //! `shared/media-playback/media-playback/frame-format.c.h`: the frame
 //! description of the media thread for one second of 60 fps HDR video with
 //! 48 kHz audio in 1024 sample frames, as `mp_media_next_video()` and
-//! `mp_media_next_audio()` do it per frame.
+//! `mp_media_next_audio()` do it per frame, with the scaler decision of
+//! `mp_media_check_scaling()` for each video frame.
 
 use criterion::Criterion;
 use obs_c_oracle::media_frame_format::{
-    oracle_mp_format_audio, oracle_mp_format_audio_rate, oracle_mp_format_color_range,
-    oracle_mp_format_color_space, oracle_mp_format_flipped, oracle_mp_format_speakers,
-    oracle_mp_format_trc, oracle_mp_format_video,
+    OracleScaleSrc, oracle_mp_format_audio, oracle_mp_format_audio_rate,
+    oracle_mp_format_color_range, oracle_mp_format_color_space, oracle_mp_format_flipped,
+    oracle_mp_format_scale, oracle_mp_format_speakers, oracle_mp_format_sws_colorspace,
+    oracle_mp_format_sws_range, oracle_mp_format_trc, oracle_mp_format_video,
 };
 use obs_media_playback::ffi::frame_format as rust;
+use obs_media_playback::frame_format::ScaleSrc;
 use std::hint::black_box;
 
 const VIDEO_FRAMES: usize = 60;
@@ -24,6 +27,17 @@ const BT2020: i32 = 9;
 const MPEG: i32 = 1;
 const FLTP: i32 = 8;
 
+/// The frame and the scaler built for it: P010 needs no scaler, so the
+/// decision runs on an AV_PIX_FMT_YUV420P12LE frame (123) the scaler keeps.
+const SCALED: ScaleSrc = ScaleSrc {
+    format: 123,
+    width: 3840,
+    height: 2160,
+    space: 9,
+    range: 0,
+};
+const I420: i32 = 0;
+
 /// `frame-format.h` of one side.
 struct Side {
     video: fn(i32) -> u32,
@@ -34,6 +48,9 @@ struct Side {
     trc: fn(i32) -> u32,
     flipped: fn(i32, i32) -> bool,
     audio_rate: fn(i32, i32) -> u32,
+    sws_colorspace: fn(i32) -> i32,
+    sws_range: fn(i32) -> i32,
+    scale: fn(i32, ScaleSrc, bool, ScaleSrc) -> u32,
 }
 
 fn second(side: &Side) -> u32 {
@@ -48,6 +65,17 @@ fn second(side: &Side) -> u32 {
         sum = sum.wrapping_add((side.color_range)(black_box(0), black_box(MPEG)));
         sum = sum.wrapping_add((side.trc)(black_box(PQ)));
         sum = sum.wrapping_add(u32::from((side.flipped)(black_box(7680), black_box(7680))));
+        let frame = ScaleSrc {
+            space: (side.sws_colorspace)(black_box(BT2020_NCL)),
+            range: (side.sws_range)(black_box(MPEG)),
+            ..black_box(SCALED)
+        };
+        sum = sum.wrapping_add((side.scale)(
+            black_box(I420),
+            frame,
+            true,
+            black_box(SCALED),
+        ));
     }
     for _ in 0..AUDIO_FRAMES {
         sum = sum.wrapping_add((side.audio_rate)(black_box(48_000), black_box(100)));
@@ -55,6 +83,16 @@ fn second(side: &Side) -> u32 {
         sum = sum.wrapping_add((side.audio)(black_box(FLTP)));
     }
     sum
+}
+
+const fn oracle(src: ScaleSrc) -> OracleScaleSrc {
+    OracleScaleSrc {
+        format: src.format,
+        width: src.width,
+        height: src.height,
+        space: src.space,
+        range: src.range,
+    }
 }
 
 pub fn benchmarks(criterion: &mut Criterion) {
@@ -67,6 +105,9 @@ pub fn benchmarks(criterion: &mut Criterion) {
         trc: |t| rust::mp_format_trc(t),
         flipped: |a, b| rust::mp_format_flipped(a, b),
         audio_rate: |r, s| rust::mp_format_audio_rate(r, s),
+        sws_colorspace: |s| rust::mp_format_sws_colorspace(s),
+        sws_range: |r| rust::mp_format_sws_range(r),
+        scale: |f, frame, has, scaler| rust::mp_format_scale(f, frame, has, scaler),
     };
     let original = Side {
         // SAFETY: a pure C function.
@@ -85,6 +126,14 @@ pub fn benchmarks(criterion: &mut Criterion) {
         flipped: |a, b| unsafe { oracle_mp_format_flipped(a, b) },
         // SAFETY: a pure C function.
         audio_rate: |r, s| unsafe { oracle_mp_format_audio_rate(r, s) },
+        // SAFETY: a pure C function.
+        sws_colorspace: |s| unsafe { oracle_mp_format_sws_colorspace(s) },
+        // SAFETY: a pure C function.
+        sws_range: |r| unsafe { oracle_mp_format_sws_range(r) },
+        // SAFETY: a pure C function, the structs by value.
+        scale: |f, frame, has, scaler| unsafe {
+            oracle_mp_format_scale(f, oracle(frame), has, oracle(scaler))
+        },
     };
     super::pair(
         criterion,
