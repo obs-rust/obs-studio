@@ -135,61 +135,131 @@ pub mod obs {
 /// one OBS does not take.
 #[must_use]
 pub const fn video_format(av_format: i32) -> u32 {
-    let _ = av_format;
-    obs::VIDEO_FORMAT_NONE
+    match av_format {
+        av::PIX_FMT_YUV420P => obs::VIDEO_FORMAT_I420,
+        av::PIX_FMT_YUYV422 => obs::VIDEO_FORMAT_YUY2,
+        av::PIX_FMT_YUV422P => obs::VIDEO_FORMAT_I422,
+        av::PIX_FMT_YUV422P10LE => obs::VIDEO_FORMAT_I210,
+        av::PIX_FMT_YUV444P => obs::VIDEO_FORMAT_I444,
+        av::PIX_FMT_YUV444P12LE => obs::VIDEO_FORMAT_I412,
+        av::PIX_FMT_UYVY422 => obs::VIDEO_FORMAT_UYVY,
+        av::PIX_FMT_YVYU422 => obs::VIDEO_FORMAT_YVYU,
+        av::PIX_FMT_NV12 => obs::VIDEO_FORMAT_NV12,
+        av::PIX_FMT_RGBA => obs::VIDEO_FORMAT_RGBA,
+        av::PIX_FMT_BGRA => obs::VIDEO_FORMAT_BGRA,
+        av::PIX_FMT_YUVA420P => obs::VIDEO_FORMAT_I40A,
+        av::PIX_FMT_YUV420P10LE => obs::VIDEO_FORMAT_I010,
+        av::PIX_FMT_YUVA422P => obs::VIDEO_FORMAT_I42A,
+        av::PIX_FMT_YUVA444P => obs::VIDEO_FORMAT_YUVA,
+        av::PIX_FMT_YUVA444P12LE => obs::VIDEO_FORMAT_YA2L,
+        av::PIX_FMT_BGR0 => obs::VIDEO_FORMAT_BGRX,
+        av::PIX_FMT_P010LE => obs::VIDEO_FORMAT_P010,
+        // AV_PIX_FMT_NONE and every format OBS does not take.
+        _ => obs::VIDEO_FORMAT_NONE,
+    }
 }
 
 /// The OBS `audio_format` of an `AVSampleFormat`, `AUDIO_FORMAT_UNKNOWN` for
 /// one OBS does not take.
 #[must_use]
 pub const fn audio_format(av_format: i32) -> u32 {
-    let _ = av_format;
-    obs::AUDIO_FORMAT_UNKNOWN
+    match av_format {
+        av::SAMPLE_FMT_U8 => obs::AUDIO_FORMAT_U8BIT,
+        av::SAMPLE_FMT_S16 => obs::AUDIO_FORMAT_16BIT,
+        av::SAMPLE_FMT_S32 => obs::AUDIO_FORMAT_32BIT,
+        av::SAMPLE_FMT_FLT => obs::AUDIO_FORMAT_FLOAT,
+        av::SAMPLE_FMT_U8P => obs::AUDIO_FORMAT_U8BIT_PLANAR,
+        av::SAMPLE_FMT_S16P => obs::AUDIO_FORMAT_16BIT_PLANAR,
+        av::SAMPLE_FMT_S32P => obs::AUDIO_FORMAT_32BIT_PLANAR,
+        av::SAMPLE_FMT_FLTP => obs::AUDIO_FORMAT_FLOAT_PLANAR,
+        _ => obs::AUDIO_FORMAT_UNKNOWN,
+    }
 }
 
 /// The OBS speaker layout for a channel count: `SPEAKERS_UNKNOWN` for none,
 /// 7 and more than 8.
 #[must_use]
 pub const fn speakers(channels: u8) -> u32 {
-    let _ = channels;
-    obs::SPEAKERS_UNKNOWN
+    match channels {
+        1 => obs::SPEAKERS_MONO,
+        2 => obs::SPEAKERS_STEREO,
+        3 => obs::SPEAKERS_2POINT1,
+        4 => obs::SPEAKERS_4POINT0,
+        5 => obs::SPEAKERS_4POINT1,
+        6 => obs::SPEAKERS_5POINT1,
+        8 => obs::SPEAKERS_7POINT1,
+        _ => obs::SPEAKERS_UNKNOWN,
+    }
+}
+
+/// The Rec. 2100 space of a wide-gamut frame: HLG with the HLG curve, PQ
+/// with any other.
+const fn rec2100(av_trc: i32) -> u32 {
+    if av_trc == av::COL_TRC_ARIB_STD_B67 {
+        obs::VIDEO_CS_2100_HLG
+    } else {
+        obs::VIDEO_CS_2100_PQ
+    }
 }
 
 /// The OBS color space of an `AVColorSpace`, with its transfer
 /// characteristic and primaries.
 #[must_use]
 pub const fn color_space(av_space: i32, av_trc: i32, av_primaries: i32) -> u32 {
-    let _ = (av_space, av_trc, av_primaries);
-    obs::VIDEO_CS_DEFAULT
+    match av_space {
+        av::COL_SPC_BT709 if av_trc == av::COL_TRC_IEC61966_2_1 => obs::VIDEO_CS_SRGB,
+        av::COL_SPC_BT709 => obs::VIDEO_CS_709,
+        av::COL_SPC_FCC | av::COL_SPC_BT470BG | av::COL_SPC_SMPTE170M | av::COL_SPC_SMPTE240M => {
+            obs::VIDEO_CS_601
+        }
+        av::COL_SPC_BT2020_NCL => rec2100(av_trc),
+        // Any other matrix: the primaries decide.
+        _ if av_primaries == av::COL_PRI_BT2020 => rec2100(av_trc),
+        _ => obs::VIDEO_CS_DEFAULT,
+    }
 }
 
 /// The range of a frame: `force_range`, unless it is `VIDEO_RANGE_DEFAULT`;
 /// then full for an `AVCOL_RANGE_JPEG` frame and the default for any other.
 #[must_use]
 pub const fn color_range(force_range: u32, av_range: i32) -> u32 {
-    let _ = (force_range, av_range);
-    obs::VIDEO_RANGE_DEFAULT
+    if force_range != obs::VIDEO_RANGE_DEFAULT {
+        force_range
+    } else if av_range == av::COL_RANGE_JPEG {
+        obs::VIDEO_RANGE_FULL
+    } else {
+        obs::VIDEO_RANGE_DEFAULT
+    }
 }
 
 /// The OBS `video_trc` of an `AVColorTransferCharacteristic`.
 #[must_use]
 pub const fn trc(av_trc: i32) -> u32 {
-    let _ = av_trc;
-    obs::VIDEO_TRC_DEFAULT
+    match av_trc {
+        av::COL_TRC_BT709
+        | av::COL_TRC_GAMMA22
+        | av::COL_TRC_GAMMA28
+        | av::COL_TRC_SMPTE170M
+        | av::COL_TRC_SMPTE240M
+        | av::COL_TRC_IEC61966_2_1 => obs::VIDEO_TRC_SRGB,
+        av::COL_TRC_SMPTE2084 => obs::VIDEO_TRC_PQ,
+        av::COL_TRC_ARIB_STD_B67 => obs::VIDEO_TRC_HLG,
+        _ => obs::VIDEO_TRC_DEFAULT,
+    }
 }
 
 /// A frame is stored bottom up: its first line size is negative and it has
 /// no second plane.
 #[must_use]
 pub const fn flipped(linesize0: i32, linesize1: i32) -> bool {
-    let _ = (linesize0, linesize1);
-    false
+    linesize0 < 0 && linesize1 == 0
 }
 
 /// The sample rate an audio frame is sent with at a playback speed in
-/// percent.
+/// percent. The product wraps where it overflows an `int`, which is
+/// undefined in the C; a negative rate wraps to a large one, as the C's
+/// conversion to `uint32_t` does.
 #[must_use]
 pub const fn audio_rate(sample_rate: i32, speed: i32) -> u32 {
-    let _ = (sample_rate, speed);
-    0
+    (sample_rate.wrapping_mul(speed) / 100).cast_unsigned()
 }
