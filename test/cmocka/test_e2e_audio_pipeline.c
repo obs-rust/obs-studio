@@ -44,6 +44,16 @@ const char *obs_module_text(const char *val)
 #define AMPLITUDE 0.5
 
 static const double tone_hz[2] = {997.0, 1493.0};
+/* A quiet tone in both channels, which shows if one of them is late. */
+#define SHARED_HZ 37.0
+#define SHARED_AMPLITUDE 0.05
+
+static double sample_at(uint64_t position, int ch, double speed, double phase)
+{
+	const double t = speed * (double)position / RATE;
+	return AMPLITUDE * sin(2.0 * M_PI * fmod(tone_hz[ch] * t, 1.0) + phase) +
+	       SHARED_AMPLITUDE * sin(2.0 * M_PI * fmod(SHARED_HZ * t, 1.0) + phase);
+}
 
 /* ------------------------------------------------------------------------ */
 /* The microphone: a PipeWire node that plays the two tones. */
@@ -71,10 +81,8 @@ static void tone_process(void *unused)
 	float *out = data->data;
 	if (out) {
 		for (uint32_t i = 0; i < frames; i++) {
-			for (int ch = 0; ch < 2; ch++) {
-				const double turns = tone_hz[ch] * (double)tone.position / RATE;
-				*out++ = (float)(AMPLITUDE * sin(2.0 * M_PI * (turns - floor(turns))));
-			}
+			for (int ch = 0; ch < 2; ch++)
+				*out++ = (float)sample_at(tone.position, ch, 1.0, 0.0);
 			tone.position++;
 		}
 		data->chunk->offset = 0;
@@ -578,6 +586,7 @@ struct quality {
 	double pitch_hz;      /* how far the tone is off */
 	double separation_db; /* the tone against the other channel's tone */
 	double worst;         /* the largest single error, a click */
+	double shared_phase;  /* of the tone in both channels */
 };
 
 /* The part of the signal at a frequency, as sine and cosine amplitude. Whole
@@ -602,10 +611,12 @@ static double ratio_db(double a, double b)
 static struct quality measure(const float *x, int ch)
 {
 	struct quality q;
-	double s, c, s0, c0, s1, c1;
+	double s, c, s0, c0, s1, c1, s2, c2;
 
 	component(x, 0, RECORD_FRAMES, tone_hz[ch], &s, &c);
 	q.level = hypot(s, c);
+	component(x, 0, RECORD_FRAMES, SHARED_HZ, &s2, &c2);
+	q.shared_phase = atan2(c2, s2);
 
 	/* A tone that is off by d Hz turns by d periods per second. */
 	component(x, 0, RATE, tone_hz[ch], &s0, &c0);
@@ -617,7 +628,8 @@ static struct quality measure(const float *x, int ch)
 	q.worst = 0.0;
 	for (uint32_t i = 0; i < RECORD_FRAMES; i++) {
 		const double angle = 2.0 * M_PI * fmod(tone_hz[ch] * i / RATE, 1.0);
-		const double error = x[i] - s * sin(angle) - c * cos(angle);
+		const double shared = 2.0 * M_PI * fmod(SHARED_HZ * i / RATE, 1.0);
+		const double error = x[i] - s * sin(angle) - c * cos(angle) - s2 * sin(shared) - c2 * cos(shared);
 		noise += error * error;
 		if (fabs(error) > q.worst)
 			q.worst = fabs(error);
@@ -723,11 +735,12 @@ enum damage {
 	SWAPPED,  /* left and right */
 	MERGED,   /* both channels the same */
 	PITCH,    /* a tenth of a percent too fast */
+	LATE,     /* the right channel one sample late */
 	DAMAGES,
 };
 
-static const char *const damage_names[DAMAGES] = {"nothing",  "click",   "gap",    "repeat",
-						  "clipping", "swapped", "merged", "pitch"};
+static const char *const damage_names[DAMAGES] = {"nothing", "click",  "gap",   "repeat", "clipping",
+						  "swapped", "merged", "pitch", "late"};
 
 static void play(float data[2][RECORD_FRAMES], enum damage damage)
 {
@@ -738,7 +751,7 @@ static void play(float data[2][RECORD_FRAMES], enum damage damage)
 		const uint32_t from = damage == REPEAT && i >= at && i < at + 64 ? i - 64 : i;
 		double x[2];
 		for (int ch = 0; ch < 2; ch++)
-			x[ch] = AMPLITUDE * sin(2.0 * M_PI * fmod(tone_hz[ch] * speed * from / RATE, 1.0) + 0.3);
+			x[ch] = sample_at(from + 1 - (damage == LATE && ch == 1), ch, speed, 0.3);
 		if (damage == CLICK && i == at)
 			x[0] += 0.05;
 		if (damage == GAP && i >= at && i < at + RATE / 200)
