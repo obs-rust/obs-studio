@@ -505,6 +505,9 @@ else
 fi
 
 if [ "$stage" != build ]; then
+  # A test that ends with a signal prints its stack (#7674).
+  crash_stack="$BUILD/crash-stack.so"
+  uv run --no-project "$SRC/rust/tools/linux-validate/crash_stacks.py" build "$crash_stack"
   for mode in $modes; do
     # Select the reference or production library through LD_LIBRARY_PATH.
     # The tests' RUNPATH yields to it. Check it on
@@ -520,6 +523,7 @@ if [ "$stage" != build ]; then
       exit 1
     fi
     echo "== [$mode] tests load $resolved"
+    mode_env+=(LD_PRELOAD="$crash_stack")
 
     # ctest starts the longest tests first only when it knows their past run
     # times (Testing/Temporary/CTestCostData.txt). A fresh CI container has
@@ -590,6 +594,7 @@ if [ "$stage" != build ]; then
       for name_value in "${test_env_pairs[@]}" "LD_LIBRARY_PATH=$want_dir${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"; do
         serial_env_args+=(--env "$name_value")
       done
+      serial_env_args+=(--env "LD_PRELOAD=$crash_stack")
       echo "== [$mode] ctest (suite on CPUs $suite_cpu_list) beside the RUN_SERIAL part (CPUs $serial_cpus)"
       "${known_flaky[@]}" uv run --no-project "$SRC"/rust/tools/linux-validate/serial-runner.py pin --cpus "$suite_cpu_list" \
         "${serial_env_args[@]}" -- \
@@ -613,6 +618,11 @@ if [ "$stage" != build ]; then
     else
       "${known_flaky[@]}" "${mode_env[@]}" xvfb-run "${xvfb_args[@]}" ctest --test-dir "$build" --output-on-failure -j "${OBS_CTEST_JOBS:-1}" "${mode_shard_args[@]}" 2>&1 | tee "$build.ctest-$mode.log" ||
         ctest_status=$?
+    fi
+    if [ "$ctest_status" -ne 0 ] || [ "$serial_status" -ne 0 ]; then
+      crash_logs=("$build.ctest-$mode.log")
+      if [ -n "$serial_cpus" ]; then crash_logs+=("$build.serial-$mode.log"); fi
+      uv run --no-project "$SRC/rust/tools/linux-validate/crash_stacks.py" report "${crash_logs[@]}"
     fi
     # Keep the timings even when a test failed: they are still right.
     if [ -n "$cost_cache" ] && [ -s "$cost_file" ]; then
