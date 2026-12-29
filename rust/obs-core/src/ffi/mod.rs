@@ -21,6 +21,7 @@ pub mod canvas_lifecycle;
 pub mod canvas_move;
 pub mod canvas_readonly_getters;
 pub mod canvas_ref;
+pub mod canvas_registry;
 pub mod canvas_release;
 pub mod canvas_remove;
 pub mod canvas_rename_source;

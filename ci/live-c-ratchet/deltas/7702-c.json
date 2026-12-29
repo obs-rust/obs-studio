@@ -1,0 +1,11 @@
+{
+  "reason": "each canvas's list of sources moves into a registry of obs-core: the reads of its hash table's head and links go",
+  "areas": {
+    "core": {
+      "accessor": {
+        "files": 0,
+        "lines": -17
+      }
+    }
+  }
+}

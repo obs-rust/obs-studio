@@ -246,6 +246,11 @@ Canvas Source List Functions
 
    Callback function returns true to continue enumeration, or false to end enumeration.
 
+   The canvas's list is not locked while the callback runs, so other threads can
+   add, rename and remove scenes meanwhile. A scene that is removed before its
+   turn is skipped, and a new one is visited. A callback that adds a scene at
+   every call therefore never ends.
+
 ---------------------
 
 .. function:: obs_source_t *obs_canvas_get_source_by_name(const char *name)

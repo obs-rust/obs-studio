@@ -178,30 +178,11 @@ void obs_canvas_lifecycle_unlock_sources(obs_canvas_t *canvas)
 	pthread_mutex_unlock(&canvas->sources_mutex);
 }
 
-void *obs_canvas_lifecycle_source_head(obs_canvas_t *canvas);
-void *obs_canvas_lifecycle_source_head(obs_canvas_t *canvas)
+/* Takes the oldest source out of the canvas's list. */
+void *obs_canvas_lifecycle_take_source(obs_canvas_t *canvas);
+void *obs_canvas_lifecycle_take_source(obs_canvas_t *canvas)
 {
-	return canvas->sources;
-}
-
-void obs_canvas_lifecycle_hash_clear_sources(obs_canvas_t *canvas);
-void obs_canvas_lifecycle_hash_clear_sources(obs_canvas_t *canvas)
-{
-	struct obs_context_data *head = (struct obs_context_data *)canvas->sources;
-
-	HASH_CLEAR(hh, *(struct obs_context_data **)&canvas->sources);
-	/* The table's names are gone and its head may be freed and reused:
-	 * drop that table's unique-name hints (#6515, #7778). A NULL head is
-	 * an empty table, which has no hints to drop. */
-	if (head) {
-		obs_context_name_hints_forget(head);
-	}
-}
-
-void *obs_canvas_lifecycle_source_next(void *source);
-void *obs_canvas_lifecycle_source_next(void *source)
-{
-	return ((obs_source_t *)source)->context.hh.next;
+	return obs_canvas_registry_take(&canvas->sources_registry);
 }
 
 bool obs_canvas_lifecycle_source_waits_on_canvas(void *source, const obs_canvas_t *canvas);
@@ -225,7 +206,7 @@ void obs_canvas_lifecycle_source_unlisted(void *source)
 	pthread_mutex_t *link = obs_source_canvas_link_mutex(source);
 
 	pthread_mutex_lock(link);
-	((obs_source_t *)source)->context.hh.tbl = NULL;
+	((obs_source_t *)source)->listed_in_canvas = false;
 	pthread_mutex_unlock(link);
 }
 

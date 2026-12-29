@@ -14,10 +14,10 @@
 //!   next link is read before its callback (uthash's `HASH_ITER`), so the
 //!   callback may unlink the current entry. A false answer stops it. The head
 //!   is read before the canvases' mutex is taken, as the original does.
-//! - [`canvas_enum_scenes`]: under the canvas's own sources mutex, the
-//!   canvas's sources in name-table order, each referenced for the call and
-//!   released after; only a listed entry of scene type is called back; a
-//!   false answer releases and stops.
+//! - [`canvas_enum_scenes`]: the same walk over one canvas's sources, under the
+//!   canvas's own mutex: only a scene is called back. A scene may leave the
+//!   canvas during its callback; the walk goes on from its place (#8020). A
+//!   renamed scene keeps its place. In the C a rename moved it to the end.
 //!
 //! The tables, their links, the mutexes, the reference counting and the
 //! source fields stay in C, behind the traits below; this module decides
@@ -56,15 +56,6 @@ pub trait Table {
     fn visit(&mut self, entry: Self::Entry) -> bool;
 }
 
-/// A table whose entries are sources, referenced for the callback.
-pub trait Referenced: Table {
-    /// `obs_source_get_ref(entry)`: the new reference, or `None` for a
-    /// source with no reference left.
-    fn get_ref(&mut self, entry: Self::Entry) -> Option<Self::Entry>;
-    /// `obs_source_release(entry)`.
-    fn release(&mut self, entry: Self::Entry);
-}
-
 /// The core's sources as [`enum_sources`] reads them, each with a reference
 /// held.
 pub trait Sources: source_walk::Sources {
@@ -82,10 +73,17 @@ pub trait Sources: source_walk::Sources {
     }
 }
 
-/// A canvas's sources as [`canvas_enum_scenes`] reads them.
-pub trait Scenes: Referenced {
+/// A canvas's sources as [`canvas_enum_scenes`] reads them, each with a
+/// reference held.
+pub trait Scenes: source_walk::Sources {
     /// `source->info.type == OBS_SOURCE_TYPE_SCENE`.
-    fn scene(&mut self, source: Self::Entry) -> bool;
+    fn scene(&mut self, source: Self::Source) -> bool;
+    /// The caller's callback, without the mutex; `false` stops the walk.
+    fn call(&mut self, source: Self::Source) -> bool;
+    /// `obs_source_release()` of the walk's reference, without the mutex.
+    fn give_back(&mut self, strong: Self::Strong) {
+        drop(strong);
+    }
 }
 
 /// `obs_enum_sources()` over `sources`.
@@ -127,20 +125,15 @@ pub fn enum_canvases<T: Table>(canvases: &mut T) {
     canvases.unlock();
 }
 
-/// `obs_canvas_enum_scenes()` over one canvas's sources. The scene type is
-/// asked of the listed entry, as the original does.
+/// `obs_canvas_enum_scenes()` over one canvas's sources.
 pub fn canvas_enum_scenes<S: Scenes>(scenes: &mut S) {
-    scenes.lock();
-    let mut source = scenes.first();
-    while let Some(listed) = source {
-        if let Some(s) = scenes.get_ref(listed) {
-            if scenes.scene(listed) && !scenes.visit(s) {
-                scenes.release(s);
-                break;
-            }
-            scenes.release(s);
-        }
-        source = scenes.next(listed);
+    let mut current = next_alive(scenes, Place::default());
+    while let Some((place, source, strong)) = current {
+        current = if scenes.scene(source) && !scenes.call(source) {
+            None
+        } else {
+            next_alive(scenes, place.past())
+        };
+        scenes.give_back(strong);
     }
-    scenes.unlock();
 }

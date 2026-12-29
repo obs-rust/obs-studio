@@ -1,0 +1,23 @@
+{
+  "schema": 1,
+  "targets": {
+    "test_canvas_scene_walk": {
+      "sources": [
+        "test/cmocka/test_canvas_scene_walk.c"
+      ],
+      "libraries": [
+        "OBS::libobs",
+        "OBS::native-test-cmocka"
+      ]
+    }
+  },
+  "tests": {
+    "test_canvas_scene_walk": {
+      "target": "test_canvas_scene_walk",
+      "command": [
+        "${target}"
+      ],
+      "timeout_seconds": 90
+    }
+  }
+}

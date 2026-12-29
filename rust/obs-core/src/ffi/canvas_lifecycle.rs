@@ -48,9 +48,7 @@ unsafe extern "C" {
     fn obs_canvas_lifecycle_queue_destroy(canvas: *mut c_void) -> bool;
     fn obs_canvas_lifecycle_lock_sources(canvas: *mut c_void);
     fn obs_canvas_lifecycle_unlock_sources(canvas: *mut c_void);
-    fn obs_canvas_lifecycle_source_head(canvas: *mut c_void) -> *mut c_void;
-    fn obs_canvas_lifecycle_hash_clear_sources(canvas: *mut c_void);
-    fn obs_canvas_lifecycle_source_next(source: *mut c_void) -> *mut c_void;
+    fn obs_canvas_lifecycle_take_source(canvas: *mut c_void) -> *mut c_void;
     fn obs_canvas_lifecycle_source_waits_on_canvas(
         source: *mut c_void,
         canvas: *const c_void,
@@ -188,20 +186,12 @@ impl Host for Live {
         // freed before it sees this.
         unsafe { obs_canvas_lifecycle_source_unlisted(source) }
     }
-    fn source_head(&mut self, canvas: *mut c_void) -> Option<*mut c_void> {
-        // SAFETY: the live canvas's source hash head.
-        let head = unsafe { obs_canvas_lifecycle_source_head(canvas) };
-        (!head.is_null()).then_some(head)
+    fn take_source(&mut self, canvas: *mut c_void) -> Option<*mut c_void> {
+        // SAFETY: the live canvas, whose list this thread has locked.
+        let source = unsafe { obs_canvas_lifecycle_take_source(canvas) };
+        (!source.is_null()).then_some(source)
     }
-    fn hash_clear_sources(&mut self, canvas: *mut c_void) {
-        // SAFETY: the live canvas's source hash, emptied once.
-        unsafe { obs_canvas_lifecycle_hash_clear_sources(canvas) }
-    }
-    fn source_next(&mut self, source: *mut c_void) -> Option<*mut c_void> {
-        // SAFETY: a source the canvas list held before the clear.
-        let next = unsafe { obs_canvas_lifecycle_source_next(source) };
-        (!next.is_null()).then_some(next)
-    }
+
     fn source_waits_on_canvas(&mut self, source: *mut c_void, canvas: *mut c_void) -> bool {
         // SAFETY: the source and the live canvas whose mutex it may name.
         unsafe { obs_canvas_lifecycle_source_waits_on_canvas(source, canvas) }

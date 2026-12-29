@@ -142,8 +142,20 @@ impl Held {
         }
     }
 
+    /// The registry of one canvas's sources, which is no field of the core:
+    /// `state` is the address of `canvas->sources_registry`.
+    ///
+    /// # Safety
+    /// The canvas is alive, and this thread holds its `sources_mutex` for as
+    /// long as it uses the result.
+    pub unsafe fn of_canvas(state: NonNull<*mut c_void>) -> Self {
+        Self {
+            state: state.as_ptr(),
+        }
+    }
+
     /// The registry that replaces the hash table whose head is at `table`; `None`
-    /// for a table that is still in C (a canvas's sources, the canvases).
+    /// for a table that is still in C (the canvases).
     ///
     /// # Safety
     /// As [`Held::new`], for a table that has a registry.

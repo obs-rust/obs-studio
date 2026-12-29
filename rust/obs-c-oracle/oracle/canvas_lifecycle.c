@@ -53,6 +53,7 @@ struct cl_fixture {
 	struct obs_core core;
 	struct obs_canvas *canvas;
 	struct obs_source sources[CL_SOURCES];
+	bool list_taken;
 	struct obs_core_video_mix mix;
 	struct cl_case c;
 	bool uuid_table;
@@ -153,9 +154,7 @@ void obs_canvas_lifecycle_clear_mix(obs_canvas_t *canvas);
 void obs_canvas_lifecycle_lock_sources(obs_canvas_t *canvas);
 void obs_canvas_lifecycle_unlock_sources(obs_canvas_t *canvas);
 void obs_canvas_lifecycle_source_unlisted(void *source);
-void *obs_canvas_lifecycle_source_head(obs_canvas_t *canvas);
-void obs_canvas_lifecycle_hash_clear_sources(obs_canvas_t *canvas);
-void *obs_canvas_lifecycle_source_next(void *source);
+void *obs_canvas_lifecycle_take_source(obs_canvas_t *canvas);
 bool obs_canvas_lifecycle_source_waits_on_canvas(void *source, const obs_canvas_t *canvas);
 void obs_canvas_lifecycle_source_wait_on_global(void *source);
 bool obs_canvas_lifecycle_source_is_scene(void *source);
@@ -410,25 +409,23 @@ void obs_canvas_lifecycle_source_unlisted(void *source)
 	(void)source;
 }
 
-void *obs_canvas_lifecycle_source_head(obs_canvas_t *canvas)
-{
-	return canvas->sources;
-}
-
 static void cl_hash_clear(void)
 {
 	cl_put("H;");
 }
 
-void obs_canvas_lifecycle_hash_clear_sources(obs_canvas_t *canvas)
+/* The Rust takes the sources out one by one; the first time stands for the C's
+ * HASH_CLEAR. */
+void *obs_canvas_lifecycle_take_source(obs_canvas_t *canvas)
 {
-	cl_hash_clear();
-	canvas->sources = NULL;
-}
+	obs_source_t *source = canvas->sources;
 
-void *obs_canvas_lifecycle_source_next(void *source)
-{
-	return ((obs_source_t *)source)->context.hh.next;
+	if (!cl_f()->list_taken)
+		cl_hash_clear();
+	cl_f()->list_taken = true;
+	if (source)
+		canvas->sources = (obs_source_t *)source->context.hh.next;
+	return source;
 }
 
 bool obs_canvas_lifecycle_source_waits_on_canvas(void *source, const obs_canvas_t *canvas)
@@ -1064,13 +1061,10 @@ void oracle_cl_mutant_destroy_no_scene_release(obs_canvas_t *canvas)
 {
 	obs_canvas_lifecycle_signal_destroy(canvas);
 	obs_canvas_lifecycle_clear_mix(canvas);
-	void *source = obs_canvas_lifecycle_source_head(canvas);
-	obs_canvas_lifecycle_hash_clear_sources(canvas);
-	while (source) {
-		void *next = obs_canvas_lifecycle_source_next(source);
+	void *source;
+	while ((source = obs_canvas_lifecycle_take_source(canvas)) != NULL) {
 		if (obs_canvas_lifecycle_source_waits_on_canvas(source, canvas))
 			obs_canvas_lifecycle_source_wait_on_global(source);
-		source = next;
 	}
 	obs_canvas_lifecycle_remove_uuid(canvas);
 	if (obs_canvas_rules_public(obs_canvas_lifecycle_is_private(canvas)))
