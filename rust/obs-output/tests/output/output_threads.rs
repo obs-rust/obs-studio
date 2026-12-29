@@ -751,7 +751,7 @@ fn a_start_before_the_event_is_reset_is_stopped_too() {
     let answers = Answers::default();
     answers.ask(false);
     answers.started();
-    answers.resets_event();
+    answers.resets_event(false);
     assert!(!answers.settle(true, || true));
     assert!(answers.take_owed());
     assert!(!answers.by_plugin());
@@ -960,4 +960,37 @@ fn a_racing_reconnect_attempt_never_replaces_a_stop_s_success() {
         assert_eq!(code.take(&mut &*field), SUCCESS);
         attempt.join().unwrap();
     }
+}
+
+/// #8298: the start or the destroy after a stop of an idle output is told once
+/// that nothing ends it. A stop of a running output, or a start, takes it back.
+#[test]
+fn an_idle_stop_has_no_end() {
+    let stop = |answers: &Answers, idle: bool| {
+        answers.ask(false);
+        answers.resets_event(idle);
+        assert!(!answers.settle(false, || false));
+    };
+    let answers = Answers::default();
+    assert!(!answers.has_no_end());
+
+    stop(&answers, true);
+    // Forced again while it is in progress: it does not reset the event.
+    answers.ask(true);
+    assert!(!answers.settle(false, || false));
+    assert!(answers.has_no_end());
+    assert!(!answers.has_no_end());
+
+    stop(&answers, true);
+    answers.started();
+    assert!(!answers.has_no_end());
+
+    stop(&answers, true);
+    stop(&answers, false);
+    assert!(!answers.has_no_end());
+
+    // The connection dropped, and the reconnect has not looked yet (#8048).
+    answers.reconnect_coming();
+    stop(&answers, true);
+    assert!(!answers.has_no_end());
 }
