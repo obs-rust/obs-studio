@@ -38,7 +38,10 @@ still fails the job. Match one library entry point, never a whole module
 (`libavcodec.so` would also hide an `AVPacket` OBS never frees). The first one is
 FFmpeg 8.0.1's leak in `avformat_find_stream_info` on a VP9-alpha WebM that starts
 between keyframes, which `test_media_alpha_network` hit (#3365); FFmpeg 9.0.2 does
-not leak there. Take a line out when the library is updated past the fix.
+not leak there. PipeWire 1.6.2's client-node export leaks a port mix when a
+stream is destroyed before the server sent its transport (`leak:pw_core_export`,
+`test_pipewire_camera_renegotiate`, pipewire#5348, #8177). Take a line out when
+the library is updated past the fix.
 
 The valgrind pass has the same thing in `rust/tools/sanitize/valgrind.supp`,
 which `sanitize.py` passes as `--suppressions=...` together with
