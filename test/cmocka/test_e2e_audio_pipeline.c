@@ -44,6 +44,16 @@ const char *obs_module_text(const char *val)
 #define AMPLITUDE 0.5
 
 static const double tone_hz[2] = {997.0, 1493.0};
+/* A quiet tone in both channels, which shows if one of them is late. */
+#define SHARED_HZ 37.0
+#define SHARED_AMPLITUDE 0.05
+
+static double sample_at(uint64_t position, int ch, double speed, double phase)
+{
+	const double t = speed * (double)position / RATE;
+	return AMPLITUDE * sin(2.0 * M_PI * fmod(tone_hz[ch] * t, 1.0) + phase) +
+	       SHARED_AMPLITUDE * sin(2.0 * M_PI * fmod(SHARED_HZ * t, 1.0) + phase);
+}
 
 /* ------------------------------------------------------------------------ */
 /* The microphone: a PipeWire node that plays the two tones. */
@@ -71,10 +81,8 @@ static void tone_process(void *unused)
 	float *out = data->data;
 	if (out) {
 		for (uint32_t i = 0; i < frames; i++) {
-			for (int ch = 0; ch < 2; ch++) {
-				const double turns = tone_hz[ch] * (double)tone.position / RATE;
-				*out++ = (float)(AMPLITUDE * sin(2.0 * M_PI * (turns - floor(turns))));
-			}
+			for (int ch = 0; ch < 2; ch++)
+				*out++ = (float)sample_at(tone.position, ch, 1.0, 0.0);
 			tone.position++;
 		}
 		data->chunk->offset = 0;
@@ -578,6 +586,7 @@ struct quality {
 	double pitch_hz;      /* how far the tone is off */
 	double separation_db; /* the tone against the other channel's tone */
 	double worst;         /* the largest single error, a click */
+	double shared_phase;  /* of the tone in both channels */
 };
 
 /* The part of the signal at a frequency, as sine and cosine amplitude. Whole
@@ -602,10 +611,12 @@ static double ratio_db(double a, double b)
 static struct quality measure(const float *x, int ch)
 {
 	struct quality q;
-	double s, c, s0, c0, s1, c1;
+	double s, c, s0, c0, s1, c1, s2, c2;
 
 	component(x, 0, RECORD_FRAMES, tone_hz[ch], &s, &c);
 	q.level = hypot(s, c);
+	component(x, 0, RECORD_FRAMES, SHARED_HZ, &s2, &c2);
+	q.shared_phase = atan2(c2, s2);
 
 	/* A tone that is off by d Hz turns by d periods per second. */
 	component(x, 0, RATE, tone_hz[ch], &s0, &c0);
@@ -617,7 +628,8 @@ static struct quality measure(const float *x, int ch)
 	q.worst = 0.0;
 	for (uint32_t i = 0; i < RECORD_FRAMES; i++) {
 		const double angle = 2.0 * M_PI * fmod(tone_hz[ch] * i / RATE, 1.0);
-		const double error = x[i] - s * sin(angle) - c * cos(angle);
+		const double shared = 2.0 * M_PI * fmod(SHARED_HZ * i / RATE, 1.0);
+		const double error = x[i] - s * sin(angle) - c * cos(angle) - s2 * sin(shared) - c2 * cos(shared);
 		noise += error * error;
 		if (fabs(error) > q.worst)
 			q.worst = fabs(error);
@@ -629,17 +641,37 @@ static struct quality measure(const float *x, int ch)
 	return q;
 }
 
-/* How clean the tone must be. `worst` is relative to the level. */
+/* How clean the tone must be. `level` and `worst` are relative to the level. */
 struct limits {
+	double level;
 	double snr_db;
 	double worst;
 };
-static const struct limits UNCHANGED = {.snr_db = 70.0, .worst = 0.02};
+static const struct limits UNCHANGED = {.level = 0.02, .snr_db = 70.0, .worst = 0.02};
 
 static bool is_the_tone(const struct quality *q, double level, const struct limits *limits)
 {
-	return fabs(q->level / level - 1.0) < 0.02 && q->snr_db >= limits->snr_db && q->pitch_hz < 0.05 &&
+	return fabs(q->level / level - 1.0) < limits->level && q->snr_db >= limits->snr_db && q->pitch_hz < 0.05 &&
 	       q->separation_db >= 60.0 && q->worst < limits->worst * level;
+}
+
+/* Every suppressor leaves small errors, if only from its 16-bit samples: a tone
+ * without them (over 140 dB) did not go through it. */
+#define UNTOUCHED_DB 120.0
+
+/* How many samples the right channel comes after the left one: the shared tone
+ * tells up to half its period, 648 samples. AAC makes both channels the same if
+ * they differ this little, so behind it a lag shows from about 4 samples on. */
+static double channel_lag(const struct quality q[2])
+{
+	return remainder(q[0].shared_phase - q[1].shared_phase, 2.0 * M_PI) / (2.0 * M_PI) * RATE / SHARED_HZ;
+}
+
+static bool in_step(const char *what, const struct quality q[2])
+{
+	const double lag = channel_lag(q);
+	fprintf(stderr, "%s: the right channel is %.3f samples late\n", what, lag);
+	return fabs(lag) < 0.5;
 }
 
 static void print_quality(const char *what, int ch, const struct quality *q)
@@ -723,11 +755,12 @@ enum damage {
 	SWAPPED,  /* left and right */
 	MERGED,   /* both channels the same */
 	PITCH,    /* a tenth of a percent too fast */
+	LATE,     /* the right channel one sample late */
 	DAMAGES,
 };
 
-static const char *const damage_names[DAMAGES] = {"nothing",  "click",   "gap",    "repeat",
-						  "clipping", "swapped", "merged", "pitch"};
+static const char *const damage_names[DAMAGES] = {"nothing", "click",  "gap",   "repeat", "clipping",
+						  "swapped", "merged", "pitch", "late"};
 
 static void play(float data[2][RECORD_FRAMES], enum damage damage)
 {
@@ -738,7 +771,7 @@ static void play(float data[2][RECORD_FRAMES], enum damage damage)
 		const uint32_t from = damage == REPEAT && i >= at && i < at + 64 ? i - 64 : i;
 		double x[2];
 		for (int ch = 0; ch < 2; ch++)
-			x[ch] = AMPLITUDE * sin(2.0 * M_PI * fmod(tone_hz[ch] * speed * from / RATE, 1.0) + 0.3);
+			x[ch] = sample_at(from + 1 - (damage == LATE && ch == 1), ch, speed, 0.3);
 		if (damage == CLICK && i == at)
 			x[0] += 0.05;
 		if (damage == GAP && i >= at && i < at + RATE / 200)
@@ -761,11 +794,13 @@ static void damage_fails_the_measurements(void **state)
 	for (enum damage damage = NOTHING; damage < DAMAGES; damage++) {
 		play(data, damage);
 		bool good = true;
+		struct quality q[2];
 		for (int ch = 0; ch < 2; ch++) {
-			const struct quality q = measure(data[ch], ch);
-			print_quality(damage_names[damage], ch, &q);
-			good = good && is_the_tone(&q, AMPLITUDE, &UNCHANGED);
+			q[ch] = measure(data[ch], ch);
+			print_quality(damage_names[damage], ch, &q[ch]);
+			good = good && is_the_tone(&q[ch], AMPLITUDE, &UNCHANGED);
 		}
+		good = in_step(damage_names[damage], q) && good;
 		if (good != (damage == NOTHING)) {
 			fprintf(stderr, "%s: the measurements %s\n", damage_names[damage], good ? "pass" : "fail");
 			wrong++;
@@ -790,14 +825,29 @@ static void add_filter(obs_source_t *source, const char *id, const char *setting
 	obs_source_release(filter);
 }
 
+static void add_noise_suppression(obs_source_t *source, const char *method, int level_db)
+{
+	obs_data_t *settings = obs_data_create();
+	obs_data_set_string(settings, "method", method);
+	obs_data_set_int(settings, "suppress_level", level_db);
+	obs_source_t *filter = obs_source_create("noise_suppress_filter_v2", method, settings, NULL);
+	obs_data_release(settings);
+	assert_non_null(filter);
+	obs_source_filter_add(source, filter);
+	obs_source_release(filter);
+}
+
 /* The way of the sound from the server to the recording. */
 struct path {
 	const char *name;
 	const char *source;
 	bool filters;
-	const char *encoder; /* NULL: right from the mixer */
-	bool file;           /* through a file, not right from the encoder */
-	bool monitor;        /* what the headphones get instead */
+	const char *suppressor; /* a method of the noise suppression filter */
+	int suppress_db;        /* only Speex has a level */
+	bool shifts_low_tones;  /* and not by the same time in both channels */
+	const char *encoder;    /* NULL: right from the mixer */
+	bool file;              /* through a file, not right from the encoder */
+	bool monitor;           /* what the headphones get instead */
 	struct limits limits;
 };
 
@@ -817,6 +867,10 @@ static bool capture(const struct path *path)
 	assert_non_null(source);
 
 	double level = AMPLITUDE;
+	if (path->suppressor) {
+		add_noise_suppression(source, path->suppressor, path->suppress_db);
+		level *= pow(10.0, path->suppress_db / 20.0);
+	}
 	if (path->filters) {
 		/* Quieter than the thresholds of the compressor (-18 dB) and
 		 * the limiter (-6 dB), so neither may change the shape. */
@@ -856,12 +910,17 @@ static bool capture(const struct path *path)
 	assert_true(full);
 
 	bool good = !path->file || read_file();
+	struct quality q[2];
 	for (int ch = 0; ch < 2; ch++) {
-		const struct quality q = measure(recording.data[ch], ch);
-		print_quality(path->name, ch, &q);
-		good = good && is_the_tone(&q, level, &path->limits);
+		q[ch] = measure(recording.data[ch], ch);
+		print_quality(path->name, ch, &q[ch]);
+		good = good && is_the_tone(&q[ch], level, &path->limits);
+		if (path->suppressor && q[ch].snr_db > UNTOUCHED_DB) {
+			fprintf(stderr, "%s: the noise suppression did nothing\n", path->name);
+			good = false;
+		}
 	}
-	return good;
+	return (in_step(path->name, q) || path->shifts_low_tones) && good;
 }
 
 /* On an overloaded machine without real-time priority the sound now and then
@@ -898,14 +957,42 @@ static void pulse_capture_is_clean(void **state)
 	capture_and_check(&(struct path){.name = "PulseAudio", .source = "pulse_input_capture", .limits = UNCHANGED});
 }
 
-/* A microphone with the usual filters: gain, compressor and limiter. */
+/* A microphone with the usual filters: noise suppression, gain, compressor and
+ * limiter. Speex at 0 dB suppresses nothing, but the sound still goes through
+ * its blocks of 10 ms and its 16-bit samples. */
 static void filters_below_the_threshold_only_change_the_level(void **state)
 {
 	UNUSED_PARAMETER(state);
 	capture_and_check(&(struct path){.name = "filters",
 					 .source = "pipewire_audio_capture",
+					 .suppressor = "speex",
+					 .suppress_db = 0,
 					 .filters = true,
 					 .limits = UNCHANGED});
+}
+
+/* To Speex a steady tone is noise: it gets quieter by the level of the filter,
+ * here the default, and is not distorted. */
+static void speex_makes_a_steady_tone_quieter(void **state)
+{
+	UNUSED_PARAMETER(state);
+	capture_and_check(&(struct path){.name = "Speex",
+					 .source = "pipewire_audio_capture",
+					 .suppressor = "speex",
+					 .suppress_db = -30,
+					 .limits = {.level = 0.05, .snr_db = 35.0, .worst = 0.1}});
+}
+
+/* RNNoise, the default method, takes these tones for a voice and keeps them. It
+ * changes the level of each frequency band a little all the time. */
+static void rnnoise_keeps_the_tone(void **state)
+{
+	UNUSED_PARAMETER(state);
+	capture_and_check(&(struct path){.name = "RNNoise",
+					 .source = "pipewire_audio_capture",
+					 .suppressor = "rnnoise",
+					 .shifts_low_tones = true,
+					 .limits = {.level = 0.05, .snr_db = 40.0, .worst = 0.05}});
 }
 
 /* As in a recording: encoded by OBS and decoded again. */
@@ -924,7 +1011,7 @@ static void aac_keeps_the_tone(void **state)
 	capture_and_check(&(struct path){.name = "AAC",
 					 .source = "pipewire_audio_capture",
 					 .encoder = "ffmpeg_aac",
-					 .limits = {.snr_db = 50.0, .worst = 0.05}});
+					 .limits = {.level = 0.02, .snr_db = 50.0, .worst = 0.05}});
 }
 
 /* A whole recording: encoded, sent to the muxer's helper program, written to a
@@ -936,7 +1023,7 @@ static void recorded_file_keeps_the_tone(void **state)
 					 .source = "pipewire_audio_capture",
 					 .encoder = "ffmpeg_aac",
 					 .file = true,
-					 .limits = {.snr_db = 50.0, .worst = 0.05}});
+					 .limits = {.level = 0.02, .snr_db = 50.0, .worst = 0.05}});
 }
 
 /* What the user hears of the microphone in the headphones. */
@@ -956,6 +1043,8 @@ int main(void)
 		cmocka_unit_test(captured_tone_is_clean),
 		cmocka_unit_test(pulse_capture_is_clean),
 		cmocka_unit_test(filters_below_the_threshold_only_change_the_level),
+		cmocka_unit_test(speex_makes_a_steady_tone_quieter),
+		cmocka_unit_test(rnnoise_keeps_the_tone),
 		cmocka_unit_test(pcm_keeps_the_tone),
 		cmocka_unit_test(aac_keeps_the_tone),
 		cmocka_unit_test(recorded_file_keeps_the_tone),
