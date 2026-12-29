@@ -30,30 +30,18 @@ static int64_t base_sys_ts = 0;
 #define v_eof(c) (c->cur_v_idx == c->video_frames.num)
 #define a_eof(c) (c->cur_a_idx == c->audio_segments.num)
 
+/* Every timing decision of the cache thread is in clock.h (#7691): the same
+ * clock as media.c's, and mp_clock_seek* and mp_clock_next_ts/cache_ts for
+ * the cached frames. */
+
 static inline int64_t mp_cache_get_next_min_pts(mp_cache_t *c)
 {
-	int64_t min_next_ns = 0x7FFFFFFFFFFFFFFFLL;
-
-	if (c->has_video && !v_eof(c)) {
-		min_next_ns = c->next_v_ts;
-	}
-	if (c->has_audio && !a_eof(c) && c->next_a_ts < min_next_ns) {
-		min_next_ns = c->next_a_ts;
-	}
-
-	return min_next_ns;
+	return mp_clock_min_pts(c->has_video && !v_eof(c), c->next_v_ts, c->has_audio && !a_eof(c), c->next_a_ts);
 }
 
 static inline int64_t mp_cache_get_base_pts(mp_cache_t *c)
 {
-	int64_t base_ts = 0;
-
-	if (c->has_video && c->next_v_ts > base_ts)
-		base_ts = c->next_v_ts;
-	if (c->has_audio && c->next_a_ts > base_ts)
-		base_ts = c->next_a_ts;
-
-	return base_ts;
+	return mp_clock_base_pts(c->has_video, c->next_v_ts, c->has_audio, c->next_a_ts);
 }
 
 static void reset_ts(mp_cache_t *c)
@@ -77,19 +65,13 @@ static inline bool mp_cache_sleep(mp_cache_t *c)
 {
 	bool timeout = false;
 
-	if (!c->next_ns) {
-		c->next_ns = os_gettime_ns();
-	} else {
-		const uint64_t t = os_gettime_ns();
-		if (c->next_ns > t) {
-			const uint32_t delta_ms = (uint32_t)((c->next_ns - t + 500000) / 1000000);
-			if (delta_ms > 0) {
-				static const uint32_t timeout_ms = 200;
-				timeout = delta_ms > timeout_ms;
-				if (os_event_timedwait(c->wake, timeout ? timeout_ms : delta_ms) == 0)
-					timeout = true;
-			}
-		}
+	/* not a local file: the cache never falls behind its clock by decoding */
+	struct mp_clock_wait wait = mp_clock_wait(false, os_gettime_ns(), c->next_ns, c->play_sys_ts);
+	c->next_ns = wait.next_ns;
+	if (wait.wait_ms) {
+		timeout = wait.timeout;
+		if (os_event_timedwait(c->wake, wait.wait_ms) == 0)
+			timeout = true;
 	}
 
 	return timeout;
@@ -173,93 +155,56 @@ static void seek_to(mp_cache_t *c, int64_t pos)
 		return;
 	}
 
-	/* pos is in microseconds; the cached frames' timestamps are decoded
-	 * pts, in nanoseconds and scaled by the speed */
-	int64_t pos_ns = c->speed > 0 ? pos * 1000 * 100 / c->speed : pos * 1000;
+	int64_t pos_ns = mp_clock_seek_ns(pos, c->speed);
 
 	if (c->has_video && c->video_frames.num) {
-		struct obs_source_frame *v = NULL;
-
-		for (size_t i = 0; i < c->video_frames.num; i++) {
-			v = &c->video_frames.array[i];
-			new_v_idx = i;
-			if ((int64_t)v->timestamp >= pos_ns) {
-				break;
-			}
-		}
-
-		size_t next_idx = new_v_idx + 1;
-		if (next_idx == c->video_frames.num) {
-			c->next_v_ts = (int64_t)v->timestamp + c->final_v_duration;
-		} else {
-			struct obs_source_frame *next = &c->video_frames.array[next_idx];
-			c->next_v_ts = (int64_t)next->timestamp;
-		}
+		struct mp_clock_seek seek = mp_clock_seek(&c->video_frames.array[0].timestamp,
+							  sizeof(struct obs_source_frame), c->video_frames.num, pos_ns,
+							  c->final_v_duration);
+		new_v_idx = seek.index;
+		c->next_v_ts = seek.next_ts;
 	}
 	if (c->has_audio && c->audio_segments.num) {
-		struct obs_source_audio *a = NULL;
-		for (size_t i = 0; i < c->audio_segments.num; i++) {
-			a = &c->audio_segments.array[i];
-			new_a_idx = i;
-			if ((int64_t)a->timestamp >= pos_ns) {
-				break;
-			}
-		}
-
-		size_t next_idx = new_a_idx + 1;
-		if (next_idx == c->audio_segments.num) {
-			c->next_a_ts = (int64_t)a->timestamp + c->final_a_duration;
-		} else {
-			struct obs_source_audio *next = &c->audio_segments.array[next_idx];
-			c->next_a_ts = (int64_t)next->timestamp;
-		}
+		struct mp_clock_seek seek = mp_clock_seek(&c->audio_segments.array[0].timestamp,
+							  sizeof(struct obs_source_audio), c->audio_segments.num,
+							  pos_ns, c->final_a_duration);
+		new_a_idx = seek.index;
+		c->next_a_ts = seek.next_ts;
 	}
 
 	c->cur_v_idx = c->next_v_idx = new_v_idx;
 	c->cur_a_idx = c->next_a_idx = new_a_idx;
 }
 
-/* maximum timestamp variance in nanoseconds */
-#define MAX_TS_VAR 2000000000LL
-
-/* longest the last frame is held when playback ends, in nanoseconds (as in
- * media.c) */
-#define MAX_HOLD_NS 3000000000LL
-
 static inline bool mp_media_can_play_video(mp_cache_t *c)
 {
-	return !v_eof(c) && (c->next_v_ts <= c->next_pts_ns || (c->next_v_ts - c->next_pts_ns > MAX_TS_VAR));
+	return mp_clock_can_play(false, !v_eof(c), c->next_v_ts, c->next_pts_ns);
 }
 
 static inline bool mp_media_can_play_audio(mp_cache_t *c)
 {
-	return !a_eof(c) && (c->next_a_ts <= c->next_pts_ns || (c->next_a_ts - c->next_pts_ns > MAX_TS_VAR));
+	return mp_clock_can_play(false, !a_eof(c), c->next_a_ts, c->next_pts_ns);
 }
 
 static inline void calc_next_v_ts(mp_cache_t *c, struct obs_source_frame *frame)
 {
-	int64_t offset;
-	if (c->next_v_idx < c->video_frames.num) {
-		struct obs_source_frame *next = &c->video_frames.array[c->next_v_idx];
-		offset = (int64_t)(next->timestamp - frame->timestamp);
-	} else {
-		offset = c->final_v_duration;
-	}
+	bool has_next = c->next_v_idx < c->video_frames.num;
+	uint64_t next_ts = has_next ? c->video_frames.array[c->next_v_idx].timestamp : 0;
 
-	c->next_v_ts += offset;
+	c->next_v_ts = mp_clock_next_ts(c->next_v_ts, has_next, next_ts, frame->timestamp, c->final_v_duration);
 }
 
 static inline void calc_next_a_ts(mp_cache_t *c, struct obs_source_audio *audio)
 {
-	int64_t offset;
-	if (c->next_a_idx < c->audio_segments.num) {
-		struct obs_source_audio *next = &c->audio_segments.array[c->next_a_idx];
-		offset = (int64_t)(next->timestamp - audio->timestamp);
-	} else {
-		offset = c->final_a_duration;
-	}
+	bool has_next = c->next_a_idx < c->audio_segments.num;
+	uint64_t next_ts = has_next ? c->audio_segments.array[c->next_a_idx].timestamp : 0;
 
-	c->next_a_ts += offset;
+	c->next_a_ts = mp_clock_next_ts(c->next_a_ts, has_next, next_ts, audio->timestamp, c->final_a_duration);
+}
+
+static inline uint64_t mp_cache_frame_ts(mp_cache_t *c, uint64_t timestamp)
+{
+	return mp_clock_frame_ts(false, (int64_t)timestamp, c->base_ts, c->start_ts, c->play_sys_ts, base_sys_ts);
 }
 
 static void mp_cache_next_video(mp_cache_t *c, bool preload)
@@ -274,7 +219,7 @@ static void mp_cache_next_video(mp_cache_t *c, bool preload)
 	struct obs_source_frame *frame = &c->video_frames.array[c->next_v_idx];
 	struct obs_source_frame dup = *frame;
 
-	dup.timestamp = (uint64_t)(c->base_ts + (int64_t)dup.timestamp - c->start_ts + c->play_sys_ts - base_sys_ts);
+	dup.timestamp = mp_cache_frame_ts(c, dup.timestamp);
 
 	if (!preload) {
 		if (!mp_media_can_play_video(c))
@@ -311,7 +256,7 @@ static void mp_cache_next_audio(mp_cache_t *c)
 	struct obs_source_audio *audio = &c->audio_segments.array[c->next_a_idx];
 	struct obs_source_audio dup = *audio;
 
-	dup.timestamp = (uint64_t)(c->base_ts + (int64_t)dup.timestamp - c->start_ts + c->play_sys_ts - base_sys_ts);
+	dup.timestamp = mp_cache_frame_ts(c, dup.timestamp);
 	if (c->a_cb)
 		c->a_cb(c->opaque, &dup);
 
@@ -347,11 +292,10 @@ static bool mp_cache_hold_last_frame(mp_cache_t *c)
 	if (looping || !c->has_video)
 		return false;
 
-	int64_t interval = c->final_v_duration;
-	if (interval < 0 || interval > MAX_HOLD_NS)
-		interval = 0;
-
-	c->next_ns += (uint64_t)(interval + 2 * (int64_t)obs_get_frame_interval_ns());
+	/* The cache has already waited for the last frame's own duration, so no
+	 * span is left before it: only the video interval and the output frames
+	 * count. */
+	c->next_ns += (uint64_t)mp_clock_hold(0, 0, true, c->final_v_duration, obs_get_frame_interval_ns());
 	return true;
 }
 
@@ -392,8 +336,7 @@ static bool mp_cache_reset(mp_cache_t *c)
 		if (!c->play_sys_ts)
 			c->play_sys_ts = (int64_t)os_gettime_ns();
 		c->start_ts = c->next_pts_ns = mp_cache_get_next_min_pts(c);
-		if (c->next_ns)
-			c->next_ns += (uint64_t)offset;
+		c->next_ns = mp_clock_shift(c->next_ns, offset);
 	} else {
 		c->start_ts = c->next_pts_ns = mp_cache_get_next_min_pts(c);
 		c->play_sys_ts = (int64_t)os_gettime_ns();
@@ -422,22 +365,9 @@ static bool mp_cache_reset(mp_cache_t *c)
 static void mp_cache_calc_next_ns(mp_cache_t *c)
 {
 	int64_t min_next_ns = mp_cache_get_next_min_pts(c);
-	int64_t delta = min_next_ns - c->next_pts_ns;
 
-	if (c->seek_next_ts) {
-		delta = 0;
-		c->seek_next_ts = false;
-	} else {
-#ifdef _DEBUG
-		assert(delta >= 0);
-#endif
-		if (delta < 0)
-			delta = 0;
-		if (delta > 3000000000)
-			delta = 0;
-	}
-
-	c->next_ns += (uint64_t)delta;
+	c->next_ns += mp_clock_advance(min_next_ns, c->next_pts_ns, c->seek_next_ts);
+	c->seek_next_ts = false;
 	c->next_pts_ns = min_next_ns;
 }
 
@@ -554,7 +484,7 @@ static void *mp_cache_thread_start(void *opaque)
 static inline uint64_t cache_timestamp(mp_cache_t *c, uint64_t decoded)
 {
 	int64_t start_ns = av_rescale_q(c->m.start_time * 1000, (AVRational){1, c->m.speed}, (AVRational){1, 100});
-	return (int64_t)decoded > start_ns ? decoded - (uint64_t)start_ns : 0;
+	return mp_clock_cache_ts(decoded, start_ns);
 }
 
 static void fill_video(void *data, struct obs_source_frame *frame)
@@ -807,5 +737,3 @@ int64_t mp_cache_get_duration(mp_cache_t *c)
 /* File-local macros (BUILD.md): out of the next file in the unity group. */
 #undef v_eof
 #undef a_eof
-#undef MAX_TS_VAR
-#undef MAX_HOLD_NS

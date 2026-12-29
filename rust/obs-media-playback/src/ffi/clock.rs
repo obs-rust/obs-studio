@@ -135,3 +135,57 @@ pub extern "C" fn mp_clock_position_ms(
 ) -> i64 {
     clock::position_ms(base_pts, speed, start_time)
 }
+
+#[unsafe(no_mangle)]
+pub extern "C" fn mp_clock_seek_ns(pos: i64, speed: core::ffi::c_int) -> i64 {
+    clock::seek_ns(pos, speed)
+}
+
+/// `struct mp_clock_seek`.
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct MpClockSeek {
+    pub index: usize,
+    pub next_ts: i64,
+}
+
+/// # Safety
+///
+/// For each `i` below `count`, `timestamps` plus `i * stride` bytes is an
+/// aligned, readable `u64`: the timestamp field of the first of `count`
+/// frames that are `stride` bytes apart.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn mp_clock_seek(
+    timestamps: *const u64,
+    stride: usize,
+    count: usize,
+    pos_ns: i64,
+    final_duration: i64,
+) -> MpClockSeek {
+    let timestamp = |i: usize| {
+        // SAFETY: i < count; the caller's contract covers it.
+        unsafe { timestamps.byte_add(i * stride).read() }
+    };
+    let seek = clock::seek(count, timestamp, pos_ns, final_duration).unwrap_or_default();
+    MpClockSeek {
+        index: seek.index,
+        next_ts: seek.next_ts,
+    }
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn mp_clock_next_ts(
+    next_ts: i64,
+    has_next: bool,
+    next_frame_ts: u64,
+    frame_ts: u64,
+    final_duration: i64,
+) -> i64 {
+    let next = if has_next { Some(next_frame_ts) } else { None };
+    clock::next_ts(next_ts, next, frame_ts, final_duration)
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn mp_clock_cache_ts(decoded: u64, start_ns: i64) -> u64 {
+    clock::cache_ts(decoded, start_ns)
+}

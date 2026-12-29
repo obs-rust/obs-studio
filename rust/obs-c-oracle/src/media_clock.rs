@@ -14,6 +14,14 @@ pub struct OracleClockWait {
     pub timeout: bool,
 }
 
+/// `struct mp_clock_seek`.
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct OracleClockSeek {
+    pub index: usize,
+    pub next_ts: i64,
+}
+
 unsafe extern "C" {
     pub fn oracle_mp_clock_can_play(
         full_decode: bool,
@@ -58,4 +66,20 @@ unsafe extern "C" {
     pub fn oracle_mp_clock_loop_base(base_ts: i64, next_ts: i64, start_ts: i64) -> i64;
     pub fn oracle_mp_clock_shift(next_ns: u64, offset: i64) -> u64;
     pub fn oracle_mp_clock_position_ms(base_pts: i64, speed: c_int, start_time: i64) -> i64;
+    pub fn oracle_mp_clock_seek_ns(pos: i64, speed: c_int) -> i64;
+    pub fn oracle_mp_clock_seek(
+        timestamps: *const u64,
+        stride: usize,
+        count: usize,
+        pos_ns: i64,
+        final_duration: i64,
+    ) -> OracleClockSeek;
+    pub fn oracle_mp_clock_next_ts(
+        next_ts: i64,
+        has_next: bool,
+        next_frame_ts: u64,
+        frame_ts: u64,
+        final_duration: i64,
+    ) -> i64;
+    pub fn oracle_mp_clock_cache_ts(decoded: u64, start_ns: i64) -> u64;
 }
