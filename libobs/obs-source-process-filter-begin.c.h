@@ -29,10 +29,10 @@ static bool process_filter_begin_with_target(obs_source_t *filter, obs_source_t 
 
 	switch (obs_source_render_route_filter(target != NULL, parent != NULL)) {
 	case OBS_SOURCE_RENDER_ROUTE_FILTER_NO_TARGET:
-		blog(LOG_INFO, "filter '%s' being processed with no target!", filter->context.name);
+		blog(LOG_INFO, "filter '%s' being processed with no target!", obs_context_name_load(&filter->context));
 		return false;
 	case OBS_SOURCE_RENDER_ROUTE_FILTER_NO_PARENT:
-		blog(LOG_INFO, "filter '%s' being processed with no parent!", filter->context.name);
+		blog(LOG_INFO, "filter '%s' being processed with no parent!", obs_context_name_load(&filter->context));
 		return false;
 	case OBS_SOURCE_RENDER_ROUTE_FILTER_READY:
 		break;

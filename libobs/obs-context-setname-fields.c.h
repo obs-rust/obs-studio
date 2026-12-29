@@ -90,14 +90,14 @@ void obs_context_setname_warn_duplicate(const char *name, const char *new_name)
 void obs_context_setname_assign(struct obs_context_data *context, char *new_name);
 void obs_context_setname_assign(struct obs_context_data *context, char *new_name)
 {
-	context->name = new_name;
+	obs_context_name_store(context, new_name);
 }
 
 /* context->name = obs_context_runtime_dup_name(name, context->private). */
 void obs_context_setname_assign_dup(struct obs_context_data *context, const char *name);
 void obs_context_setname_assign_dup(struct obs_context_data *context, const char *name)
 {
-	context->name = obs_context_runtime_dup_name(name, context->private);
+	obs_context_name_store(context, obs_context_runtime_dup_name(name, context->private));
 }
 
 /* HASH_ADD_STR of context to the table whose head is *ptable. */

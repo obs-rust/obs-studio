@@ -25,7 +25,7 @@ obs_source_t *obs_source_filter_by_name_at(const obs_source_t *source, size_t in
 const char *obs_source_filter_by_name_name(const obs_source_t *filter);
 const char *obs_source_filter_by_name_name(const obs_source_t *filter)
 {
-	return filter->context.name;
+	return obs_context_name_load(&filter->context);
 }
 
 obs_source_t *obs_source_filter_by_name_ref(obs_source_t *filter);

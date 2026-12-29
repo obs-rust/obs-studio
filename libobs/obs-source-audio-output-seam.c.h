@@ -82,7 +82,7 @@ void obs_source_audio_output_seam_log_ts_jump(const obs_source_t *source, uint64
 	blog(LOG_DEBUG,
 	     "Timestamp for source '%s' jumped by '%" PRIu64 "', "
 	     "expected value %" PRIu64 ", input value %" PRIu64,
-	     source->context.name, diff, expected, timestamp);
+	     obs_context_name_load(&source->context), diff, expected, timestamp);
 }
 
 void obs_source_audio_output_seam_log_ts_exceeded(const obs_source_t *source, uint64_t diff, uint64_t expected,
@@ -91,7 +91,7 @@ void obs_source_audio_output_seam_log_ts_exceeded(const obs_source_t *source, ui
 	blog(LOG_DEBUG,
 	     "Audio timestamp for '%s' exceeded TS_SMOOTHING_THRESHOLD, diff=%" PRIu64 " ns, expected %" PRIu64
 	     ", input %" PRIu64,
-	     source->context.name, diff, expected, timestamp);
+	     obs_context_name_load(&source->context), diff, expected, timestamp);
 }
 
 bool obs_source_audio_output_seam_muted(obs_source_t *source, uint64_t os_time)

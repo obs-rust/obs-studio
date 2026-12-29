@@ -80,7 +80,9 @@ void obs_source_transition_seam_set_sources(obs_source_t *transition, size_t idx
 
 const char *obs_source_transition_seam_get_child_name(const obs_source_t *child)
 {
-	return child->context.name;
+	/* The transition lock protects which child is active, not the child's own
+	 * rename (#8027): load the name pointer atomically. */
+	return obs_context_name_load(&child->context);
 }
 
 bool obs_source_transition_seam_get_source_active(const obs_source_t *transition, size_t idx)

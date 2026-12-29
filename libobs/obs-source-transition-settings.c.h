@@ -80,7 +80,8 @@ void obs_transition_save(obs_source_t *tr, obs_data_t *data)
 	lock_transition(tr);
 	child = tr->transition_sources[obs_source_transition_start_active_index(transition_active(tr))];
 
-	obs_data_set_string(data, "transition_source_a", child ? child->context.name : "");
+	/* The transition lock protects the slot, not the child's rename (#8027). */
+	obs_data_set_string(data, "transition_source_a", child ? obs_context_name_load(&child->context) : "");
 	obs_data_set_int(data, "transition_alignment", tr->transition_alignment);
 	obs_data_set_int(data, "transition_mode", (int64_t)tr->transition_mode);
 	obs_data_set_int(data, "transition_scale_type", (int64_t)tr->transition_scale_type);

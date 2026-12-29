@@ -51,7 +51,7 @@ bool obs_source_copy_filters_compatible(obs_source_t *dst, obs_source_t *filter)
 char *obs_source_copy_filters_new_name(obs_source_t *dst, obs_source_t *filter);
 char *obs_source_copy_filters_new_name(obs_source_t *dst, obs_source_t *filter)
 {
-	return get_new_filter_name(dst, filter->context.name);
+	return get_new_filter_name(dst, obs_context_name_load(&filter->context));
 }
 
 bool obs_source_copy_filters_enabled(const obs_source_t *filter);

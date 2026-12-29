@@ -37,7 +37,8 @@ obs_source_t *obs_source_process_filter_begin_get_parent(obs_source_t *filter)
 const char *obs_source_process_filter_begin_name(const obs_source_t *filter);
 const char *obs_source_process_filter_begin_name(const obs_source_t *filter)
 {
-	return filter->context.name;
+	/* The filter's name goes to the log lines; the rename can race it (#8027). */
+	return obs_context_name_load(&filter->context);
 }
 
 uint32_t obs_source_process_filter_begin_flags(const obs_source_t *source);

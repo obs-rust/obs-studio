@@ -1963,6 +1963,30 @@ static inline void obs_filter_link_store(struct obs_source **link, obs_source_t 
 #endif
 }
 
+/* context.name, replaced on rename while readers may read it without
+ * rename_cache_mutex: obs_source_get_name() stays lock-free so a log handler
+ * can call it (#7748), and the name readers take no lock. Load and store the
+ * pointer atomically (#8027); the old name stays alive in the rename cache, so
+ * a reader that loads the pointer still has a valid string. */
+static inline char *obs_context_name_load(const struct obs_context_data *context)
+{
+#if defined(__GNUC__) || defined(__clang__)
+	return __atomic_load_n(&context->name, __ATOMIC_ACQUIRE);
+#else
+	/* MSVC: volatile alone gives no order on ARM64 */
+	return (char *)_InterlockedCompareExchangePointer((void *volatile *)&context->name, NULL, NULL);
+#endif
+}
+
+static inline void obs_context_name_store(struct obs_context_data *context, char *name)
+{
+#if defined(__GNUC__) || defined(__clang__)
+	__atomic_store_n(&context->name, name, __ATOMIC_RELEASE);
+#else
+	_InterlockedExchangePointer((void *volatile *)&context->name, name);
+#endif
+}
+
 /* Called with filter_mutex held, after each change of source->filters. */
 static inline void obs_source_filters_publish(struct obs_source *source)
 {

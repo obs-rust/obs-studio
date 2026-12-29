@@ -72,7 +72,7 @@ const char *obs_source_restore_filters_item_name(obs_data_t *item)
 const char *obs_source_restore_filters_name(const obs_source_t *filter);
 const char *obs_source_restore_filters_name(const obs_source_t *filter)
 {
-	return filter->context.name;
+	return obs_context_name_load(&filter->context);
 }
 
 obs_source_t *obs_source_restore_filters_get_ref(obs_source_t *filter);

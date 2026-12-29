@@ -84,7 +84,7 @@ bool obs_context_lookup_is_private(const struct obs_context_data *context)
 const char *obs_context_lookup_name(const struct obs_context_data *context);
 const char *obs_context_lookup_name(const struct obs_context_data *context)
 {
-	return context->name;
+	return obs_context_name_load(context);
 }
 
 struct obs_context_data *obs_context_lookup_next(const struct obs_context_data *context);
