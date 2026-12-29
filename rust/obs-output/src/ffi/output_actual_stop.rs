@@ -6,10 +6,11 @@
 //! are [`super::output_threads`]'s.
 use super::output_threads;
 use crate::output_actual_stop::{Output, actual_stop, finish_reconnect, shutdown_stop};
-use crate::output_threads::Reconnect;
+use crate::output_threads::{Answers, Reconnect};
 use ::core::ffi::c_void;
 
 unsafe extern "C" {
+    fn obs_output_actual_start_entry_starting(output: *const c_void) -> bool;
     fn obs_output_actual_stop_entry_stopping(output: *const c_void) -> bool;
     fn obs_output_actual_stop_entry_unpause(output: *mut c_void);
     fn obs_output_actual_stop_entry_reset_stopping(output: *mut c_void);
@@ -40,6 +41,34 @@ unsafe extern "C" {
 /// The caller's live output.
 struct Live(*mut c_void);
 
+impl Live {
+    /// Nothing of the output runs (#8298). An output that connects is
+    /// starting, and ends its stop itself.
+    fn idle(&mut self) -> bool {
+        !self.active()
+            && !self.data_active()
+            && !self.delay_active()
+            && !self.reconnecting()
+            // SAFETY: the output is the caller's live one; the adapter loads
+            // the atomic.
+            && !unsafe { obs_output_actual_start_entry_starting(self.0) }
+    }
+}
+
+/// The next start of the output, or its destroy, is about to wait for the
+/// stopping event. A stop that nothing ends leaves it reset for good, so it is
+/// signalled here (#8298).
+///
+/// # Safety
+/// `output` is the caller's live output.
+pub(crate) unsafe fn end_idle_stop(output: *mut c_void) {
+    // SAFETY: the caller's.
+    if unsafe { output_threads::answers(output) }.is_some_and(Answers::has_no_end) {
+        // SAFETY: as above.
+        unsafe { obs_output_actual_stop_entry_signal_stopping(output) }
+    }
+}
+
 impl Output for Live {
     fn begin_stop(&mut self) -> bool {
         // SAFETY: the output is the caller's live one.
@@ -69,10 +98,13 @@ impl Output for Live {
     }
     fn reset_stopping(&mut self) {
         // SAFETY: as in stopping().
-        unsafe { obs_output_actual_stop_entry_reset_stopping(self.0) }
+        let answers = unsafe { output_threads::answers(self.0) };
+        // Before the reset: what ends the stop would signal the event.
+        let idle = answers.is_some() && self.idle();
         // SAFETY: as in stopping().
-        if let Some(answers) = unsafe { output_threads::answers(self.0) } {
-            answers.resets_event();
+        unsafe { obs_output_actual_stop_entry_reset_stopping(self.0) }
+        if let Some(answers) = answers {
+            answers.resets_event(idle);
         }
     }
     fn reconnecting(&mut self) -> bool {

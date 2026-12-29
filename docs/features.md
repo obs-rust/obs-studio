@@ -2659,6 +2659,10 @@ area.
   before its start returned, the attempt before it could report the next,
   longer delay instead. *All*, pending merge. Issue
   [#7014](https://github.com/obs-rust/obs-studio/issues/7014).
+- An output that is stopped by force while it does not run, by a plugin or a
+  script for example, no longer hangs OBS at its next start or its release.
+  *All*, pending merge. Issue
+  [#8298](https://github.com/obs-rust/obs-studio/issues/8298).
 - NVENC HEVC and AV1 HDR (Rec. 2100 PQ or HLG) recordings and streams
   carry the right P3-D65 mastering display primaries. Before, the red,
   green and blue coordinates were each written into the next primary's
