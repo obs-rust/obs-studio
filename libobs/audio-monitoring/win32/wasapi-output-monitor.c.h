@@ -6,11 +6,12 @@
  * wasapi-output.c.h, the other half of the same unit; the reference build
  * compiles both, the hybrid neither.
  *
- * audio_monitor_init_wasapi() and audio_monitor_free_for_reconnect() lose
- * their `static` because the playback half calls them from its own
- * translation unit; wasapi-output-monitor.h declares them, and in the hybrid
- * the Rust shims define them. Everything else here is internal to the file:
- * audio_monitor_init(), _init_final() and _free() stay static. */
+ * audio_monitor_init_wasapi(), audio_monitor_init_wasapi_with_id() and
+ * audio_monitor_free_for_reconnect() lose their `static` because the playback
+ * half calls them from its own translation unit; wasapi-output-monitor.h
+ * declares them, and in the hybrid the Rust shims define the public entry
+ * points. Everything else here is internal to the file: audio_monitor_init(),
+ * _init_final() and _free() stay static. */
 
 #define ACTUALLY_DEFINE_GUID(name, l, w1, w2, b1, b2, b3, b4, b5, b6, b7, b8) \
 	EXTERN_C const GUID DECLSPEC_SELECTANY name = {l, w1, w2, {b1, b2, b3, b4, b5, b6, b7, b8}}
@@ -52,7 +53,7 @@ ACTUALLY_DEFINE_GUID(IID_IAudioRenderClient, 0xF294ACFC, 0x3146, 0x4483, 0xA7, 0
 #error "monitor-speaker-layout.h's channel masks differ from ksmedia.h"
 #endif
 
-static bool audio_monitor_init_wasapi_with_id(struct audio_monitor *monitor, const char *id)
+bool audio_monitor_init_wasapi_with_id(struct audio_monitor *monitor, const char *id)
 {
 	bool success = false;
 	IMMDeviceEnumerator *immde = NULL;
@@ -192,6 +193,16 @@ static void wasapi_ref_free_device_id(char *id)
 	bfree(id);
 }
 
+static void wasapi_ref_set_device_id(struct audio_monitor *monitor, const char *id)
+{
+	bfree(monitor->device_id);
+	monitor->device_id = NULL;
+	if (id) {
+		size_t len = strlen(id) + 1;
+		monitor->device_id = bmemdup(id, len);
+	}
+}
+
 static bool wasapi_ref_device_id_is_current(const char *id)
 {
 	bool same;
@@ -217,6 +228,7 @@ static bool wasapi_ref_register_if_current(struct audio_monitor *monitor, const 
 bool audio_monitor_init_wasapi(struct audio_monitor *monitor)
 {
 	char *id = wasapi_ref_copy_device_id();
+	wasapi_ref_set_device_id(monitor, id);
 	bool success = audio_monitor_init_wasapi_with_id(monitor, id);
 	wasapi_ref_free_device_id(id);
 	return success;
@@ -247,6 +259,7 @@ void audio_monitor_free_for_reconnect(struct audio_monitor *monitor)
 
 static inline void audio_monitor_free(struct audio_monitor *monitor)
 {
+	wasapi_ref_set_device_id(monitor, NULL);
 	if (monitor->ignore)
 		return;
 
@@ -279,6 +292,7 @@ static enum audio_monitor_init_result audio_monitor_init_with_id(struct audio_mo
 								 const char *id)
 {
 	monitor->source = source;
+	wasapi_ref_set_device_id(monitor, id);
 
 	if (!id) {
 		warn("%s: No device ID set", "audio_monitor_init");
@@ -341,6 +355,7 @@ struct audio_monitor *audio_monitor_create(obs_source_t *source)
 				wasapi_ref_free_device_id(id);
 				continue;
 			}
+			wasapi_ref_set_device_id(&monitor, id);
 			monitor.stream_lost = true;
 			monitor.retry_wait = AUDIO_MONITOR_FIRST_WAIT_NS;
 			monitor.retry_at = os_gettime_ns() + AUDIO_MONITOR_FIRST_WAIT_NS;
@@ -377,7 +392,6 @@ void audio_monitor_reset(struct audio_monitor *monitor)
 		bool current;
 
 		AcquireSRWLockExclusive(&monitor->playback_mutex);
-		monitor->playback_epoch++;
 		result = audio_monitor_init_with_id(&candidate, monitor->source, id);
 		ReleaseSRWLockExclusive(&monitor->playback_mutex);
 		opened = result == AUDIO_MONITOR_INIT_STARTED || result == AUDIO_MONITOR_INIT_IGNORED;
@@ -408,13 +422,6 @@ void audio_monitor_reset(struct audio_monitor *monitor)
 		audio_monitor_free(&cleanup[i]);
 
 	if (success) {
-		uint64_t epoch;
-
-		AcquireSRWLockExclusive(&monitor->playback_mutex);
-		epoch = ++monitor->playback_epoch;
-		ReleaseSRWLockExclusive(&monitor->playback_mutex);
-
-		new_monitor.playback_epoch = epoch;
 		audio_monitor_free(monitor);
 		*monitor = new_monitor;
 		audio_monitor_init_final(monitor);

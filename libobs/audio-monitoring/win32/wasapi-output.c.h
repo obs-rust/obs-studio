@@ -131,40 +131,16 @@ void on_audio_playback(void *param, obs_source_t *source, const struct audio_dat
 	}
 
 	while (!wasapi_playback_has_client(monitor)) {
-		char *id;
-		uint64_t epoch;
-
 		if (wasapi_playback_is_ignored(monitor))
 			goto unlock;
 		if (too_early(monitor)) {
 			goto unlock;
 		}
-		epoch = wasapi_playback_epoch(monitor);
-		wasapi_playback_unlock(monitor);
-		id = wasapi_ref_copy_device_id();
-		if (!wasapi_playback_try_lock(monitor)) {
-			wasapi_ref_free_device_id(id);
-			return;
-		}
-		if (wasapi_playback_has_client(monitor)) {
-			wasapi_ref_free_device_id(id);
-			break;
-		}
-		if (wasapi_playback_is_ignored(monitor)) {
-			wasapi_ref_free_device_id(id);
-			goto unlock;
-		}
-		if (wasapi_playback_epoch(monitor) != epoch) {
-			wasapi_ref_free_device_id(id);
-			continue;
-		}
-		if (!audio_monitor_init_wasapi_with_id(monitor, id)) {
-			wasapi_ref_free_device_id(id);
+		if (!audio_monitor_init_wasapi_with_id(monitor, monitor->device_id)) {
 			wasapi_playback_set_stream_lost(monitor, true);
 			wait_longer(monitor);
 			goto free_for_reconnect;
 		}
-		wasapi_ref_free_device_id(id);
 	}
 
 	playback = wasapi_playback_create(monitor);

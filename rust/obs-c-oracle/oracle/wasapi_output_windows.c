@@ -1172,6 +1172,7 @@ void oracle_wasapi_probe_run(int scenario)
 		monitor.render->lpVtbl->Release(monitor.render);
 	if (monitor.client)
 		monitor.client->lpVtbl->Release(monitor.client);
+	bfree(monitor.device_id);
 
 	teardown_host();
 }
@@ -1286,8 +1287,9 @@ void oracle_wasapi_playback_run(int scenario)
 	monitor.resampler = (audio_resampler_t *)fake_resampler;
 	monitor.sample_rate = 48000;
 	monitor.channels = PLAYBACK_CHANNELS;
+	/* The playback half reads the monitor-owned snapshot, not the global. */
+	monitor.device_id = default_id;
 	InitializeSRWLock(&monitor.playback_mutex);
-
 	switch (scenario) {
 	case ORACLE_WASAPI_PLAYBACK_VOLUME:
 		playback_user_volume = 0.5f;

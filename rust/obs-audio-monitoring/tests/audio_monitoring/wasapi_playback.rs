@@ -15,7 +15,7 @@ use obs_audio_monitoring::wasapi_monitor::{self, Host as MonitorHost, Log};
 use obs_audio_monitoring::wasapi_playback::{self, Audio, EPSILON, StreamCall, close_float};
 use obs_audio_monitoring::wasapi_retry::Retry;
 
-use super::wasapi_fake::{Endpoint, Fake, MonitorId, Packet, PlaybackSnapshot, Source, SourceId};
+use super::wasapi_fake::{Endpoint, Fake, MonitorId, Packet, Source, SourceId};
 use super::wasapi_probe_fake::E_FAIL;
 
 /// One second, which is also the time the fake's clock starts at.
@@ -139,6 +139,7 @@ pub(crate) fn setup(scenario: Scenario) -> (Fake, SourceId, MonitorId) {
         m.resampler = true;
         m.sample_rate = 48_000;
         m.channels = 2;
+        m.device_id = Some(b"default".to_vec());
     }
 
     match scenario {
@@ -416,6 +417,7 @@ fn the_buffer_is_larger_than_one_block() {
     let source = fake.add_source(Source::default());
     let monitor = MonitorHost::new_monitor(&mut fake);
     fake.monitor_mut(monitor).source = Some(source);
+    fake.monitor_mut(monitor).device_id = Some(b"default".to_vec());
 
     for _ in 0..BLOCKS {
         call(&mut fake, monitor, source);
@@ -454,6 +456,7 @@ fn a_lost_stream_is_logged_once_until_a_packet_plays() {
     let source = fake.add_source(Source::default());
     let monitor = MonitorHost::new_monitor(&mut fake);
     fake.monitor_mut(monitor).source = Some(source);
+    fake.monitor_mut(monitor).device_id = Some(b"default".to_vec());
 
     // Three packets in a row lose the stream: one line.
     fake.playback_get_buffer = E_FAIL;
@@ -965,6 +968,7 @@ fn a_closed_stream_is_opened_again_before_the_packet_plays() {
     let source = fake.add_source(Source::default());
     let monitor = MonitorHost::new_monitor(&mut fake);
     fake.monitor_mut(monitor).source = Some(source);
+    fake.monitor_mut(monitor).device_id = Some(b"default".to_vec());
 
     call(&mut fake, monitor, source);
 
@@ -1007,6 +1011,7 @@ fn a_failed_reopen_drops_the_stream_for_a_reconnect() {
     let source = fake.add_source(Source::default());
     let monitor = MonitorHost::new_monitor(&mut fake);
     fake.monitor_mut(monitor).source = Some(source);
+    fake.monitor_mut(monitor).device_id = Some(b"default".to_vec());
     fake.initialize_stream = false;
 
     call(&mut fake, monitor, source);
@@ -1044,85 +1049,95 @@ fn a_failed_reopen_drops_the_stream_for_a_reconnect() {
 }
 
 #[test]
-fn a_reconnect_snapshot_taken_before_a_reset_is_discarded() {
+fn a_reconnect_opens_the_monitor_snapshot_with_monitoring_locked() {
     let mut fake = Fake::new();
-    fake.device_id = Some(b"old-device");
+    fake.device_id = Some(b"new-global");
+    fake.monitoring_lock_held = true;
     let source = fake.add_source(Source::default());
     let monitor = MonitorHost::new_monitor(&mut fake);
-    fake.monitor_mut(monitor).source = Some(source);
-    fake.playback_snapshot = Some(PlaybackSnapshot::Reset {
-        device_id: b"new-device",
-    });
+    {
+        let m = fake.monitor_mut(monitor);
+        m.source = Some(source);
+        m.device_id = Some(b"old-\xFF\x80".to_vec());
+    }
 
     call(&mut fake, monitor, source);
 
-    assert_eq!(fake.opened_ids, vec![Some(b"new-device".to_vec())]);
-    assert_eq!(fake.count("create_enumerator"), 1);
+    assert_eq!(fake.opened_ids, vec![Some(b"old-\xFF\x80".to_vec())]);
     assert_eq!(fake.count("get_device"), 1);
+    assert_eq!(fake.count("get_default_endpoint"), 0);
     let m = fake.monitor(monitor);
-    assert_eq!(m.playback_epoch, 1);
+    assert_eq!(m.device_id.as_deref(), Some(&b"old-\xFF\x80"[..]));
     assert!(m.client);
+    assert!(m.render);
+    assert!(m.resampler);
     assert!(!m.locked);
     assert!(!m.playback_lock_held);
-}
-
-#[test]
-fn a_reconnect_skips_the_open_when_a_client_appears_while_snapshotting() {
-    let mut fake = Fake::new();
-    let source = fake.add_source(Source::default());
-    let monitor = MonitorHost::new_monitor(&mut fake);
-    fake.monitor_mut(monitor).source = Some(source);
-    fake.playback_snapshot = Some(PlaybackSnapshot::ClientAppears);
-
-    call(&mut fake, monitor, source);
-
-    assert_eq!(
-        fake.trace,
-        vec![
-            "resample",
-            "get_current_padding",
-            "get_buffer",
-            "release_buffer"
-        ]
-    );
-    assert!(fake.opened_ids.is_empty());
     assert_eq!(fake.playback_output_frames, 64);
-    let m = fake.monitor(monitor);
-    assert!(!m.locked);
-    assert!(!m.playback_lock_held);
 }
 
 #[test]
-fn a_reconnect_skips_the_open_when_the_monitor_becomes_ignored() {
+fn a_reconnect_preserves_an_empty_snapshot() {
     let mut fake = Fake::new();
+    fake.device_id = Some(b"global-device");
+    fake.monitoring_lock_held = true;
+    let source = fake.add_source(Source::default());
+    let monitor = MonitorHost::new_monitor(&mut fake);
+    {
+        let m = fake.monitor_mut(monitor);
+        m.source = Some(source);
+        m.device_id = Some(Vec::new());
+    }
+
+    call(&mut fake, monitor, source);
+
+    assert_eq!(fake.opened_ids, vec![Some(Vec::new())]);
+    assert_eq!(fake.count("get_device"), 1);
+    assert_eq!(fake.count("get_default_endpoint"), 0);
+    assert_eq!(fake.monitor(monitor).device_id.as_deref(), Some(&b""[..]));
+}
+
+#[test]
+fn a_reconnect_without_a_snapshot_does_not_read_the_global() {
+    let mut fake = Fake::new();
+    fake.device_id = Some(b"global-device");
+    fake.monitoring_lock_held = true;
     let source = fake.add_source(Source::default());
     let monitor = MonitorHost::new_monitor(&mut fake);
     fake.monitor_mut(monitor).source = Some(source);
-    fake.playback_snapshot = Some(PlaybackSnapshot::Ignored);
+
+    call(&mut fake, monitor, source);
+
+    assert_eq!(fake.opened_ids, vec![None]);
+    assert_eq!(fake.count("get_device"), 1);
+    assert_eq!(fake.count("get_default_endpoint"), 0);
+    let m = fake.monitor(monitor);
+    assert_eq!(m.device_id, None);
+    assert!(m.client);
+    assert!(m.render);
+    assert!(m.resampler);
+    assert!(!m.locked);
+    assert!(!m.playback_lock_held);
+    assert_eq!(fake.playback_output_frames, 64);
+}
+
+#[test]
+fn a_reconnect_leaves_an_ignored_monitor_closed_under_monitoring_lock() {
+    let mut fake = Fake::new();
+    fake.monitoring_lock_held = true;
+    let source = fake.add_source(Source::default());
+    let monitor = MonitorHost::new_monitor(&mut fake);
+    {
+        let m = fake.monitor_mut(monitor);
+        m.source = Some(source);
+        m.device_id = Some(b"default".to_vec());
+        m.ignore = true;
+    }
 
     call(&mut fake, monitor, source);
 
     assert!(fake.trace.is_empty());
     assert!(fake.opened_ids.is_empty());
-    assert!(fake.playbacks.is_empty());
-    let m = fake.monitor(monitor);
-    assert!(!m.locked);
-    assert!(!m.playback_lock_held);
-}
-
-#[test]
-fn a_reconnect_that_loses_the_lock_after_snapshotting_returns() {
-    let mut fake = Fake::new();
-    let source = fake.add_source(Source::default());
-    let monitor = MonitorHost::new_monitor(&mut fake);
-    fake.monitor_mut(monitor).source = Some(source);
-    fake.playback_snapshot = Some(PlaybackSnapshot::LockLost);
-
-    call(&mut fake, monitor, source);
-
-    assert!(fake.trace.is_empty());
-    assert!(fake.opened_ids.is_empty());
-    assert!(fake.playbacks.is_empty());
     let m = fake.monitor(monitor);
     assert!(!m.client);
     assert!(!m.locked);

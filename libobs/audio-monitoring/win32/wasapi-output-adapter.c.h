@@ -104,8 +104,8 @@ void wasapi_monitor_set_source_has_video(struct audio_monitor *monitor, bool sou
 void wasapi_monitor_init_playback_mutex(struct audio_monitor *monitor);
 void wasapi_monitor_lock_playback(struct audio_monitor *monitor);
 void wasapi_monitor_unlock_playback(struct audio_monitor *monitor);
-uint64_t wasapi_monitor_bump_playback_epoch(struct audio_monitor *monitor);
-void wasapi_monitor_set_playback_epoch(struct audio_monitor *monitor, uint64_t epoch);
+void wasapi_monitor_set_device_id(struct audio_monitor *monitor, const char *id);
+const char *wasapi_monitor_device_id(const struct audio_monitor *monitor);
 char *wasapi_monitor_copy_device_id(void);
 void wasapi_monitor_free_device_id(char *id);
 bool wasapi_monitor_device_id_is_current(const char *id);
@@ -219,14 +219,18 @@ void wasapi_monitor_unlock_playback(struct audio_monitor *monitor)
 	ReleaseSRWLockExclusive(&monitor->playback_mutex);
 }
 
-uint64_t wasapi_monitor_bump_playback_epoch(struct audio_monitor *monitor)
+/* The caller owns the monitor or holds its playback_mutex (#8045). */
+void wasapi_monitor_set_device_id(struct audio_monitor *monitor, const char *id)
 {
-	return ++monitor->playback_epoch;
+	bfree(monitor->device_id);
+	monitor->device_id = NULL;
+	if (id)
+		monitor->device_id = bmemdup(id, strlen(id) + 1);
 }
 
-void wasapi_monitor_set_playback_epoch(struct audio_monitor *monitor, uint64_t epoch)
+const char *wasapi_monitor_device_id(const struct audio_monitor *monitor)
 {
-	monitor->playback_epoch = epoch;
+	return monitor->device_id;
 }
 
 static bool wasapi_same_device_id(const char *left, const char *right)
@@ -547,11 +551,6 @@ float wasapi_playback_user_volume(const obs_source_t *source)
 bool wasapi_playback_has_client(const struct audio_monitor *monitor)
 {
 	return monitor->client != NULL;
-}
-
-uint64_t wasapi_playback_epoch(const struct audio_monitor *monitor)
-{
-	return monitor->playback_epoch;
 }
 
 bool wasapi_playback_is_ignored(const struct audio_monitor *monitor)

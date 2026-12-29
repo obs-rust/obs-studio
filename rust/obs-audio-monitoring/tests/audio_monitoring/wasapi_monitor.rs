@@ -138,6 +138,123 @@ fn init_stores_the_source_and_refuses_without_an_id() {
 }
 
 #[test]
+fn set_device_id_replaces_the_snapshot_and_preserves_null_empty_and_raw_bytes() {
+    let mut fake = Fake::new();
+    let monitor = wasapi_monitor::Host::new_monitor(&mut fake);
+
+    wasapi_monitor::Host::set_device_id(&mut fake, monitor, Some(b"first\xFF\x80"));
+    assert_eq!(
+        fake.monitor(monitor).device_id.as_deref(),
+        Some(&b"first\xFF\x80"[..])
+    );
+    wasapi_monitor::Host::set_device_id(&mut fake, monitor, Some(b""));
+    assert_eq!(fake.monitor(monitor).device_id.as_deref(), Some(&b""[..]));
+    wasapi_monitor::Host::set_device_id(&mut fake, monitor, None);
+    assert_eq!(fake.monitor(monitor).device_id, None);
+
+    fake.device_id = Some(b"speaker-id");
+    assert!(wasapi_monitor::init_wasapi(&mut fake, monitor));
+    assert_eq!(
+        fake.monitor(monitor).device_id.as_deref(),
+        Some(&b"speaker-id"[..])
+    );
+    fake.device_id = Some(b"other-device");
+    assert_eq!(
+        fake.monitor(monitor).device_id.as_deref(),
+        Some(&b"speaker-id"[..]),
+        "the monitor keeps its own snapshot, not the changed global"
+    );
+}
+
+#[test]
+fn init_and_free_store_and_clear_the_snapshot_in_every_outcome() {
+    let mut fake = Fake::new();
+    let source = plain_source(&mut fake);
+
+    let refused = wasapi_monitor::Host::new_monitor(&mut fake);
+    wasapi_monitor::Host::set_device_id(&mut fake, refused, Some(b"old"));
+    fake.device_id = None;
+    assert!(!wasapi_monitor::init(&mut fake, refused, source));
+    assert_eq!(fake.monitor(refused).device_id, None);
+    wasapi_monitor::free(&mut fake, refused);
+    assert_eq!(fake.monitor(refused).device_id, None);
+
+    let ignored_source = fake.add_source(Source {
+        output_flags: DO_NOT_SELF_MONITOR,
+        settings_device_id: Some(b""),
+        ..Source::default()
+    });
+    let ignored = wasapi_monitor::Host::new_monitor(&mut fake);
+    wasapi_monitor::Host::set_device_id(&mut fake, ignored, Some(b"old"));
+    fake.device_id = Some(b"");
+    assert!(wasapi_monitor::init(&mut fake, ignored, ignored_source));
+    assert!(fake.monitor(ignored).ignore);
+    assert_eq!(fake.monitor(ignored).device_id.as_deref(), Some(&b""[..]));
+    wasapi_monitor::free(&mut fake, ignored);
+    assert_eq!(fake.monitor(ignored).device_id, None);
+    assert!(fake.monitor(ignored).ignore);
+
+    let failed = wasapi_monitor::Host::new_monitor(&mut fake);
+    wasapi_monitor::Host::set_device_id(&mut fake, failed, Some(b"old"));
+    fake.device_id = Some(b"device-\xFF");
+    fake.enumerator = E_FAIL;
+    assert!(!wasapi_monitor::init(&mut fake, failed, source));
+    assert_eq!(
+        fake.monitor(failed).device_id.as_deref(),
+        Some(&b"device-\xFF"[..])
+    );
+    wasapi_monitor::free(&mut fake, failed);
+    assert_eq!(fake.monitor(failed).device_id, None);
+}
+
+#[test]
+fn create_keeps_the_snapshot_when_the_open_fails_and_refuses_without_one() {
+    let mut fake = Fake::new();
+    fake.initialize_stream = false;
+    let source = plain_source(&mut fake);
+    let monitor = wasapi_monitor::create(&mut fake, source).expect("the monitor waits");
+    assert_waiting(&fake, monitor, source);
+    assert_eq!(
+        fake.monitor(monitor).device_id.as_deref(),
+        Some(&b"default"[..])
+    );
+
+    let mut fake = Fake::new();
+    fake.device_id = None;
+    let source = plain_source(&mut fake);
+    assert_eq!(wasapi_monitor::create(&mut fake, source), None);
+    assert!(fake.monitors.is_empty());
+}
+
+#[test]
+fn reset_stores_empty_and_raw_ids_and_keeps_the_old_snapshot_on_failure() {
+    let mut fake = Fake::new();
+    fake.device_id = Some(b"old-device");
+    let source = plain_source(&mut fake);
+    let monitor = wasapi_monitor::create(&mut fake, source).expect("init succeeds");
+    fake.change_device_at("get_device", Some(b"new-\xFF"));
+
+    wasapi_monitor::reset(&mut fake, monitor);
+
+    assert_eq!(
+        fake.monitor(monitor).device_id.as_deref(),
+        Some(&b"new-\xFF"[..])
+    );
+
+    fake.device_id = Some(b"");
+    wasapi_monitor::reset(&mut fake, monitor);
+    assert_eq!(fake.monitor(monitor).device_id.as_deref(), Some(&b""[..]));
+
+    fake.enumerator = E_FAIL;
+    wasapi_monitor::reset(&mut fake, monitor);
+    assert_eq!(
+        fake.monitor(monitor).device_id.as_deref(),
+        Some(&b""[..]),
+        "a failed reset does not replace the installed monitor"
+    );
+}
+
+#[test]
 fn an_ignored_monitor_does_nothing() {
     let mut fake = Fake::new();
     let source = fake.add_source(Source {
@@ -491,7 +608,7 @@ fn reset_frees_the_old_client_before_installing_the_new_one() {
     assert!(m.render);
     assert!(m.resampler);
     assert_eq!(m.sample_rate, 48_000);
-    assert_eq!(m.playback_epoch, 2);
+    assert_eq!(m.device_id, Some(b"default".to_vec()));
     assert!(!m.locked);
     assert!(fake.source(source).callback);
 }
@@ -527,7 +644,7 @@ fn reset_failure_keeps_the_old_monitor() {
     assert!(m.client);
     assert!(m.render);
     assert!(m.resampler);
-    assert_eq!(m.playback_epoch, 1);
+    assert_eq!(m.device_id, Some(b"default".to_vec()));
     assert!(!m.locked);
 }
 
@@ -977,7 +1094,7 @@ fn reset_retries_and_installs_the_new_device_after_a_change_during_open() {
     assert!(m.client);
     assert!(m.render);
     assert!(m.resampler);
-    assert_eq!(m.playback_epoch, 3);
+    assert_eq!(m.device_id, Some(b"new-device".to_vec()));
     assert!(!m.locked);
     assert!(fake.source(source).callback);
 }
@@ -1049,7 +1166,7 @@ fn reset_is_bounded_and_keeps_the_old_monitor_when_every_attempt_goes_stale() {
     assert!(m.client);
     assert!(m.render);
     assert!(m.resampler);
-    assert_eq!(m.playback_epoch, MAX_MONITOR_CREATE_ATTEMPTS as u64);
+    assert_eq!(m.device_id, Some(IDS[0].to_vec()));
     assert!(!m.stream_lost);
     assert_eq!(m.retry, Retry::NONE);
     assert!(fake.source(source).callback);

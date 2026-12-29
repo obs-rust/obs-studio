@@ -186,10 +186,10 @@ pub trait Host {
     fn lock_playback(&mut self, monitor: Self::Monitor);
     /// `ReleaseSRWLockExclusive(&monitor->playback_mutex)`.
     fn unlock_playback(&mut self, monitor: Self::Monitor);
-    /// `monitor->playback_epoch++`, returning the new value.
-    fn bump_playback_epoch(&mut self, monitor: Self::Monitor) -> u64;
-    /// `monitor->playback_epoch = epoch`.
-    fn set_playback_epoch(&mut self, monitor: Self::Monitor, epoch: u64);
+    /// Stores the monitor's owned copy of the monitoring device id: frees
+    /// the old copy and duplicates `id`. `None` is NULL and `Some(&[])` is
+    /// the empty string (#8045).
+    fn set_device_id(&mut self, monitor: Self::Monitor, id: Option<&[u8]>);
     /// Copies `obs->audio.monitoring_device_id` with `monitoring_mutex` held.
     /// `None` is NULL and `Some(vec![])` is the empty string (#8045).
     fn monitoring_device_id(&mut self) -> Option<Vec<u8>>;
@@ -322,7 +322,7 @@ fn init_result<H: Host>(
     id: Option<&[u8]>,
 ) -> InitResult {
     host.set_source(monitor, source);
-
+    host.set_device_id(monitor, id);
     let Some(id) = id else {
         host.log(monitor, Log::NoDeviceId);
         return InitResult::Refused;
@@ -378,9 +378,10 @@ fn log_failure<H: Host>(host: &mut H, monitor: H::Monitor, log: Log) {
 }
 
 /// `audio_monitor_init_wasapi()`: snapshots the monitoring device id once
-/// under `monitoring_mutex`, then opens that copy.
+/// under `monitoring_mutex`, stores it on the monitor, then opens that copy.
 pub fn init_wasapi<H: Host>(host: &mut H, monitor: H::Monitor) -> bool {
     let id = host.monitoring_device_id();
+    host.set_device_id(monitor, id.as_deref());
     init_wasapi_with_id(host, monitor, id.as_deref())
 }
 
@@ -489,9 +490,11 @@ pub fn init_wasapi_with_id<H: Host>(host: &mut H, monitor: H::Monitor, id: Optio
 }
 
 /// `audio_monitor_free()`: removes the callback, stops and releases the client
-/// and the render client, destroys the resampler and frees the queue and the
-/// buffer. An ignored monitor has none of those and returns at once.
+/// and the render client, destroys the resampler and frees the queue, the
+/// buffer and the device id snapshot. An ignored monitor has none of those and
+/// returns after freeing the snapshot.
 pub fn free<H: Host>(host: &mut H, monitor: H::Monitor) {
+    host.set_device_id(monitor, None);
     if host.is_ignored(monitor) {
         return;
     }
@@ -565,6 +568,7 @@ pub fn create<H: Host>(host: &mut H, source: H::Source) -> Option<H::Monitor> {
                     host.release_monitor(monitor);
                     continue;
                 }
+                host.set_device_id(monitor, id.as_deref());
                 host.set_stream_lost(monitor, true);
                 let retry = Retry::first(host.clock_ns());
                 host.set_retry(monitor, retry);
@@ -594,9 +598,7 @@ pub fn create<H: Host>(host: &mut H, source: H::Source) -> Option<H::Monitor> {
 /// On failure the new monitor is freed and the monitor keeps playing. If the
 /// monitoring device changes while the new monitor opens, the stale candidate
 /// is freed outside the lock and a fresh attempt is made, at most
-/// [`MAX_MONITOR_CREATE_ATTEMPTS`] times (#8045). The playback epoch is bumped
-/// for every candidate and again on install, so a reconnect holding a snapshot
-/// from across an unlock cannot use it on the replaced state.
+/// [`MAX_MONITOR_CREATE_ATTEMPTS`] times (#8045).
 pub fn reset<H: Host>(host: &mut H, monitor: H::Monitor) {
     let mut cleanup: Vec<H::Monitor> = Vec::new();
     let mut chosen: Option<H::Monitor> = None;
@@ -605,7 +607,6 @@ pub fn reset<H: Host>(host: &mut H, monitor: H::Monitor) {
         let id = host.monitoring_device_id();
         let candidate = host.new_monitor();
         host.lock_playback(monitor);
-        let _ = host.bump_playback_epoch(monitor);
         let source = host.source(monitor);
         let result = init_result(host, candidate, source, id.as_deref());
         host.unlock_playback(monitor);
@@ -636,10 +637,6 @@ pub fn reset<H: Host>(host: &mut H, monitor: H::Monitor) {
         host.release_monitor(stale);
     }
     if let Some(new_monitor) = chosen {
-        host.lock_playback(monitor);
-        let epoch = host.bump_playback_epoch(monitor);
-        host.unlock_playback(monitor);
-        host.set_playback_epoch(new_monitor, epoch);
         free(host, monitor);
         host.install(monitor, new_monitor);
         host.release_monitor(new_monitor);

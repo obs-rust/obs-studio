@@ -156,8 +156,8 @@ pub struct FakeMonitor {
     /// Whether the playback callback's `TryAcquireSRWLockExclusive()` owns
     /// `playback_mutex`.
     pub playback_lock_held: bool,
-    /// `monitor->playback_epoch`.
-    pub playback_epoch: u64,
+    /// `monitor->device_id`: the monitor-owned monitoring device id snapshot.
+    pub device_id: Option<Vec<u8>>,
     /// `monitor->last_recv_time`.
     pub last_recv_time: u64,
     /// `monitor->prev_video_ts`.
@@ -187,20 +187,6 @@ pub struct FakePlayback {
     pub resample: Vec<f32>,
     /// `playback->output`, the render buffer `GetBuffer()` handed out.
     pub output: Vec<f32>,
-}
-
-/// A state change applied while the playback callback copies the monitoring
-/// device id with `playback_mutex` released (#8045).
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum PlaybackSnapshot {
-    /// A reset bumps the epoch and switches the global device id.
-    Reset { device_id: &'static [u8] },
-    /// A reset installs a live stream.
-    ClientAppears,
-    /// A reset marks the monitor ignored.
-    Ignored,
-    /// Another reset owns `playback_mutex` when the callback reacquires it.
-    LockLost,
 }
 
 /// The fake host. Its public fields are the knobs a test turns; everything the
@@ -254,10 +240,11 @@ pub struct Fake {
     /// The monitoring device id each endpoint open was given.
     pub opened_ids: Vec<Option<Vec<u8>>>,
     default_open_id: Option<Vec<u8>>,
+    /// A simulated `obs_reset_audio_monitoring()` holding `monitoring_mutex`
+    /// while the playback callback reconnects (#8045).
+    pub monitoring_lock_held: bool,
     /// Every playback call's locals, by id.
     pub playbacks: BTreeMap<PlaybackId, FakePlayback>,
-    /// The change applied by the next playback `monitoring_device_id()`.
-    pub playback_snapshot: Option<PlaybackSnapshot>,
     /// `TryAcquireSRWLockExclusive()`: whether it succeeds.
     pub playback_try_lock: bool,
     /// `audio_resampler_resample()`: whether it succeeds.
@@ -323,8 +310,8 @@ impl Default for Fake {
             opened_ids: Vec::new(),
             default_open_id: None,
 
+            monitoring_lock_held: false,
             playbacks: BTreeMap::new(),
-            playback_snapshot: None,
             playback_try_lock: true,
             playback_resample: true,
             playback_resample_frames: 64,
@@ -451,8 +438,13 @@ impl Fake {
     }
 
     /// A step that takes `monitoring_mutex` must not run while any
-    /// `playback_mutex` is held (WASAPI AB-BA lock order, #8045).
+    /// `playback_mutex` is held, or while a simulated reset holds
+    /// `monitoring_mutex`.
     fn assert_monitoring_lock_free(&self, operation: &str) {
+        assert!(
+            !self.monitoring_lock_held,
+            "{operation} reacquired monitoring_mutex while a reset held it"
+        );
         assert!(
             self.monitors
                 .values()
@@ -526,14 +518,8 @@ impl Host for Fake {
         self.monitor_mut(monitor).locked = false;
     }
 
-    fn bump_playback_epoch(&mut self, monitor: Self::Monitor) -> u64 {
-        let m = self.monitor_mut(monitor);
-        m.playback_epoch = m.playback_epoch.wrapping_add(1);
-        m.playback_epoch
-    }
-
-    fn set_playback_epoch(&mut self, monitor: Self::Monitor, epoch: u64) {
-        self.monitor_mut(monitor).playback_epoch = epoch;
+    fn set_device_id(&mut self, monitor: Self::Monitor, id: Option<&[u8]>) {
+        self.monitor_mut(monitor).device_id = id.map(<[u8]>::to_vec);
     }
 
     fn monitoring_device_id(&mut self) -> Option<Vec<u8>> {
@@ -850,34 +836,15 @@ impl wasapi_playback::Host for Fake {
     }
 
     fn monitoring_device_id(&mut self, monitor: Self::Monitor) -> Option<Vec<u8>> {
-        if let Some(hook) = self.playback_snapshot.take() {
-            match hook {
-                PlaybackSnapshot::Reset { device_id } => {
-                    let m = self.monitor_mut(monitor);
-                    m.playback_epoch = m.playback_epoch.wrapping_add(1);
-                    self.device_id = Some(device_id);
-                }
-                PlaybackSnapshot::ClientAppears => {
-                    let m = self.monitor_mut(monitor);
-                    m.client = true;
-                    m.render = true;
-                    m.resampler = true;
-                    m.sample_rate = 48_000;
-                    m.channels = 2;
-                }
-                PlaybackSnapshot::Ignored => self.monitor_mut(monitor).ignore = true,
-                PlaybackSnapshot::LockLost => self.playback_try_lock = false,
-            }
-        }
-        wasapi_monitor::Host::monitoring_device_id(self)
+        assert!(
+            self.monitor(monitor).playback_lock_held,
+            "playback read the monitor device id without playback_mutex"
+        );
+        self.monitor(monitor).device_id.clone()
     }
 
     fn is_ignored(&mut self, monitor: Self::Monitor) -> bool {
         self.monitor(monitor).ignore
-    }
-
-    fn playback_epoch(&mut self, monitor: Self::Monitor) -> u64 {
-        self.monitor(monitor).playback_epoch
     }
 
     fn init_wasapi_with_id(&mut self, monitor: Self::Monitor, id: Option<&[u8]>) -> bool {
