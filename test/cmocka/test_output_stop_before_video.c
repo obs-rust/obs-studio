@@ -250,7 +250,8 @@ static void check_recording(bool audio)
 
 	assert_false(active);
 	/* 15 frames; a slow machine starts late and draws fewer */
-	assert_in_range(video, RECORD_MS * FPS / 1000 / 2, RECORD_MS * FPS / 1000 + 10);
+	assert_true(video >= RECORD_MS * FPS / 1000 / 2);
+	assert_true(video <= RECORD_MS * FPS / 1000 + 10);
 	if (audio)
 		assert_true(sound > 0);
 }
