@@ -22,8 +22,16 @@ fn expected() -> serde_json::Value {
 #[test]
 fn canonical_headless_abi_is_registered() {
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
-    let raw: serde_json::Value = obs_build::validation::graph::Graph::read_value(
+    let raw: serde_json::Value = obs_build::validation::graph::Graph::read_fragments_value(
         &root.join("test/cmocka/build/test-graph.d"),
+        &[
+            "test_ffmpeg_encoder_missing",
+            "test_ffmpeg_output_connecting",
+            "test_hotkey_binding_getters",
+            "test_module_failure_info",
+            "test_pulse_timing",
+            "test_scene_item_state_getters",
+        ],
     )
     .unwrap();
     let expected = expected();
@@ -47,7 +55,18 @@ fn canonical_headless_abi_is_registered() {
 #[test]
 fn canonical_headless_abi_guards() {
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
-    let mut graph = Graph::load(&root.join("test/cmocka/build/test-graph.d")).unwrap();
+    let mut graph = Graph::load_fragments(
+        &root.join("test/cmocka/build/test-graph.d"),
+        &[
+            "test_ffmpeg_encoder_missing",
+            "test_ffmpeg_output_connecting",
+            "test_hotkey_binding_getters",
+            "test_module_failure_info",
+            "test_pulse_timing",
+            "test_scene_item_state_getters",
+        ],
+    )
+    .unwrap();
     graph
         .targets
         .retain(|name, _| CASES.contains(&name.as_str()));

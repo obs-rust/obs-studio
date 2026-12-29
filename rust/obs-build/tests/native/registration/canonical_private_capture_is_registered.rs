@@ -10,9 +10,10 @@ const CASES: [&str; 3] = [
 #[test]
 fn canonical_private_capture_is_registered() {
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
-    let graph = Graph::load(&root.join("test/cmocka/build/test-graph.d")).unwrap();
-    let raw: serde_json::Value = obs_build::validation::graph::Graph::read_value(
+    let graph = canonical_graph();
+    let raw: serde_json::Value = obs_build::validation::graph::Graph::read_fragments_value(
         &root.join("test/cmocka/build/test-graph.d"),
+        &CASES,
     )
     .unwrap();
     // GCC C-reference replay failed packed_rows twice in ten runs: the

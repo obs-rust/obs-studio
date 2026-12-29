@@ -106,7 +106,14 @@ fn frontend_wiring(root: &Path) {
 #[test]
 fn canonical_output_filename_swap_is_registered() {
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
-    let graph = Graph::load(&root.join("test/cmocka/build/test-graph.d")).unwrap();
+    let graph = Graph::load_fragments(
+        &root.join("test/cmocka/build/test-graph.d"),
+        &[
+            "test_output_filename_format",
+            "test_output_filename_reserve",
+        ],
+    )
+    .unwrap();
     swapped_target(
         &graph,
         "test_output_filename_format",

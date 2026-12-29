@@ -4,7 +4,11 @@ use super::*;
 fn canonical_scene_item_set_order_swap_is_registered() {
     use obs_build::validation::graph::{Graph, Source};
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
-    let mut graph = Graph::load(&root.join("test/cmocka/build/test-graph.d")).unwrap();
+    let mut graph = Graph::load_fragment(
+        &root.join("test/cmocka/build/test-graph.d"),
+        "test_scene_canvas_characterization",
+    )
+    .unwrap();
     let name = "test_scene_canvas_characterization";
     graph.targets.retain(|key, _| key == name);
     graph.tests.retain(|key, _| key == name);

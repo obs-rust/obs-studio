@@ -5,7 +5,11 @@ use super::*;
 fn canonical_scene_item_crop_load_is_registered() {
     use obs_build::validation::graph::{ConditionalValue, Graph, Source};
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
-    let mut graph = Graph::load(&root.join("test/cmocka/build/test-graph.d")).unwrap();
+    let mut graph = Graph::load_fragment(
+        &root.join("test/cmocka/build/test-graph.d"),
+        "test_scene_item_crop_load",
+    )
+    .unwrap();
     graph.retain_suite("graphics");
     let name = "test_scene_item_crop_load";
     let target = graph

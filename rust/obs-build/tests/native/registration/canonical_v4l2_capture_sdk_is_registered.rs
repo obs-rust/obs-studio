@@ -164,8 +164,14 @@ const EXPECTED: &str = r#"{
 #[test]
 fn canonical_v4l2_capture_sdk_is_registered() {
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
-    let raw: serde_json::Value = obs_build::validation::graph::Graph::read_value(
+    let raw: serde_json::Value = obs_build::validation::graph::Graph::read_fragments_value(
         &root.join("test/cmocka/build/test-graph.d"),
+        &[
+            "test_v4l2_controls",
+            "test_v4l2_corrupt_frame",
+            "test_v4l2_dqbuf_error",
+            "test_v4l2_framerate",
+        ],
     )
     .unwrap();
     let expected: serde_json::Value = serde_json::from_str(EXPECTED).unwrap();
@@ -238,8 +244,14 @@ mod runtime;
 fn canonical_v4l2_capture_sdk_absent_configures() {
     let root = dunce::canonicalize(Path::new(env!("CARGO_MANIFEST_DIR")).join("../..")).unwrap();
     let directory = tempfile::tempdir().unwrap();
-    let raw: serde_json::Value = obs_build::validation::graph::Graph::read_value(
+    let raw: serde_json::Value = obs_build::validation::graph::Graph::read_fragments_value(
         &root.join("test/cmocka/build/test-graph.d"),
+        &[
+            "test_v4l2_controls",
+            "test_v4l2_corrupt_frame",
+            "test_v4l2_dqbuf_error",
+            "test_v4l2_framerate",
+        ],
     )
     .unwrap();
     let mut selected = serde_json::json!({"schema": 1, "targets": {}, "tests": {}});

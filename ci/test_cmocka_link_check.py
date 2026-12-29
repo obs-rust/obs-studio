@@ -137,21 +137,55 @@ class ToolchainTest(unittest.TestCase):
         # cargo downloads them too, without the retry (#7788's queue run, #7812).
         order = []
 
-        def stop(*_):
-            order.append("cargo")
+        def stop(*args, **kwargs):
+            order.append("configure")
             raise InterruptedError
 
-        for alias, expected in (("mac-arm64", ["download", "cargo"]), ("win-x64", ["download", "cargo"])):
+        for alias, expected in (("mac-arm64", ["download", "configure"]), ("win-x64", ["download", "configure"])):
             order.clear()
-            with self.subTest(alias=alias), mock.patch.object(cmocka_link_check.local_gate, "add_target"), \
+            with self.subTest(alias=alias), tempfile.TemporaryDirectory() as temporary, \
+                    mock.patch.object(cmocka_link_check.local_gate, "add_target"), \
                     mock.patch.object(cmocka_link_check, "darwin_runtime_flags",
-                                      side_effect=lambda: order.append("download")), \
+                                      side_effect=lambda: order.append("download") or {}), \
                     mock.patch.object(cmocka_link_check, "fetch_cross_tools",
                                       side_effect=lambda _target: order.append("download")), \
-                    mock.patch.object(cmocka_link_check.local_gate, "soldr_cargo", side_effect=stop):
+                    mock.patch.object(cmocka_link_check, "configure_toolchain_args", return_value=[]), \
+                    mock.patch.object(cmocka_link_check, "scripting_args", return_value=[]), \
+                    mock.patch.object(cmocka_link_check, "soldr_tool", return_value="/tools/llvm-ar"), \
+                    mock.patch.object(cmocka_link_check.local_gate, "soldr_cargo") as soldr_cargo, \
+                    mock.patch.object(cmocka_link_check.subprocess, "run", side_effect=stop):
                 with self.assertRaises(InterruptedError):
-                    cmocka_link_check._link(alias, Path("unused"), 1, {})
+                    cmocka_link_check._link(alias, Path(temporary), 1, {
+                        "CMAKE_C_COMPILER_LAUNCHER": "ccache",
+                        "CMAKE_CXX_COMPILER_LAUNCHER": "ccache",
+                    })
                 self.assertEqual(order, expected)
+                soldr_cargo.assert_not_called()
+
+    def test_link_uses_tier2_profile_and_does_not_prebuild_libobs_rust(self):
+        # #8224: cross Tier 2 builds libobs-rust once via Corrosion under OBS_RUST_PROFILE=tier2,
+        # without a separate `soldr cargo build --release -p libobs-rust` pre-build.
+        for alias in cmocka_link_check.TRIPLES:
+            with self.subTest(alias=alias), tempfile.TemporaryDirectory() as temporary, \
+                    mock.patch.object(cmocka_link_check.local_gate, "add_target"), \
+                    mock.patch.object(cmocka_link_check, "darwin_runtime_flags", return_value={}), \
+                    mock.patch.object(cmocka_link_check, "fetch_cross_tools"), \
+                    mock.patch.object(cmocka_link_check, "configure_toolchain_args", return_value=[]), \
+                    mock.patch.object(cmocka_link_check, "scripting_args", return_value=[]), \
+                    mock.patch.object(cmocka_link_check, "soldr_tool", return_value="/tools/llvm-ar"), \
+                    mock.patch.object(cmocka_link_check.local_gate, "soldr_cargo") as soldr_cargo, \
+                    mock.patch.object(cmocka_link_check.subprocess, "run") as run, \
+                    mock.patch.object(cmocka_link_check, "validate_hybrid_owners"), \
+                    mock.patch.object(cmocka_link_check, "build_targets"), \
+                    mock.patch.object(cmocka_link_check, "verify_linked_hybrid_symbol"):
+                cmocka_link_check._link(alias, Path(temporary), 1, {
+                    "CMAKE_C_COMPILER_LAUNCHER": "ccache",
+                    "CMAKE_CXX_COMPILER_LAUNCHER": "ccache",
+                })
+                soldr_cargo.assert_not_called()
+                run.assert_called_once()
+                cmake_cmd = run.call_args.args[0]
+                self.assertIn("-DOBS_RUST_PROFILE=tier2", cmake_cmd)
 
 
 class BuildTest(unittest.TestCase):
@@ -535,6 +569,21 @@ class HybridOwnerTest(unittest.TestCase):
                         "Tier 2 must select the hybrid owner backends before the recipes")
         self.assertLess(tier2.index("libobs/cmake/rust-target.cmake"), owner_block,
                         "Tier 2 must include obs_serialize_cargo_build before the recipes")
+
+    def test_cross_tier2_reuses_corrosion_libobs_rust_without_duplicate_build(self):
+        root = Path(__file__).resolve().parent.parent
+        cross = (root / "cmake/cross/CMakeLists.txt").read_text(encoding="utf-8")
+        tier2 = (root / "cmake/cross/tier2.cmake").read_text(encoding="utf-8")
+        fn_block = cross.split("function(_obs_cross_shared_libobs name)", 1)[1].split("\nendfunction()", 1)[0]
+        # Non-Tier-2 OBS_CROSS_LINK keeps its custom-command cargo build, guarded away from OBS_CROSS_TIER2.
+        self.assertIn("if(NOT OBS_CROSS_TIER2)", fn_block)
+        self.assertIn("soldr cargo build --release --target", fn_block)
+        self.assertLess(fn_block.index("if(NOT OBS_CROSS_TIER2)"), fn_block.index("soldr cargo build --release --target"))
+        # Tier 2 links libobs-cross-shared against Corrosion's libobs_rust-static (whole-archive).
+        self.assertIn("obs_rust_profile()", tier2)
+        self.assertIn('PROFILE "${OBS_RUST_PROFILE}"', tier2)
+        self.assertIn("obs_serialize_cargo_build(libobs-rust)", tier2)
+        self.assertIn('target_link_libraries(libobs-cross-shared PRIVATE "$<LINK_LIBRARY:WHOLE_ARCHIVE,libobs_rust-static>")', tier2)
 
     def _reply(self, directory: Path, targets: dict[str, list[str]]) -> Path:
         refs = []

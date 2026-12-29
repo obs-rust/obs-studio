@@ -5,7 +5,11 @@ use super::*;
 fn canonical_encoder_dimensions_is_registered() {
     use obs_build::validation::graph::{ConditionalValue, Graph, Requirement, Source};
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
-    let mut graph = Graph::load(&root.join("test/cmocka/build/test-graph.d")).unwrap();
+    let mut graph = Graph::load_fragment(
+        &root.join("test/cmocka/build/test-graph.d"),
+        "test_encoder_dimensions",
+    )
+    .unwrap();
     let name = "test_encoder_dimensions";
     let target = &graph.targets[name];
     assert_eq!(target.sources.len(), 1);

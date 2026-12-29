@@ -271,32 +271,35 @@ function(_obs_cross_shared_libobs name)
   _obs_cross_object_library(${name}-objects ${_sources})
   add_library(${name} SHARED)
   target_link_libraries(${name} PRIVATE ${name}-objects)
-  # The production hybrid links the Rust halves from libobs-rust, so the cross
-  # link needs that staticlib too: without it the ported C halves' shims stay
-  # undefined. Build it with soldr cargo for the alias's triple.
-  if(OBS_CROSS_TARGET STREQUAL "win-x64")
-    set(_rust_triple "x86_64-pc-windows-msvc")
-    set(_rust_archive "${OBS_SOURCE_ROOT}/target/${_rust_triple}/release/libobs_rust.lib")
-  elseif(OBS_CROSS_TARGET STREQUAL "mac-arm64")
-    set(_rust_triple "aarch64-apple-darwin")
-    set(_rust_archive "${OBS_SOURCE_ROOT}/target/${_rust_triple}/release/liblibobs_rust.a")
-  elseif(OBS_CROSS_TARGET STREQUAL "mac-x64")
-    set(_rust_triple "x86_64-apple-darwin")
-    set(_rust_archive "${OBS_SOURCE_ROOT}/target/${_rust_triple}/release/liblibobs_rust.a")
+  if(NOT OBS_CROSS_TIER2)
+    # The production hybrid links the Rust halves from libobs-rust, so the cross
+    # link needs that staticlib too: without it the ported C halves' shims stay
+    # undefined. Build it with soldr cargo for the alias's triple. Tier 2 builds
+    # reuse Corrosion's libobs_rust-static in tier2.cmake (#8224).
+    if(OBS_CROSS_TARGET STREQUAL "win-x64")
+      set(_rust_triple "x86_64-pc-windows-msvc")
+      set(_rust_archive "${OBS_SOURCE_ROOT}/target/${_rust_triple}/release/libobs_rust.lib")
+    elseif(OBS_CROSS_TARGET STREQUAL "mac-arm64")
+      set(_rust_triple "aarch64-apple-darwin")
+      set(_rust_archive "${OBS_SOURCE_ROOT}/target/${_rust_triple}/release/liblibobs_rust.a")
+    elseif(OBS_CROSS_TARGET STREQUAL "mac-x64")
+      set(_rust_triple "x86_64-apple-darwin")
+      set(_rust_archive "${OBS_SOURCE_ROOT}/target/${_rust_triple}/release/liblibobs_rust.a")
+    endif()
+    add_custom_command(
+      OUTPUT "${_rust_archive}"
+      COMMAND soldr cargo build --release --target "${_rust_triple}" -p libobs-rust
+      WORKING_DIRECTORY "${OBS_SOURCE_ROOT}"
+      COMMENT "Building libobs-rust staticlib for ${_rust_triple}"
+      DEPENDS "${OBS_SOURCE_ROOT}/Cargo.toml" "${OBS_SOURCE_ROOT}/Cargo.lock"
+      USES_TERMINAL
+    )
+    add_custom_target(${name}-rust DEPENDS "${_rust_archive}")
+    add_dependencies(${name} ${name}-rust)
+    # Whole archive: libobs itself does not call every shim (plugins do), and the
+    # DLL's export set must keep them.
+    target_link_libraries(${name} PRIVATE "$<LINK_LIBRARY:WHOLE_ARCHIVE,${_rust_archive}>")
   endif()
-  add_custom_command(
-    OUTPUT "${_rust_archive}"
-    COMMAND soldr cargo build --release --target "${_rust_triple}" -p libobs-rust
-    WORKING_DIRECTORY "${OBS_SOURCE_ROOT}"
-    COMMENT "Building libobs-rust staticlib for ${_rust_triple}"
-    DEPENDS "${OBS_SOURCE_ROOT}/Cargo.toml" "${OBS_SOURCE_ROOT}/Cargo.lock"
-    USES_TERMINAL
-  )
-  add_custom_target(${name}-rust DEPENDS "${_rust_archive}")
-  add_dependencies(${name} ${name}-rust)
-  # Whole archive: libobs itself does not call every shim (plugins do), and the
-  # DLL's export set must keep them.
-  target_link_libraries(${name} PRIVATE "$<LINK_LIBRARY:WHOLE_ARCHIVE,${_rust_archive}>")
   target_link_directories(${name} PRIVATE "${OBS_CROSS_DEPS}/lib")
   set_target_properties(
     ${name}

@@ -3,9 +3,11 @@ use super::*;
 #[test]
 fn canonical_object_id_swap_is_registered() {
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
-    let graph =
-        obs_build::validation::graph::Graph::load(&root.join("test/cmocka/build/test-graph.d"))
-            .unwrap();
+    let graph = obs_build::validation::graph::Graph::load_fragment(
+        &root.join("test/cmocka/build/test-graph.d"),
+        "test_object_id",
+    )
+    .unwrap();
     let characterization = &graph.targets["test_object_id"];
     assert!(
         matches!(&characterization.sources[0], obs_build::validation::graph::Source::Path(p)

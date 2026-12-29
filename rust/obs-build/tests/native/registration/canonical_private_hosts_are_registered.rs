@@ -9,8 +9,9 @@ fn expected() -> serde_json::Value {
 
 fn graph() -> Graph {
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
-    let raw: serde_json::Value = obs_build::validation::graph::Graph::read_value(
+    let raw: serde_json::Value = obs_build::validation::graph::Graph::read_fragments_value(
         &root.join("test/cmocka/build/test-graph.d"),
+        &["test_graphics_ffmpeg_host", "test_nix_wayland_keys_steps"],
     )
     .unwrap();
     let expected = expected();

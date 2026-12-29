@@ -27,8 +27,12 @@ fn expected_target(name: &str) -> serde_json::Value {
 #[test]
 fn canonical_ffmpeg_mux_hosts_are_registered() {
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
-    let raw: serde_json::Value = obs_build::validation::graph::Graph::read_value(
+    let raw: serde_json::Value = obs_build::validation::graph::Graph::read_fragments_value(
         &root.join("test/cmocka/build/test-graph.d"),
+        &[
+            "test_obs_ffmpeg_mux_host_macos",
+            "test_obs_ffmpeg_mux_host_posix",
+        ],
     )
     .unwrap();
     for name in CASES {
@@ -55,7 +59,14 @@ fn canonical_ffmpeg_mux_hosts_are_registered() {
 #[test]
 fn canonical_ffmpeg_mux_hosts_guards() {
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
-    let mut graph = Graph::load(&root.join("test/cmocka/build/test-graph.d")).unwrap();
+    let mut graph = Graph::load_fragments(
+        &root.join("test/cmocka/build/test-graph.d"),
+        &[
+            "test_obs_ffmpeg_mux_host_macos",
+            "test_obs_ffmpeg_mux_host_posix",
+        ],
+    )
+    .unwrap();
     graph
         .targets
         .retain(|name, _| CASES.contains(&name.as_str()));

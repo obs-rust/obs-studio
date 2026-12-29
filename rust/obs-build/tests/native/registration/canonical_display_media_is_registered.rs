@@ -14,8 +14,16 @@ fn expected() -> serde_json::Value {
 #[test]
 fn canonical_display_media_is_registered() {
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
-    let raw: serde_json::Value = obs_build::validation::graph::Graph::read_value(
+    let raw: serde_json::Value = obs_build::validation::graph::Graph::read_fragments_value(
         &root.join("test/cmocka/build/test-graph.d"),
+        &[
+            "test_media_cover_art_seek",
+            "test_media_gif_last_frame",
+            "test_media_play_after_stop",
+            "test_media_restart_first_frame",
+            "test_media_restart_stale_frame",
+            "test_v4l2_busy_signal",
+        ],
     )
     .unwrap();
     let expected = expected();

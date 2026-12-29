@@ -76,6 +76,15 @@ class NextestBudgetTest(unittest.TestCase):
             full_overrides,
         )
 
+    def test_native_build_timeout_excludes_pure_json_registration_checks(self):
+        overrides = self.cfg["profile"]["default"].get("overrides", [])
+        native_group = [o for o in overrides if o.get("test-group") == "native-build"]
+        self.assertEqual(len(native_group), 1, native_group)
+        expr = native_group[0]["filter"]
+        self.assertIn("native_build::", expr)
+        self.assertIn("!test(/native_build::canonical_.*_(is|are)_registered$/)", expr)
+        self.assertIn("!test(/native_build::canonical_.*_guards$/)", expr)
+
 
 if __name__ == "__main__":
     unittest.main()

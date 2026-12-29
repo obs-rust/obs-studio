@@ -13,9 +13,28 @@ const CASES: [&str; 6] = [
 #[test]
 fn canonical_pipewire_cameras_is_registered() {
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
-    let graph = Graph::load(&root.join("test/cmocka/build/test-graph.d")).unwrap();
-    let raw: serde_json::Value = obs_build::validation::graph::Graph::read_value(
+    let graph = Graph::load_fragments(
         &root.join("test/cmocka/build/test-graph.d"),
+        &[
+            "test_pipewire_camera_control_refresh",
+            "test_pipewire_camera_format_dedup",
+            "test_pipewire_camera_nv12",
+            "test_pipewire_camera_renegotiate",
+            "test_pipewire_camera_resolution_restart",
+            "test_pipewire_camera_unload",
+        ],
+    )
+    .unwrap();
+    let raw: serde_json::Value = obs_build::validation::graph::Graph::read_fragments_value(
+        &root.join("test/cmocka/build/test-graph.d"),
+        &[
+            "test_pipewire_camera_control_refresh",
+            "test_pipewire_camera_format_dedup",
+            "test_pipewire_camera_nv12",
+            "test_pipewire_camera_renegotiate",
+            "test_pipewire_camera_resolution_restart",
+            "test_pipewire_camera_unload",
+        ],
     )
     .unwrap();
     let wanted = expected();

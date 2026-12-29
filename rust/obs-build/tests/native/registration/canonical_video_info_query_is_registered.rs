@@ -4,7 +4,11 @@ use super::*;
 fn canonical_video_info_query_is_registered() {
     use obs_build::validation::graph::{Graph, Source};
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
-    let mut graph = Graph::load(&root.join("test/cmocka/build/test-graph.d")).unwrap();
+    let mut graph = Graph::load_fragments(
+        &root.join("test/cmocka/build/test-graph.d"),
+        &["test_video_info_query", "test_video_info_query_rust"],
+    )
+    .unwrap();
     let c = &graph.targets["test_video_info_query"];
     let rust = &graph.targets["test_video_info_query_rust"];
     assert!(
@@ -57,6 +61,10 @@ fn video_info_query_support_covers_all_rust_static_consumers() {
         source.join("CMakeLists.txt"),
         format!(
             r#"cmake_minimum_required(VERSION 3.28)
+# Configure-only adapter wiring check; compiler probing is unrelated (#8229).
+set(CMAKE_C_COMPILER_ID_RUN TRUE)
+set(CMAKE_C_COMPILER_ID GNU)
+set(CMAKE_C_COMPILER_FORCED TRUE)
 project(video_info_query_support C)
 set(CMAKE_SOURCE_DIR "{root}")
 set(CMAKE_CURRENT_SOURCE_DIR "{root}/test/cmocka")

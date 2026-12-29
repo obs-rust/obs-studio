@@ -18,7 +18,7 @@ if(OS_WINDOWS AND TARGET obs_frontend-static)
   corrosion_import_crate(
     MANIFEST_PATH "${CMAKE_SOURCE_DIR}/Cargo.toml"
     CRATES obs-exit-watchdog
-    PROFILE release
+    PROFILE "${OBS_RUST_PROFILE}"
   )
   # A binary's Corrosion targets keep its hyphens (cargo-build_obs-exit-watchdog),
   # so obs_serialize_cargo_build(), which expects a library's underscores,

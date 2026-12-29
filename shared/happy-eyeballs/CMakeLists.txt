@@ -54,7 +54,7 @@ if(OBS_LIBOBS_BACKEND STREQUAL HYBRID)
     MANIFEST_PATH "${CMAKE_SOURCE_DIR}/Cargo.toml"
     CRATES obs-happy-eyeballs-plugin
     CRATE_TYPES staticlib
-    PROFILE release
+    PROFILE "${OBS_RUST_PROFILE}"
   )
   obs_serialize_cargo_build(obs-happy-eyeballs-plugin)
   target_link_libraries(happy-eyeballs INTERFACE obs_happy_eyeballs_plugin-static)

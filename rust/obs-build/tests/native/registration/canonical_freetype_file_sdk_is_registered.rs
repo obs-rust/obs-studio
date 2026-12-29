@@ -38,8 +38,9 @@ fn expected_target() -> serde_json::Value {
 #[test]
 fn canonical_freetype_file_sdk_is_registered() {
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
-    let raw: serde_json::Value = obs_build::validation::graph::Graph::read_value(
+    let raw: serde_json::Value = obs_build::validation::graph::Graph::read_fragment_value(
         &root.join("test/cmocka/build/test-graph.d"),
+        "test_text_aa_file",
     )
     .unwrap();
     assert_eq!(raw["targets"][NAME], expected_target());
@@ -56,7 +57,11 @@ fn canonical_freetype_file_sdk_is_registered() {
 #[test]
 fn canonical_freetype_file_sdk_guards() {
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
-    let mut graph = Graph::load(&root.join("test/cmocka/build/test-graph.d")).unwrap();
+    let mut graph = Graph::load_fragment(
+        &root.join("test/cmocka/build/test-graph.d"),
+        "test_text_aa_file",
+    )
+    .unwrap();
     graph.targets.retain(|name, _| name == NAME);
     graph.tests.retain(|name, _| name == NAME);
     assert_eq!(graph.targets.len(), 1);

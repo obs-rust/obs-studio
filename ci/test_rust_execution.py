@@ -17,12 +17,15 @@ CI_ENV_VARS = ('CI', 'GITHUB_ACTIONS', 'OBS_NEXTEST_VERBOSE', 'GITHUB_STEP_SUMMA
 
 
 class RustExecutionTest(unittest.TestCase):
-    def calls(self, packages, tool=MANAGED, failure=None, threads=None, level='reduced', extra_env=None):
+    def calls(self, packages, tool=MANAGED, failure=None, threads=None, level='reduced', extra_env=None,
+              cpus=4, avail_bytes=16 * 1024 ** 3, is_linux=True):
         # The caller's own setting (including CI env vars) must not decide what these checks see (#2769, #8220).
         with mock.patch.dict(gate.os.environ, {'OBS_PARITY_CASES': level}, clear=False), \
              mock.patch.object(gate, 'managed_nextest_env', return_value=tool, create=True), \
              mock.patch.object(gate, 'soldr_cargo', side_effect=failure) as cargo, \
-             mock.patch.object(gate.os, 'cpu_count', return_value=4):
+             mock.patch.object(gate, 'cpu_limit', return_value=cpus), \
+             mock.patch.object(gate.host_platform, 'is_linux', return_value=is_linux), \
+             mock.patch.object(gate, 'linux_available_memory_bytes', return_value=avail_bytes, create=True):
             gate.os.environ.pop(THREADS_VARIABLE, None)
             for key in CI_ENV_VARS:
                 gate.os.environ.pop(key, None)
@@ -95,9 +98,17 @@ class RustExecutionTest(unittest.TestCase):
 
     def test_nextest_threads_follow_the_host_override(self):
         # A larger host can raise the bound for its own gate run; CI never sets
-        # the variable, so CI keeps the default of 6 (#2769, #3071).
+        # the variable, so 4-vCPU runners keep the default of 6 (#2769, #3071).
         args = self.calls(['--workspace'], threads='16')[0].args[0]
         self.assertEqual(args[args.index('--test-threads') + 1], '16')
+
+    def test_high_core_host_scales_nextest_threads_to_auto_max(self):
+        args = self.calls(['--workspace'], cpus=32, avail_bytes=64 * 1024 ** 3)[0].args[0]
+        self.assertEqual(args[args.index('--test-threads') + 1], '16')
+
+    def test_tight_memory_throttles_nextest_threads(self):
+        args = self.calls(['--workspace'], cpus=16, avail_bytes=4 * 1024 ** 3)[0].args[0]
+        self.assertEqual(args[args.index('--test-threads') + 1], '4')
 
     def test_unsupported_host_retains_the_complete_cargo_test_command(self):
         calls = self.calls(['--workspace'], tool=None)

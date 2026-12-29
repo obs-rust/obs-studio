@@ -266,8 +266,16 @@ fn expected() -> serde_json::Value {
 #[test]
 fn canonical_headless_services_is_registered() {
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
-    let raw: serde_json::Value = obs_build::validation::graph::Graph::read_value(
+    let raw: serde_json::Value = obs_build::validation::graph::Graph::read_fragments_value(
         &root.join("test/cmocka/build/test-graph.d"),
+        &[
+            "test_file_updater_failure",
+            "test_file_updater_timeout",
+            "test_frontend_warn_fallback",
+            "test_inhibit_sleep",
+            "test_text_freetype2_bundled_font",
+            "test_text_freetype2_face_index",
+        ],
     )
     .unwrap();
     let expected = expected();
@@ -289,7 +297,18 @@ fn canonical_headless_services_is_registered() {
 #[test]
 fn canonical_headless_services_guards() {
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
-    let mut graph = Graph::load(&root.join("test/cmocka/build/test-graph.d")).unwrap();
+    let mut graph = Graph::load_fragments(
+        &root.join("test/cmocka/build/test-graph.d"),
+        &[
+            "test_file_updater_failure",
+            "test_file_updater_timeout",
+            "test_frontend_warn_fallback",
+            "test_inhibit_sleep",
+            "test_text_freetype2_bundled_font",
+            "test_text_freetype2_face_index",
+        ],
+    )
+    .unwrap();
     graph.targets.retain(|n, _| CASES.contains(&n.as_str()));
     graph
         .tests

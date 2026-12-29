@@ -31,8 +31,8 @@ rustc output; #134). Set OBS_GATE_ZCCACHE=1 to keep the cache locally.
   tier2-linux  rust/tools/linux-validate/run.py: libobs + cmocka with
                libobs and libobs-c-reference in Docker, exported-symbol diff.
 
-Set OBS_GATE_TEST_THREADS to lift nextest's four-test bound on a large host
-(CI runs four, the cap the runners are sized for; #2769).
+Set OBS_GATE_TEST_THREADS to override nextest's CPU/RAM-aware --test-threads
+admission (6 on <=4-vCPU runners, up to 16 on larger hosts; #2769, #3071, #8221).
 """
 
 from __future__ import annotations
@@ -241,6 +241,10 @@ def soldr_cargo(args: list[str], extra_env: dict[str, str] | None = None) -> Non
 
 
 CGROUP_CPU_MAX = Path("/sys/fs/cgroup/cpu.max")
+CGROUP_MEMORY_MAX = Path("/sys/fs/cgroup/memory.max")
+CGROUP_MEMORY_CURRENT = Path("/sys/fs/cgroup/memory.current")
+CGROUP_V1_MEMORY_LIMIT = Path("/sys/fs/cgroup/memory/memory.limit_in_bytes")
+CGROUP_V1_MEMORY_USAGE = Path("/sys/fs/cgroup/memory/memory.usage_in_bytes")
 LINUX_THP_MIN_RAM_BYTES = 32 * 1024 ** 3
 LINUX_THP_MALLOC_CONF = "thp:always,metadata_thp:always"
 
@@ -280,6 +284,58 @@ def linux_memory_limit_bytes() -> int:
             if val > 0:
                 limits.append(val)
     return min(limits) if limits else 0
+
+
+def _meminfo_available_bytes() -> int:
+    """Host MemAvailable (falling back to MemTotal) from MEMINFO, or 0 if unreadable."""
+    values: dict[str, int] = {}
+    try:
+        for line in MEMINFO.read_text(encoding="utf-8").splitlines():
+            key, _, rest = line.partition(":")
+            if key in ("MemAvailable", "MemTotal"):
+                parts = rest.split()
+                if parts and parts[0].isdigit():
+                    values[key] = int(parts[0]) * 1024
+    except OSError:
+        return 0
+    return values.get("MemAvailable", values.get("MemTotal", 0))
+
+
+def _cgroup_memory_headroom(limit_path: Path, usage_path: Path) -> int | None:
+    """Finite cgroup memory headroom in bytes, or None when unlimited/unreadable."""
+    try:
+        raw_limit = limit_path.read_text(encoding="utf-8").strip()
+        raw_usage = usage_path.read_text(encoding="utf-8").strip()
+    except OSError:
+        return None
+    if not (raw_limit.isdigit() and raw_usage.isdigit()):
+        return None
+    limit = int(raw_limit)
+    if limit <= 0:
+        return None
+    # Clamp exhausted cgroup headroom to 1 byte so callers distinguish
+    # exhaustion from unreadable /proc/meminfo (0).
+    return max(1, limit - int(raw_usage))
+
+
+def linux_available_memory_bytes() -> int:
+    """Effective Linux available memory (host MemAvailable clamped by cgroup headroom).
+
+    Falls back to host MemTotal when MemAvailable is absent, and returns 0
+    when /proc/meminfo is unreadable (e.g. non-Linux hosts).
+    """
+    host_avail = _meminfo_available_bytes()
+    if host_avail <= 0:
+        return 0
+    candidates = [host_avail]
+    for limit_path, usage_path in (
+        (CGROUP_MEMORY_MAX, CGROUP_MEMORY_CURRENT),
+        (CGROUP_V1_MEMORY_LIMIT, CGROUP_V1_MEMORY_USAGE),
+    ):
+        headroom = _cgroup_memory_headroom(limit_path, usage_path)
+        if headroom is not None:
+            candidates.append(headroom)
+    return min(candidates)
 
 
 def linux_thp_available() -> bool:
@@ -1484,13 +1540,21 @@ def lane_cross_release(fix: bool) -> None:
 
 
 DEFAULT_TEST_THREADS = 6
+AUTO_MAX_TEST_THREADS = 16
+TEST_MEMORY_RESERVE_BYTES = 2 * 1024**3
+TEST_PER_THREAD_MEMORY_BYTES = 512 * 1024**2
 
 
 def test_threads() -> int:
-    """nextest's --test-threads: 6 on the 4-vCPU CI runner, because the test
-    binaries block on I/O and subprocesses and leave slots idle at 4 (#3071);
-    `native_build::*` is capped separately by `ci/nextest.toml`. A host that
-    wants its own bound sets OBS_GATE_TEST_THREADS (#2769)."""
+    """Nextest `--test-threads`: CPU- and RAM-aware admission (#8221).
+
+    Preserves 6-thread oversubscription on <=4-vCPU runners because test
+    binaries block on I/O and subprocesses (#3071), scales up to
+    AUTO_MAX_TEST_THREADS (16) on higher-core hosts, and clamps under Linux
+    memory pressure (reserving 2 GiB + 512 MiB per thread) to prevent OOM
+    kills. `native_build::*` is capped separately by `ci/nextest.toml`.
+    OBS_GATE_TEST_THREADS always overrides (#2769).
+    """
     override = os.environ.get("OBS_GATE_TEST_THREADS", "").strip()
     if override:
         try:
@@ -1500,7 +1564,14 @@ def test_threads() -> int:
         if threads < 1:
             raise SystemExit(f"OBS_GATE_TEST_THREADS must be a positive integer, not {override!r}")
         return threads
-    return DEFAULT_TEST_THREADS
+    cpus = cpu_limit()
+    cpu_target = DEFAULT_TEST_THREADS if cpus <= 4 else min(cpus, AUTO_MAX_TEST_THREADS)
+    if host_platform.is_linux():
+        avail = linux_available_memory_bytes()
+        if avail > 0:
+            mem_cap = max(1, (avail - TEST_MEMORY_RESERVE_BYTES) // TEST_PER_THREAD_MEMORY_BYTES)
+            return min(cpu_target, mem_cap)
+    return cpu_target
 
 
 def is_ci() -> bool:

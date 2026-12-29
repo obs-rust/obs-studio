@@ -37,6 +37,9 @@ VALIDATE = ROOT / "rust" / "tools" / "linux-validate" / "validate.sh"
 RUN_PY = ROOT / "rust" / "tools" / "linux-validate" / "run.py"
 MCP_TESTS = ROOT / "rust" / "tools" / "linux-validate" / "mcp-tests.sh"
 RUST_CMAKE = ROOT / "libobs" / "cmake" / "rust.cmake"
+RUST_TARGET_CMAKE = ROOT / "libobs" / "cmake" / "rust-target.cmake"
+TIER2_MACOS_VALIDATE = ROOT / "rust" / "tools" / "tier2-validate" / "validate.sh"
+TIER2_WINDOWS_VALIDATE = ROOT / "rust" / "tools" / "tier2-validate" / "validate.ps1"
 CARGO_TOML = ROOT / "Cargo.toml"
 PRESETS = ROOT / "CMakePresets.json"
 FLATPAK = ROOT / "build-aux" / "io.github.obs_rust.OBSStudioRust.json"
@@ -350,6 +353,56 @@ class CargoTier2ProfileTest(unittest.TestCase):
         res, _, _ = configure_rust(["-DOBS_RUST_PROFILE=tier2", "-DOBS_CROSS_LTO=ON"])
         self.assertNotEqual(res.returncode, 0)
         self.assertIn("OBS_CROSS_LTO", res.stderr + res.stdout)
+
+    @unittest.skipUnless(shutil.which("cmake"), "cmake not installed")
+    def test_obs_rust_profile_helper_is_centralized_in_rust_target_cmake(self):
+        target_src = RUST_TARGET_CMAKE.read_text(encoding="utf-8")
+        self.assertIn("function(obs_rust_profile)", target_src)
+        rust_src = RUST_CMAKE.read_text(encoding="utf-8")
+        self.assertIn("obs_rust_profile()", rust_src)
+
+        def configure_helper(extra_args: list[str]) -> tuple[subprocess.CompletedProcess[str], str]:
+            with tempfile.TemporaryDirectory(prefix="obs-rust-profile-helper-") as directory:
+                source = Path(directory)
+                (source / "CMakeLists.txt").write_text(
+                    "cmake_minimum_required(VERSION 3.28)\n"
+                    "project(RustProfileHelperTest NONE)\n"
+                    f'include("{RUST_TARGET_CMAKE.as_posix()}")\n'
+                    "obs_rust_profile()\n"
+                    'file(WRITE "${CMAKE_BINARY_DIR}/profile.txt" "${OBS_RUST_PROFILE}")\n',
+                    encoding="utf-8",
+                )
+                build = source / "build"
+                result = subprocess.run(
+                    ["cmake", "-S", str(source), "-B", str(build), *extra_args],
+                    capture_output=True,
+                    text=True,
+                )
+                value = (build / "profile.txt").read_text(encoding="utf-8").strip() if (build / "profile.txt").exists() else ""
+                return result, value
+
+        res, val = configure_helper([])
+        self.assertEqual(res.returncode, 0, res.stdout + res.stderr)
+        self.assertEqual(val, "release")
+
+        res, val = configure_helper(["-DOBS_RUST_PROFILE=tier2"])
+        self.assertEqual(res.returncode, 0, res.stdout + res.stderr)
+        self.assertEqual(val, "tier2")
+
+        for bad in ("dev", "debug", "release-unwind", "bench"):
+            with self.subTest(profile=bad):
+                res, _ = configure_helper([f"-DOBS_RUST_PROFILE={bad}"])
+                self.assertNotEqual(res.returncode, 0)
+                self.assertIn("OBS_RUST_PROFILE", res.stderr + res.stdout)
+
+    def test_native_tier2_validators_use_tier2_profile_without_forced_release_rebuild(self):
+        sh = TIER2_MACOS_VALIDATE.read_text(encoding="utf-8")
+        self.assertIn('-DOBS_RUST_PROFILE=$tier2_rust_profile', sh)
+        self.assertNotIn("soldr cargo build -p libobs-rust --release", sh)
+
+        ps1 = TIER2_WINDOWS_VALIDATE.read_text(encoding="utf-8")
+        self.assertIn('-DOBS_RUST_PROFILE=$tier2RustProfile', ps1)
+        self.assertNotIn("soldr cargo build -p libobs-rust --release", ps1)
 
 
 if __name__ == "__main__":
