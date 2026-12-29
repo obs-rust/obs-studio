@@ -296,10 +296,11 @@ static void reanchor_in_walk(void **state)
 	ts[2] = a + MAX_TS_VAR + 33 * MS;
 	PACE(ts, 3, VT, L, VT, false, 0, true, L);
 
-	/* backwards by any amount wraps past MAX_TS_VAR and re-anchors: 1 s
-	 * back moves the clock 1 s back, the next frame is 10 ms past */
-	const uint64_t back[2] = {a, a - SEC};
-	PACE(back, 2, VT, L, VT, false, 1, true, L - SEC);
+	/* The same strict jump threshold applies in either direction. */
+	const uint64_t back[2] = {a, a - MAX_TS_VAR};
+	PACE(back, 2, VT, L, VT, false, 1, true, L);
+	const uint64_t jump[2] = {a, a - MAX_TS_VAR - 1};
+	PACE(jump, 2, VT, L, VT, false, 1, true, L - MAX_TS_VAR - 1);
 
 	/* re-anchoring twice in one walk, with the canvas 20 ms on.
 	 * Characterized, not endorsed: the first frame_offset is taken before
@@ -317,17 +318,14 @@ static void reanchor_in_walk(void **state)
 static void timestamps_backwards(void **state)
 {
 	(void)state;
-	/* characterized, not endorsed: a frame 1 ns before the one passed wraps
-	 * to a jump of 2^64 - 1 and re-anchors the clock 1 ns back, keeping the
-	 * passed frame's 10 ms lead */
+	/* A frame 1 ns behind the one passed is still due on this tick. */
 	const uint64_t a = L - 10 * MS;
 	const uint64_t one_back[3] = {a, a - 1, a + 33 * MS};
-	PACE(one_back, 3, VT, L, VT, false, 1, true, L - 1);
+	PACE(one_back, 3, VT, L, VT, false, 1, true, L);
 
-	/* a queue that goes back by more than the clock: each step back
-	 * re-anchors, the walk drops to the last frame */
+	/* All four frames are due. The walk keeps the last one. */
 	const uint64_t descending[4] = {L - 10 * MS, L - 20 * MS, L - 30 * MS, L - 40 * MS};
-	PACE(descending, 4, VT, L, VT, false, 3, true, L - 30 * MS);
+	PACE(descending, 4, VT, L, VT, false, 3, true, L);
 
 	/* the oldest frame behind the clock within MAX_TS_VAR is just past */
 	const uint64_t behind[1] = {L - SEC};
