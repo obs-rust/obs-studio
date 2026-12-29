@@ -239,6 +239,12 @@ static bool openh264_extra_data(void *data, uint8_t **extra_data, size_t *size)
 	return true;
 }
 
+static void openh264_request_keyframe(void *data)
+{
+	struct openh264_encoder *enc = data;
+	ffmpeg_video_encoder_request_keyframe(&enc->ffve);
+}
+
 struct obs_encoder_info openh264_encoder_info = {
 	.id = "ffmpeg_openh264",
 	.type = OBS_ENCODER_VIDEO,
@@ -251,6 +257,7 @@ struct obs_encoder_info openh264_encoder_info = {
 	.get_properties = openh264_properties,
 	.get_extra_data = openh264_extra_data,
 	.get_video_info = openh264_video_info,
+	.request_keyframe = openh264_request_keyframe,
 };
 
 /* File-local macros: keep them out of the next source of a unity build. */

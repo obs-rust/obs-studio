@@ -1,0 +1,51 @@
+{
+  "schema": 1,
+  "targets": {
+    "test_ffmpeg_encoder_requests": {
+      "sources": [
+        "test/cmocka/test_ffmpeg_encoder_requests.c",
+        "plugins/obs-ffmpeg/vaapi-probe-policy.c.h",
+        "plugins/obs-ffmpeg/vaapi-device-select.c.h",
+        "plugins/obs-ffmpeg/vaapi-tex-cache.c.h",
+        "plugins/obs-ffmpeg/vaapi-utils.c.h",
+        "shared/opts-parser/opts-parser.c.h"
+      ],
+      "requires": {
+        "all": [
+          "OS_LINUX",
+          "HAVE_OBS_FFMPEG"
+        ]
+      },
+      "includes": [
+        "plugins/obs-ffmpeg",
+        "shared/opts-parser"
+      ],
+      "packages": [
+        "libva",
+        "libva-drm",
+        "libpci",
+        "libdrm",
+        "libavcodec",
+        "libavformat",
+        "libavfilter",
+        "libavutil"
+      ],
+      "libraries": [
+        "OBS::libobs",
+        "OBS::native-test-cmocka"
+      ],
+      "watch_inputs": [
+        "plugins/obs-ffmpeg"
+      ]
+    }
+  },
+  "tests": {
+    "test_ffmpeg_encoder_requests": {
+      "target": "test_ffmpeg_encoder_requests",
+      "command": [
+        "${target}"
+      ],
+      "timeout_seconds": 60
+    }
+  }
+}

@@ -2713,6 +2713,11 @@ area.
 - When a replay could not be saved, the status bar says so. Before, only the log
   did. The replay buffer keeps running. *All*, pending merge. Issue
   [#8015](https://github.com/obs-rust/obs-studio/issues/8015).
+- **A recording that joins a running encoder starts at once with AV1 VA-API and
+  OpenH264 too.** OBS asks these encoders for a keyframe now, instead of waiting
+  for the next one. A profile with a rate control that the VA-API encoders do
+  not know uses CBR; OBS crashed on it. *Linux* (OpenH264: *All*), pending merge.
+  Issue [#8164](https://github.com/obs-rust/obs-studio/issues/8164).
 - Recordings that put the index at the start of the file, through the custom
   muxer settings `movflags=faststart` (MP4, MOV), `cues_to_front=1` (MKV) or
   `flvflags=add_keyframe_index` (FLV), no longer lose or damage the end of
