@@ -120,7 +120,8 @@ static struct obs_audio_data *eq_filter_audio(void *data, struct obs_audio_data 
 		float sample_delay3 = channel->sample_delay3;
 
 		for (size_t i = 0; i < frames; i++) {
-			const float sample = adata[i];
+			/* Keep non-finite input out of the feedback and delay state. */
+			const float sample = isfinite(adata[i]) ? adata[i] : 0.0f;
 
 			lf_delay0 += lf * (sample - lf_delay0) + EQ_EPSILON;
 			lf_delay1 += lf * (lf_delay0 - lf_delay1);
