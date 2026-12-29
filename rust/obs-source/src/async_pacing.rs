@@ -28,10 +28,10 @@
 //! the front frame when [`Pacing::take_first`] is set. Nothing here keeps
 //! state, takes a lock or calls libobs.
 //!
-//! Every sum and difference wraps, as `uint64_t` does in the C.
+//! The walk uses the same two-sided jump threshold as the first frame.
+//! A small backwards step leaves the clock alone.
 //! Characterized, not endorsed (`test_async_frame_pacing_steps`), and kept:
-//! a timestamp before the passed frame's wraps past [`MAX_TS_VAR`] and
-//! re-anchors; a canvas clock going backwards wraps `sys_offset` and moves
+//! a canvas clock going backwards wraps `sys_offset` and moves
 //! the source clock back (below 0, to near `u64::MAX`); a re-anchoring tick
 //! loses its `sys_offset`; a frame at timestamp 0 seeds `last_frame_ts` 0.
 
@@ -164,7 +164,7 @@ fn ready(
         next_frame = after;
 
         // More timestamp checking and compensating.
-        if next_frame.wrapping_sub(frame_time) > MAX_TS_VAR {
+        if frame_out_of_bounds(frame_time, next_frame) {
             result.last_frame_ts = next_frame.wrapping_sub(frame_offset);
         }
         frame_time = next_frame;
