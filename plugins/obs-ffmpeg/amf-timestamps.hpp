@@ -30,7 +30,7 @@ constexpr int64_t to_obs_ts(int64_t ts, int64_t fps_den)
  * its DTS is `delay_frames` earlier. */
 constexpr int64_t packet_dts(int64_t amf_ts, int64_t delay_frames, int64_t fps_den)
 {
-	return to_obs_ts(amf_ts, fps_den) - delay_frames;
+	return to_obs_ts(amf_ts, fps_den) - delay_frames * fps_den;
 }
 
 } // namespace obs_amf

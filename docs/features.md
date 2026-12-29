@@ -2617,6 +2617,11 @@ area.
   after the new start set it, so the failed start could look like a normal
   stop with no error shown. *All*, pending merge. Issue
   [#7086](https://github.com/obs-rust/obs-studio/issues/7086).
+- **AMD encoder: recordings at 59.94, 29.97 and 23.976 fps keep their frames.**
+  With B-frames, which are on by default for H.264 where the card has them, most
+  packets got a wrong decode time, and the file lost these frames without an
+  error. *Windows*, pending merge. Issue
+  [#8164](https://github.com/obs-rust/obs-studio/issues/8164).
 - Stopping two outputs that share GPU encoding at the same moment (a
   stream and a recording with hardware encoders, stopped together) no
   longer can crash OBS: the last one to stop freed the GPU encoding pool
