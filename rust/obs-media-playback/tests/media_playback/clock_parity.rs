@@ -11,7 +11,10 @@
 //! Where the port differs on purpose: a debug build of the C (`_DEBUG`, MSVC
 //! only) asserts in `mp_clock_advance` that the clock does not step back;
 //! the Rust treats that step as 0 in every build, as the C's release build
-//! does. Not reachable from a release build, so not generated.
+//! does. Not reachable from a release build, so not generated. A frame
+//! estimate that is no number or does not fit an `int64_t` counts as 0 in the
+//! Rust, where the C's conversion is undefined: the cases keep a denominator
+//! and a duration whose estimate fits (Tier 1 covers the rest).
 
 use obs_c_oracle::media_clock::{
     OracleClockWait, oracle_mp_clock_advance, oracle_mp_clock_base_pts, oracle_mp_clock_cache_ts,

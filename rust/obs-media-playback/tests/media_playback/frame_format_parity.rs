@@ -4,7 +4,9 @@
 //!
 //! The mappings take every value of their FFmpeg enum and more: each runs
 //! over a range well past the largest FFmpeg value it reads, plus the `int`
-//! extremes. The channel count runs over every `u8`.
+//! extremes. The channel count runs over every `u8`. The scaler decision runs
+//! over every combination of two values per field of the frame and the
+//! scaler, with and without a scaler.
 //!
 //! Where the port differs on purpose: `mp_format_audio_rate` wraps when
 //! `sample_rate * speed` overflows an `int`, which is undefined in the C.

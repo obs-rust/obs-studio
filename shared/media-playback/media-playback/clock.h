@@ -20,7 +20,8 @@
  * media.c. The hybrid build links the Rust port (rust/obs-media-playback,
  * #7691); the C backend compiles clock.c. The preload cache (cache.c) uses
  * it too, with the mp_clock_seek* and mp_clock_next_ts/cache_ts functions
- * for its cached frames. All times are in nanoseconds. */
+ * for its cached frames. All times are in nanoseconds, except the duration
+ * and frame count of mp_media_get_duration() and _get_frames() at the end. */
 
 #pragma once
 

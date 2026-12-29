@@ -2,13 +2,15 @@
 //! (`shared/media-playback/media-playback/frame-format.c.h`, #7691 step 3a):
 //! what a decoded FFmpeg frame's format, color values, line sizes and sample
 //! rate become in the `obs_source_frame` and `obs_source_audio` that
-//! `mp_media_next_video()` and `mp_media_next_audio()` send.
+//! `mp_media_next_video()` and `mp_media_next_audio()` send, and what the
+//! scaler does for each frame (step 3b).
 //!
 //! Plain values in and out. The FFmpeg values are the [`av`] constants,
 //! which `media.c.h` checks against libavutil's at compile time; the libobs
 //! enums are `u32`s, as in the other ports.
 
-/// The FFmpeg values the description reads (`frame-format.h`'s `MP_AV*`).
+/// The FFmpeg values the description reads (`frame-format.h`'s `MP_AV*` and
+/// `MP_SWS_CS_*`).
 pub mod av {
     // enum AVPixelFormat
     pub const PIX_FMT_NONE: i32 = -1;
@@ -279,16 +281,22 @@ pub const fn audio_rate(sample_rate: i32, speed: i32) -> u32 {
 /// for one it has none for.
 #[must_use]
 pub const fn sws_colorspace(av_space: i32) -> i32 {
-    let _ = av_space;
-    0
+    match av_space {
+        av::COL_SPC_FCC => av::SWS_CS_FCC,
+        av::COL_SPC_BT470BG => av::SWS_CS_ITU624,
+        av::COL_SPC_SMPTE170M => av::SWS_CS_SMPTE170M,
+        av::COL_SPC_SMPTE240M => av::SWS_CS_SMPTE240M,
+        av::COL_SPC_BT2020_NCL => av::SWS_CS_BT2020,
+        // AVCOL_SPC_BT709 and every space the scaler has no matrix for.
+        _ => av::SWS_CS_ITU709,
+    }
 }
 
 /// The scaler's range of an `AVColorRange`: 1 (full) for `AVCOL_RANGE_JPEG`,
 /// else 0.
 #[must_use]
 pub const fn sws_range(av_range: i32) -> i32 {
-    let _ = av_range;
-    -1
+    if av_range == av::COL_RANGE_JPEG { 1 } else { 0 }
 }
 
 /// A frame as the scaler sees it, or the frame the scaler was built for
@@ -323,6 +331,19 @@ pub mod scale {
 /// the next.
 #[must_use]
 pub const fn scale_action(scale_format: i32, frame: ScaleSrc, scaler: Option<ScaleSrc>) -> u32 {
-    let _ = (scale_format, frame, scaler);
-    u32::MAX
+    if scale_format == frame.format {
+        return scale::NONE;
+    }
+    match scaler {
+        Some(s)
+            if s.format == frame.format && s.width == frame.width && s.height == frame.height =>
+        {
+            if s.space == frame.space && s.range == frame.range {
+                scale::KEEP
+            } else {
+                scale::COLOR
+            }
+        }
+        _ => scale::REBUILD,
+    }
 }

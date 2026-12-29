@@ -3,7 +3,8 @@
 //! long the thread waits for the next one, and how the clock moves on after a
 //! loop, a stall or the end of the file. The preload cache's thread uses it
 //! too (step 4), with [`seek`], [`next_ts`] and [`cache_ts`] for its cached
-//! frames.
+//! frames. [`duration`] and [`frames`] answer `mp_media_get_duration()` and
+//! `mp_media_get_frames()` (step 3b).
 //!
 //! Pure arithmetic on plain values. The thread, its lock, the system clock
 //! and FFmpeg stay in `media.c.h`, which passes the fields in and stores what
@@ -223,13 +224,22 @@ pub const fn position_ms(base_pts: i64, speed: i32, start_time: i64) -> i64 {
 /// the measured one where that is longer.
 #[must_use]
 pub const fn duration(header_duration: i64, measured_duration: i64) -> i64 {
-    let _ = (header_duration, measured_duration);
-    -1
+    if measured_duration > header_duration {
+        measured_duration
+    } else {
+        header_duration
+    }
 }
 
 /// The number of video frames: the header's count, or where it has none (0
 /// or less) an estimate from `duration` in microseconds and the average frame
 /// rate `rate_num / rate_den`; `measured_frames` where that is larger.
+///
+/// An estimate that is no number or does not fit an `i64` (a rate of 0/0,
+/// which FFmpeg reports for a stream without an average rate, or n/0) counts
+/// as 0, so the measured count stands. The C converts it to `int64_t`, which
+/// is undefined; on x86-64 that gives `INT64_MIN`, so the measured count
+/// stands there too.
 #[must_use]
 pub fn frames(
     nb_frames: i64,
@@ -238,8 +248,26 @@ pub fn frames(
     rate_den: i32,
     measured_frames: i64,
 ) -> i64 {
-    let _ = (nb_frames, duration, rate_num, rate_den, measured_frames);
-    -1
+    /// 2^63, the first double past `i64::MAX`.
+    const PAST_I64: f64 = 9_223_372_036_854_775_808.0;
+
+    let frames = if nb_frames > 0 {
+        nb_frames
+    } else {
+        // The C's order of operations, so the rounding is the same.
+        let estimate =
+            (duration as f64 / 1_000_000.0 * f64::from(rate_num) / f64::from(rate_den)).ceil();
+        if (-PAST_I64..PAST_I64).contains(&estimate) {
+            estimate as i64
+        } else {
+            0
+        }
+    };
+    if frames > measured_frames {
+        frames
+    } else {
+        measured_frames
+    }
 }
 
 // The preload cache (`cache.c.h`). Its cached frames count from 0, like the

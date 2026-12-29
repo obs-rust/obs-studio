@@ -16,14 +16,15 @@
 
 /* The frame description of the media thread (media.c): what a decoded
  * FFmpeg frame's format, color values, line sizes and sample rate become in
- * the obs_source_frame and obs_source_audio it sends. Plain values in and
- * out: the thread, the scaler, the color matrix and FFmpeg stay in media.c.
+ * the obs_source_frame and obs_source_audio it sends, and what its scaler
+ * does for each frame. Plain values in and out: the thread, the swscale
+ * calls, the color matrix and FFmpeg stay in media.c.
  * The hybrid build links the Rust port (rust/obs-media-playback, #7691); the
  * C backend compiles frame-format.c.
  *
- * The FFmpeg values are named by the MP_AV_* constants below, so neither the
+ * The FFmpeg values are named by the MP_AV_* and MP_SWS_* constants below, so neither the
  * port nor the test oracle needs the FFmpeg headers. media.c checks each one
- * against libavutil's at compile time. */
+ * against FFmpeg's at compile time. */
 
 #pragma once
 
