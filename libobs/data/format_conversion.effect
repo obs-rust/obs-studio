@@ -310,7 +310,7 @@ float PS_I010_PQ_Y_709_2020(FragPos frag_in) : TARGET
 	rgb = rec709_to_rec2020(rgb);
 	rgb = linear_to_st2084(rgb);
 	float y = dot(color_vec0.xyz, rgb) + color_vec0.w;
-	return y * (1023. / 65535.);
+	return saturate(y) * (1023. / 65535.);
 }
 
 float PS_I010_HLG_Y_709_2020(FragPos frag_in) : TARGET
@@ -319,7 +319,7 @@ float PS_I010_HLG_Y_709_2020(FragPos frag_in) : TARGET
 	rgb = rec709_to_rec2020(rgb);
 	rgb = linear_to_hlg(rgb, hdr_lw);
 	float y = dot(color_vec0.xyz, rgb) + color_vec0.w;
-	return y * (1023. / 65535.);
+	return saturate(y) * (1023. / 65535.);
 }
 
 float PS_I010_SRGB_Y(FragPos frag_in) : TARGET
@@ -327,7 +327,7 @@ float PS_I010_SRGB_Y(FragPos frag_in) : TARGET
 	float3 rgb = image.Load(int3(frag_in.pos.xy, 0)).rgb;
 	rgb = srgb_linear_to_nonlinear(rgb);
 	float y = dot(color_vec0.xyz, rgb) + color_vec0.w;
-	return y * (1023. / 65535.);
+	return saturate(y) * (1023. / 65535.);
 }
 
 float2 PS_UV_Wide(FragTexWide frag_in) : TARGET
@@ -497,7 +497,7 @@ float PS_I010_PQ_U_709_2020_WideWide(FragTexWideWide frag_in) : TARGET
 	rgb = rec709_to_rec2020(rgb);
 	rgb = linear_to_st2084(rgb);
 	float u = dot(color_vec1.xyz, rgb) + color_vec1.w;
-	return u * (1023. / 65535.);
+	return saturate(u) * (1023. / 65535.);
 }
 
 float PS_I010_HLG_U_709_2020_WideWide(FragTexWideWide frag_in) : TARGET
@@ -510,7 +510,7 @@ float PS_I010_HLG_U_709_2020_WideWide(FragTexWideWide frag_in) : TARGET
 	rgb = rec709_to_rec2020(rgb);
 	rgb = linear_to_hlg(rgb, hdr_lw);
 	float u = dot(color_vec1.xyz, rgb) + color_vec1.w;
-	return u * (1023. / 65535.);
+	return saturate(u) * (1023. / 65535.);
 }
 
 float PS_I010_SRGB_U_Wide(FragTexWide frag_in) : TARGET
@@ -520,7 +520,7 @@ float PS_I010_SRGB_U_Wide(FragTexWide frag_in) : TARGET
 	float3 rgb = (rgb_left + rgb_right) * 0.5;
 	rgb = srgb_linear_to_nonlinear(rgb);
 	float u = dot(color_vec1.xyz, rgb) + color_vec1.w;
-	return u * (1023. / 65535.);
+	return saturate(u) * (1023. / 65535.);
 }
 
 float PS_I010_PQ_V_709_2020_WideWide(FragTexWideWide frag_in) : TARGET
@@ -533,7 +533,7 @@ float PS_I010_PQ_V_709_2020_WideWide(FragTexWideWide frag_in) : TARGET
 	rgb = rec709_to_rec2020(rgb);
 	rgb = linear_to_st2084(rgb);
 	float v = dot(color_vec2.xyz, rgb) + color_vec2.w;
-	return v * (1023. / 65535.);
+	return saturate(v) * (1023. / 65535.);
 }
 
 float PS_I010_HLG_V_709_2020_WideWide(FragTexWideWide frag_in) : TARGET
@@ -546,7 +546,7 @@ float PS_I010_HLG_V_709_2020_WideWide(FragTexWideWide frag_in) : TARGET
 	rgb = rec709_to_rec2020(rgb);
 	rgb = linear_to_hlg(rgb, hdr_lw);
 	float v = dot(color_vec2.xyz, rgb) + color_vec2.w;
-	return v * (1023. / 65535.);
+	return saturate(v) * (1023. / 65535.);
 }
 
 float PS_I010_SRGB_V_Wide(FragTexWide frag_in) : TARGET
@@ -556,7 +556,7 @@ float PS_I010_SRGB_V_Wide(FragTexWide frag_in) : TARGET
 	float3 rgb = (rgb_left + rgb_right) * 0.5;
 	rgb = srgb_linear_to_nonlinear(rgb);
 	float v = dot(color_vec2.xyz, rgb) + color_vec2.w;
-	return v * (1023. / 65535.);
+	return saturate(v) * (1023. / 65535.);
 }
 
 float3 YUV_to_RGB(float3 yuv)
@@ -803,7 +803,7 @@ float4 PSPlanar444A_12LE_Reverse(FragPos frag_in) : TARGET
 	float y = image.Load(xy0).x;
 	float cb = image1.Load(xy0).x;
 	float cr = image2.Load(xy0).x;
-	float alpha = image3.Load(xy0).x * 16.;
+	float alpha = image3.Load(xy0).x * (65535. / 4095.);
 	float3 yuv = float3(y, cb, cr);
 	yuv *= 65535. / 4095.;
 	float3 rgb = YUV_to_RGB(yuv);
@@ -1059,7 +1059,7 @@ float3 compute_r10l_reverse(float2 pos, bool limited)
 	float4 xyzw = image.Load(int3(pos, 0)).bgra;
 	uint4 xyzw255 = uint4(mad(xyzw, 255., 0.5));
 	uint r = ((xyzw255.z & 0xC0u) >> 6) | (xyzw255.w << 2);
-	uint g = ((xyzw255.y & 0xFu) >> 4) | ((xyzw255.z & 0x3Fu) << 4);
+	uint g = ((xyzw255.y & 0xF0u) >> 4) | ((xyzw255.z & 0x3Fu) << 4);
 	uint b = (xyzw255.x >> 2) | ((xyzw255.y & 0xFu) << 6);
 	float3 rgb = float3(uint3(r, g, b));
 	if (limited)
