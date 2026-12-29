@@ -101,21 +101,44 @@ bool WHIPOutput::Start()
 	return true;
 }
 
-void WHIPOutput::Stop(bool signal)
+void WHIPOutput::StopAt(uint64_t ts)
 {
+	/* Data() ends the stream at the first packet past the stop time. */
+	if (!stream_stop.Request(ts)) {
+		Stop();
+	}
+}
+
+bool WHIPOutput::Stop(bool signal)
+{
+	const bool pending = stream_stop.Cancel();
+	signal = signal || pending;
+
 	std::lock_guard<std::mutex> l(start_stop_mutex);
 	if (start_stop_thread.joinable()) {
 		start_stop_thread.join();
 	}
 
 	start_stop_thread = std::thread(&WHIPOutput::StopThread, this, signal);
+	return pending;
 }
 
 void WHIPOutput::Data(struct encoder_packet *packet)
 {
 	if (!packet) {
-		Stop(false);
-		obs_output_signal_stop(output, OBS_OUTPUT_ENCODE_ERROR);
+		if (!Stop(false)) {
+			obs_output_signal_stop(output, OBS_OUTPUT_ENCODE_ERROR);
+		}
+		return;
+	}
+
+	switch (stream_stop.Packet(*packet)) {
+	case WHIPStopAction::Send:
+		break;
+	case WHIPStopAction::Skip:
+		return;
+	case WHIPStopAction::End:
+		Stop(true);
 		return;
 	}
 
@@ -150,8 +173,9 @@ void WHIPOutput::Data(struct encoder_packet *packet)
 	}
 
 	if (missing_video_layer) {
-		Stop(false);
-		obs_output_signal_stop(output, OBS_OUTPUT_ENCODE_ERROR);
+		if (!Stop(false)) {
+			obs_output_signal_stop(output, OBS_OUTPUT_ENCODE_ERROR);
+		}
 		return;
 	}
 
@@ -344,13 +368,15 @@ bool WHIPOutput::Setup()
 			break;
 		case rtc::PeerConnection::State::Disconnected:
 			do_log(LOG_INFO, "PeerConnection state is now: Disconnected");
-			Stop(false);
-			obs_output_signal_stop(output, OBS_OUTPUT_DISCONNECTED);
+			if (!Stop(false)) {
+				obs_output_signal_stop(output, OBS_OUTPUT_DISCONNECTED);
+			}
 			break;
 		case rtc::PeerConnection::State::Failed:
 			do_log(LOG_INFO, "PeerConnection state is now: Failed");
-			Stop(false);
-			obs_output_signal_stop(output, OBS_OUTPUT_ERROR);
+			if (!Stop(false)) {
+				obs_output_signal_stop(output, OBS_OUTPUT_ERROR);
+			}
 			break;
 		case rtc::PeerConnection::State::Closed:
 			do_log(LOG_INFO, "PeerConnection state is now: Closed");
@@ -654,6 +680,7 @@ void WHIPOutput::StartThread()
 		return;
 	}
 
+	stream_stop.Begin();
 	obs_output_begin_data_capture(output, 0);
 	running = true;
 }
@@ -818,8 +845,8 @@ void register_whip_output()
 	info.start = [](void *priv_data) -> bool {
 		return static_cast<WHIPOutput *>(priv_data)->Start();
 	};
-	info.stop = [](void *priv_data, uint64_t) {
-		static_cast<WHIPOutput *>(priv_data)->Stop();
+	info.stop = [](void *priv_data, uint64_t ts) {
+		static_cast<WHIPOutput *>(priv_data)->StopAt(ts);
 	};
 	info.encoded_packet = [](void *priv_data, struct encoder_packet *packet) {
 		static_cast<WHIPOutput *>(priv_data)->Data(packet);
