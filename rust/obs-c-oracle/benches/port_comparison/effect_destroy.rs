@@ -146,7 +146,12 @@ fn c_destroy() -> c_long {
 pub fn benchmarks(criterion: &mut Criterion) {
     // SAFETY: the bench is the recorder's only user in this process.
     unsafe { oracle_destroy_set_recording(false) };
-    pair(criterion, "effect_destroy/destroy/6_params", rust_destroy, c_destroy);
+    pair(
+        criterion,
+        "effect_destroy/destroy/6_params",
+        rust_destroy,
+        c_destroy,
+    );
     // SAFETY: as above.
     unsafe { oracle_destroy_set_recording(true) };
 }

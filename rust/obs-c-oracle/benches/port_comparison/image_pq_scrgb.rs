@@ -49,7 +49,12 @@ pub fn benchmarks(criterion: &mut Criterion) {
             // SAFETY: dst_size writable and src_size readable bytes, not
             // overlapping.
             unsafe {
-                gs_image_pq10_to_scrgb(out.as_mut_ptr(), dst_size, black_box(src.as_ptr()), src_size);
+                gs_image_pq10_to_scrgb(
+                    out.as_mut_ptr(),
+                    dst_size,
+                    black_box(src.as_ptr()),
+                    src_size,
+                );
             }
             sum(&out)
         },
@@ -58,7 +63,12 @@ pub fn benchmarks(criterion: &mut Criterion) {
             // SAFETY: as above; dst holds 8 bytes per source texel, which is
             // what the C writes.
             unsafe {
-                oracle_gs_image_pq10_to_scrgb(out.as_mut_ptr(), dst_size, black_box(src.as_ptr()), src_size);
+                oracle_gs_image_pq10_to_scrgb(
+                    out.as_mut_ptr(),
+                    dst_size,
+                    black_box(src.as_ptr()),
+                    src_size,
+                );
             }
             sum(&out)
         },

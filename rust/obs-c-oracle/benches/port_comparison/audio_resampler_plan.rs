@@ -101,5 +101,10 @@ fn c_plans() -> u64 {
 }
 
 pub fn benchmarks(criterion: &mut Criterion) {
-    pair(criterion, "audio_resampler_plan/plans/128", rust_plans, c_plans);
+    pair(
+        criterion,
+        "audio_resampler_plan/plans/128",
+        rust_plans,
+        c_plans,
+    );
 }

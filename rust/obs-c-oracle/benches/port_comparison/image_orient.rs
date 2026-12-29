@@ -48,7 +48,13 @@ pub fn benchmarks(criterion: &mut Criterion) {
             let mut out = rust_out.borrow_mut();
             // SAFETY: two buffers of W * H * 4 bytes, not overlapping.
             unsafe {
-                gs_ffmpeg_image_orient_copy(out.as_mut_ptr(), black_box(src.as_ptr()), W, H, ORIENT);
+                gs_ffmpeg_image_orient_copy(
+                    out.as_mut_ptr(),
+                    black_box(src.as_ptr()),
+                    W,
+                    H,
+                    ORIENT,
+                );
             }
             sum(&out)
         },
@@ -56,7 +62,13 @@ pub fn benchmarks(criterion: &mut Criterion) {
             let mut out = c_out.borrow_mut();
             // SAFETY: as above; the C reads and writes exactly that much.
             unsafe {
-                oracle_gs_ffmpeg_image_orient_copy(out.as_mut_ptr(), black_box(src.as_ptr()), W, H, ORIENT);
+                oracle_gs_ffmpeg_image_orient_copy(
+                    out.as_mut_ptr(),
+                    black_box(src.as_ptr()),
+                    W,
+                    H,
+                    ORIENT,
+                );
             }
             sum(&out)
         },

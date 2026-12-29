@@ -13,14 +13,13 @@ use core::ffi::c_int;
 use criterion::Criterion;
 use obs_c_oracle::audio_resampler_drift::{
     Comp, oracle_audio_resampler_comp_count, oracle_audio_resampler_comp_delta,
-    oracle_audio_resampler_comp_set_error,
-    oracle_audio_resampler_comp_step, oracle_audio_resampler_output_frames,
+    oracle_audio_resampler_comp_set_error, oracle_audio_resampler_comp_step,
+    oracle_audio_resampler_output_frames,
 };
 use obs_media_io::audio_resampler_drift::Compensation;
 use obs_media_io::ffi::audio_resampler_drift::{
     audio_resampler_comp_count, audio_resampler_comp_delta, audio_resampler_comp_set_error,
-    audio_resampler_comp_step,
-    audio_resampler_output_frames,
+    audio_resampler_comp_step, audio_resampler_output_frames,
 };
 use std::hint::black_box;
 
@@ -85,5 +84,10 @@ fn c_packets() -> u64 {
 }
 
 pub fn benchmarks(criterion: &mut Criterion) {
-    pair(criterion, "audio_resampler_drift/packets/64", rust_packets, c_packets);
+    pair(
+        criterion,
+        "audio_resampler_drift/packets/64",
+        rust_packets,
+        c_packets,
+    );
 }

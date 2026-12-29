@@ -19,7 +19,8 @@ const MSEC: u64 = 1_000_000;
 
 type SampleTime = fn(i32, f32, u64, u64, u64, usize, usize) -> f32;
 
-const RUST: SampleTime = |m, v, s, d, ts, rate, i| obs_source_transition_sample_time(m, v, s, d, ts, rate, i);
+const RUST: SampleTime =
+    |m, v, s, d, ts, rate, i| obs_source_transition_sample_time(m, v, s, d, ts, rate, i);
 // SAFETY: plain values; the benchmarks never pass a rate of 0.
 const C: SampleTime = |m, v, s, d, ts, rate, i| unsafe {
     oracle_obs_source_transition_sample_time(m, v, s, d, ts, rate, i)
@@ -51,8 +52,7 @@ pub(crate) fn benchmarks(criterion: &mut Criterion) {
             block(C, start, ts, rate),
             "benchmark fixture differs: {name}"
         );
-        let mut group =
-            criterion.benchmark_group(format!("source_transition_sample_time/{name}"));
+        let mut group = criterion.benchmark_group(format!("source_transition_sample_time/{name}"));
         group.throughput(Throughput::Elements(FRAMES as u64));
         group.bench_function("rust", |b| {
             b.iter(|| black_box(block(RUST, start, ts, rate)))

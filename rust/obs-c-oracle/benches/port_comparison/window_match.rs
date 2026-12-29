@@ -14,14 +14,15 @@ use super::pair;
 
 use criterion::Criterion;
 use obs_c_oracle::window_match::{
-    oracle_ms_window_match_decode, oracle_ms_window_match_encode, oracle_ms_window_match_is_generic_class,
-    oracle_ms_window_match_is_internal_exe, oracle_ms_window_match_is_untitled_explorer,
-    oracle_ms_window_match_is_uwp_class, oracle_ms_window_match_rating, oracle_ms_window_match_split,
+    oracle_ms_window_match_decode, oracle_ms_window_match_encode,
+    oracle_ms_window_match_is_generic_class, oracle_ms_window_match_is_internal_exe,
+    oracle_ms_window_match_is_untitled_explorer, oracle_ms_window_match_is_uwp_class,
+    oracle_ms_window_match_rating, oracle_ms_window_match_split,
 };
 use obs_util::ffi::window_match::{
     ms_window_match_decode, ms_window_match_encode, ms_window_match_is_generic_class,
-    ms_window_match_is_internal_exe, ms_window_match_is_untitled_explorer, ms_window_match_is_uwp_class,
-    ms_window_match_rating, ms_window_match_split,
+    ms_window_match_is_internal_exe, ms_window_match_is_untitled_explorer,
+    ms_window_match_is_uwp_class, ms_window_match_rating, ms_window_match_split,
 };
 use std::ffi::{CStr, c_char};
 use std::hint::black_box;
@@ -36,7 +37,11 @@ const EXES: [&CStr; 8] = [
     c"obs64.exe",
     c"time.exe",
 ];
-const CLASSES: [&CStr; 3] = [c"Chrome_WidgetWin_1", c"Windows.UI.Core.CoreWindow", c"UnrealWindow"];
+const CLASSES: [&CStr; 3] = [
+    c"Chrome_WidgetWin_1",
+    c"Windows.UI.Core.CoreWindow",
+    c"UnrealWindow",
+];
 
 fn exe(i: usize) -> *const c_char {
     EXES[i % EXES.len()].as_ptr()
@@ -66,7 +71,14 @@ macro_rules! windows {
                     // the oracle's binding is not.
                     #[allow(unused_unsafe)]
                     let r = unsafe {
-                        $rating(priority, uwp, generic, i % 4 == 0, i % 3 != 0, black_box((i % 9) - 4))
+                        $rating(
+                            priority,
+                            uwp,
+                            generic,
+                            i % 4 == 0,
+                            i % 3 != 0,
+                            black_box((i % 9) - 4),
+                        )
                     };
                     acc = mix(acc, r.cast_unsigned());
                 }
@@ -96,7 +108,12 @@ fn c_windows() -> u32 {
     )
 }
 
-const TITLES: [&CStr; 4] = [c"OBS 31.0: Scenes # 2", c"Untitled - Notepad", c"#3A#22: x", c"game"];
+const TITLES: [&CStr; 4] = [
+    c"OBS 31.0: Scenes # 2",
+    c"Untitled - Notepad",
+    c"#3A#22: x",
+    c"game",
+];
 
 /// One pass over the 32 windows' saved strings with each side's codec:
 /// encode the title, class and exe into one string, split it, and decode
@@ -121,7 +138,11 @@ macro_rules! codec {
                 // stack buffer.
                 #[allow(unused_unsafe)]
                 let len = unsafe {
-                    $encode(black_box(part), joined.as_mut_ptr().add(pos), joined.len() - pos)
+                    $encode(
+                        black_box(part),
+                        joined.as_mut_ptr().add(pos),
+                        joined.len() - pos,
+                    )
                 };
                 pos += len;
             }
@@ -144,14 +165,27 @@ macro_rules! codec {
 }
 
 fn rust_codec() -> u32 {
-    codec!(ms_window_match_encode, ms_window_match_split, ms_window_match_decode)
+    codec!(
+        ms_window_match_encode,
+        ms_window_match_split,
+        ms_window_match_decode
+    )
 }
 
 fn c_codec() -> u32 {
-    codec!(oracle_ms_window_match_encode, oracle_ms_window_match_split, oracle_ms_window_match_decode)
+    codec!(
+        oracle_ms_window_match_encode,
+        oracle_ms_window_match_split,
+        oracle_ms_window_match_decode
+    )
 }
 
 pub fn benchmarks(criterion: &mut Criterion) {
-    pair(criterion, "window_match/windows/32", rust_windows, c_windows);
+    pair(
+        criterion,
+        "window_match/windows/32",
+        rust_windows,
+        c_windows,
+    );
     pair(criterion, "window_match/codec/32", rust_codec, c_codec);
 }

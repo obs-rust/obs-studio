@@ -29,9 +29,17 @@ const DEVICES: [(&CStr, &CStr, u32); 8] = [
     (c"BuiltInSpeakerDevice", c"MacBook Pro Speakers", 8),
     (c"BuiltInMicrophoneDevice", c"MacBook Pro Microphone", 0),
     (c"BlackHole2ch_UID", c"BlackHole 2ch", 8),
-    (c"AppleUSBAudioEngine:Generic:USB Audio:14200000:2", c"USB Audio", 8),
+    (
+        c"AppleUSBAudioEngine:Generic:USB Audio:14200000:2",
+        c"USB Audio",
+        8,
+    ),
     (c"com.rogueamoeba.Loopback:A1B2C3", c"Loopback Audio", 8),
-    (c"AppleHDAEngineOutputDP:3,0,1,0:0:{2D4C-9A1B}", c"LG UltraFine", 8),
+    (
+        c"AppleHDAEngineOutputDP:3,0,1,0:0:{2D4C-9A1B}",
+        c"LG UltraFine",
+        8,
+    ),
     (c"ZoomAudioDevice", c"ZoomAudioDevice", 8),
     (c"VBAudioVACDevice_VBCable", c"VB-Cable", 8),
 ];
@@ -62,7 +70,13 @@ fn walk(s: &Side) -> u64 {
                 continue;
             }
             acc = mix(acc, u64::from((s.is_input)(black_box(uid.as_ptr()))));
-            acc = mix(acc, u64::from((s.names_match)(name.as_ptr(), black_box(DEVICES[2].1.as_ptr()))));
+            acc = mix(
+                acc,
+                u64::from((s.names_match)(
+                    name.as_ptr(),
+                    black_box(DEVICES[2].1.as_ptr()),
+                )),
+            );
         }
     }
     acc

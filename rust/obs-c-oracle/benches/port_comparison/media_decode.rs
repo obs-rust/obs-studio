@@ -7,7 +7,12 @@
 use std::ffi::c_void;
 
 use criterion::Criterion;
-use obs_c_oracle::media_decode::{OracleDecodePacket, OracleDecodeScript, OracleDecodeState, obs_media_decode_of, oracle_decode_media_free, oracle_decode_media_new, oracle_decode_packet_new, oracle_decode_state, oracle_mp_decode_flush, oracle_mp_decode_free, oracle_mp_decode_init, oracle_mp_decode_next, oracle_mp_decode_push_packet};
+use obs_c_oracle::media_decode::{
+    OracleDecodePacket, OracleDecodeScript, OracleDecodeState, obs_media_decode_of,
+    oracle_decode_media_free, oracle_decode_media_new, oracle_decode_packet_new,
+    oracle_decode_state, oracle_mp_decode_flush, oracle_mp_decode_free, oracle_mp_decode_init,
+    oracle_mp_decode_next, oracle_mp_decode_push_packet,
+};
 use obs_media_playback::ffi::decode as rust;
 
 const PACKETS: i64 = 60;

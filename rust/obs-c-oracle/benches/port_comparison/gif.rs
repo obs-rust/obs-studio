@@ -10,11 +10,11 @@ use core::ptr;
 
 use criterion::Criterion;
 use obs_c_oracle::gif as c;
-use obs_graphics::gif_blocks::NsgifError;
 use obs_graphics::ffi::gif::{
     BitmapCbVt, NsgifCtx, nsgif_create, nsgif_data_complete, nsgif_data_scan, nsgif_destroy,
     nsgif_frame_decode,
 };
+use obs_graphics::gif_blocks::NsgifError;
 
 use crate::pair;
 
@@ -111,7 +111,10 @@ pub fn benchmarks(criterion: &mut Criterion) {
                     let mut b = ptr::null_mut();
                     let d = c::oracle_nsgif_frame_decode(g, f, &mut b);
                     assert_eq!(d, NSGIF_OK, "oracle_nsgif_frame_decode of frame {f}");
-                    assert!(!b.is_null(), "oracle_nsgif_frame_decode of frame {f}: no bitmap");
+                    assert!(
+                        !b.is_null(),
+                        "oracle_nsgif_frame_decode of frame {f}: no bitmap"
+                    );
                     sum += last_pixel(b);
                 }
                 c::oracle_nsgif_destroy(g);

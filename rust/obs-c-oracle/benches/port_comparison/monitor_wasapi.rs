@@ -24,7 +24,10 @@ const PACKET_NS: u64 = 21_333_333;
 /// Case `i`: a mask and channel count, and the packet's video timestamp
 /// (a new one every 8 packets, 0 every 29th).
 fn case(i: u32) -> (u32, u32, u64) {
-    let mask = MASKS.get(usize::try_from(i % 8).unwrap_or(0)).copied().unwrap_or(0);
+    let mask = MASKS
+        .get(usize::try_from(i % 8).unwrap_or(0))
+        .copied()
+        .unwrap_or(0);
     let channels = i % 11;
     let video = if i.is_multiple_of(29) {
         0
@@ -58,7 +61,9 @@ fn c_cases() -> u64 {
         // SAFETY: plain integers.
         let layout = unsafe { oracle_audio_monitor_speaker_layout(mask, channels) };
         // SAFETY: live locals to write.
-        unsafe { oracle_audio_monitor_track_video_ts(&raw mut prev, &raw mut count, video, PACKET_NS) };
+        unsafe {
+            oracle_audio_monitor_track_video_ts(&raw mut prev, &raw mut count, video, PACKET_NS)
+        };
         acc = mix(acc, u64::from(layout.cast_unsigned()));
         acc = mix(acc, prev ^ count);
     }

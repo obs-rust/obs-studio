@@ -62,7 +62,12 @@ pub fn benchmarks(criterion: &mut Criterion) {
     super::pair(
         criterion,
         "module_load_rules/version",
-        || obs_module_load_rules_version_ok(obs_module_load_rules_version_word(PLUGIN_VER), API_VER),
+        || {
+            obs_module_load_rules_version_ok(
+                obs_module_load_rules_version_word(PLUGIN_VER),
+                API_VER,
+            )
+        },
         // SAFETY: plain values.
         || unsafe {
             oracle_obs_module_load_rules_version_ok(

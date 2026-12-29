@@ -52,7 +52,10 @@ fn run(route: Route, raw_button: RawButton) -> u32 {
         let mut slot = 0_u32;
         // SAFETY: each pointer points to a live local.
         let b = unsafe { raw_button(response_type, &event_type, &detail, &raw mut slot) };
-        acc = acc.wrapping_mul(31).wrapping_add(b as u32).wrapping_add(slot);
+        acc = acc
+            .wrapping_mul(31)
+            .wrapping_add(b as u32)
+            .wrapping_add(slot);
     }
     acc
 }

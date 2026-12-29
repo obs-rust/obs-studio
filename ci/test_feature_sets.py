@@ -185,7 +185,10 @@ class FeatureSetLanesTest(unittest.TestCase):
         self.assertTrue(local_gate.FEATURE_TEST_SETS)
         for args in local_gate.FEATURE_TEST_SETS:
             with self.subTest(args=args):
-                self.assertIn(["soldr", "cargo", "test", *args, "--locked"], calls)
+                self.assertIn(
+                    ["soldr", "cargo", "test", *args, "--locked", *local_gate.cargo_test_quiet_args()],
+                    calls,
+                )
 
 
 if __name__ == "__main__":

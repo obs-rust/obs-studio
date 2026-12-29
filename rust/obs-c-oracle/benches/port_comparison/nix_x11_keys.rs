@@ -73,10 +73,7 @@ fn keyboard() -> Keyboard {
 fn query(i: usize) -> (c_int, c_int) {
     let key = 1 + (i * 37) % CODES;
     let sym = 0x20 + (i * 53) % CODES + if i.is_multiple_of(2) { 0 } else { 0x1000 };
-    (
-        c_int::try_from(key).unwrap(),
-        c_int::try_from(sym).unwrap(),
-    )
+    (c_int::try_from(key).unwrap(), c_int::try_from(sym).unwrap())
 }
 
 fn rust_queries(k: &Keyboard) -> u32 {

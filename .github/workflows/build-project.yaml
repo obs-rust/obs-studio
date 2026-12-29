@@ -1932,16 +1932,21 @@ jobs:
       # clang-format, gersemi and soldr cargo test --workspace --locked.
       # The ci/ self-tests run in the Checks job on the standard pool (#427).
       - name: Local Gate (lint) 🧪
-        id: local-gate
         if: github.event_name != 'merge_group'
         env:
           OBS_GATE_SKIP_SELF_TEST: "1"
           # Keep uvx formatter executables out of the shared runner cache (#7515).
           UV_CACHE_DIR: ${{ runner.temp }}/uv-fast-gate
           UV_LINK_MODE: copy
+        run: uv run --no-project ci/local_gate.py --lane lint
+
+      - name: Local Gate (dylint) 🦀
+        id: local-gate-dylint
+        if: github.event_name != 'merge_group'
+        env:
           BASE: ${{ github.event.merge_group.base_sha || github.event.pull_request.base.sha || github.sha }}
         run: |
-          uv run --no-project ci/local_gate.py --lane lint --lane dylint
+          uv run --no-project ci/local_gate.py --lane dylint
           git fetch -q --depth=1 origin "${BASE}"
           # Writes key=/name= to $GITHUB_OUTPUT; surfaces touched by the change
           # leave name= empty, which skips the upload below.
@@ -1957,11 +1962,11 @@ jobs:
         run: uv run --no-project ci/local_gate.py --lane lint --queue-checks
 
       - name: Upload Dylint Lane Proof 🧾
-        if: github.event_name != 'merge_group' && steps.local-gate.outputs.name != ''
+        if: github.event_name != 'merge_group' && steps.local-gate-dylint.outputs.name != ''
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
         with:
           overwrite: true
-          name: ${{ steps.local-gate.outputs.name }}
+          name: ${{ steps.local-gate-dylint.outputs.name }}
           path: ${{ runner.temp }}/dylint-lane-proof
           retention-days: 3
           if-no-files-found: error
@@ -2994,7 +2999,7 @@ jobs:
         run: soldr cargo clippy --locked --workspace --all-targets --target aarch64-apple-darwin -- -D warnings
 
       - name: Check Formatting 🎨
-        run: soldr cargo fmt --all --check
+        run: uv run --no-project ci/local_gate.py --only rustfmt
 
       # Same changed-crate selector as the former PR consumer; queue/master
       # select the workspace. Build includes doctests and all native variants.
@@ -3521,7 +3526,7 @@ jobs:
 
       - name: Run Rust Tests 🧪
         if: github.event_name == 'merge_group' || needs.check-event.outputs.deferred != 'true'
-        run: soldr cargo test --workspace --locked
+        run: soldr cargo test --workspace --locked -- --quiet
 
       - name: Run Clippy 📎
         if: github.event_name != 'merge_group'
@@ -3532,7 +3537,7 @@ jobs:
         run: uv run --no-project ci/windows_clippy_retry.py -- soldr cargo clippy --locked --workspace --all-targets -- -D warnings
 
       - name: Check Formatting 🎨
-        run: soldr cargo fmt --all --check
+        run: uv run --no-project ci/local_gate.py --only rustfmt
 
       # rust/obs-build's Qt SDK resolver against the published obs-studio-libs
       # SDK for this runner's OS (#1878). Only Qt SDK paths and full runs

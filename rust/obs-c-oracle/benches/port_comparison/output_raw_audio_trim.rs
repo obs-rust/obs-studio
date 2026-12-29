@@ -68,5 +68,10 @@ fn c() -> u64 {
 }
 
 pub fn benchmarks(criterion: &mut Criterion) {
-    pair(criterion, "output_raw_audio_trim/prepare_audio/1024", rust, c);
+    pair(
+        criterion,
+        "output_raw_audio_trim/prepare_audio/1024",
+        rust,
+        c,
+    );
 }

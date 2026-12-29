@@ -90,8 +90,11 @@ fn rust_side(current: &[OrderInfo], order: &[OrderInfo]) -> u64 {
     }
     for movement in 0..4 {
         for flags in 0..4 {
-            let a = obs_scene_item_order_anchor(black_box(movement), flags & 1 != 0, flags & 2 != 0);
-            acc = acc.wrapping_mul(31).wrapping_add(u64::from(a.unsigned_abs()));
+            let a =
+                obs_scene_item_order_anchor(black_box(movement), flags & 1 != 0, flags & 2 != 0);
+            acc = acc
+                .wrapping_mul(31)
+                .wrapping_add(u64::from(a.unsigned_abs()));
         }
     }
     acc
@@ -113,7 +116,9 @@ fn c_side(current: &[OracleOrderInfo], order: &[OracleOrderInfo]) -> u64 {
         let head = head - 1;
         let mut end = head + 1;
         // SAFETY: as above, head < len; an index past the end is not read.
-        while unsafe { oracle_obs_scene_item_order_in_group_run(order.as_ptr(), order.len(), head, end) } {
+        while unsafe {
+            oracle_obs_scene_item_order_in_group_run(order.as_ptr(), order.len(), head, end)
+        } {
             end += 1;
         }
         acc = acc.wrapping_mul(31).wrapping_add(end as u64);
@@ -122,9 +127,15 @@ fn c_side(current: &[OracleOrderInfo], order: &[OracleOrderInfo]) -> u64 {
         for flags in 0..4 {
             // SAFETY: plain values in, an int out.
             let a = unsafe {
-                oracle_obs_scene_item_order_anchor(black_box(movement), flags & 1 != 0, flags & 2 != 0)
+                oracle_obs_scene_item_order_anchor(
+                    black_box(movement),
+                    flags & 1 != 0,
+                    flags & 2 != 0,
+                )
             };
-            acc = acc.wrapping_mul(31).wrapping_add(u64::from(a.unsigned_abs()));
+            acc = acc
+                .wrapping_mul(31)
+                .wrapping_add(u64::from(a.unsigned_abs()));
         }
     }
     acc

@@ -32,7 +32,11 @@ fn keymap() -> Vec<[u32; 2]> {
     (FIRST..u32::try_from(MAX_KEYCODES).unwrap())
         .map(|code| {
             let sym = syms[usize::try_from(code).unwrap() % syms.len()];
-            let lower = if (0x41..=0x5a).contains(&sym) { sym + 0x20 } else { sym };
+            let lower = if (0x41..=0x5a).contains(&sym) {
+                sym + 0x20
+            } else {
+                sym
+            };
             [lower, sym]
         })
         .collect()
@@ -77,17 +81,27 @@ fn run(keymap: &[[u32; 2]], row: RowFn, focused: FocusedFn) -> u32 {
             );
         }
     }
-    let mut acc = obs_to_key.iter().fold(0_u32, |a, &v| a.wrapping_mul(31).wrapping_add(v));
+    let mut acc = obs_to_key
+        .iter()
+        .fold(0_u32, |a, &v| a.wrapping_mul(31).wrapping_add(v));
     for pressed in [true, false] {
         for i in 0..EVENTS {
             let scancode = black_box(i * 37 % 248);
             let mut key: c_int = 0;
             // SAFETY: as above.
             let hit = unsafe {
-                focused(scancode, pressed, key_to_sym[0].as_ptr(), pressed_as.as_mut_ptr(), &raw mut key)
+                focused(
+                    scancode,
+                    pressed,
+                    key_to_sym[0].as_ptr(),
+                    pressed_as.as_mut_ptr(),
+                    &raw mut key,
+                )
             };
             acc = acc.wrapping_mul(31).wrapping_add(u32::from(hit));
-            acc = acc.wrapping_mul(31).wrapping_add(u32::from_ne_bytes(key.to_ne_bytes()));
+            acc = acc
+                .wrapping_mul(31)
+                .wrapping_add(u32::from_ne_bytes(key.to_ne_bytes()));
         }
     }
     acc
@@ -98,7 +112,19 @@ pub fn benchmarks(criterion: &mut Criterion) {
     pair(
         criterion,
         "nix_wayland_keys/keymap_and_keys/248",
-        || run(&keymap, obs_nix_wayland_keys_row, obs_nix_wayland_keys_focused),
-        || run(&keymap, oracle_obs_nix_wayland_keys_row, oracle_obs_nix_wayland_keys_focused),
+        || {
+            run(
+                &keymap,
+                obs_nix_wayland_keys_row,
+                obs_nix_wayland_keys_focused,
+            )
+        },
+        || {
+            run(
+                &keymap,
+                oracle_obs_nix_wayland_keys_row,
+                oracle_obs_nix_wayland_keys_focused,
+            )
+        },
     );
 }

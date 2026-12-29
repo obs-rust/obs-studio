@@ -45,7 +45,10 @@ fn block(criterion: &mut Criterion, name: &str, channels: usize) {
             bits(&buf[..8])
         }
     };
-    let (mut rust, mut c) = (run(obs_source_volume_mul_block), run(oracle_obs_source_volume_mul_block));
+    let (mut rust, mut c) = (
+        run(obs_source_volume_mul_block),
+        run(oracle_obs_source_volume_mul_block),
+    );
     // The fixture: one pass over the whole buffer on both sides.
     let (mut r, mut o) = (samples(FRAMES * channels), samples(FRAMES * channels));
     // SAFETY: as above.
@@ -58,7 +61,9 @@ fn block(criterion: &mut Criterion, name: &str, channels: usize) {
 }
 
 fn data(criterion: &mut Criterion, name: &str, channels: usize) {
-    let down: Vec<f32> = (0..FRAMES).map(|i| 1.0 / (1u32 << (i % 4)) as f32).collect();
+    let down: Vec<f32> = (0..FRAMES)
+        .map(|i| 1.0 / (1u32 << (i % 4)) as f32)
+        .collect();
     let up: Vec<f32> = (0..FRAMES).map(|i| (1u32 << (i % 4)) as f32).collect();
     let run = |f: Data| {
         let mut buf = samples(FRAMES * channels);
@@ -76,8 +81,13 @@ fn data(criterion: &mut Criterion, name: &str, channels: usize) {
             bits(&buf[..8])
         }
     };
-    let (mut rust, mut c) = (run(obs_source_volume_mul_data), run(oracle_obs_source_volume_mul_data));
-    let ramp: Vec<f32> = (0..FRAMES).map(|i| i as f32 / (FRAMES - 1) as f32).collect();
+    let (mut rust, mut c) = (
+        run(obs_source_volume_mul_data),
+        run(oracle_obs_source_volume_mul_data),
+    );
+    let ramp: Vec<f32> = (0..FRAMES)
+        .map(|i| i as f32 / (FRAMES - 1) as f32)
+        .collect();
     let (mut r, mut o) = (samples(FRAMES), samples(FRAMES));
     // SAFETY: FRAMES samples and volumes.
     unsafe {
