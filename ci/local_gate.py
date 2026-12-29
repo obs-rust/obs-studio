@@ -398,7 +398,8 @@ def toolchain_gcc_ld() -> str:
 # ci/ tests that need soldr on PATH (they skip without it).
 SOLDR_SELF_TESTS = "test_local_gate_probe.py"
 
-SELF_TEST_MAX_WORKERS = 8
+SELF_TEST_MAX_WORKERS = 32
+SELF_TEST_TOP_SLOWEST = 10
 SELF_TEST_TIMEOUT = 600
 # The offline verifier performs many serial Git object lookups. Shared worker
 # hosts can take >600 s even though an isolated run took 160 s (Refs #4896).
@@ -412,7 +413,6 @@ SELF_TEST_SLOW_FIRST = (
     "test_pulse_monitor_device.py",
     "test_rust_static_link_support.py",
     "test_client_checks.py",
-    "test_scope_completeness.py",
     "test_windows_package_arguments.py",
     "test_sanitize_harness.py",
     "test_browser_submodule.py",
@@ -431,9 +431,69 @@ def ordered_self_test_files(paths: list[Path]) -> list[Path]:
 
 
 def self_test_workers() -> int:
-    """CPUs this process may use (cgroup and affinity aware), at most 8."""
-    usable = getattr(os, "process_cpu_count", os.cpu_count)() or 1
-    return max(1, min(SELF_TEST_MAX_WORKERS, usable))
+    """CPUs this process may use (cgroup and affinity aware), at most 32 (#8230).
+
+    Set OBS_GATE_SELF_TEST_WORKERS to override on constrained or dedicated hosts.
+    """
+    override = os.environ.get("OBS_GATE_SELF_TEST_WORKERS", "").strip()
+    if override:
+        try:
+            workers = int(override)
+        except ValueError:
+            workers = 0
+        if workers < 1:
+            raise SystemExit(
+                f"OBS_GATE_SELF_TEST_WORKERS must be a positive integer, not {override!r}"
+            )
+        return workers
+    return max(1, min(SELF_TEST_MAX_WORKERS, cpu_limit()))
+
+
+def self_test_compact(quiet: bool = False) -> bool:
+    """Suppress per-file `ok` chatter in CI (or --quiet), unless verbose opt-out is set (#8230)."""
+    if os.environ.get("OBS_GATE_VERBOSE_SELF_TEST") == "1":
+        return False
+    return quiet or bool(os.environ.get("GITHUB_ACTIONS"))
+
+
+def _emit_self_test_summary(
+    results: list[tuple[str, int, float]],
+    elapsed: float,
+    workers: int,
+    *,
+    compact: bool,
+) -> None:
+    if not compact:
+        return
+    total = len(results)
+    failed_count = sum(1 for _, code, _ in results if code != 0)
+    passed = total - failed_count
+    status = (
+        f"{passed}/{total} passed"
+        if failed_count == 0
+        else f"{passed}/{total} passed, {failed_count} failed"
+    )
+    print(f"+ unittest: {status} in {elapsed:.1f}s ({workers} workers)", flush=True)
+    top = sorted(results, key=lambda item: (-item[2], item[0]))[:SELF_TEST_TOP_SLOWEST]
+    if top:
+        print(f"  top {len(top)} slowest modules:", flush=True)
+        for name, code, secs in top:
+            suffix = " [FAIL]" if code != 0 else ""
+            print(f"    {secs:6.1f}s {name}{suffix}", flush=True)
+    summary_path = os.environ.get("GITHUB_STEP_SUMMARY", "").strip()
+    if summary_path:
+        lines = [
+            "### `ci/` Self-Tests",
+            "",
+            f"{status} in {elapsed:.1f}s ({workers} workers)",
+            "",
+            "| Module | Duration | Status |",
+            "| --- | ---: | --- |",
+            *(f"| `{name}` | {secs:.1f}s | {'ok' if code == 0 else 'FAIL'} |" for name, code, secs in top),
+            "",
+        ]
+        with open(summary_path, "a", encoding="utf-8") as fh:
+            fh.write("\n".join(lines))
 
 
 def subprocess_output(stdout: str | bytes | None, stderr: str | bytes | None) -> str:
@@ -474,7 +534,7 @@ LINUX_ONLY_SELF_TESTS = frozenset({
 })
 
 
-def self_test(*, evidence: bool = True) -> None:  # noqa: C901
+def self_test(*, evidence: bool = True, quiet: bool = False) -> None:  # noqa: C901
     """The gate's and the repo layout's unit tests: every ci/test_*.py.
 
     CI runs them in the Checks job (check-format.yaml) and sets
@@ -537,7 +597,10 @@ def self_test(*, evidence: bool = True) -> None:  # noqa: C901
         return path.name, code, output, time.monotonic() - start
 
     workers = self_test_workers()
+    compact = self_test_compact(quiet=quiet)
+    started = time.monotonic()
     print(f"+ unittest: {len(files)} ci/test_*.py files, {workers} at a time", flush=True)
+    results: list[tuple[str, int, float]] = []
     failed = []
     with ThreadPoolExecutor(max_workers=workers) as pool:
         futures = {pool.submit(one, path): path for path in files}
@@ -547,9 +610,12 @@ def self_test(*, evidence: bool = True) -> None:  # noqa: C901
             except Exception as e:
                 # A launch/worker error must not discard the other files' results.
                 name, code, output, secs = futures[future].name, 1, f"{type(e).__name__}: {e}", 0.0
-            print(f"  {'ok  ' if code == 0 else 'FAIL'} {secs:6.1f}s {name}", flush=True)
+            results.append((name, code, secs))
+            if code != 0 or not compact:
+                print(f"  {'ok  ' if code == 0 else 'FAIL'} {secs:6.1f}s {name}", flush=True)
             if code:
                 failed.append((name, output))
+    _emit_self_test_summary(results, time.monotonic() - started, workers, compact=compact)
     for name, output in failed:
         print(f"==== {name}", flush=True)
         print(output, flush=True)
@@ -1671,6 +1737,7 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument("--fix", action="store_true", help="lint: rewrite files instead of checking")
     parser.add_argument("--test-diff", metavar="BASE", help="run unit tests only for crates changed since BASE (fast gate)")
     parser.add_argument("--only", choices=sorted(CHECKS), help="run only this check (CI format jobs)")
+    parser.add_argument("-q", "--quiet", action="store_true", help="self-test: suppress per-file ok lines and print a compact summary")
     parser.add_argument("--cross-target", choices=CROSS_TARGETS, help="CI: run one cross target on its own runner")
     parser.add_argument("--queue-checks", action="store_true", help="retain formatting and links without repeating PR Rust lints")
     parser.add_argument("--client-target", choices=CLIENT_TARGETS, help="client-test: require this exact native target")
@@ -1715,7 +1782,10 @@ def main() -> int:
             return 1
         return 0
     if args.only:
-        CHECKS[args.only](tracked_files(), args.fix)
+        if args.only == "self-test" and args.quiet:
+            self_test(quiet=True)
+        else:
+            CHECKS[args.only](tracked_files(), args.fix)
         print(f"== {args.only}: ok", flush=True)
         return 0
     # cross-release runs only in the release gate (#955).

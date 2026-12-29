@@ -442,10 +442,24 @@ fn reorder_check_matches_c_for_every_short_order() {
     // entries: item 0-5 or 6 (from elsewhere), group none, 4 or 5
     let entry = |s: usize| info([None, Some(4), Some(5)][s % 3], s / 3);
     let mut invalid = 0usize;
+    let mut idx = 0u64;
+    let mut order = Vec::with_capacity(4);
     for current in scenes() {
         for len in 0..=4 {
-            for symbols in sequences(21, len) {
-                let order: Vec<OrderInfo> = symbols.iter().map(|&s| entry(s)).collect();
+            let count = 21usize.pow(u32::try_from(len).unwrap());
+            for n in 0..count {
+                if len == 4 {
+                    idx += 1;
+                    if !obs_c_oracle::parity::keep(idx) {
+                        continue;
+                    }
+                }
+                order.clear();
+                let mut m = n;
+                for _ in 0..len {
+                    order.push(entry(m % 21));
+                    m /= 21;
+                }
                 check_reorder(&current, &order);
                 if !rearranged(&current, &order) {
                     invalid += 1;

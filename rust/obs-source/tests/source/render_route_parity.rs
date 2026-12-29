@@ -682,10 +682,12 @@ struct Filter {
     deinterlacing: bool,
 }
 
-fn trace_begin(side: &Side, f: Filter) -> Vec<u32> {
-    let mut t = vec![(side.filter)(f.has_target, f.has_parent)];
-    if t[0] != 0 {
-        return t;
+fn trace_begin_into(side: &Side, f: Filter, t: &mut Vec<u32>) {
+    t.clear();
+    let first = (side.filter)(f.has_target, f.has_parent);
+    t.push(first);
+    if first != 0 {
+        return;
     }
     let reads = (side.bypass_reads_space)(f.same, f.allow, f.filter_flags, f.parent_flags);
     t.push(u32::from(reads));
@@ -700,13 +702,13 @@ fn trace_begin(side: &Side, f: Filter) -> Vec<u32> {
     );
     t.push(u32::from(bypass));
     if bypass != 0 {
-        return t;
+        return;
     }
     let skip = (side.size_skip)(f.cx, f.cy);
     t.push(u32::from(skip));
     if skip != 0 {
-        t.extend(trace_skip(side, f));
-        return t;
+        trace_skip_append(side, f, t);
+        return;
     }
     if f.texrender {
         t.push(u32::from((side.texrender_stale)(
@@ -715,23 +717,36 @@ fn trace_begin(side: &Side, f: Filter) -> Vec<u32> {
         )));
     }
     t.push((side.filter_render)(f.same, f.parent_flags));
+}
+
+fn trace_begin(side: &Side, f: Filter) -> Vec<u32> {
+    let mut t = Vec::with_capacity(12);
+    trace_begin_into(side, f, &mut t);
     t
 }
 
-fn trace_tech_end(side: &Side, f: Filter) -> Vec<u32> {
-    let mut t = vec![(side.filter)(f.has_target, f.has_parent)];
-    if t[0] != 0 {
-        return t;
+fn trace_tech_end_into(side: &Side, f: Filter, t: &mut Vec<u32>) {
+    t.clear();
+    let first = (side.filter)(f.has_target, f.has_parent);
+    t.push(first);
+    if first != 0 {
+        return;
     }
     t.push(u32::from((side.tech_end_linear_srgb)(f.filter_flags)));
     t.push((side.tech_end)(f.bypass_active));
+}
+
+fn trace_tech_end(side: &Side, f: Filter) -> Vec<u32> {
+    let mut t = Vec::with_capacity(4);
+    trace_tech_end_into(side, f, &mut t);
     t
 }
 
-fn trace_skip(side: &Side, f: Filter) -> Vec<u32> {
-    let mut t = vec![(side.filter)(f.has_target, f.has_parent)];
-    if t[0] != 0 {
-        return t;
+fn trace_skip_append(side: &Side, f: Filter, t: &mut Vec<u32>) {
+    let first = (side.filter)(f.has_target, f.has_parent);
+    t.push(first);
+    if first != 0 {
+        return;
     }
     let mut route = (side.skip)(f.same, f.parent_flags);
     loop {
@@ -743,7 +758,29 @@ fn trace_skip(side: &Side, f: Filter) -> Vec<u32> {
         };
         route = (side.draw_next)(route, value);
     }
+}
+
+fn trace_skip_into(side: &Side, f: Filter, t: &mut Vec<u32>) {
+    t.clear();
+    trace_skip_append(side, f, t);
+}
+
+fn trace_skip(side: &Side, f: Filter) -> Vec<u32> {
+    let mut t = Vec::with_capacity(8);
+    trace_skip_into(side, f, &mut t);
     t
+}
+
+fn check_filter_traces(c: &Side, r: &Side, f: Filter, c_buf: &mut Vec<u32>, r_buf: &mut Vec<u32>) {
+    trace_begin_into(c, f, c_buf);
+    trace_begin_into(r, f, r_buf);
+    assert_eq!(c_buf, r_buf, "{f:?}");
+    trace_tech_end_into(c, f, c_buf);
+    trace_tech_end_into(r, f, r_buf);
+    assert_eq!(c_buf, r_buf, "{f:?}");
+    trace_skip_into(c, f, c_buf);
+    trace_skip_into(r, f, r_buf);
+    assert_eq!(c_buf, r_buf, "{f:?}");
 }
 
 #[test]
@@ -761,8 +798,43 @@ fn filter_decisions_every_filter() {
         u32::MAX,
     ];
     let sizes = [0, 1, 1920, -1];
+    let mut c_buf = Vec::with_capacity(12);
+    let mut r_buf = Vec::with_capacity(12);
     let mut count = 0u64;
+    let inner_product = 9 * 9 * 3 * 5 * 4 * 4 * 4 * 32;
     for wiring in 0u32..8 {
+        let has_target = wiring & 1 != 0;
+        let has_parent = wiring & 2 != 0;
+        let same = wiring & 4 != 0;
+        // When target or parent is missing, `(side.filter)(has_target, has_parent)`
+        // returns non-zero before reading any other field; prove that once per
+        // wiring rather than repeating 2.49M identical early returns (#8228).
+        if !has_target || !has_parent {
+            let early = (c.filter)(has_target, has_parent);
+            assert_ne!(early, 0, "wiring {wiring} did not exit early");
+            assert_eq!(early, (r.filter)(has_target, has_parent));
+            let f = Filter {
+                has_target,
+                has_parent,
+                same,
+                filter_flags: 0,
+                parent_flags: 0,
+                allow: 0,
+                space: 0,
+                current_space: 0,
+                cx: 0,
+                cy: 0,
+                texrender: false,
+                texrender_format: 9,
+                format: 3,
+                bypass_active: false,
+                video_render: false,
+                deinterlacing: false,
+            };
+            check_filter_traces(&c, &r, f, &mut c_buf, &mut r_buf);
+            count += inner_product;
+            continue;
+        }
         for &ff in &few_flags {
             for &pf in &few_flags {
                 for allow in [0, 1, 2] {
@@ -772,15 +844,21 @@ fn filter_decisions_every_filter() {
                                 for &cy in &sizes {
                                     for m in 0u32..32 {
                                         count += 1;
-                                        // Below the `full` parity level, a
-                                        // fixed tenth of the product (#2888).
-                                        if !obs_c_oracle::parity::keep(count) {
+                                        let edge = (ff == 0 || ff == u32::MAX)
+                                            && (pf == 0 || pf == u32::MAX)
+                                            && (cx == 0 || cx == -1)
+                                            && (cy == 0 || cy == -1)
+                                            && (m == 0 || m == 31);
+                                        // Below the `full` parity level, keep
+                                        // boundary points plus a fixed tenth of
+                                        // the interior product (#2888, #8228).
+                                        if !edge && !obs_c_oracle::parity::keep(count) {
                                             continue;
                                         }
                                         let f = Filter {
-                                            has_target: wiring & 1 != 0,
-                                            has_parent: wiring & 2 != 0,
-                                            same: wiring & 4 != 0,
+                                            has_target,
+                                            has_parent,
+                                            same,
                                             filter_flags: ff,
                                             parent_flags: pf,
                                             allow,
@@ -795,13 +873,7 @@ fn filter_decisions_every_filter() {
                                             video_render: m & 8 != 0,
                                             deinterlacing: m & 16 != 0,
                                         };
-                                        assert_eq!(trace_begin(&c, f), trace_begin(&r, f), "{f:?}");
-                                        assert_eq!(
-                                            trace_tech_end(&c, f),
-                                            trace_tech_end(&r, f),
-                                            "{f:?}"
-                                        );
-                                        assert_eq!(trace_skip(&c, f), trace_skip(&r, f), "{f:?}");
+                                        check_filter_traces(&c, &r, f, &mut c_buf, &mut r_buf);
                                     }
                                 }
                             }
@@ -811,7 +883,7 @@ fn filter_decisions_every_filter() {
             }
         }
     }
-    assert_eq!(count, 8 * 9 * 9 * 3 * 5 * 4 * 4 * 4 * 32);
+    assert_eq!(count, 8 * inner_product);
 }
 
 // --------------------------------------------------------------------------

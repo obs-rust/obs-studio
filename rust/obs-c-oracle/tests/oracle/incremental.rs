@@ -314,3 +314,74 @@ fn incremental_plan_tracks_add_delete_and_include_layout() {
     assert_eq!(plan.dirty, sources);
     assert!(plan.reusable.is_empty());
 }
+
+fn populate_oracle_hash_fixture(repo_root: &Path) -> (Vec<PathBuf>, Vec<PathBuf>) {
+    let manifest = repo_root.join("rust/obs-c-oracle");
+    let libobs = repo_root.join("libobs");
+    let oracle_dir = manifest.join("oracle");
+    let legacy_dir = manifest.join("legacy");
+    let test_dir = repo_root.join("test/cmocka");
+    for dir in [&libobs, &oracle_dir, &legacy_dir, &test_dir] {
+        std::fs::create_dir_all(dir).unwrap();
+    }
+
+    let build_rs = manifest.join("build.rs");
+    let legacy_inc = legacy_dir.join("obs-video-render-size.inc");
+    let libobs_h = libobs.join("obs.h");
+    let oracle_c = oracle_dir.join("dstr.c");
+    let render_c = test_dir.join("test_video_render_passes.c");
+
+    std::fs::write(&build_rs, b"fn main() {}\n").unwrap();
+    std::fs::write(&legacy_inc, b"/* legacy */\n").unwrap();
+    std::fs::write(&libobs_h, b"#define OBS_VER 1\n").unwrap();
+    std::fs::write(&oracle_c, b"int dstr_test(void) { return 1; }\n").unwrap();
+    std::fs::write(&render_c, b"int render_pass(void) { return 2; }\n").unwrap();
+
+    let explicit = vec![build_rs, legacy_inc];
+    let roots = vec![
+        oracle_dir,
+        libobs.clone(),
+        libobs.join("../test/cmocka/test_video_render_passes.c"),
+    ];
+    (explicit, roots)
+}
+
+#[test]
+fn oracle_input_hash_is_checkout_path_independent_and_sensitive_to_changes() {
+    let dir_a = crate::common::ScratchDir::new("obs-oracle-hash-slot-a");
+    let dir_b = crate::common::ScratchDir::new("obs-oracle-hash-slot-b");
+    let repo_a = dir_a.path().join("checkout");
+    let repo_b = dir_b.path().join("nested/runner-slot-2/obs-studio");
+
+    let (explicit_a, roots_a) = populate_oracle_hash_fixture(&repo_a);
+    let (explicit_b, roots_b) = populate_oracle_hash_fixture(&repo_b);
+    let flags = ["-Wall", "-Wextra", "-Werror"];
+
+    let hash_a = helper::compute_oracle_input_hash(&repo_a, &explicit_a, &roots_a, &flags);
+    let hash_b = helper::compute_oracle_input_hash(&repo_b, &explicit_b, &roots_b, &flags);
+    assert_eq!(
+        hash_a, hash_b,
+        "identical checkouts at different absolute roots must produce identical OBS_ORACLE_INPUT_HASH"
+    );
+
+    // Content change alters the digest.
+    std::fs::write(repo_b.join("libobs/obs.h"), b"#define OBS_VER 2\n").unwrap();
+    let hash_content_changed =
+        helper::compute_oracle_input_hash(&repo_b, &explicit_b, &roots_b, &flags);
+    assert_ne!(hash_a, hash_content_changed);
+
+    // Restoring content restores the exact digest; adding/renaming a file alters it.
+    std::fs::write(repo_b.join("libobs/obs.h"), b"#define OBS_VER 1\n").unwrap();
+    assert_eq!(
+        hash_a,
+        helper::compute_oracle_input_hash(&repo_b, &explicit_b, &roots_b, &flags)
+    );
+    std::fs::write(repo_b.join("libobs/extra.h"), b"#define EXTRA 1\n").unwrap();
+    let hash_path_added = helper::compute_oracle_input_hash(&repo_b, &explicit_b, &roots_b, &flags);
+    assert_ne!(hash_a, hash_path_added);
+
+    // Compiler flag change alters the digest.
+    let hash_flags_changed =
+        helper::compute_oracle_input_hash(&repo_a, &explicit_a, &roots_a, &["-Wall", "-O2"]);
+    assert_ne!(hash_a, hash_flags_changed);
+}

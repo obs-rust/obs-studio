@@ -14,6 +14,7 @@
 //! C cannot record a field write, a lock, an allocation or an inline deque
 //! call, so neither side records those — they are compared as state.
 
+use std::cell::Cell;
 use std::collections::{BTreeMap, VecDeque};
 
 use obs_audio_monitoring::monitor_delay;
@@ -257,6 +258,7 @@ pub struct Fake {
     pub plays_again_logs: usize,
     next_monitor: MonitorId,
     next_playback: PlaybackId,
+    trace_scan_steps: Cell<usize>,
 }
 
 impl Default for Fake {
@@ -305,6 +307,7 @@ impl Default for Fake {
             plays_again_logs: 0,
             next_monitor: 1,
             next_playback: 1,
+            trace_scan_steps: Cell::new(0),
         }
     }
 }
@@ -367,7 +370,16 @@ impl Fake {
     /// How many times the core made this call.
     #[must_use]
     pub fn count(&self, event: &str) -> usize {
+        self.trace_scan_steps
+            .set(self.trace_scan_steps.get().saturating_add(self.trace.len()));
         self.trace.iter().filter(|e| **e == event).count()
+    }
+
+    /// How many trace elements [`Self::count`] has scanned since the last
+    /// [`Self::clear_trace`].
+    #[must_use]
+    pub fn trace_scan_steps(&self) -> usize {
+        self.trace_scan_steps.get()
     }
 
     /// Where in the trace this call first appears.
@@ -380,6 +392,7 @@ impl Fake {
     pub fn clear_trace(&mut self) {
         self.trace.clear();
         self.logs.clear();
+        self.trace_scan_steps.set(0);
     }
 
     /// The trace from `event` on, so a test can compare one step's order.

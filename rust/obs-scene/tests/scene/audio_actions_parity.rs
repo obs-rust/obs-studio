@@ -291,7 +291,9 @@ fn layout_matches_the_c() {
 /// Every queue of up to 3 actions over the chosen times.
 #[test]
 fn small_queues_match_the_oracle() {
-    let mut runs = 0;
+    let mut runs = 0usize;
+    let mut total = 0usize;
+    let mut idx = 0u64;
     for rate in [48000u64, 44100] {
         for ts in [TICK, 0] {
             // with ts 0 the times are from 0, as from a tick at 0
@@ -323,8 +325,18 @@ fn small_queues_match_the_oracle() {
                 queues.extend(next);
             }
             for actions in &queues {
+                let keep_queue = if actions.len() == 3 {
+                    idx += 1;
+                    obs_c_oracle::parity::keep(idx)
+                } else {
+                    true
+                };
                 for visible in [false, true] {
                     for buf in [false, true] {
+                        total += 1;
+                        if !keep_queue {
+                            continue;
+                        }
                         check(&Case {
                             actions: actions.clone(),
                             spare: 1,
@@ -340,7 +352,16 @@ fn small_queues_match_the_oracle() {
         }
     }
     // 16 actions: 1 + 16 + 16^2 + 16^3 queues
-    assert_eq!(runs, 2 * 2 * 4369 * 4);
+    let full_runs = 2 * 2 * 4369 * 4;
+    assert_eq!(total, full_runs);
+    if obs_c_oracle::parity::scaled_size(100) == 100 {
+        assert_eq!(runs, full_runs);
+    } else {
+        assert!(
+            runs >= obs_c_oracle::parity::scaled_size(full_runs),
+            "{runs}"
+        );
+    }
 }
 
 /// Null pointers: the Rust side does nothing (the C dereferences them).

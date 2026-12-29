@@ -495,9 +495,9 @@ fn opens_in(fake: &mut Fake, monitor: MonitorId, source: SourceId, seconds: u64)
     let start = fake.playback_now_ns;
     let mut opens = Vec::new();
     while fake.playback_now_ns < start + seconds * SECOND {
-        let before = fake.count("create_enumerator");
+        let before = fake.trace.len();
         call(fake, monitor, source);
-        if fake.count("create_enumerator") > before {
+        if fake.trace[before..].contains(&"create_enumerator") {
             opens.push((fake.playback_now_ns - start) as f64 / SECOND as f64);
         }
         fake.playback_now_ns += SECOND / 100;
@@ -542,6 +542,22 @@ fn a_missing_device_is_tried_after_one_second_and_then_less_often() {
     assert_eq!(opens_in(&mut fake, monitor, source, 60).len(), 1);
     assert_eq!(fake.plays_again_logs, 1);
     assert_eq!(fake.monitor(monitor).retry, Retry::NONE);
+}
+
+#[test]
+fn opens_in_scales_linearly_with_trace_length() {
+    let (mut fake, source, monitor) = lost_monitor();
+    fake.default_endpoint = E_FAIL;
+
+    let opens = opens_in(&mut fake, monitor, source, 10);
+    assert_eq!(opens, vec![0.01, 1.01, 3.01, 7.01]);
+    let steps = fake.trace_scan_steps();
+    let budget = fake.trace.len().saturating_mul(4);
+    assert!(
+        steps <= budget,
+        "opens_in scanned {steps} trace entries for a trace of length {} (budget {budget})",
+        fake.trace.len()
+    );
 }
 
 #[test]
