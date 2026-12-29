@@ -233,8 +233,16 @@ fn monitoring_mix_concurrent_backpressure_preserves_lr_lockstep() {
     let quanta = [32usize, 64, 128, 256];
     let mut quantum_idx = 0usize;
     let mut total_mixed = 0usize;
+    // The consumer can be preempted between an empty mix and its look at
+    // `done`, long enough for the producer to push every block (a loaded
+    // Windows runner did, #8304). Model that stall the first time the mix
+    // comes back empty: wait for the producer to finish before going on.
+    let mut stalled_once = false;
 
     loop {
+        // Read done before the mix: an empty mix that started after the
+        // producer finished means the ring is drained.
+        let producer_finished = done.load(Ordering::Acquire);
         let q = quanta[quantum_idx % quanta.len()];
         quantum_idx += 1;
         out_l[..q].fill(0.0);
@@ -251,7 +259,13 @@ fn monitoring_mix_concurrent_backpressure_preserves_lr_lockstep() {
         }
         total_mixed += n;
         if n == 0 {
-            if done.load(Ordering::Acquire) {
+            if !stalled_once {
+                stalled_once = true;
+                while !done.load(Ordering::Acquire) {
+                    thread::yield_now();
+                }
+            }
+            if producer_finished {
                 break;
             }
             thread::yield_now();
