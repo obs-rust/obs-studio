@@ -428,10 +428,11 @@ static void calldata_signal_callback(void *priv, calldata_t *cd)
 	struct lua_obs_callback *cb = priv;
 	lua_State *script = cb->script;
 
-	if (script_callback_removed(&cb->base)) {
-		signal_handler_remove_current();
+	script_signal_called(lua_obs_callback_extra_data(cb));
+
+	/* It stays connected until its disconnect (#7947). */
+	if (script_callback_removed(&cb->base))
 		return;
-	}
 
 	lock_callback();
 
@@ -472,11 +473,37 @@ static int obs_lua_signal_handler_disconnect(lua_State *script)
 
 static void defer_connect(void *p_cb)
 {
-	struct script_callback *cb = p_cb;
+	struct lua_obs_callback *cb = p_cb;
+	struct script_signal_link *link = lua_obs_callback_extra_data(cb);
 
-	signal_handler_t *handler = calldata_ptr(&cb->extra, "handler");
-	const char *signal = calldata_string(&cb->extra, "signal");
-	signal_handler_connect(handler, signal, calldata_signal_callback, cb);
+	/* Removed before it was connected: its disconnect finds nothing. */
+	if (script_callback_removed(&cb->base))
+		return;
+
+	signal_handler_t *handler = calldata_ptr(&cb->base.extra, "handler");
+	const char *signal = calldata_string(&cb->base.extra, "signal");
+	signal_handler_connect_ref(handler, signal, calldata_signal_callback, cb);
+	link->connected = true;
+}
+
+/* Waits for a call in progress on another thread, which holds the signal. */
+static void defer_disconnect(void *p_cb)
+{
+	struct lua_obs_callback *cb = p_cb;
+	struct script_signal_link *link = lua_obs_callback_extra_data(cb);
+
+	if (!script_signal_holds_ref(link))
+		return;
+	link->connected = false;
+
+	signal_handler_t *handler = calldata_ptr(&cb->base.extra, "handler");
+	const char *signal = calldata_string(&cb->base.extra, "signal");
+	signal_handler_disconnect(handler, signal, calldata_signal_callback, cb);
+}
+
+static void on_remove_signal(void *p_cb)
+{
+	defer_call_post(defer_disconnect, p_cb);
 }
 
 static int obs_lua_signal_handler_connect(lua_State *script)
@@ -492,9 +519,10 @@ static int obs_lua_signal_handler_connect(lua_State *script)
 	if (!is_function(script, 3))
 		return 0;
 
-	struct lua_obs_callback *cb = add_lua_obs_callback(script, 3);
+	struct lua_obs_callback *cb = add_lua_obs_callback_extra(script, 3, sizeof(struct script_signal_link));
 	calldata_set_ptr(&cb->base.extra, "handler", handler);
 	calldata_set_string(&cb->base.extra, "signal", signal);
+	cb->base.on_remove = on_remove_signal;
 	defer_call_post(defer_connect, cb);
 	return 0;
 }
@@ -546,10 +574,40 @@ static int obs_lua_signal_handler_disconnect_global(lua_State *script)
 
 static void defer_connect_global(void *p_cb)
 {
-	struct script_callback *cb = p_cb;
+	struct lua_obs_callback *cb = p_cb;
+	struct script_signal_link *link = lua_obs_callback_extra_data(cb);
 
-	signal_handler_t *handler = calldata_ptr(&cb->extra, "handler");
+	if (script_callback_removed(&cb->base))
+		return;
+
+	signal_handler_t *handler = calldata_ptr(&cb->base.extra, "handler");
 	signal_handler_connect_global(handler, calldata_signal_callback_global, cb);
+	link->connected = true;
+}
+
+/* Only for the core signal handler, which outlives scripting (#7947). */
+static void defer_disconnect_global(void *p_cb)
+{
+	struct lua_obs_callback *cb = p_cb;
+	struct script_signal_link *link = lua_obs_callback_extra_data(cb);
+
+	if (!link->connected)
+		return;
+	link->connected = false;
+
+	signal_handler_t *handler = calldata_ptr(&cb->base.extra, "handler");
+	signal_handler_disconnect_global(handler, calldata_signal_callback_global, cb);
+}
+
+static void on_remove_signal_global(void *p_cb)
+{
+	defer_call_post(defer_disconnect_global, p_cb);
+}
+
+/* Marks a global callback on any other handler: it is not disconnected. */
+static void on_remove_signal_unowned(void *p_cb)
+{
+	UNUSED_PARAMETER(p_cb);
 }
 
 static int obs_lua_signal_handler_connect_global(lua_State *script)
@@ -561,8 +619,15 @@ static int obs_lua_signal_handler_connect_global(lua_State *script)
 	if (!is_function(script, 2))
 		return 0;
 
-	struct lua_obs_callback *cb = add_lua_obs_callback(script, 2);
+	struct lua_obs_callback *cb = add_lua_obs_callback_extra(script, 2, sizeof(struct script_signal_link));
 	calldata_set_ptr(&cb->base.extra, "handler", handler);
+	/* Global callbacks have no reference on their handler. Only the core
+	 * handler is known to outlive scripting; on any other, a callback that
+	 * libobs may still call is left allocated at the unload (#7947). */
+	if (handler == obs_get_signal_handler())
+		cb->base.on_remove = on_remove_signal_global;
+	else
+		cb->base.on_remove = on_remove_signal_unowned;
 	defer_call_post(defer_connect_global, cb);
 	return 0;
 }
@@ -1376,6 +1441,19 @@ static void remove_from_libobs(struct script_callback *cb)
 {
 	obs_remove_tick_callback(obs_lua_tick_callback, cb);
 	obs_remove_main_render_callback(obs_lua_main_render_callback, cb);
+
+	/* The deferred-call thread has stopped, so a disconnect that it did not
+	 * run is done here. */
+	if (cb->on_remove == on_remove_signal) {
+		struct script_signal_link *link = lua_obs_callback_extra_data((struct lua_obs_callback *)cb);
+		if (script_signal_holds_ref(link))
+			defer_disconnect(cb);
+		else if (link->connected)
+			keep_detached_script_callback(cb);
+	} else if (cb->on_remove == on_remove_signal_global)
+		defer_disconnect_global(cb);
+	else if (cb->on_remove == on_remove_signal_unowned)
+		keep_detached_script_callback(cb);
 }
 
 /* #7947: obs_scripting_unload() calls this before it frees the detached
