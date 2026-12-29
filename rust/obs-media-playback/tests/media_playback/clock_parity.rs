@@ -14,10 +14,11 @@
 //! does. Not reachable from a release build, so not generated.
 
 use obs_c_oracle::media_clock::{
-    OracleClockWait, oracle_mp_clock_advance, oracle_mp_clock_base_pts, oracle_mp_clock_can_play,
-    oracle_mp_clock_frame_ts, oracle_mp_clock_hold, oracle_mp_clock_loop_base,
-    oracle_mp_clock_min_pts, oracle_mp_clock_position_ms, oracle_mp_clock_shift,
-    oracle_mp_clock_wait,
+    OracleClockWait, oracle_mp_clock_advance, oracle_mp_clock_base_pts, oracle_mp_clock_cache_ts,
+    oracle_mp_clock_can_play, oracle_mp_clock_frame_ts, oracle_mp_clock_hold,
+    oracle_mp_clock_loop_base, oracle_mp_clock_min_pts, oracle_mp_clock_next_ts,
+    oracle_mp_clock_position_ms, oracle_mp_clock_seek, oracle_mp_clock_seek_ns,
+    oracle_mp_clock_shift, oracle_mp_clock_wait,
 };
 use obs_media_playback::clock::{MAX_ADVANCE_NS, MAX_HOLD_NS, MAX_LAG_NS, MAX_TS_VAR, NO_FRAME};
 use obs_media_playback::ffi::clock as rust;
@@ -172,4 +173,87 @@ proptest! {
         let c = unsafe { oracle_mp_clock_position_ms(base, speed, start) };
         prop_assert_eq!(rust::mp_clock_position_ms(base, speed, start), c);
     }
+
+    #[test]
+    fn seek_ns_matches_the_c(pos in -(1i64 << 40)..1i64 << 40, speed in -5..=200i32) {
+        // pos * 100_000 stays under 2^57.
+        // SAFETY: a pure C function.
+        let c = unsafe { oracle_mp_clock_seek_ns(pos, speed) };
+        prop_assert_eq!(rust::mp_clock_seek_ns(pos, speed), c);
+    }
+
+    #[test]
+    fn seek_matches_the_c(frames in cached_frames(), pos in bounded_time(), last in distance()) {
+        let pos = match pos % 3 {
+            // On a frame, or next to one.
+            0 => frames[pos.unsigned_abs() as usize % frames.len()].timestamp as i64 + pos % 2,
+            _ => pos,
+        };
+        let first = &raw const frames[0].timestamp;
+        let stride = size_of::<CachedFrame>();
+        // SAFETY: first and stride name the timestamp of each of the frames.
+        let (rust, c) = unsafe {
+            (
+                rust::mp_clock_seek(first, stride, frames.len(), pos, last),
+                oracle_mp_clock_seek(first, stride, frames.len(), pos, last),
+            )
+        };
+        prop_assert_eq!((rust.index, rust.next_ts), (c.index, c.next_ts));
+    }
+
+    #[test]
+    fn next_ts_matches_the_c(
+        next in bounded_time(),
+        has_next in any::<bool>(),
+        frame in 0u64..1u64 << 61,
+        d in distance(),
+        last in distance(),
+    ) {
+        let next_frame = frame.wrapping_add(d as u64);
+        // SAFETY: a pure C function.
+        let c = unsafe { oracle_mp_clock_next_ts(next, has_next, next_frame, frame, last) };
+        prop_assert_eq!(rust::mp_clock_next_ts(next, has_next, next_frame, frame, last), c);
+    }
+
+    #[test]
+    fn cache_ts_matches_the_c(decoded in prop_oneof![4 => 0u64..1u64 << 62, 1 => any::<u64>()], start in time()) {
+        // SAFETY: a pure C function; the subtraction is unsigned in C too.
+        let c = unsafe { oracle_mp_clock_cache_ts(decoded, start) };
+        prop_assert_eq!(rust::mp_clock_cache_ts(decoded, start), c);
+    }
+}
+
+/// A frame of the cache, with its timestamp between other fields as in
+/// `struct obs_source_frame`.
+#[repr(C)]
+#[derive(Clone, Copy, Debug)]
+struct CachedFrame {
+    before: [u8; 24],
+    timestamp: u64,
+    after: u32,
+}
+
+/// One to 40 cached frames, mostly in order and 10 to 50 ms apart.
+fn cached_frames() -> impl Strategy<Value = Vec<CachedFrame>> {
+    let frame = |timestamp| CachedFrame {
+        before: [0xAA; 24],
+        timestamp,
+        after: 0x5555_5555,
+    };
+    prop_oneof![
+        3 => (0u64..1u64 << 40, prop::collection::vec(10_000_000u64..50_000_000, 1..40)).prop_map(
+            move |(start, steps)| {
+                steps
+                    .iter()
+                    .scan(start, |t, step| {
+                        let ts = *t;
+                        *t += step;
+                        Some(frame(ts))
+                    })
+                    .collect()
+            }
+        ),
+        1 => prop::collection::vec(0u64..1u64 << 62, 1..40)
+            .prop_map(move |ts| ts.into_iter().map(frame).collect()),
+    ]
 }

@@ -273,3 +273,161 @@ fn the_position_counts_from_the_start_time_at_the_speed() {
         "truncated to the millisecond"
     );
 }
+
+// The preload cache (cache.c.h).
+
+/// Frames at 0, 40, 80 and 120 ms that last 40 ms.
+const CACHED: [u64; 4] = [0, 40_000_000, 80_000_000, 120_000_000];
+
+fn cached_seek(pos_ns: i64) -> Option<clock::Seek> {
+    clock::seek(CACHED.len(), |i| CACHED[i], pos_ns, 40 * MS)
+}
+
+#[test]
+fn a_seek_position_is_scaled_by_the_speed() {
+    assert_eq!(clock::seek_ns(1_000_000, 100), SEC, "1 s at normal speed");
+    assert_eq!(
+        clock::seek_ns(1_000_000, 50),
+        2 * SEC,
+        "half speed: decoded pts are twice as far"
+    );
+    assert_eq!(clock::seek_ns(1_000_000, 200), SEC / 2);
+    assert_eq!(
+        clock::seek_ns(1_000_000, 0),
+        SEC,
+        "no speed counts as normal speed"
+    );
+    assert_eq!(clock::seek_ns(1_000_000, -5), SEC);
+    assert_eq!(
+        clock::seek_ns(1, 3),
+        33_333,
+        "the C's integer division, rounded down"
+    );
+}
+
+#[test]
+fn a_seek_lands_on_the_first_frame_at_or_after_the_position() {
+    assert_eq!(
+        cached_seek(0),
+        Some(clock::Seek {
+            index: 0,
+            next_ts: 40 * MS
+        })
+    );
+    assert_eq!(
+        cached_seek(40 * MS),
+        Some(clock::Seek {
+            index: 1,
+            next_ts: 80 * MS
+        })
+    );
+    assert_eq!(
+        cached_seek(41 * MS),
+        Some(clock::Seek {
+            index: 2,
+            next_ts: 120 * MS
+        }),
+        "between two frames, the later one"
+    );
+    assert_eq!(
+        cached_seek(-SEC),
+        Some(clock::Seek {
+            index: 0,
+            next_ts: 40 * MS
+        })
+    );
+}
+
+#[test]
+fn a_seek_past_the_last_frame_lands_on_it() {
+    let last = Some(clock::Seek {
+        index: 3,
+        next_ts: 160 * MS,
+    });
+    assert_eq!(
+        cached_seek(120 * MS),
+        last,
+        "the last frame, due after its own duration"
+    );
+    assert_eq!(cached_seek(10 * SEC), last);
+}
+
+#[test]
+fn a_seek_in_one_frame_or_none() {
+    assert_eq!(
+        clock::seek(1, |_| 5 * MS as u64, 0, 40 * MS),
+        Some(clock::Seek {
+            index: 0,
+            next_ts: 45 * MS
+        })
+    );
+    assert_eq!(clock::seek(0, |_| unreachable!(), 0, 40 * MS), None);
+}
+
+#[test]
+fn a_seek_takes_the_first_match_in_frame_order() {
+    // Timestamps need not grow; the C walks them in order.
+    let frames = [30u64, 10, 50, 20];
+    let seek = clock::seek(frames.len(), |i| frames[i], 15, 7);
+    assert_eq!(
+        seek,
+        Some(clock::Seek {
+            index: 0,
+            next_ts: 10
+        })
+    );
+}
+
+#[test]
+fn a_seek_reads_timestamps_as_signed() {
+    // A timestamp above i64::MAX is negative to the C's (int64_t) cast.
+    let frames = [u64::MAX, 100];
+    let seek = clock::seek(frames.len(), |i| frames[i], 50, 7);
+    assert_eq!(
+        seek,
+        Some(clock::Seek {
+            index: 1,
+            next_ts: 107
+        })
+    );
+}
+
+#[test]
+fn the_next_cached_frame_is_due_after_the_distance_to_it() {
+    assert_eq!(
+        clock::next_ts(SEC, Some(80_000_000), 40_000_000, 33 * MS),
+        SEC + 40 * MS
+    );
+    assert_eq!(
+        clock::next_ts(SEC, None, 40_000_000, 33 * MS),
+        SEC + 33 * MS,
+        "after the last frame, its duration"
+    );
+    assert_eq!(
+        clock::next_ts(SEC, Some(10), 20, 0),
+        SEC - 10,
+        "a frame before the one sent moves the clock back, as the C's"
+    );
+    assert_eq!(
+        clock::next_ts(i64::MAX, None, 0, 1),
+        i64::MIN,
+        "an overflow wraps"
+    );
+}
+
+#[test]
+fn a_cached_timestamp_counts_from_the_start_time() {
+    assert_eq!(clock::cache_ts(5_000, 2_000), 3_000);
+    assert_eq!(clock::cache_ts(2_000, 2_000), 0);
+    assert_eq!(clock::cache_ts(1_000, 2_000), 0, "before the start time");
+    assert_eq!(
+        clock::cache_ts(1_000, -2_000),
+        3_000,
+        "a negative start time"
+    );
+    assert_eq!(
+        clock::cache_ts(u64::MAX, 0),
+        0,
+        "above i64::MAX is negative, as the C's cast"
+    );
+}

@@ -171,6 +171,65 @@ int64_t mp_clock_position_ms(int64_t base_pts, int speed, int64_t start_time)
 	return t > 0 ? t : 0;
 }
 
+/* The preload cache (cache.c.h), moved out of it unchanged. */
+
+int64_t mp_clock_seek_ns(int64_t pos, int speed)
+{
+	/* pos is in microseconds; the cached frames' timestamps are decoded
+	 * pts, in nanoseconds and scaled by the speed */
+	return speed > 0 ? pos * 1000 * 100 / speed : pos * 1000;
+}
+
+static inline uint64_t mp_clock_seek_ts(const uint64_t *timestamps, size_t stride, size_t i)
+{
+	return *(const uint64_t *)((const uint8_t *)timestamps + i * stride);
+}
+
+struct mp_clock_seek mp_clock_seek(const uint64_t *timestamps, size_t stride, size_t count, int64_t pos_ns,
+				   int64_t final_duration)
+{
+	struct mp_clock_seek seek = {0, 0};
+	uint64_t ts = 0;
+
+	for (size_t i = 0; i < count; i++) {
+		ts = mp_clock_seek_ts(timestamps, stride, i);
+		seek.index = i;
+		if ((int64_t)ts >= pos_ns) {
+			break;
+		}
+	}
+
+	size_t next_idx = seek.index + 1;
+	if (next_idx == count) {
+		seek.next_ts = (int64_t)ts + final_duration;
+	} else {
+		seek.next_ts = (int64_t)mp_clock_seek_ts(timestamps, stride, next_idx);
+	}
+
+	return seek;
+}
+
+int64_t mp_clock_next_ts(int64_t next_ts, bool has_next, uint64_t next_frame_ts, uint64_t frame_ts,
+			 int64_t final_duration)
+{
+	int64_t offset;
+	if (has_next) {
+		offset = (int64_t)(next_frame_ts - frame_ts);
+	} else {
+		offset = final_duration;
+	}
+
+	return next_ts + offset;
+}
+
+/* The decoded timestamps count from the file's start time, which can be
+ * anywhere (MPEG-TS); the cached frames count from 0 like the media time and
+ * seek positions. */
+uint64_t mp_clock_cache_ts(uint64_t decoded, int64_t start_ns)
+{
+	return (int64_t)decoded > start_ns ? decoded - (uint64_t)start_ns : 0;
+}
+
 /* File-local macros (BUILD.md): out of the next file in the unity group. */
 #undef MAX_TS_VAR
 #undef MAX_HOLD_NS

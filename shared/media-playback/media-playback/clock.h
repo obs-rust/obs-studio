@@ -18,11 +18,14 @@
  * due, the timestamp it is sent with, and how long the thread waits for the
  * next one. Plain values in and out: the thread, its lock and FFmpeg stay in
  * media.c. The hybrid build links the Rust port (rust/obs-media-playback,
- * #7691); the C backend compiles clock.c. All times are in nanoseconds. */
+ * #7691); the C backend compiles clock.c. The preload cache (cache.c) uses
+ * it too, with the mp_clock_seek* and mp_clock_next_ts/cache_ts functions
+ * for its cached frames. All times are in nanoseconds. */
 
 #pragma once
 
 #include <stdbool.h>
+#include <stddef.h>
 #include <stdint.h>
 
 #ifdef __cplusplus
@@ -79,6 +82,37 @@ uint64_t mp_clock_shift(uint64_t next_ns, int64_t offset);
 /* The position in milliseconds of the media for base_pts, counted from the
  * file's start time (in microseconds), at speed percent. 0 at the least. */
 int64_t mp_clock_position_ms(int64_t base_pts, int speed, int64_t start_time);
+
+/* The preload cache (cache.c). Its cached frames count from 0, like the
+ * media time and seek positions. */
+
+/* A seek position pos (in microseconds) as a cached frame timestamp: decoded
+ * pts, in nanoseconds and scaled by the speed in percent. */
+int64_t mp_clock_seek_ns(int64_t pos, int speed);
+
+struct mp_clock_seek {
+	/* The first cached frame at or after the position, else the last. */
+	size_t index;
+	/* When the frame after it is due: its timestamp, or for the last frame
+	 * its own plus final_duration. */
+	int64_t next_ts;
+};
+
+/* Where a seek to pos_ns lands in count (at least 1) cached frames. The
+ * timestamp of frame i is the uint64_t at (const char *)timestamps + i *
+ * stride: the timestamp field of the first frame, and the size of a frame. */
+struct mp_clock_seek mp_clock_seek(const uint64_t *timestamps, size_t stride, size_t count, int64_t pos_ns,
+				   int64_t final_duration);
+
+/* next_ts after the cached frame at frame_ts is sent: moved by the distance
+ * to the next frame (has_next, at next_frame_ts), or by final_duration after
+ * the last one. */
+int64_t mp_clock_next_ts(int64_t next_ts, bool has_next, uint64_t next_frame_ts, uint64_t frame_ts,
+			 int64_t final_duration);
+
+/* A decoded timestamp counted from the file's start time (start_ns, in the
+ * decoded timestamps' units), 0 at the least. */
+uint64_t mp_clock_cache_ts(uint64_t decoded, int64_t start_ns);
 
 #ifdef __cplusplus
 }
