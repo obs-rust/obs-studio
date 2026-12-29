@@ -321,6 +321,9 @@ not get a line.
 
 ### Video capture
 
+- **Async video pacing.** Small timestamp reversals no longer reset the source clock.
+  *All*, pending merge. Issue [#8163](https://github.com/obs-rust/obs-studio/issues/8163).
+
 - **V4L2 settings updates preserve the running camera format.** Changing a live
   option keeps the negotiated resolution and framerate, including when their
   setting is Unchanged. Timeout and automatic reset changes apply while capture
