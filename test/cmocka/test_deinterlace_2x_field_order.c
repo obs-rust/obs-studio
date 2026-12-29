@@ -467,24 +467,31 @@ static bool holds_ok(const struct field_count *f, const struct cadence *c)
 }
 
 /* May a failed case run again (#456)? On a machine that starves the graphics
- * thread, libobs misses ticks and the fields due at them are never shown. Every
- * failure measured that way had missed at least STARVED_TICKS ticks, on the
- * C reference too, and no case failed without. So a case that failed with that
- * many lagged frames says nothing about the cadence and runs again, up to
- * MAX_ATTEMPTS times in total. With fewer, or with a step back in time, which
- * no missed tick explains, it fails at once. */
+ * thread, libobs misses ticks and the fields due at them are never shown, on
+ * the C reference too. A case that failed with at least STARVED_TICKS lagged
+ * frames says nothing about the cadence and runs again, up to MAX_ATTEMPTS
+ * times in total. With fewer, or with a step back in time, which no missed
+ * tick explains, it fails at once. */
 #define STARVED_TICKS 5
 #define MAX_ATTEMPTS 3
 static bool may_repeat(const struct field_count *f, uint32_t lagged, int attempt)
 {
-	UNUSED_PARAMETER(f);
-	UNUSED_PARAMETER(lagged);
-	UNUSED_PARAMETER(attempt);
-	return false;
+	return attempt < MAX_ATTEMPTS && lagged >= STARVED_TICKS && !f->backwards;
 }
 
-static void check_field_order(enum obs_deinterlace_mode mode, bool top_first, bool unbuffered, const struct rates *r,
-			      enum start start)
+/* After a failed attempt: fails the case, or says why it runs again. */
+static void repeat_or_fail(const struct field_count *f, uint32_t lagged, int attempt)
+{
+	if (!may_repeat(f, lagged, attempt))
+		fail();
+	fprintf(stderr, "attempt %d of %d failed with %u ticks missed by libobs: the case runs again (#456)\n", attempt,
+		MAX_ATTEMPTS, lagged);
+}
+
+/* Runs a case once and prints what it showed. Returns whether it passed; f
+ * and lagged tell may_repeat() about a failure. */
+static bool try_field_order(enum obs_deinterlace_mode mode, bool top_first, bool unbuffered, const struct rates *r,
+			    enum start start, struct field_count *f, uint32_t *lagged_ticks)
 {
 	const uint32_t field_rate = 2 * r->source_fps;
 	char what[128];
@@ -569,42 +576,52 @@ static void check_field_order(enum obs_deinterlace_mode mode, bool top_first, bo
 	};
 	const size_t expected = r->canvas_fps >= field_rate ? 2 * FRAMES : 2 * FRAMES * r->canvas_fps / field_rate;
 
-	static struct field_count f;
-	count_fields(w.seen, w.repeat, w.count, &cadence, &f);
+	*lagged_ticks = lagged_now;
+	count_fields(w.seen, w.repeat, w.count, &cadence, f);
 
 	fprintf(stderr,
 		"%s, %ui into %u fps: %zu output frames, %zu unrecognised, %zu fields shown, %zu skipped "
 		"(at most %zu in a row), held for up to %zu frames, %zu steps back in time; %zu repeated frames "
 		"(%u lagged, %u dropped by video-io) excuse %zu skipped fields:",
-		what, field_rate, r->canvas_fps, w.count, f.unknown, f.num, f.skipped, f.max_gap, f.max_held,
-		f.backwards, f.stalled, lagged_now, dropped_now, f.excused);
-	for (size_t i = 0; i < f.num; i++)
-		fprintf(stderr, " %d", f.shown[i]);
+		what, field_rate, r->canvas_fps, w.count, f->unknown, f->num, f->skipped, f->max_gap, f->max_held,
+		f->backwards, f->stalled, lagged_now, dropped_now, f->excused);
+	for (size_t i = 0; i < f->num; i++)
+		fprintf(stderr, " %d", f->shown[i]);
 	fprintf(stderr, "\n");
 
-	if (f.num < expected * 3 / 4) {
-		fprintf(stderr, "%s: only %zu of %d fields were shown (expected about %zu)\n", what, f.num, 2 * FRAMES,
+	if (f->num < expected * 3 / 4) {
+		fprintf(stderr, "%s: only %zu of %d fields were shown (expected about %zu)\n", what, f->num, 2 * FRAMES,
 			expected);
-		fail();
+		return false;
 	}
-	if (f.backwards) {
-		fprintf(stderr, "%s: the output went back in time %zu times\n", what, f.backwards);
-		fail();
+	if (f->backwards) {
+		fprintf(stderr, "%s: the output went back in time %zu times\n", what, f->backwards);
+		return false;
 	}
-	if (!skips_ok(&f, &cadence)) {
+	if (!skips_ok(f, &cadence)) {
 		fprintf(stderr,
 			"%s, %ui into %u fps: %zu fields skipped, %zu skips past the cadence (at most %zu in a row), "
 			"allowed one skip of %zu\n",
-			what, field_rate, r->canvas_fps, f.skipped, f.over_gaps, f.max_gap, cadence.allowed_gap + 1);
-		fail();
+			what, field_rate, r->canvas_fps, f->skipped, f->over_gaps, f->max_gap, cadence.allowed_gap + 1);
+		return false;
 	}
-	if (!holds_ok(&f, &cadence)) {
+	if (!holds_ok(f, &cadence)) {
 		fprintf(stderr,
 			"%s, %ui into %u fps: a field was held for %zu frames (allowed %zu, once %zu); %zu over\n",
-			what, field_rate, r->canvas_fps, f.max_held, cadence.allowed_held, cadence.allowed_held + 1,
-			f.over_held);
-		fail();
+			what, field_rate, r->canvas_fps, f->max_held, cadence.allowed_held, cadence.allowed_held + 1,
+			f->over_held);
+		return false;
 	}
+	return true;
+}
+
+static void check_field_order(enum obs_deinterlace_mode mode, bool top_first, bool unbuffered, const struct rates *r,
+			      enum start start)
+{
+	static struct field_count f;
+	uint32_t lagged = 0;
+	for (int attempt = 1; !try_field_order(mode, top_first, unbuffered, r, start, &f, &lagged); attempt++)
+		repeat_or_fail(&f, lagged, attempt);
 }
 
 /* A buffered source that falls behind (#2009). Its buffered walk skips the
@@ -659,7 +676,9 @@ static void output_frame(obs_source_t *source, int n, uint64_t ts)
 	obs_source_output_video(source, &frame);
 }
 
-static void check_burst(enum obs_deinterlace_mode mode, const struct rates *r)
+/* Runs the case once, like try_field_order(). */
+static bool try_burst(enum obs_deinterlace_mode mode, const struct rates *r, struct field_count *f,
+		      uint32_t *lagged_ticks)
 {
 	if (!reset_canvas(r->canvas_fps))
 		fail();
@@ -684,6 +703,7 @@ static void check_burst(enum obs_deinterlace_mode mode, const struct rates *r)
 	obs_scene_add(scene, source);
 	wait_ticks(&w, 2);
 
+	const uint32_t lagged = obs_get_lagged_frames();
 	pthread_mutex_lock(&w.mutex);
 	w.recording = true;
 	pthread_mutex_unlock(&w.mutex);
@@ -702,6 +722,7 @@ static void check_burst(enum obs_deinterlace_mode mode, const struct rates *r)
 	pthread_mutex_lock(&w.mutex);
 	w.recording = false;
 	pthread_mutex_unlock(&w.mutex);
+	*lagged_ticks = obs_get_lagged_frames() - lagged;
 
 	obs_set_output_source(0, NULL);
 	wait_drained(&w);
@@ -717,17 +738,17 @@ static void check_burst(enum obs_deinterlace_mode mode, const struct rates *r)
 	 * come, so they are not counted. */
 	const int first = 2 * 4, end = 2 * (4 + BURST_FRAMES);
 	const int allowed_gap = r->canvas_fps >= 2 * r->source_fps ? 0 : 1;
-	size_t backwards = 0;
+	memset(f, 0, sizeof(*f));
 	int last = -1, max_gap = 0, last_counted = first - 1;
-	fprintf(stderr, "%s, behind, %ui into %u fps: fields shown:", mode_name(mode), 2 * r->source_fps,
-		r->canvas_fps);
+	fprintf(stderr, "%s, behind, %ui into %u fps (%u lagged): fields shown:", mode_name(mode), 2 * r->source_fps,
+		r->canvas_fps, *lagged_ticks);
 	for (size_t i = 0; i < w.count; i++) {
 		const int field = w.seen[i];
 		if (field < 0 || field == last)
 			continue;
 		fprintf(stderr, " %d", field);
 		if (field < last)
-			backwards++;
+			f->backwards++;
 		if (field >= first && field < end) {
 			const int gap = field - last_counted - 1;
 			if (gap > max_gap)
@@ -738,23 +759,32 @@ static void check_burst(enum obs_deinterlace_mode mode, const struct rates *r)
 	}
 	fprintf(stderr, "\n");
 
-	if (backwards) {
-		fprintf(stderr, "%s, behind: the output went back in time %zu times\n", mode_name(mode), backwards);
-		fail();
+	if (f->backwards) {
+		fprintf(stderr, "%s, behind: the output went back in time %zu times\n", mode_name(mode), f->backwards);
+		return false;
 	}
 	/* Yadif 2x shows the last frame's second field only with a frame
 	 * after it, so the last field need not be shown. */
 	if (last_counted < end - 2) {
 		fprintf(stderr, "%s, behind, %ui into %u fps: the fields stop at %d (expected %d or %d)\n",
 			mode_name(mode), 2 * r->source_fps, r->canvas_fps, last_counted, end - 2, end - 1);
-		fail();
+		return false;
 	}
 	if (max_gap > allowed_gap) {
 		fprintf(stderr,
 			"%s, behind, %ui into %u fps: up to %d fields skipped in a row from field %d (allowed %d)\n",
 			mode_name(mode), 2 * r->source_fps, r->canvas_fps, max_gap, first, allowed_gap);
-		fail();
+		return false;
 	}
+	return true;
+}
+
+static void check_burst(enum obs_deinterlace_mode mode, const struct rates *r)
+{
+	static struct field_count f;
+	uint32_t lagged = 0;
+	for (int attempt = 1; !try_burst(mode, r, &f, &lagged); attempt++)
+		repeat_or_fail(&f, lagged, attempt);
 }
 
 struct burst_case {
