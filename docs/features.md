@@ -2388,6 +2388,9 @@ area.
   2026-10-19. Issue
   [#1423](https://github.com/obs-rust/obs-studio/issues/1423), PR
   [#1475](https://github.com/obs-rust/obs-studio/pull/1475).
+- **Low-latency audio outputs play the mix.** With "Output Monitoring Mix"
+  off, the PipeWire and JACK outputs were silent. *Linux*, pending merge.
+  Issue [#8315](https://github.com/obs-rust/obs-studio/issues/8315).
 - Automatic file splitting by time splits Hybrid MP4 recordings again: the
   next file starts at the first keyframe after the split time, as for MKV
   and MP4. Before, the recording stayed in one file unless a keyframe fell

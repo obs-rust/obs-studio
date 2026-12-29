@@ -265,6 +265,9 @@ static bool jack_output_start(void *vptr)
 		deactivate_jack_output(data);
 		return false;
 	}
+	/* libobs gives an output only the tracks that it asked for (#8315). */
+	if (!data->use_monitoring)
+		obs_output_set_mixers(data->output, (size_t)1 << data->mix_idx);
 	return obs_output_begin_data_capture(data->output, 0);
 }
 
