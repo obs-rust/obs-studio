@@ -478,6 +478,9 @@ not get a line.
 
 ### Encoding, streaming and recording
 
+- **Multitrack recording start.** The first keyframe decision now accounts for every audio track.
+  *All*, pending merge. Issue [#8165](https://github.com/obs-rust/obs-studio/issues/8165).
+
 - Simple streaming offers hardware VAAPI H.264 when registered and supported
   by the streaming service. Switching encoder choices preserves an unsaved
   x264 preset, and unavailable VAAPI falls back to software encoding.
