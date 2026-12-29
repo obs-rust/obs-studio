@@ -2435,6 +2435,10 @@ area.
   [#1509](https://github.com/obs-rust/obs-studio/issues/1509), PRs
   [#1562](https://github.com/obs-rust/obs-studio/pull/1562) and
   [#1565](https://github.com/obs-rust/obs-studio/pull/1565).
+- **Small-format plugin textures are right at every width.** With OpenGL, a
+  mask or another texture of 1 or 2 bytes per pixel came out skewed at most
+  odd widths. *Linux, macOS (OpenGL)*, pending merge.
+  Issue [#8314](https://github.com/obs-rust/obs-studio/issues/8314).
 - With a stream delay, a stream started again after it stopped on its own
   (the connection dropped with Automatically Reconnect off, or an encoder
   error) shows as streaming again. Before, OBS and obs-websocket never
