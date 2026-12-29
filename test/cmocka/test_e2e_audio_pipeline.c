@@ -4,8 +4,8 @@
  * A stereo tone (997 Hz left, 1493 Hz right) plays into a private PipeWire
  * server, which hands it over in blocks of 1024 frames, the usual size on a
  * Linux desktop. The real pipewire_audio_capture source captures it, and once
- * more the real pulse_input_capture source, and libobs mixes it, encodes it or
- * plays it to the headphones. What comes out must still be the two tones:
+ * more the real pulse_input_capture source, and libobs mixes it, encodes it,
+ * records it to a file or plays it to the headphones. What comes out must still be the two tones:
  * test_pipewire_audio feeds the source small blocks by hand, and did not see
  * that blocks of more than 512 frames got wrong time stamps, which bent the
  * pitch (#8111).
@@ -24,12 +24,14 @@
 #include <string.h>
 
 #include <libavcodec/avcodec.h>
+#include <libavformat/avformat.h>
 
 #include "plugins/linux-pipewire/pipewire-audio.c.h"
 
 extern struct obs_source_info pulse_input_capture;
 extern struct obs_encoder_info aac_encoder_info;
 extern struct obs_encoder_info pcm_encoder_info;
+extern struct obs_output_info ffmpeg_muxer;
 
 const char *obs_module_text(const char *val)
 {
@@ -366,6 +368,188 @@ static void stop_decoder(obs_output_t *output)
 	obs_output_release(output);
 }
 
+/* The picture of the recording: one black H.264 picture of 64x64, again and
+ * again. ffmpeg_muxer needs a video encoder. */
+static uint8_t picture[] = {
+	/* SPS and PPS */
+	0x00, 0x00, 0x00, 0x01, 0x67, 0x42, 0xc0, 0x0a, 0xdc, 0x42, 0x6c, 0x04, 0x40, 0x00, 0x00, 0x03, 0x00, 0x40,
+	0x00, 0x00, 0x0f, 0x03, 0xc4, 0x89, 0xe0, 0x00, 0x00, 0x00, 0x01, 0x68, 0xce, 0x0f, 0x13, 0x20,
+	/* the picture */
+	0x00, 0x00, 0x01, 0x65, 0x88, 0x84, 0x05, 0x73, 0x9f, 0xff, 0xff, 0x0f, 0x45, 0x00, 0x01, 0x42, 0xdf, 0x27,
+	0x27, 0x27, 0x5d, 0x75, 0xd7, 0x5d, 0x75, 0xd7, 0x5d, 0x75, 0xd7, 0x80};
+#define PICTURE_HEADER_SIZE 34
+
+static const char *picture_name(void *unused)
+{
+	UNUSED_PARAMETER(unused);
+	return "black picture";
+}
+
+static void *picture_create(obs_data_t *settings, obs_encoder_t *encoder)
+{
+	UNUSED_PARAMETER(settings);
+	return encoder;
+}
+
+static void picture_destroy(void *data)
+{
+	UNUSED_PARAMETER(data);
+}
+
+static bool picture_encode(void *data, struct encoder_frame *frame, struct encoder_packet *packet, bool *received)
+{
+	UNUSED_PARAMETER(data);
+	packet->data = picture + PICTURE_HEADER_SIZE;
+	packet->size = sizeof(picture) - PICTURE_HEADER_SIZE;
+	packet->pts = packet->dts = frame->pts;
+	packet->type = OBS_ENCODER_VIDEO;
+	packet->keyframe = true;
+	*received = true;
+	return true;
+}
+
+static bool picture_extra_data(void *data, uint8_t **extra, size_t *size)
+{
+	UNUSED_PARAMETER(data);
+	*extra = picture;
+	*size = PICTURE_HEADER_SIZE;
+	return true;
+}
+
+static struct obs_encoder_info picture_info = {
+	.id = "test_picture",
+	.type = OBS_ENCODER_VIDEO,
+	.codec = "h264",
+	.get_name = picture_name,
+	.create = picture_create,
+	.destroy = picture_destroy,
+	.encode = picture_encode,
+	.get_extra_data = picture_extra_data,
+};
+
+/* The muxer looks for its helper program next to this one: the build has it
+ * somewhere else. */
+char *__wrap_os_get_executable_path_ptr(const char *name);
+char *__wrap_os_get_executable_path_ptr(const char *name)
+{
+	UNUSED_PARAMETER(name);
+	return bstrdup(FFMPEG_MUX_PATH);
+}
+
+static char file_path[512];
+
+/* A recording to a file, as from the Start Recording button. */
+static obs_output_t *start_file(const char *encoder_id)
+{
+	const char *dir = getenv("XDG_RUNTIME_DIR"); /* private, see test_pulse_monitor_device.py */
+	assert_non_null(dir);
+	snprintf(file_path, sizeof(file_path), "%s/recording.mkv", dir);
+
+	obs_data_t *settings = obs_data_create();
+	obs_data_set_string(settings, "path", file_path);
+	obs_output_t *output = obs_output_create("ffmpeg_muxer", "recording", settings, NULL);
+	obs_data_release(settings);
+	assert_non_null(output);
+
+	settings = obs_data_create();
+	obs_data_set_int(settings, "bitrate", 192);
+	obs_encoder_t *audio = obs_audio_encoder_create(encoder_id, "encoder", settings, 0, NULL);
+	obs_data_release(settings);
+	obs_encoder_t *video = obs_video_encoder_create("test_picture", "picture", NULL, NULL);
+	assert_non_null(audio);
+	assert_non_null(video);
+	obs_encoder_set_audio(audio, obs_get_audio());
+	obs_encoder_set_video(video, obs_get_video());
+	obs_output_set_audio_encoder(output, audio, 0);
+	obs_output_set_video_encoder(output, video);
+	obs_encoder_release(audio); /* the output keeps them */
+	obs_encoder_release(video);
+	assert_true(obs_output_start(output));
+	return output;
+}
+
+static void stop_file(obs_output_t *output)
+{
+	obs_output_stop(output);
+	for (int i = 0; i < 1000 && obs_output_active(output); i++)
+		os_sleep_ms(10);
+	assert_false(obs_output_active(output));
+	const char *error = obs_output_get_last_error(output);
+	if (error)
+		fprintf(stderr, "the recording failed: %s\n", error);
+	assert_null(error);
+	obs_output_release(output);
+}
+
+/* Decodes the sound of the file. The recording gets the last RECORD_FRAMES
+ * frames before TAIL_FRAMES: the start has the silence before the capture, and
+ * the end is where the encoder stopped. Returns false if the packets do not
+ * follow each other without a gap or an overlap. */
+#define FILE_FRAMES (RATE * 20)
+#define TAIL_FRAMES 4096
+static bool read_file(void)
+{
+	static float sound[2][FILE_FRAMES];
+	uint32_t frames = 0;
+	AVFormatContext *file = NULL;
+	const AVCodec *codec = NULL;
+	assert_int_equal(avformat_open_input(&file, file_path, NULL, NULL), 0);
+	assert_true(avformat_find_stream_info(file, NULL) >= 0);
+	assert_int_equal(file->nb_streams, 2);
+	const int stream = av_find_best_stream(file, AVMEDIA_TYPE_AUDIO, -1, -1, &codec, 0);
+	assert_true(stream >= 0);
+	AVCodecContext *context = avcodec_alloc_context3(codec);
+	assert_non_null(context);
+	assert_true(avcodec_parameters_to_context(context, file->streams[stream]->codecpar) >= 0);
+	assert_int_equal(context->sample_rate, RATE);
+	assert_int_equal(context->ch_layout.nb_channels, 2);
+	assert_true(avcodec_open2(context, codec, NULL) >= 0);
+
+	AVPacket *packet = av_packet_alloc();
+	AVFrame *frame = av_frame_alloc();
+	const double tick_ms = av_q2d(file->streams[stream]->time_base) * 1000.0;
+	const double packet_ms = context->frame_size * 1000.0 / RATE;
+	double first_ms = 0.0, worst_ms = 0.0;
+	int packets = 0, errors = 0;
+	while (av_read_frame(file, packet) >= 0) {
+		if (packet->stream_index == stream) {
+			const double ms = (double)packet->pts * tick_ms;
+			if (!packets)
+				first_ms = ms;
+			const double off_ms = fabs(ms - first_ms - packets * packet_ms);
+			if (off_ms > worst_ms)
+				worst_ms = off_ms;
+			packets++;
+			if (avcodec_send_packet(context, packet) < 0)
+				errors++;
+			while (avcodec_receive_frame(context, frame) >= 0) {
+				assert_int_equal(frame->format, AV_SAMPLE_FMT_FLTP);
+				const uint32_t n = (uint32_t)frame->nb_samples;
+				assert_true(frames + n <= FILE_FRAMES);
+				for (int ch = 0; ch < 2; ch++)
+					memcpy(&sound[ch][frames], frame->data[ch], n * sizeof(float));
+				frames += n;
+			}
+		}
+		av_packet_unref(packet);
+	}
+	av_frame_free(&frame);
+	av_packet_free(&packet);
+	avcodec_free_context(&context);
+	avformat_close_input(&file);
+	os_unlink(file_path);
+
+	fprintf(stderr, "file: %d packets, %u frames, time stamps off by up to %.2f ms, %d errors\n", packets, frames,
+		worst_ms, errors);
+	assert_int_equal(errors, 0);
+	assert_true(frames >= RECORD_FRAMES + TAIL_FRAMES);
+	const uint32_t start = frames - TAIL_FRAMES - RECORD_FRAMES;
+	for (int ch = 0; ch < 2; ch++)
+		memcpy(recording.data[ch], &sound[ch][start], sizeof(recording.data[ch]));
+	/* MKV rounds to a millisecond. */
+	return worst_ms <= 1.5;
+}
+
 /* Records the mixer's output, RECORD_FRAMES frames of it. */
 static bool record_output(void)
 {
@@ -506,7 +690,9 @@ static int group_setup(void **state)
 	obs_register_source(&pulse_input_capture);
 	obs_register_encoder(&aac_encoder_info);
 	obs_register_encoder(&pcm_encoder_info);
+	obs_register_encoder(&picture_info);
 	obs_register_output(&decoder_info);
+	obs_register_output(&ffmpeg_muxer);
 	obs_module_t *filters;
 	if (obs_open_module(&filters, FILTERS_MODULE_PATH, FILTERS_DATA_PATH) != MODULE_SUCCESS ||
 	    !obs_init_module(filters))
@@ -610,6 +796,7 @@ struct path {
 	const char *source;
 	bool filters;
 	const char *encoder; /* NULL: right from the mixer */
+	bool file;           /* through a file, not right from the encoder */
 	bool monitor;        /* what the headphones get instead */
 	struct limits limits;
 };
@@ -637,9 +824,12 @@ static bool capture(const struct path *path)
 	if (path->monitor) {
 		assert_true(obs_set_audio_monitoring_device(PHONES_NODE, PHONES_NODE));
 		obs_source_set_monitoring_enabled(source, true);
-	} else if (path->encoder) {
+	} else if (path->encoder && !path->file) {
 		output = start_decoder(path->encoder);
 	} else {
+		/* for a file it only tells when there is enough sound */
+		if (path->file)
+			output = start_file(path->encoder);
 		obs_add_raw_audio_callback(0, NULL, record, &recording);
 	}
 	obs_set_output_source(0, source);
@@ -648,15 +838,17 @@ static bool capture(const struct path *path)
 	 * libobs is already mixing. */
 	os_sleep_ms(1500);
 	const bool full = record_output();
-	if (output)
+	if (path->file)
+		stop_file(output);
+	else if (output)
 		stop_decoder(output);
-	else if (!path->monitor)
+	if (!path->monitor && (path->file || !path->encoder))
 		obs_remove_raw_audio_callback(0, record, &recording);
 	obs_set_output_source(0, NULL);
 	obs_source_release(source);
 	assert_true(full);
 
-	bool good = true;
+	bool good = !path->file || read_file();
 	for (int ch = 0; ch < 2; ch++) {
 		const struct quality q = measure(recording.data[ch], ch);
 		print_quality(path->name, ch, &q);
@@ -728,6 +920,18 @@ static void aac_keeps_the_tone(void **state)
 					 .limits = {.snr_db = 50.0, .worst = 0.05}});
 }
 
+/* A whole recording: encoded, sent to the muxer's helper program, written to a
+ * file, and read again as a player does. */
+static void recorded_file_keeps_the_tone(void **state)
+{
+	UNUSED_PARAMETER(state);
+	capture_and_check(&(struct path){.name = "MKV",
+					 .source = "pipewire_audio_capture",
+					 .encoder = "ffmpeg_aac",
+					 .file = true,
+					 .limits = {.snr_db = 50.0, .worst = 0.05}});
+}
+
 /* What the user hears of the microphone in the headphones. */
 static void monitoring_is_clean(void **state)
 {
@@ -747,6 +951,7 @@ int main(void)
 		cmocka_unit_test(filters_below_the_threshold_only_change_the_level),
 		cmocka_unit_test(pcm_keeps_the_tone),
 		cmocka_unit_test(aac_keeps_the_tone),
+		cmocka_unit_test(recorded_file_keeps_the_tone),
 		cmocka_unit_test(monitoring_is_clean),
 	};
 	return cmocka_run_group_tests(tests, group_setup, group_teardown);

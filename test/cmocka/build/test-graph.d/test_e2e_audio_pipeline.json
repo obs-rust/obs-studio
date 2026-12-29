@@ -8,11 +8,14 @@
         "plugins/linux-pulseaudio/pulse-reconnect.c.h",
         "plugins/linux-pulseaudio/pulse-timing.c.h",
         "plugins/linux-pulseaudio/pulse-wrapper.c.h",
-        "plugins/obs-ffmpeg/obs-ffmpeg-audio-encoders.c.h"
+        "plugins/obs-ffmpeg/obs-ffmpeg-audio-encoders.c.h",
+        "plugins/obs-ffmpeg/obs-ffmpeg-mux.c.h",
+        "plugins/obs-ffmpeg/build/obs-ffmpeg.mux-host-posix+.h.c"
       ],
       "requires": {
         "all": [
           "OS_LINUX",
+          "HAVE_OBS_FFMPEG",
           "HAVE_OBS_FILTERS",
           "HAVE_OBS_PULSEAUDIO",
           "HAVE_PIPEWIRE_CAMERA_TEST_OWNER",
@@ -48,8 +51,12 @@
       ],
       "artifact_definitions": {
         "GRAPHICS_MODULE_PATH": "OBS::libobs-opengl",
-        "FILTERS_MODULE_PATH": "obs-filters"
+        "FILTERS_MODULE_PATH": "obs-filters",
+        "FFMPEG_MUX_PATH": "OBS::ffmpeg-mux"
       },
+      "link_options": [
+        "-Wl,--wrap=os_get_executable_path_ptr"
+      ],
       "watch_inputs": [
         "plugins/linux-pipewire/pipewire-audio.c.h",
         "plugins/linux-pipewire/build/linux-pipewire-nix.pch.h",
@@ -64,6 +71,7 @@
       "requires": {
         "all": [
           "OS_LINUX",
+          "HAVE_OBS_FFMPEG",
           "HAVE_OBS_FILTERS",
           "HAVE_OBS_PULSEAUDIO",
           "HAVE_PIPEWIRE_CAMERA_TEST_OWNER",
