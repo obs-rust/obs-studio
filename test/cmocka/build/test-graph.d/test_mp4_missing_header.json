@@ -1,0 +1,43 @@
+{
+  "schema": 1,
+  "targets": {
+    "test_mp4_missing_header": {
+      "sources": [
+        "test/cmocka/test_mp4_missing_header.c",
+        "plugins/obs-outputs/rtmp-av1.c.h",
+        {
+          "path": "plugins/obs-outputs/rtmp-hevc.c.h",
+          "requires": "ENABLE_HEVC"
+        }
+      ],
+      "requires": {
+        "all": [
+          "HAVE_OBS_FFMPEG",
+          "HAVE_OBS_OUTPUTS"
+        ]
+      },
+      "includes": [
+        "plugins/obs-outputs",
+        "shared/opts-parser",
+        "shared/bpm"
+      ],
+      "libraries": [
+        "OBS::libobs",
+        "OBS::outputs-helpers",
+        "FFmpeg::avcodec",
+        "FFmpeg::avformat",
+        "FFmpeg::avutil",
+        "OBS::native-test-cmocka"
+      ]
+    }
+  },
+  "tests": {
+    "test_mp4_missing_header": {
+      "target": "test_mp4_missing_header",
+      "command": [
+        "${target}"
+      ],
+      "timeout_seconds": 60
+    }
+  }
+}
