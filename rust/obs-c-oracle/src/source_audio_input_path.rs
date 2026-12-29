@@ -5,7 +5,7 @@
 //! `struct obs_source` with its mutexes and a log of each call. Sources and
 //! packets cross as opaque pointers.
 
-use core::ffi::{c_char, c_int, c_long, c_void};
+use core::ffi::{c_char, c_int, c_void};
 
 /// `struct oracle_audio_input_path_init`: the starting fields of a test source.
 #[repr(C)]
@@ -66,7 +66,7 @@ unsafe extern "C" {
     /// Sets `async_compensation`.
     pub fn oracle_audio_input_path_set_compensation(source: *mut c_void, value: bool);
     /// Sets what `obs_audio_output_generation()` answers to the C path.
-    pub fn oracle_audio_input_path_set_generation(value: c_long);
+    pub fn oracle_audio_input_path_set_generation(value: c_int);
     /// Sets what `obs_source_get_balance_value()` answers.
     pub fn oracle_audio_input_path_set_balance(source: *mut c_void, value: f32);
     /// The log, every field, a hash of the storage and whether the mutexes are

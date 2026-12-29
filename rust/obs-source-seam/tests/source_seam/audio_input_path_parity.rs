@@ -65,7 +65,7 @@ impl Pair {
         // And the C path reads the same generation of the output (#8195).
         let generation = obs_core::source_output_gate::SOURCE_OUTPUT.generation();
         // SAFETY: plain values.
-        unsafe { c::oracle_audio_input_path_set_generation(generation.into()) };
+        unsafe { c::oracle_audio_input_path_set_generation(generation) };
         // SAFETY: plain values.
         unsafe {
             Self {

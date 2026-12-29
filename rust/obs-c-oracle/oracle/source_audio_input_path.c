@@ -66,8 +66,8 @@ long oracle_audio_input_path_generation(void)
 	return os_atomic_load_long(&output_generation);
 }
 
-void oracle_audio_input_path_set_generation(long value);
-void oracle_audio_input_path_set_generation(long value)
+void oracle_audio_input_path_set_generation(int value);
+void oracle_audio_input_path_set_generation(int value)
 {
 	os_atomic_set_long(&output_generation, value);
 }
