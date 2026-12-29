@@ -171,13 +171,17 @@ struct format {
 	enum video_colorspace space;
 	enum video_range_type range;
 	uint32_t width, height;
+	const char *file;
 };
 
-static const struct format hd = {"BT.709 limited", VIDEO_FORMAT_NV12, VIDEO_CS_709, VIDEO_RANGE_PARTIAL, WIDTH, HEIGHT};
-static const struct format hd_full = {"BT.709 full", VIDEO_FORMAT_NV12, VIDEO_CS_709, VIDEO_RANGE_FULL, WIDTH, HEIGHT};
-static const struct format sd = {"BT.601 limited", VIDEO_FORMAT_I420, VIDEO_CS_601, VIDEO_RANGE_PARTIAL, WIDTH, HEIGHT};
-static const struct format small = {"half the size",     VIDEO_FORMAT_NV12, VIDEO_CS_709,
-				    VIDEO_RANGE_PARTIAL, WIDTH / 2,         HEIGHT / 2};
+static const struct format hd = {"BT.709 limited", VIDEO_FORMAT_NV12, VIDEO_CS_709, VIDEO_RANGE_PARTIAL, WIDTH,
+				 HEIGHT,           "recording.mkv"};
+static const struct format hd_full = {"BT.709 full", VIDEO_FORMAT_NV12, VIDEO_CS_709, VIDEO_RANGE_FULL, WIDTH,
+				      HEIGHT,        "recording.mkv"};
+static const struct format sd = {
+	"BT.601 limited, MP4", VIDEO_FORMAT_I420, VIDEO_CS_601, VIDEO_RANGE_PARTIAL, WIDTH, HEIGHT, "recording.mp4"};
+static const struct format small = {"half the size", VIDEO_FORMAT_NV12, VIDEO_CS_709,   VIDEO_RANGE_PARTIAL,
+				    WIDTH / 2,       HEIGHT / 2,        "recording.mkv"};
 
 /* The muxer looks for its helper program next to this one: the build has it
  * somewhere else. */
@@ -188,6 +192,7 @@ char *__wrap_os_get_executable_path_ptr(const char *name)
 	return bstrdup(FFMPEG_MUX_PATH);
 }
 
+static char dir[] = "/tmp/obs-video-XXXXXX";
 static char file_path[512];
 
 static obs_output_t *start_file(void)
@@ -322,6 +327,7 @@ static void record(const struct format *format, struct movie *movie)
 {
 	memset(movie, 0, sizeof(*movie));
 	assert_true(reset_video(format));
+	snprintf(file_path, sizeof(file_path), "%s/%s", dir, format->file);
 	obs_source_t *source = obs_source_create(SOURCE_ID, "card", NULL, NULL);
 	assert_non_null(source);
 	obs_set_output_source(0, source);
@@ -338,11 +344,120 @@ static void record(const struct format *format, struct movie *movie)
 /* ------------------------------------------------------------------------ */
 /* The comparison. */
 
+/* The color as libobs should store it: luma, then the two chroma values. */
+static void to_yuv(const uint8_t rgb[3], const struct format *format, double yuv[3])
+{
+	const bool full = format->range == VIDEO_RANGE_FULL;
+	const double kr = format->space == VIDEO_CS_601 ? 0.299 : 0.2126;
+	const double kb = format->space == VIDEO_CS_601 ? 0.114 : 0.0722;
+	const double r = rgb[0] / 255.0, g = rgb[1] / 255.0, b = rgb[2] / 255.0;
+	const double luma = kr * r + (1.0 - kr - kb) * g + kb * b;
+	yuv[0] = full ? 255.0 * luma : 16.0 + 219.0 * luma;
+	yuv[1] = 128.0 + (full ? 255.0 : 224.0) * (b - luma) / (2.0 * (1.0 - kb));
+	yuv[2] = 128.0 + (full ? 255.0 : 224.0) * (r - luma) / (2.0 * (1.0 - kr));
+}
+
+/* The largest difference to the drawn color, in the middle of each bar and each
+ * step of gray. */
+#define COLOR_LIMIT 2.0
+static double color_error(const struct movie *movie, const struct format *format, int n)
+{
+	double worst = 0.0;
+	for (int i = 0; i < NUM_BARS + NUM_GRAYS; i++) {
+		const bool gray = i >= NUM_BARS;
+		const int width = WIDTH / (gray ? NUM_GRAYS : NUM_BARS);
+		const int x = (gray ? i - NUM_BARS : i) * width + width / 2;
+		const int y = gray ? (BARS_END + GRAYS_END) / 2 : (CODE_HEIGHT + BARS_END) / 2;
+		uint8_t rgb[3];
+		double yuv[3];
+		pixel(0, x, y, rgb);
+		to_yuv(rgb, format, yuv);
+
+		/* 4x4 pixels of the file, which are 2x2 of its chroma */
+		const int at_x = x * movie->width / WIDTH / 2, at_y = y * movie->height / HEIGHT / 2;
+		double sum[3] = {0.0};
+		for (int k = 0; k < 16; k++)
+			sum[0] += movie->luma[n][at_y * 2 - 2 + k / 4][at_x * 2 - 2 + k % 4] / 16.0;
+		for (int k = 0; k < 8; k++)
+			sum[1 + k / 4] += movie->chroma[n][k / 4][at_y - 1 + k / 2 % 2][at_x - 1 + k % 2] / 4.0;
+		for (int c = 0; c < 3; c++)
+			worst = fmax(worst, fabs(sum[c] - yuv[c]));
+	}
+	return worst;
+}
+
+/* The number in the bar code, or -1. */
+static int read_code(const struct movie *movie, int n)
+{
+	uint32_t code = 0;
+	for (int i = 0; i < CODE_CELLS; i++) {
+		const int x = (2 * i + 1) * movie->width / (2 * CODE_CELLS);
+		const int y = CODE_HEIGHT / 2 * movie->height / HEIGHT;
+		code = code << 1 | (movie->luma[n][y][x] > 128);
+	}
+	return code_of(code >> 4) == code ? (int)(code >> 4) : -1;
+}
+
+/* The luma of a frame against the picture with its number. */
+#define PSNR_LIMIT_DB 45.0
+static double psnr_db(const struct movie *movie, const struct format *format, int n, int number)
+{
+	double sum = 0.0;
+	for (int y = 0; y < HEIGHT; y++) {
+		for (int x = 0; x < WIDTH; x++) {
+			uint8_t rgb[3];
+			double yuv[3];
+			pixel((uint32_t)number, x, y, rgb);
+			to_yuv(rgb, format, yuv);
+			const double error = movie->luma[n][y][x] - yuv[0];
+			sum += error * error;
+		}
+	}
+	return 10.0 * log10(255.0 * 255.0 / (sum / (WIDTH * HEIGHT)));
+}
+
+static bool tags_are_right(const struct movie *movie, const struct format *format)
+{
+	const bool sd_colors = format->space == VIDEO_CS_601;
+	const bool good = movie->range == (format->range == VIDEO_RANGE_FULL ? AVCOL_RANGE_JPEG : AVCOL_RANGE_MPEG) &&
+			  movie->space == (sd_colors ? AVCOL_SPC_SMPTE170M : AVCOL_SPC_BT709) &&
+			  movie->primaries == (sd_colors ? AVCOL_PRI_SMPTE170M : AVCOL_PRI_BT709) &&
+			  movie->transfer == (sd_colors ? AVCOL_TRC_SMPTE170M : AVCOL_TRC_BT709);
+	if (!good)
+		fprintf(stderr, "tags: range %d, matrix %d, primaries %d, transfer %d\n", movie->range, movie->space,
+			movie->primaries, movie->transfer);
+	return good;
+}
+
 /* Whether the movie is what the source drew, in this format. */
 static bool is_the_card(const struct movie *movie, const struct format *format)
 {
-	UNUSED_PARAMETER(format);
-	return movie->num >= 2 * FPS;
+	bool good = tags_are_right(movie, format);
+	if (movie->num < 2 * FPS || movie->width != (int)format->width || movie->height != (int)format->height) {
+		fprintf(stderr, "frames: %d of %dx%d\n", movie->num, movie->width, movie->height);
+		return false;
+	}
+
+	int out_of_order = 0;
+	double color = 0.0, psnr = 1000.0, time_ms = 0.0;
+	const int first = read_code(movie, 0);
+	for (int n = 0; n < movie->num; n++) {
+		const int number = read_code(movie, n);
+		if (number < 0 || number != first + n)
+			out_of_order++;
+		color = fmax(color, color_error(movie, format, n));
+		if (format->width == WIDTH)
+			psnr = fmin(psnr, psnr_db(movie, format, n, number));
+		time_ms = fmax(time_ms, fabs(movie->ms[n] - movie->ms[0] - n * 1000.0 / FPS));
+	}
+	good = good && !out_of_order && color <= COLOR_LIMIT && psnr >= PSNR_LIMIT_DB && time_ms <= 1.5;
+	fprintf(stderr, "frames: %s, %d frames from number %d, %d not in order, colors off by %.1f, ", format->name,
+		movie->num, first, out_of_order, color);
+	if (format->width == WIDTH)
+		fprintf(stderr, "PSNR %.1f dB, ", psnr);
+	/* MKV rounds to a millisecond. */
+	fprintf(stderr, "times off by %.1f ms: %s\n", time_ms, good ? "good" : "bad");
+	return good;
 }
 
 static bool have_display(void)
@@ -451,8 +566,6 @@ static void scaled_recording(void **state)
 
 /* ------------------------------------------------------------------------ */
 
-static char dir[] = "/tmp/obs-video-XXXXXX";
-
 static int group_setup(void **state)
 {
 	UNUSED_PARAMETER(state);
@@ -460,7 +573,6 @@ static int group_setup(void **state)
 		return 0;
 	if (!mkdtemp(dir))
 		return -1;
-	snprintf(file_path, sizeof(file_path), "%s/recording.mkv", dir);
 	if (!obs_startup("en-US", NULL, NULL))
 		return -1;
 	struct obs_audio_info oai = {.samples_per_sec = 48000, .speakers = SPEAKERS_STEREO};
