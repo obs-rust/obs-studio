@@ -214,6 +214,8 @@ static void run_stream(bool server_gone)
 		stream->video_codec[i] = CODEC_H264;
 		stream->audio_codec[i] = AUDIO_CODEC_AAC;
 	}
+	/* left from an earlier stream of the same output */
+	stream->encoder_without_header = (const obs_encoder_t *)&video[1];
 	dstr_copy(&stream->path, "rtmp://127.0.0.1/live");
 	assert_int_equal(pthread_mutex_init(&stream->packets_mutex, NULL), 0);
 	assert_int_equal(pthread_mutex_init(&stream->dbr_mutex, NULL), 0);

@@ -2666,6 +2666,10 @@ area.
   *Windows, Linux*, pending merge. Issue
   [#7393](https://github.com/obs-rust/obs-studio/issues/7393), upstream
   [obsproject/obs-studio#14354](https://github.com/obsproject/obs-studio/issues/14354).
+- An RTMP stream whose encoder reports no header data stops with an encoding
+  error that names the encoder. Before, OBS reconnected again and again without a
+  reason. *All*, pending merge. Issue
+  [#8033](https://github.com/obs-rust/obs-studio/issues/8033).
 - An RTMP stream or FLV recording whose video encoder runs at a fraction of
   the OBS frame rate, as Enhanced Broadcasting can ask for, announces the
   encoder's frame rate in its metadata. Before, it announced the full OBS

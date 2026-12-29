@@ -573,6 +573,17 @@ static void set_rejected_error(struct rtmp_stream *stream)
 	dstr_free(&msg);
 }
 
+static void set_no_header_error(struct rtmp_stream *stream)
+{
+	const char *name = obs_encoder_get_name(stream->encoder_without_header);
+	do_log(LOG_ERROR, "Encoder '%s' reported no header data, or unusable data: the stream cannot start", name);
+
+	struct dstr msg = {0};
+	dstr_printf(&msg, "%s\n\n%s", obs_module_text("EncoderWithoutHeader"), name);
+	obs_output_set_last_error(stream->output, msg.array);
+	dstr_free(&msg);
+}
+
 static void dbr_add_frame(struct rtmp_stream *stream, struct dbr_frame *back)
 {
 	struct dbr_frame front;
@@ -609,6 +620,8 @@ static void *send_thread(void *data)
 	struct rtmp_stream *stream = data;
 
 	os_set_thread_name("rtmp-stream: send_thread");
+
+	stream->encoder_without_header = NULL;
 
 	rtmp_host_log_sndbuf_size(stream);
 
@@ -674,7 +687,9 @@ static void *send_thread(void *data)
 
 	bool encode_error = os_atomic_load_bool(&stream->encode_error);
 
-	if (disconnected(stream)) {
+	if (stream->encoder_without_header) {
+		set_no_header_error(stream);
+	} else if (disconnected(stream)) {
 		info("Disconnected from %s", stream->path.array);
 	} else if (encode_error) {
 		info("Encoder error, disconnecting");
@@ -709,7 +724,9 @@ static void *send_thread(void *data)
 
 	if (!stopping(stream)) {
 		pthread_detach(stream->send_thread);
-		obs_output_signal_stop(stream->output, OBS_OUTPUT_DISCONNECTED);
+		/* A new connection does not help an encoder without a header. */
+		obs_output_signal_stop(stream->output, stream->encoder_without_header ? OBS_OUTPUT_ENCODE_ERROR
+										      : OBS_OUTPUT_DISCONNECTED);
 	} else if (encode_error) {
 		obs_output_signal_stop(stream->output, OBS_OUTPUT_ENCODE_ERROR);
 	} else {
@@ -757,6 +774,7 @@ static bool send_audio_header(struct rtmp_stream *stream, size_t idx)
 			return send_audio_packet_ex(stream, &packet, true, idx) >= 0;
 		}
 	}
+	stream->encoder_without_header = aencoder;
 	return false;
 }
 
@@ -772,8 +790,10 @@ static bool send_video_header(struct rtmp_stream *stream, size_t idx)
 	if (!vencoder)
 		return false;
 
-	if (!obs_encoder_get_extra_data(vencoder, &header, &size))
+	if (!obs_encoder_get_extra_data(vencoder, &header, &size)) {
+		stream->encoder_without_header = vencoder;
 		return false;
+	}
 
 	switch (stream->video_codec[idx]) {
 	case CODEC_NONE:
@@ -801,6 +821,7 @@ static bool send_video_header(struct rtmp_stream *stream, size_t idx)
 	 * than one whose size counts bytes it does not hold (#7862). */
 	if (!packet.data) {
 		do_log(LOG_ERROR, "No video header could be built from the encoder's data for track %zu", idx);
+		stream->encoder_without_header = vencoder;
 		return false;
 	}
 
