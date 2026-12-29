@@ -146,7 +146,7 @@ struct amf_base {
 	amf_int64 max_throughput = 0;
 	amf_int64 requested_throughput = 0;
 	amf_int64 throughput = 0;
-	int64_t dts_offset = 0;
+	int64_t dts_offset = 0; /* in frames */
 	uint32_t cx;
 	uint32_t cy;
 	uint32_t linesize = 0;
@@ -677,14 +677,8 @@ static inline void check_preset_compatibility(amf_base *enc, const char *&preset
 
 static inline int64_t convert_to_amf_ts(amf_base *enc, int64_t ts)
 {
-	constexpr int64_t amf_timebase = AMF_SECOND;
-	return ts * amf_timebase / (int64_t)enc->fps_den;
-}
-
-static inline int64_t convert_to_obs_ts(amf_base *enc, int64_t ts)
-{
-	constexpr int64_t amf_timebase = AMF_SECOND;
-	return ts * (int64_t)enc->fps_den / amf_timebase;
+	static_assert(obs_amf::TICKS_PER_SECOND == AMF_SECOND, "AMF's unit of time");
+	return obs_amf::to_amf_ts(ts, enc->fps_den);
 }
 
 static void convert_to_encoder_packet(amf_base *enc, AMFDataPtr &data, encoder_packet *packet)
@@ -753,12 +747,9 @@ static void convert_to_encoder_packet(amf_base *enc, AMFDataPtr &data, encoder_p
 	packet->data = (uint8_t *)enc->packet_data->GetNative();
 	packet->size = enc->packet_data->GetSize();
 	packet->type = OBS_ENCODER_VIDEO;
-	packet->dts = convert_to_obs_ts(enc, data->GetPts());
+	packet->dts = obs_amf::packet_dts(data->GetPts(), enc->codec == amf_codec_type::AV1 ? 0 : enc->dts_offset,
+					  enc->fps_den);
 	packet->keyframe = type == AMF_VIDEO_ENCODER_OUTPUT_DATA_TYPE_IDR;
-
-	if (enc->dts_offset && enc->codec != amf_codec_type::AV1) {
-		packet->dts -= enc->dts_offset;
-	}
 }
 
 #ifndef SEC_TO_NSEC

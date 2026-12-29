@@ -41,3 +41,4 @@
 #include <util/dstr.h>
 
 #include "plugins/obs-ffmpeg/amf-surface-pool.hpp"
+#include "plugins/obs-ffmpeg/amf-timestamps.hpp"
