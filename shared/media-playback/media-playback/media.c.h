@@ -145,8 +145,8 @@ static void mp_media_free_scaling(mp_media_t *m)
 
 static bool mp_media_init_scaling(mp_media_t *m, const AVFrame *f)
 {
-	int space = mp_format_sws_colorspace(f->colorspace);
-	int range = mp_format_sws_range(f->color_range);
+	int space = mp_format_sws_colorspace((int)f->colorspace);
+	int range = mp_format_sws_range((int)f->color_range);
 	const int *coeff = sws_getCoefficients(space);
 
 	m->swscale = sws_getCachedContext(NULL, f->width, f->height, f->format, f->width, f->height, m->scale_format,
@@ -197,8 +197,8 @@ static bool mp_media_check_scaling(mp_media_t *m)
 		.format = f->format,
 		.width = f->width,
 		.height = f->height,
-		.space = mp_format_sws_colorspace(f->colorspace),
-		.range = mp_format_sws_range(f->color_range),
+		.space = mp_format_sws_colorspace((int)f->colorspace),
+		.range = mp_format_sws_range((int)f->color_range),
 	};
 	struct mp_format_scale_src scaler = {
 		.format = m->scale_src_format,
@@ -426,8 +426,8 @@ void mp_media_next_video(mp_media_t *m, bool preload)
 		frame->data[0] -= frame->linesize[0] * ((size_t)f->height - 1);
 
 	new_format = mp_format_video(m->scale_format);
-	new_space = mp_format_color_space(f->colorspace, f->color_trc, f->color_primaries);
-	new_range = mp_format_color_range(m->force_range, f->color_range);
+	new_space = mp_format_color_space((int)f->colorspace, (int)f->color_trc, (int)f->color_primaries);
+	new_range = mp_format_color_range(m->force_range, (int)f->color_range);
 
 	if (new_format != frame->format || new_space != m->cur_space || new_range != m->cur_range) {
 		bool success;
@@ -458,7 +458,7 @@ void mp_media_next_video(mp_media_t *m, bool preload)
 	frame->max_luminance = d->max_luminance;
 	frame->flip = flip;
 	frame->flags = m->is_linear_alpha ? OBS_SOURCE_FRAME_LINEAR_ALPHA : 0;
-	frame->trc = mp_format_trc(f->color_trc);
+	frame->trc = (uint8_t)mp_format_trc((int)f->color_trc);
 
 	if (!m->is_local_file && !d->got_first_keyframe) {
 		if (!mp_decode_is_keyframe(d, f))
