@@ -127,6 +127,7 @@ where
 
 /// `compare`, optionally installing a one-shot hook at the first stream
 /// connection on each side after the fixture is reset.
+#[allow(clippy::too_many_arguments)] // `compare` plus the optional connect hook
 fn compare_with_hook<T>(
     flags: u32,
     name: &CStr,
