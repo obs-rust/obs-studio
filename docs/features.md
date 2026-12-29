@@ -2739,6 +2739,13 @@ area.
   requests with the same timestamp can still coalesce; this is not a
   separate-save guarantee for every keypress. *All*, pending merge. Issue
   [#8046](https://github.com/obs-rust/obs-studio/issues/8046).
+- **A recording of a second canvas has its own colors and frame rate.** The
+  standard recording, the replay buffer and HLS wrote the color space, color
+  range and frame rate of the main canvas into the file. If the second canvas
+  uses other colors, a player that trusts the file showed them wrong. An encoder
+  that takes only every second frame was marked with the full rate. *All*,
+  pending merge. Issue
+  [#8164](https://github.com/obs-rust/obs-studio/issues/8164).
 - A chapter set just before a Hybrid MP4 or MOV recording stopped could be
   missing from the chapter list, and the chapter before it could end too
   early. This happened mostly when the encoder used B-frames.
