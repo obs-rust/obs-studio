@@ -550,7 +550,8 @@ struct box_log {
 	struct {
 		uint8_t head[8]; /* the first eight bytes: a box's size, then its type */
 		size_t offset;
-		size_t size;
+		size_t size;   /* bytes written to the file */
+		size_t wanted; /* bytes requested, before any truncation */
 	} wrote[512];
 	size_t num;
 };
@@ -564,6 +565,7 @@ static size_t box_log_write(void *param, const void *data, size_t size)
 		memset(r->wrote[r->num].head + head, 0, 8 - head);
 		r->wrote[r->num].offset = r->file.pos;
 		r->wrote[r->num].size = size;
+		r->wrote[r->num].wanted = size;
 		r->num++;
 	}
 	return sink_write(&r->file, data, size);
@@ -635,18 +637,28 @@ static void a_fragment_header_is_a_free_box_until_it_is_complete(void **state)
 }
 
 /* A short write (e.g., disk full) must not corrupt the header: the type stays
- * "free" and no "moof" patch is written. This serializer truncates the moof
- * header write to simulate a short write. */
+ * "free" and no "moof" patch is written. This serializer truncates only the
+ * "free" fragment-header write to simulate a short write; every other write
+ * passes through, so the log records the real file order. */
 struct short_write_log {
 	struct box_log inner;
-	size_t max_write; /* truncate writes larger than this */
+	size_t max_write; /* truncate the fragment header write to this */
 };
 
 static size_t short_write_log_write(void *param, const void *data, size_t size)
 {
 	struct short_write_log *r = param;
-	const size_t truncated = size > r->max_write ? r->max_write : size;
-	return box_log_write(&r->inner, data, truncated);
+	const uint8_t *bytes = data;
+	/* The fragment header is the "free" write larger than the 16-byte
+	 * placeholder, so only it is truncated. Record the requested size so the
+	 * test can prove the write was short. */
+	if (size > 16 && memcmp(bytes + 4, "free", 4) == 0 && size > r->max_write) {
+		const size_t written = box_log_write(&r->inner, data, r->max_write);
+		if (r->inner.num > 0)
+			r->inner.wrote[r->inner.num - 1].wanted = size;
+		return written;
+	}
+	return box_log_write(&r->inner, data, size);
 }
 
 static void a_short_fragment_header_write_stays_free(void **state)
@@ -654,7 +666,7 @@ static void a_short_fragment_header_write_stays_free(void **state)
 	(void)state;
 	struct short_write_log log;
 	memset(&log, 0, sizeof(log));
-	log.max_write = 10; /* truncate the moof header (which is > 10 bytes) */
+	log.max_write = 10; /* truncate the fragment header (which is > 16 bytes) */
 	log.inner.s = (struct serializer){
 		.data = &log,
 		.write = short_write_log_write,
@@ -688,17 +700,21 @@ static void a_short_fragment_header_write_stays_free(void **state)
 
 	/* The header reached the file as a free box, but no "moof" patch was
 	 * written because the header write was short. */
-	bool free_header = false, moof_patch = false;
+	bool free_header = false, moof_patch = false, header_short = false;
 	for (size_t i = 0; i < log.inner.num; i++) {
-		if (log.inner.wrote[i].size > 16 && memcmp(log.inner.wrote[i].head + 4, "free", 4) == 0)
+		if (log.inner.wrote[i].wanted > 16 && memcmp(log.inner.wrote[i].head + 4, "free", 4) == 0) {
 			free_header = true;
+			if (log.inner.wrote[i].size < log.inner.wrote[i].wanted)
+				header_short = true;
+		}
 		if (log.inner.wrote[i].size == 4 && memcmp(log.inner.wrote[i].head, "moof", 4) == 0)
 			moof_patch = true;
 	}
-	print_message("short write: free fragment header: %s, moof patch: %s\n", free_header ? "yes" : "no",
-		      moof_patch ? "yes" : "no");
+	print_message("short write: free fragment header: %s, moof patch: %s, header truncated: %s\n",
+		      free_header ? "yes" : "no", moof_patch ? "yes" : "no", header_short ? "yes" : "no");
 	assert_true(free_header);
-	assert_false(moof_patch); /* no patch on a short write */
+	assert_false(moof_patch);  /* no patch on a short write */
+	assert_true(header_short); /* the guard fired: the header write was truncated */
 
 	mp4_mux_destroy(mux);
 	bfree(log.inner.file.buf);
