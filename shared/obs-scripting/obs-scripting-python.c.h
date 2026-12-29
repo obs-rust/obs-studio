@@ -755,10 +755,11 @@ static void calldata_signal_callback(void *priv, calldata_t *cd)
 {
 	struct python_obs_callback *cb = priv;
 
-	if (script_callback_removed(&cb->base)) {
-		signal_handler_remove_current();
+	script_signal_called((struct script_signal_link *)&cb[1]);
+
+	/* It stays connected until its disconnect (#7947). */
+	if (script_callback_removed(&cb->base))
 		return;
-	}
 
 	lock_callback(cb);
 	if (script_callback_removed(&cb->base)) {
@@ -818,6 +819,31 @@ static PyObject *obs_python_signal_handler_disconnect(PyObject *self, PyObject *
 	return python_none();
 }
 
+static inline struct script_signal_link *python_signal_link(struct python_obs_callback *cb)
+{
+	return (struct script_signal_link *)&cb[1];
+}
+
+/* Waits for a call in progress on another thread, which holds the signal. */
+static void defer_disconnect(void *p_cb)
+{
+	struct python_obs_callback *cb = p_cb;
+	struct script_signal_link *link = python_signal_link(cb);
+
+	if (!script_signal_holds_ref(link))
+		return;
+	link->connected = false;
+
+	signal_handler_t *handler = calldata_ptr(&cb->base.extra, "handler");
+	const char *signal = calldata_string(&cb->base.extra, "signal");
+	signal_handler_disconnect(handler, signal, calldata_signal_callback, cb);
+}
+
+static void on_remove_signal(void *p_cb)
+{
+	defer_call_post(defer_disconnect, p_cb);
+}
+
 static PyObject *obs_python_signal_handler_connect(PyObject *self, PyObject *args)
 {
 	PyObject *py_sh = NULL;
@@ -839,10 +865,13 @@ static PyObject *obs_python_signal_handler_connect(PyObject *self, PyObject *arg
 	if (!script)
 		return NULL;
 
-	struct python_obs_callback *cb = add_python_obs_callback(script, py_cb);
+	struct python_obs_callback *cb =
+		add_python_obs_callback_extra(script, py_cb, sizeof(struct script_signal_link));
 	calldata_set_ptr(&cb->base.extra, "handler", handler);
 	calldata_set_string(&cb->base.extra, "signal", signal);
-	signal_handler_connect(handler, signal, calldata_signal_callback, cb);
+	cb->base.on_remove = on_remove_signal;
+	signal_handler_connect_ref(handler, signal, calldata_signal_callback, cb);
+	python_signal_link(cb)->connected = true;
 	return python_none();
 }
 
@@ -913,6 +942,31 @@ static PyObject *obs_python_signal_handler_disconnect_global(PyObject *self, PyO
 	return python_none();
 }
 
+/* Only for the core signal handler, which outlives scripting (#7947). */
+static void defer_disconnect_global(void *p_cb)
+{
+	struct python_obs_callback *cb = p_cb;
+	struct script_signal_link *link = python_signal_link(cb);
+
+	if (!link->connected)
+		return;
+	link->connected = false;
+
+	signal_handler_t *handler = calldata_ptr(&cb->base.extra, "handler");
+	signal_handler_disconnect_global(handler, calldata_signal_callback_global, cb);
+}
+
+static void on_remove_signal_global(void *p_cb)
+{
+	defer_call_post(defer_disconnect_global, p_cb);
+}
+
+/* Marks a global callback on any other handler: it is not disconnected. */
+static void on_remove_signal_unowned(void *p_cb)
+{
+	UNUSED_PARAMETER(p_cb);
+}
+
 static PyObject *obs_python_signal_handler_connect_global(PyObject *self, PyObject *args)
 {
 	PyObject *py_sh = NULL;
@@ -934,9 +988,18 @@ static PyObject *obs_python_signal_handler_connect_global(PyObject *self, PyObje
 	if (!script)
 		return NULL;
 
-	struct python_obs_callback *cb = add_python_obs_callback(script, py_cb);
+	struct python_obs_callback *cb =
+		add_python_obs_callback_extra(script, py_cb, sizeof(struct script_signal_link));
 	calldata_set_ptr(&cb->base.extra, "handler", handler);
+	/* Global callbacks have no reference on their handler. Only the core
+	 * handler is known to outlive scripting; on any other, a callback that
+	 * libobs may still call is left allocated at the unload (#7947). */
+	if (handler == obs_get_signal_handler())
+		cb->base.on_remove = on_remove_signal_global;
+	else
+		cb->base.on_remove = on_remove_signal_unowned;
 	signal_handler_connect_global(handler, calldata_signal_callback_global, cb);
+	python_signal_link(cb)->connected = true;
 	return python_none();
 }
 
@@ -2016,6 +2079,19 @@ out:
 static void remove_from_libobs(struct script_callback *cb)
 {
 	obs_remove_tick_callback(obs_python_tick_callback, cb);
+
+	/* The deferred-call thread has stopped, so a disconnect that it did not
+	 * run is done here. */
+	if (cb->on_remove == on_remove_signal) {
+		struct script_signal_link *link = python_signal_link((struct python_obs_callback *)cb);
+		if (script_signal_holds_ref(link))
+			defer_disconnect(cb);
+		else if (link->connected)
+			keep_detached_script_callback(cb);
+	} else if (cb->on_remove == on_remove_signal_global)
+		defer_disconnect_global(cb);
+	else if (cb->on_remove == on_remove_signal_unowned)
+		keep_detached_script_callback(cb);
 }
 
 /* #7947: obs_scripting_unload() calls this before it frees the detached
