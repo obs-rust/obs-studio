@@ -2688,6 +2688,11 @@ area.
   freed memory, and Nimo TV no longer crashes if URL-escaping the stream
   key fails. *All*, pending merge. Issue
   [#7539](https://github.com/obs-rust/obs-studio/issues/7539).
+- **A very short recording keeps its frames.** A recording that was stopped
+  before the encoder had given out its first packet left no file, and no error:
+  with SVT-AV1 anything under about 2.5 s at 30 fps, with x264 under about 1 s.
+  Stopping now waits for these packets. *All*, pending merge. Issue
+  [#8296](https://github.com/obs-rust/obs-studio/issues/8296).
 - OBS no longer hangs or crashes on exit when a script or plugin keeps a
   reference to an active output, such as the replay buffer: outputs still
   running at exit stop while video and audio still run. *All*, pending

@@ -20,6 +20,7 @@ unsafe extern "C" {
     fn obs_output_actual_stop_entry_data_active(output: *mut c_void) -> bool;
     fn obs_output_actual_stop_entry_delay_capturing(output: *const c_void) -> bool;
     fn obs_output_actual_stop_entry_delivered_packet(output: *mut c_void) -> bool;
+    fn obs_output_actual_stop_entry_waits_for_video(output: *mut c_void) -> bool;
     fn obs_output_actual_stop_entry_flags(output: *const c_void) -> u32;
     fn obs_output_actual_stop_entry_has_data(output: *const c_void) -> bool;
     fn obs_output_actual_stop_entry_clear_delay_active(output: *mut c_void);
@@ -105,6 +106,12 @@ impl Output for Live {
     fn delivered_packet(&mut self) -> bool {
         // SAFETY: as in reconnecting().
         unsafe { obs_output_actual_stop_entry_delivered_packet(self.0) }
+    }
+    fn waits_for_video(&mut self) -> bool {
+        // SAFETY: as in stopping(); the adapter reads the encoder slots and
+        // takes the interleaver's mutex, which no caller of a stop without a
+        // delivered packet holds.
+        unsafe { obs_output_actual_stop_entry_waits_for_video(self.0) }
     }
     fn flags(&mut self) -> u32 {
         // SAFETY: as in stopping().
