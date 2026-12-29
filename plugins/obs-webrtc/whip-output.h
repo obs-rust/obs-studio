@@ -17,6 +17,7 @@
 
 #include "whip-rtp-timestamp.h"
 #include "whip-send-queue.h"
+#include "whip-stop.h"
 
 struct videoLayerState {
 	uint16_t sequenceNumber;
@@ -39,7 +40,11 @@ public:
 	~WHIPOutput();
 
 	bool Start();
-	void Stop(bool signal = true);
+	/* The stream goes on until the stop time; 0 ends it at once. */
+	void StopAt(uint64_t ts);
+	/* Ends the stream at once. Returns whether StopAt() had already asked
+	 * for its end: then it is no error, and no reason to reconnect. */
+	bool Stop(bool signal = true);
 	void Data(struct encoder_packet *packet);
 
 	inline size_t GetTotalBytes() { return total_bytes_sent; }
@@ -89,6 +94,7 @@ private:
 	std::map<obs_encoder_t *, std::shared_ptr<videoLayerState>> videoLayerStates;
 
 	WHIPSendQueue<WHIPPacketMeta> send_queue;
+	WHIPStop stream_stop;
 
 	std::atomic<size_t> total_bytes_sent;
 	std::atomic<size_t> dropped_frames;
