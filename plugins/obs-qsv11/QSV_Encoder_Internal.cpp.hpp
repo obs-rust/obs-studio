@@ -300,7 +300,7 @@ mfxStatus QSV_Encoder_Internal::InitParams(qsv_param_t *pParams, enum qsv_codec 
 
 	m_mfxEncParams.AsyncDepth = pParams->nAsyncDepth;
 	m_mfxEncParams.mfx.GopPicSize =
-		(pParams->nKeyIntSec) ? (mfxU16)(pParams->nKeyIntSec * pParams->nFpsNum / (float)pParams->nFpsDen)
+		(pParams->nKeyIntSec) ? (mfxU16)(pParams->nKeyIntSec * (double)pParams->nFpsNum / pParams->nFpsDen)
 				      : 240;
 
 	memset(&m_co2, 0, sizeof(mfxExtCodingOption2));
