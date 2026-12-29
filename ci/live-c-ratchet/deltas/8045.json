@@ -1,0 +1,17 @@
+{
+  "reason": "fix #8045: monitoring_device_id and monitoring_mutex stay in C struct obs_audio, and struct audio_monitor stays trivially copyable with the C ABI; the adapter adds the locked device-ID snapshot, compare-and-register, and WASAPI epoch/state steps the Rust cores call",
+  "areas": {
+    "macos": {
+      "other": {
+        "files": 0,
+        "lines": 28
+      }
+    },
+    "windows": {
+      "other": {
+        "files": 0,
+        "lines": 50
+      }
+    }
+  }
+}
