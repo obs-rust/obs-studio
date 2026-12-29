@@ -73,6 +73,8 @@ unsafe extern "C" {
     fn wasapi_playback_activate_refs(source: *mut c_void) -> i64;
     fn wasapi_playback_user_volume(source: *const c_void) -> f32;
     fn wasapi_playback_has_client(monitor: *const c_void) -> bool;
+    fn wasapi_playback_epoch(monitor: *const c_void) -> u64;
+    fn wasapi_playback_is_ignored(monitor: *const c_void) -> bool;
     fn wasapi_playback_resample(playback: *mut c_void, audio_data: *const AudioDataC) -> bool;
     fn wasapi_playback_audio_ts(playback: *const c_void, audio_data: *const AudioDataC) -> u64;
     fn wasapi_playback_get_current_padding(playback: *mut c_void) -> i32;
@@ -150,9 +152,26 @@ impl Host for Adapter {
         unsafe { wasapi_playback_has_client(monitor) }
     }
 
-    fn init_wasapi(&mut self, monitor: Self::Monitor) -> bool {
-        // SAFETY: a monitor the adapter returned, with its source set.
-        unsafe { crate::ffi::wasapi_monitor::audio_monitor_init_wasapi(monitor) }
+    fn is_ignored(&mut self, monitor: Self::Monitor) -> bool {
+        // SAFETY: a monitor the adapter returned.
+        unsafe { wasapi_playback_is_ignored(monitor) }
+    }
+
+    fn playback_epoch(&mut self, monitor: Self::Monitor) -> u64 {
+        // SAFETY: a monitor the adapter returned.
+        unsafe { wasapi_playback_epoch(monitor) }
+    }
+
+    fn monitoring_device_id(&mut self, _monitor: Self::Monitor) -> Option<Vec<u8>> {
+        // SAFETY: called with the playback lock released; the adapter copies
+        // the id under `monitoring_mutex`.
+        unsafe { crate::ffi::wasapi_monitor::copy_monitoring_device_id() }
+    }
+
+    fn init_wasapi_with_id(&mut self, monitor: Self::Monitor, id: Option<&[u8]>) -> bool {
+        // SAFETY: a monitor the adapter returned, with its source set, and an
+        // owned snapshot copied after the playback lock was released.
+        unsafe { crate::ffi::wasapi_monitor::init_wasapi_with_id(monitor, id) }
     }
 
     fn free_for_reconnect(&mut self, monitor: Self::Monitor) {

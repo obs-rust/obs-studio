@@ -765,6 +765,93 @@ fn reset_retries_when_selection_changes_during_reopen() {
 }
 
 #[test]
+fn reset_exhaustion_leaves_a_zeroed_monitor_with_its_source() {
+    let mut fake = Fake::new();
+    fake.device_id = Some(b"dev-1");
+    fake.translate_ok = false;
+    fake.stream_format_status = -1;
+    let s = plain(&mut fake);
+    let m = create(&mut fake, s).expect("monitor");
+    assert!(fake.monitor(m).queue);
+    assert!(fake.monitor(m).active);
+    assert_eq!(fake.sources[s].callbacks, 1);
+
+    for id in [
+        b"dev-2".as_slice(),
+        b"dev-3".as_slice(),
+        b"dev-4".as_slice(),
+        b"dev-5".as_slice(),
+        b"dev-6".as_slice(),
+        b"dev-7".as_slice(),
+        b"dev-8".as_slice(),
+        b"dev-9".as_slice(),
+        b"dev-10".as_slice(),
+        b"dev-11".as_slice(),
+        b"dev-12".as_slice(),
+        b"dev-13".as_slice(),
+        b"dev-14".as_slice(),
+        b"dev-15".as_slice(),
+        b"dev-16".as_slice(),
+        b"dev-17".as_slice(),
+    ] {
+        fake.change_device_on("cfstring_create", Some(id));
+    }
+
+    reset(&mut fake, m);
+
+    let mon = fake.monitor(m);
+    assert_eq!(mon.source, Some(s));
+    assert!(!mon.queue);
+    assert_eq!(mon.buffers, [false; 3]);
+    assert!(!mon.resampler);
+    assert!(!mon.active);
+    assert!(!mon.mutex_init);
+    assert_eq!(mon.channels, 0);
+    assert_eq!(mon.buffer_size, 0);
+    assert_eq!(mon.wait_size, 0);
+    assert!(mon.empty_buffers.is_empty());
+    assert!(mon.new_data.is_empty());
+    assert_eq!(fake.sources[s].callbacks, 0);
+    assert_eq!(fake.registered, vec![m]);
+    assert!(fake.releases.is_empty());
+    assert_eq!(fake.copied_device_ids.len(), 1 + 8);
+    assert_eq!(fake.copied_device_ids[8], Some(b"dev-15".to_vec()));
+    assert_eq!(
+        fake.trace
+            .iter()
+            .filter(|&&event| event == "buffer_free")
+            .count(),
+        27
+    );
+    assert_eq!(
+        fake.trace
+            .iter()
+            .filter(|&&event| event == "queue_dispose")
+            .count(),
+        9
+    );
+    assert!(fake.locked_server_calls.is_empty());
+
+    destroy(&mut fake, Some(m));
+    assert!(fake.registered.is_empty());
+    assert_eq!(fake.releases, vec![m]);
+    assert_eq!(
+        fake.trace
+            .iter()
+            .filter(|&&event| event == "buffer_free")
+            .count(),
+        27
+    );
+    assert_eq!(
+        fake.trace
+            .iter()
+            .filter(|&&event| event == "queue_dispose")
+            .count(),
+        9
+    );
+}
+
+#[test]
 fn device_id_snapshot_preserves_null_and_empty_distinction() {
     for id in [None, Some(b"".as_slice())] {
         let mut fake = Fake::new();

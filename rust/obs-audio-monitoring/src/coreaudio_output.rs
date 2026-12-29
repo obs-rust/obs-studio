@@ -976,6 +976,9 @@ pub fn reset<H: Host>(host: &mut H, monitor: H::Monitor) {
         init_final(host, monitor);
         return;
     }
+    host.zero_monitor(monitor);
+    host.set_source(monitor, source);
+    host.init_mutex_value(monitor);
 }
 
 /// `audio_monitor_destroy()`: `None` is NULL and does nothing; otherwise

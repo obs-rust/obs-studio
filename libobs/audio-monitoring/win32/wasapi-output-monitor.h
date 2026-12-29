@@ -46,6 +46,9 @@ struct audio_monitor {
 	uint32_t delay_size;
 
 	DARRAY(float) buf;
+	/* Bumped when a reset or install replaces the state under playback_mutex,
+	 * so a device id copied outside the lock is not used on newer state. */
+	uint64_t playback_epoch;
 	SRWLOCK playback_mutex;
 };
 

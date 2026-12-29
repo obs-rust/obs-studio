@@ -186,6 +186,10 @@ pub trait Host {
     fn lock_playback(&mut self, monitor: Self::Monitor);
     /// `ReleaseSRWLockExclusive(&monitor->playback_mutex)`.
     fn unlock_playback(&mut self, monitor: Self::Monitor);
+    /// `monitor->playback_epoch++`, returning the new value.
+    fn bump_playback_epoch(&mut self, monitor: Self::Monitor) -> u64;
+    /// `monitor->playback_epoch = epoch`.
+    fn set_playback_epoch(&mut self, monitor: Self::Monitor, epoch: u64);
     /// Copies `obs->audio.monitoring_device_id` with `monitoring_mutex` held.
     /// `None` is NULL and `Some(vec![])` is the empty string (#8045).
     fn monitoring_device_id(&mut self) -> Option<Vec<u8>>;
@@ -385,7 +389,7 @@ pub fn init_wasapi<H: Host>(host: &mut H, monitor: H::Monitor) -> bool {
 /// render client and `Start()`. On failure the enumerator and the mix format
 /// are released through [`Host::finish_wasapi_init()`] and the client stays
 /// behind.
-fn init_wasapi_with_id<H: Host>(host: &mut H, monitor: H::Monitor, id: Option<&[u8]>) -> bool {
+pub fn init_wasapi_with_id<H: Host>(host: &mut H, monitor: H::Monitor, id: Option<&[u8]>) -> bool {
     let hr = host.create_enumerator();
     if hr < 0 {
         // The enumerator was never created, so the C returns before `fail:`.
@@ -582,22 +586,29 @@ pub fn create<H: Host>(host: &mut H, source: H::Source) -> Option<H::Monitor> {
     None
 }
 
-/// `audio_monitor_reset()`: re-inits the monitor on a second one under the
-/// playback lock and, when that succeeds, frees the old state and installs the
-/// new. On failure the second monitor is freed and the monitor keeps playing.
-/// If the monitoring device changes while the new monitor opens, the stale
-/// candidate is freed after the lock is released and a fresh attempt is made,
-/// at most [`MAX_MONITOR_CREATE_ATTEMPTS`] times (#8045).
+/// `audio_monitor_reset()`: re-inits the monitor on a second one while the
+/// playback lock covers the candidate's open. The monitoring device id is
+/// copied before that lock is taken and checked after it is released, so
+/// `monitoring_mutex` is never acquired under `playback_mutex`. On success the
+/// old state is freed and the new one installed once the callback is removed.
+/// On failure the new monitor is freed and the monitor keeps playing. If the
+/// monitoring device changes while the new monitor opens, the stale candidate
+/// is freed outside the lock and a fresh attempt is made, at most
+/// [`MAX_MONITOR_CREATE_ATTEMPTS`] times (#8045). The playback epoch is bumped
+/// for every candidate and again on install, so a reconnect holding a snapshot
+/// from across an unlock cannot use it on the replaced state.
 pub fn reset<H: Host>(host: &mut H, monitor: H::Monitor) {
-    host.lock_playback(monitor);
-    let source = host.source(monitor);
     let mut cleanup: Vec<H::Monitor> = Vec::new();
     let mut chosen: Option<H::Monitor> = None;
 
     for _ in 0..MAX_MONITOR_CREATE_ATTEMPTS {
         let id = host.monitoring_device_id();
         let candidate = host.new_monitor();
+        host.lock_playback(monitor);
+        let _ = host.bump_playback_epoch(monitor);
+        let source = host.source(monitor);
         let result = init_result(host, candidate, source, id.as_deref());
+        host.unlock_playback(monitor);
         let opened = matches!(result, InitResult::Ignored | InitResult::Started);
         let current = host.device_id_is_current(id.as_deref());
 
@@ -609,21 +620,26 @@ pub fn reset<H: Host>(host: &mut H, monitor: H::Monitor) {
             chosen = Some(candidate);
             break;
         }
+        host.lock_playback(monitor);
         if !host.has_client(monitor) {
             // This was a try as well, so the monitor's wait starts again.
             let retry = Retry::first(host.clock_ns());
             host.set_retry(monitor, retry);
         }
+        host.unlock_playback(monitor);
         cleanup.push(candidate);
         break;
     }
-    host.unlock_playback(monitor);
 
     for stale in cleanup {
         free(host, stale);
         host.release_monitor(stale);
     }
     if let Some(new_monitor) = chosen {
+        host.lock_playback(monitor);
+        let epoch = host.bump_playback_epoch(monitor);
+        host.unlock_playback(monitor);
+        host.set_playback_epoch(new_monitor, epoch);
         free(host, monitor);
         host.install(monitor, new_monitor);
         host.release_monitor(new_monitor);

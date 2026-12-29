@@ -15,7 +15,7 @@ use obs_audio_monitoring::wasapi_monitor::{self, Host as MonitorHost, Log};
 use obs_audio_monitoring::wasapi_playback::{self, Audio, EPSILON, StreamCall, close_float};
 use obs_audio_monitoring::wasapi_retry::Retry;
 
-use super::wasapi_fake::{Endpoint, Fake, MonitorId, Packet, Source, SourceId};
+use super::wasapi_fake::{Endpoint, Fake, MonitorId, Packet, PlaybackSnapshot, Source, SourceId};
 use super::wasapi_probe_fake::E_FAIL;
 
 /// One second, which is also the time the fake's clock starts at.
@@ -1041,6 +1041,92 @@ fn a_failed_reopen_drops_the_stream_for_a_reconnect() {
     assert!(fake.playbacks.is_empty());
     assert_eq!(fake.playback_output_frames, 0);
     assert_eq!(fake.playback_output_checksum, 0.0);
+}
+
+#[test]
+fn a_reconnect_snapshot_taken_before_a_reset_is_discarded() {
+    let mut fake = Fake::new();
+    fake.device_id = Some(b"old-device");
+    let source = fake.add_source(Source::default());
+    let monitor = MonitorHost::new_monitor(&mut fake);
+    fake.monitor_mut(monitor).source = Some(source);
+    fake.playback_snapshot = Some(PlaybackSnapshot::Reset {
+        device_id: b"new-device",
+    });
+
+    call(&mut fake, monitor, source);
+
+    assert_eq!(fake.opened_ids, vec![Some(b"new-device".to_vec())]);
+    assert_eq!(fake.count("create_enumerator"), 1);
+    assert_eq!(fake.count("get_device"), 1);
+    let m = fake.monitor(monitor);
+    assert_eq!(m.playback_epoch, 1);
+    assert!(m.client);
+    assert!(!m.locked);
+    assert!(!m.playback_lock_held);
+}
+
+#[test]
+fn a_reconnect_skips_the_open_when_a_client_appears_while_snapshotting() {
+    let mut fake = Fake::new();
+    let source = fake.add_source(Source::default());
+    let monitor = MonitorHost::new_monitor(&mut fake);
+    fake.monitor_mut(monitor).source = Some(source);
+    fake.playback_snapshot = Some(PlaybackSnapshot::ClientAppears);
+
+    call(&mut fake, monitor, source);
+
+    assert_eq!(
+        fake.trace,
+        vec![
+            "resample",
+            "get_current_padding",
+            "get_buffer",
+            "release_buffer"
+        ]
+    );
+    assert!(fake.opened_ids.is_empty());
+    assert_eq!(fake.playback_output_frames, 64);
+    let m = fake.monitor(monitor);
+    assert!(!m.locked);
+    assert!(!m.playback_lock_held);
+}
+
+#[test]
+fn a_reconnect_skips_the_open_when_the_monitor_becomes_ignored() {
+    let mut fake = Fake::new();
+    let source = fake.add_source(Source::default());
+    let monitor = MonitorHost::new_monitor(&mut fake);
+    fake.monitor_mut(monitor).source = Some(source);
+    fake.playback_snapshot = Some(PlaybackSnapshot::Ignored);
+
+    call(&mut fake, monitor, source);
+
+    assert!(fake.trace.is_empty());
+    assert!(fake.opened_ids.is_empty());
+    assert!(fake.playbacks.is_empty());
+    let m = fake.monitor(monitor);
+    assert!(!m.locked);
+    assert!(!m.playback_lock_held);
+}
+
+#[test]
+fn a_reconnect_that_loses_the_lock_after_snapshotting_returns() {
+    let mut fake = Fake::new();
+    let source = fake.add_source(Source::default());
+    let monitor = MonitorHost::new_monitor(&mut fake);
+    fake.monitor_mut(monitor).source = Some(source);
+    fake.playback_snapshot = Some(PlaybackSnapshot::LockLost);
+
+    call(&mut fake, monitor, source);
+
+    assert!(fake.trace.is_empty());
+    assert!(fake.opened_ids.is_empty());
+    assert!(fake.playbacks.is_empty());
+    let m = fake.monitor(monitor);
+    assert!(!m.client);
+    assert!(!m.locked);
+    assert!(!m.playback_lock_held);
 }
 
 #[test]

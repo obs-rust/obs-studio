@@ -491,6 +491,7 @@ fn reset_frees_the_old_client_before_installing_the_new_one() {
     assert!(m.render);
     assert!(m.resampler);
     assert_eq!(m.sample_rate, 48_000);
+    assert_eq!(m.playback_epoch, 2);
     assert!(!m.locked);
     assert!(fake.source(source).callback);
 }
@@ -526,6 +527,7 @@ fn reset_failure_keeps_the_old_monitor() {
     assert!(m.client);
     assert!(m.render);
     assert!(m.resampler);
+    assert_eq!(m.playback_epoch, 1);
     assert!(!m.locked);
 }
 
@@ -975,6 +977,7 @@ fn reset_retries_and_installs_the_new_device_after_a_change_during_open() {
     assert!(m.client);
     assert!(m.render);
     assert!(m.resampler);
+    assert_eq!(m.playback_epoch, 3);
     assert!(!m.locked);
     assert!(fake.source(source).callback);
 }
@@ -1046,6 +1049,7 @@ fn reset_is_bounded_and_keeps_the_old_monitor_when_every_attempt_goes_stale() {
     assert!(m.client);
     assert!(m.render);
     assert!(m.resampler);
+    assert_eq!(m.playback_epoch, MAX_MONITOR_CREATE_ATTEMPTS as u64);
     assert!(!m.stream_lost);
     assert_eq!(m.retry, Retry::NONE);
     assert!(fake.source(source).callback);

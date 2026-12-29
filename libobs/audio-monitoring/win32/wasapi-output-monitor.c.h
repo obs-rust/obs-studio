@@ -369,14 +369,20 @@ void audio_monitor_reset(struct audio_monitor *monitor)
 	size_t cleanup_count = 0;
 	bool success = false;
 
-	AcquireSRWLockExclusive(&monitor->playback_mutex);
 	for (size_t attempt = 0; attempt < WASAPI_MONITOR_CREATE_ATTEMPTS; attempt++) {
 		struct audio_monitor candidate = {0};
 		char *id = wasapi_ref_copy_device_id();
-		enum audio_monitor_init_result result = audio_monitor_init_with_id(&candidate, monitor->source, id);
-		bool opened = result == AUDIO_MONITOR_INIT_STARTED || result == AUDIO_MONITOR_INIT_IGNORED;
-		bool current = wasapi_ref_device_id_is_current(id);
+		enum audio_monitor_init_result result;
+		bool opened;
+		bool current;
 
+		AcquireSRWLockExclusive(&monitor->playback_mutex);
+		monitor->playback_epoch++;
+		result = audio_monitor_init_with_id(&candidate, monitor->source, id);
+		ReleaseSRWLockExclusive(&monitor->playback_mutex);
+		opened = result == AUDIO_MONITOR_INIT_STARTED || result == AUDIO_MONITOR_INIT_IGNORED;
+
+		current = wasapi_ref_device_id_is_current(id);
 		wasapi_ref_free_device_id(id);
 		if (!current) {
 			cleanup[cleanup_count++] = candidate;
@@ -387,20 +393,28 @@ void audio_monitor_reset(struct audio_monitor *monitor)
 			success = true;
 			break;
 		}
+		AcquireSRWLockExclusive(&monitor->playback_mutex);
 		if (!monitor->client) {
 			/* This was a try as well, so the monitor's wait starts again. */
 			monitor->retry_wait = AUDIO_MONITOR_FIRST_WAIT_NS;
 			monitor->retry_at = os_gettime_ns() + AUDIO_MONITOR_FIRST_WAIT_NS;
 		}
+		ReleaseSRWLockExclusive(&monitor->playback_mutex);
 		cleanup[cleanup_count++] = candidate;
 		break;
 	}
-	ReleaseSRWLockExclusive(&monitor->playback_mutex);
 
 	for (size_t i = 0; i < cleanup_count; i++)
 		audio_monitor_free(&cleanup[i]);
 
 	if (success) {
+		uint64_t epoch;
+
+		AcquireSRWLockExclusive(&monitor->playback_mutex);
+		epoch = ++monitor->playback_epoch;
+		ReleaseSRWLockExclusive(&monitor->playback_mutex);
+
+		new_monitor.playback_epoch = epoch;
 		audio_monitor_free(monitor);
 		*monitor = new_monitor;
 		audio_monitor_init_final(monitor);

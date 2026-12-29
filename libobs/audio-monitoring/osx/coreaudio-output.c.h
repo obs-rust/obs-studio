@@ -473,6 +473,9 @@ void audio_monitor_reset(struct audio_monitor *monitor)
 		audio_monitor_init_final(monitor);
 		return;
 	}
+	coreaudio_out_zero_monitor(monitor);
+	coreaudio_out_set_source(monitor, source);
+	coreaudio_out_init_mutex_value(monitor);
 }
 
 /* audio_monitor_reset() finished each reset already. */

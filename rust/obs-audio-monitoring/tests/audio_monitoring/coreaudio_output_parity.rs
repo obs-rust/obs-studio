@@ -363,6 +363,35 @@ fn rust_outcome(scenario: i32) -> Outcome {
             let s = plain(&mut fake);
             created(&mut fake, s, |_, _| {})
         }
+        oracle::RESET_EXHAUSTS_ON_DEVICE_CHANGE => {
+            fake.device_id = Some(b"dev-1");
+            fake.translate_ok = false;
+            fake.stream_format_status = -1;
+            let s = plain(&mut fake);
+            created(&mut fake, s, |fake, m| {
+                for id in [
+                    b"dev-2".as_slice(),
+                    b"dev-3".as_slice(),
+                    b"dev-4".as_slice(),
+                    b"dev-5".as_slice(),
+                    b"dev-6".as_slice(),
+                    b"dev-7".as_slice(),
+                    b"dev-8".as_slice(),
+                    b"dev-9".as_slice(),
+                    b"dev-10".as_slice(),
+                    b"dev-11".as_slice(),
+                    b"dev-12".as_slice(),
+                    b"dev-13".as_slice(),
+                    b"dev-14".as_slice(),
+                    b"dev-15".as_slice(),
+                    b"dev-16".as_slice(),
+                    b"dev-17".as_slice(),
+                ] {
+                    fake.change_device_on("cfstring_create", Some(id));
+                }
+                reset(fake, m);
+            })
+        }
 
         other => panic!("unknown scenario {other}"),
     }
@@ -392,6 +421,7 @@ fn every_scenario_matches_the_c_oracle() {
         oracle::HAL_UNSUPPORTED_7CH_FALLS_BACK,
         oracle::HAL_MONO_IO_PROC_FAILS_FALLBACK,
         oracle::CREATE_RETRIES_ON_DEVICE_CHANGE,
+        oracle::RESET_EXHAUSTS_ON_DEVICE_CHANGE,
         // oracle::QUEUE_ENQUEUE_FAILS is left out on purpose: see the module
         // docs, the C's and the Rust pacing's recovery answers differ.
     ];
