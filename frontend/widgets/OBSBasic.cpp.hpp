@@ -1251,6 +1251,8 @@ void OBSBasic::OBSInit()
 	 * its own thread while OBSInit is still running, so this summary — the last
 	 * line OBSInit logs — is what proves the frontend finished starting. */
 	blog(LOG_INFO, "OBSBasic::OBSInit: %.0f ms", (double)(os_gettime_ns() - startupStarted) / 1e6);
+
+	ShowSystemTrayLater();
 }
 
 void OBSBasic::OnFirstLoad()

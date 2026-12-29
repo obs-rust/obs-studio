@@ -3296,6 +3296,11 @@ area.
   [#608](https://github.com/obs-rust/obs-studio/issues/608), PR
   [#609](https://github.com/obs-rust/obs-studio/pull/609), upstream
   [obsproject/obs-studio#9860](https://github.com/obsproject/obs-studio/issues/9860).
+- OBS finishes starting before it shows its tray icon. macOS once never
+  answered that request, and OBS then hung before its window appeared. A tray
+  icon that is turned off no longer appears for a moment at startup. *All*,
+  pending merge. Issue
+  [#3241](https://github.com/obs-rust/obs-studio/issues/3241).
 - Show Transition and Hide Transition from the Sources context menu apply to
   all selected sources, not only one. *All*, 2026-10-14. Issue
   [#757](https://github.com/obs-rust/obs-studio/issues/757), PR

@@ -1,0 +1,39 @@
+{
+  "schema": 1,
+  "targets": {
+    "test_system_tray_start": {
+      "sources": [
+        "frontend/tests/test_system_tray_start.cpp",
+        "frontend/widgets/OBSBasic_SysTray.cpp.hpp"
+      ],
+      "requires": {
+        "all": [
+          "OS_LINUX",
+          "HAVE_QT6_WIDGETS"
+        ]
+      },
+      "cpp_standard": "17",
+      "definitions": [
+        "OBS_BASIC_SOURCE=\"${source}/frontend/widgets/OBSBasic.cpp.hpp\""
+      ],
+      "includes_before": [
+        "test/cmocka/system-tray-stubs"
+      ],
+      "libraries": [
+        "Qt6::Widgets"
+      ],
+      "watch_inputs": [
+        "frontend/widgets/OBSBasic.cpp.hpp",
+        "test/cmocka/system-tray-stubs/frontend/build/frontend-widgets.pch.hpp"
+      ]
+    }
+  },
+  "tests": {
+    "test_system_tray_start": {
+      "target": "test_system_tray_start",
+      "suite": "qt",
+      "timeout_seconds": 60,
+      "qt_runtime": "Qt6::Core"
+    }
+  }
+}
