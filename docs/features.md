@@ -2070,6 +2070,12 @@ area.
   [#2271](https://github.com/obs-rust/obs-studio/pull/2271), upstream
   [obsproject/obs-studio#4828](https://github.com/obsproject/obs-studio/issues/4828),
   [obsproject/obs-studio#3211](https://github.com/obsproject/obs-studio/issues/3211).
+- Desktop Audio set to "Default" on PipeWire also comes back after a headset
+  is unplugged and plugged in again. PipeWire sometimes does not say that it is
+  the default output again, and OBS then recorded silence until the source was
+  restarted. OBS now checks by itself, so it takes about a second in that case.
+  *Linux*, pending merge. Issue
+  [#4944](https://github.com/obs-rust/obs-studio/issues/4944).
 - A browser source playing sound through WebAudio (alert boxes and the like)
   no longer goes silent for good when Chromium's audio service process dies;
   its sound comes back about 3 s later, without a page refresh or toggling

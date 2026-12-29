@@ -56,6 +56,11 @@ char *pulse_default_device(const pa_server_info *info, bool input);
 #define PULSE_RESTART_RETRY_USEC (100 * 1000)
 #define PULSE_RESTART_MAX_ATTEMPTS 100
 
+/* How long after a device appeared a source that follows the default looks
+ * whether it is the default now. The server tells it so within some 40 ms, or
+ * not at all (#4944). */
+#define PULSE_DEFAULT_RECHECK_USEC PA_USEC_PER_SEC
+
 /**
  * Count a failed stream restart. Returns true if it should be retried after
  * PULSE_RESTART_RETRY_USEC.

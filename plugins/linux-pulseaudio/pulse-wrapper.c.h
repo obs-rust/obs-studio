@@ -433,6 +433,40 @@ int_fast32_t pulse_get_source_info(pa_source_info_cb_t cb, const char *name, voi
 	return 0;
 }
 
+static void pulse_own_context_state_changed(pa_context *c, void *userdata)
+{
+	UNUSED_PARAMETER(c);
+	UNUSED_PARAMETER(userdata);
+
+	pulse_signal(0);
+}
+
+/* Ends a connection of pulse_own_context_new(). Call with the mainloop
+ * locked. */
+static void pulse_own_context_free(pa_context *c)
+{
+	pa_context_set_state_callback(c, NULL, NULL);
+	pa_context_disconnect(c);
+	pa_context_unref(c);
+}
+
+/* A second connection to the server, beside the shared pulse_context, or NULL
+ * if it cannot be made. Call with the mainloop locked. */
+static pa_context *pulse_own_context_new(const pa_proplist *p)
+{
+	pa_context *c = pa_context_new_with_proplist(pa_threaded_mainloop_get_api(pulse_mainloop), "OBS", p);
+
+	pa_context_set_state_callback(c, pulse_own_context_state_changed, NULL);
+	if (pa_context_connect(c, NULL, PA_CONTEXT_NOAUTOSPAWN, NULL) >= 0) {
+		while (PA_CONTEXT_IS_GOOD(pa_context_get_state(c)) && pa_context_get_state(c) != PA_CONTEXT_READY)
+			pulse_wait();
+		if (pa_context_get_state(c) == PA_CONTEXT_READY)
+			return c;
+	}
+	pulse_own_context_free(c);
+	return NULL;
+}
+
 int_fast32_t pulse_get_server_info(pa_server_info_cb_t cb, void *userdata)
 {
 	if (pulse_context_ready() < 0)
@@ -440,25 +474,24 @@ int_fast32_t pulse_get_server_info(pa_server_info_cb_t cb, void *userdata)
 
 	pulse_lock();
 
-	pa_operation *op = pa_context_get_server_info(pulse_context, cb, userdata);
-	if (!op) {
-		pulse_unlock();
-		return -1;
+	/* Over a new connection: after a device was plugged back in, PipeWire
+	 * sometimes does not tell the open connections that it is the default
+	 * again, and answers with the old one there from then on (#4944). */
+	pa_proplist *p = pulse_properties();
+	pa_context *c = pulse_own_context_new(p);
+	pa_proplist_free(p);
+
+	pa_operation *op = c ? pa_context_get_server_info(c, cb, userdata) : NULL;
+	if (op) {
+		while (pa_operation_get_state(op) == PA_OPERATION_RUNNING)
+			pulse_wait();
+		pa_operation_unref(op);
 	}
-	while (pa_operation_get_state(op) == PA_OPERATION_RUNNING)
-		pulse_wait();
-	pa_operation_unref(op);
+	if (c)
+		pulse_own_context_free(c);
 
 	pulse_unlock();
-	return 0;
-}
-
-static void pulse_stream_context_state_changed(pa_context *c, void *userdata)
-{
-	UNUSED_PARAMETER(c);
-	UNUSED_PARAMETER(userdata);
-
-	pulse_signal(0);
+	return op ? 0 : -1;
 }
 
 pa_stream *pulse_stream_new(const char *name, const pa_sample_spec *ss, const pa_channel_map *map)
@@ -475,25 +508,15 @@ pa_stream *pulse_stream_new(const char *name, const pa_sample_spec *ss, const pa
 	 * buffer, so that source is mostly silent. pulse_stream_free() ends the
 	 * connection with the stream. */
 	pa_proplist *p = pulse_properties();
-	pa_context *c = pa_context_new_with_proplist(pa_threaded_mainloop_get_api(pulse_mainloop), "OBS", p);
-	pa_stream *s = NULL;
-
-	pa_context_set_state_callback(c, pulse_stream_context_state_changed, NULL);
-	if (pa_context_connect(c, NULL, PA_CONTEXT_NOAUTOSPAWN, NULL) >= 0) {
-		while (PA_CONTEXT_IS_GOOD(pa_context_get_state(c)) && pa_context_get_state(c) != PA_CONTEXT_READY)
-			pulse_wait();
-		if (pa_context_get_state(c) == PA_CONTEXT_READY)
-			s = pa_stream_new_with_proplist(c, name, ss, map, p);
-	}
+	pa_context *c = pulse_own_context_new(p);
+	pa_stream *s = c ? pa_stream_new_with_proplist(c, name, ss, map, p) : NULL;
 	pa_proplist_free(p);
 
 	if (s) {
 		struct pulse_stream_connection conn = {s, c};
 		da_push_back(pulse_stream_connections, &conn);
-	} else {
-		pa_context_set_state_callback(c, NULL, NULL);
-		pa_context_disconnect(c);
-		pa_context_unref(c);
+	} else if (c) {
+		pulse_own_context_free(c);
 	}
 
 	pulse_unlock();
@@ -521,9 +544,6 @@ void pulse_stream_free(pa_stream *s)
 	pa_stream_disconnect(s);
 	pa_stream_unref(s);
 
-	if (c) {
-		pa_context_set_state_callback(c, NULL, NULL);
-		pa_context_disconnect(c);
-		pa_context_unref(c);
-	}
+	if (c)
+		pulse_own_context_free(c);
 }

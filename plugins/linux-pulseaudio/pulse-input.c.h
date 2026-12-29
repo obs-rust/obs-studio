@@ -416,6 +416,7 @@ static void pulse_call_restart_later(struct pulse_data *data, pulse_reconnected_
 
 static void pulse_retry_restart(void *userdata);
 static void pulse_retry_stream(void *userdata);
+static void pulse_recheck_default(void *userdata);
 
 static void pulse_default_device_info(pa_context *c, const pa_server_info *i, void *userdata)
 {
@@ -645,6 +646,9 @@ static void pulse_stream_event_task(void *param)
 		pulse_restart_recording(data, data->is_default);
 		break;
 	case PULSE_STREAM_KEEP:
+		/* It may be the new default, and the server may not say so. */
+		if (task->event == PULSE_SOURCE_NEW && data->is_default)
+			pulse_call_restart_later(data, pulse_recheck_default, PULSE_DEFAULT_RECHECK_USEC);
 		break;
 	}
 
@@ -666,6 +670,16 @@ static void pulse_queue_stream_task(obs_weak_source_t *weak_source, enum pulse_s
 	task->index = index;
 	task->stream = stream;
 	obs_queue_task(OBS_TASK_UI, pulse_stream_event_task, task, false);
+}
+
+/**
+ * A device appeared a moment ago; called on the pulse mainloop thread, owns a
+ * weak ref
+ */
+static void pulse_recheck_default(void *userdata)
+{
+	pulse_queue_stream_task(userdata, PULSE_SERVER_CHANGED, PA_INVALID_INDEX, NULL);
+	pulse_release_weak_source(userdata);
 }
 
 /**
