@@ -741,6 +741,7 @@ void audio_monitor_destroy(struct audio_monitor *monitor)
 #undef SERVER_LOST_MAX_DELAY_MS
 #undef SERVER_LOST_SLEEP_MS
 #undef STREAM_LOST_RETRY_NS
+#undef PULSEAUDIO_MONITOR_CREATE_ATTEMPTS
 
 /* File-local macros (BUILD.md): out of the next file in the unity group. */
 #undef PULSE_DATA

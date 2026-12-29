@@ -150,6 +150,7 @@ unsafe extern "C" {
     fn wasapi_monitor_set_source_has_video(monitor: *mut c_void, source_has_video: bool);
     fn wasapi_monitor_init_playback_mutex(monitor: *mut c_void);
     fn wasapi_monitor_lock_playback(monitor: *mut c_void);
+    fn wasapi_monitor_unlock_playback(monitor: *mut c_void);
     fn wasapi_monitor_copy_device_id() -> *mut c_char;
     fn wasapi_monitor_free_device_id(id: *mut c_char);
     fn wasapi_monitor_device_id_is_current(id: *const c_char) -> bool;

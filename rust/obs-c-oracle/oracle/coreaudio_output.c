@@ -385,12 +385,12 @@ struct __oracle_cfstring {
 	char text[128];
 };
 
-static const char *pending_device_id;
+static char *pending_device_id;
 
 static void maybe_change_device_id(void)
 {
 	if (pending_device_id) {
-		fake_obs->audio.monitoring_device_id = (char *)pending_device_id;
+		fake_obs->audio.monitoring_device_id = pending_device_id;
 		pending_device_id = NULL;
 	}
 }
@@ -937,7 +937,7 @@ void oracle_coreaudio_out_run(int scenario)
 
 	case ORACLE_COREAUDIO_OUT_CREATE_RETRIES_ON_DEVICE_CHANGE:
 		fake_obs->audio.monitoring_device_id = (char *)"dev-1";
-		pending_device_id = "dev-2";
+		pending_device_id = (char *)"dev-2";
 		monitor = oracle_coreaudio_out_audio_monitor_create(fake_source);
 		created_flag = monitor != NULL;
 		capture_state(monitor);

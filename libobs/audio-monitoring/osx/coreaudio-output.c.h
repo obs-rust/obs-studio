@@ -369,14 +369,6 @@ static bool audio_monitor_init_with_id(struct audio_monitor *monitor, obs_source
 	return true;
 }
 
-static bool audio_monitor_init(struct audio_monitor *monitor, obs_source_t *source)
-{
-	char *uid = coreaudio_out_copy_device_id();
-	bool ok = audio_monitor_init_with_id(monitor, source, uid);
-	coreaudio_out_free_device_id(uid);
-	return ok;
-}
-
 static void audio_monitor_free_inner(struct audio_monitor *monitor, bool remove_callbacks)
 {
 	if (remove_callbacks && coreaudio_out_has_source(monitor)) {
@@ -496,3 +488,6 @@ void audio_monitor_destroy(struct audio_monitor *monitor)
 		coreaudio_out_release_monitor(monitor);
 	}
 }
+
+/* File-local macros: keep them out of the next source of a unity build. */
+#undef COREAUDIO_MONITOR_CREATE_ATTEMPTS
