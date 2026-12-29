@@ -291,7 +291,10 @@ class GcOlderThan(unittest.TestCase):
             "obs-rust-linux-validate-cargo-registry": OLD,
             "obs-rust-linux-validate-obs3-soldr-5dd0892dd40b": OLD,
             "obs-rust-linux-build-5dd0892dd40b": OLD,
-            "docker-task-soldr-0.9.1": OLD,
+            # The soldr tools volume ends in a 12-hex digest prefix, so it is
+            # keyed like a checkout volume, but it is neither a per-run nor a
+            # build cache volume: gc must keep it (#8148).
+            "docker-task-soldr-0.9.1-x86_64-unknown-linux-gnu-caced5124b80": OLD,
         })
         self.assertEqual(self.gone(), [])
 

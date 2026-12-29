@@ -32,7 +32,6 @@ PENDING = {
     ("ccache", "ccache"): "#7252",
     ("zackees", "zccache"): "#7252",
     ("forge-ci", "zccache"): "#7252",
-    ("zackees", "soldr"): "#7252",
 }
 CMOCKA = re.compile(r"https://[^\s\"']*cmocka[-_]1\.1\.7[^\s\"']*")
 OWN_MIRROR = "https://github.com/obs-rust/"
