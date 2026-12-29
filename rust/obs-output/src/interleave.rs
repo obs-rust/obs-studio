@@ -24,8 +24,6 @@
 //! Characterized, not endorsed (`test_output_interleave`), and kept:
 //! - audio that starts more than one video frame after the first keyframe
 //!   drops that keyframe, and the output waits for the next one;
-//! - the premature prune decides on the difference of the last audio track
-//!   checked, not the largest one;
 //! - [`get_encoder_duration`] truncates the per-sample time before it
 //!   multiplies by the frame size;
 //! - the start index follows the first video track only, and can drop
@@ -407,8 +405,7 @@ impl Prune {
 /// both are asked in slot order, up to the first audio track with no packet.
 /// The limit is one frame of the first video packet of `video_track`,
 /// widened to the longest audio frame when more than one audio track runs.
-/// It is compared with the difference of the last audio track checked
-/// (characterized, not endorsed), strictly.
+/// Prune only when the largest audio delay strictly exceeds that limit.
 pub fn premature_prune<P: PacketView>(
     packets: &[P],
     video_track: usize,
@@ -422,7 +419,7 @@ pub fn premature_prune<P: PacketView>(
     let mut max_idx = video_idx;
     let mut duration_usec = packet_dts_usec(i64::from(video.timebase_num()), video.timebase_den());
     let mut max_audio_duration_usec = 0;
-    let mut diff = 0;
+    let mut max_diff = 0;
     let mut audio_encoders = 0;
 
     for slot in 0..MAX_OUTPUT_AUDIO_ENCODERS {
@@ -435,8 +432,8 @@ pub fn premature_prune<P: PacketView>(
             return Prune::MissingAudio;
         };
         max_idx = max_idx.max(audio_idx);
-        // max_diff in C: computed, never used.
-        diff = packets[audio_idx].dts_usec().wrapping_sub(video.dts_usec());
+        let diff = packets[audio_idx].dts_usec().wrapping_sub(video.dts_usec());
+        max_diff = max_diff.max(diff);
         max_audio_duration_usec = max_audio_duration_usec.max(audio_duration(encoder));
     }
 
@@ -444,7 +441,7 @@ pub fn premature_prune<P: PacketView>(
         duration_usec = max_audio_duration_usec;
     }
 
-    if diff > duration_usec {
+    if max_diff > duration_usec {
         Prune::Through(max_idx + 1)
     } else {
         Prune::Keep
