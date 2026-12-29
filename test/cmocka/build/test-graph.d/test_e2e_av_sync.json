@@ -1,0 +1,65 @@
+{
+  "schema": 1,
+  "targets": {
+    "test_e2e_av_sync": {
+      "sources": [
+        "test/cmocka/test_e2e_av_sync.c",
+        "plugins/obs-ffmpeg/obs-ffmpeg-audio-encoders.c.h",
+        "plugins/obs-ffmpeg/obs-ffmpeg-mux.c.h",
+        "plugins/obs-ffmpeg/build/obs-ffmpeg.mux-host-posix+.h.c"
+      ],
+      "requires": {
+        "all": [
+          "OS_LINUX",
+          "HAVE_OBS_FFMPEG",
+          "HAVE_X11_DISPLAY"
+        ]
+      },
+      "libraries": [
+        "OBS::libobs",
+        "OBS::native-test-cmocka",
+        "FFmpeg::avcodec",
+        "FFmpeg::avformat",
+        "FFmpeg::avutil",
+        "m"
+      ],
+      "includes": [
+        ".",
+        "plugins/obs-ffmpeg"
+      ],
+      "definitions": [
+        "_GNU_SOURCE",
+        "X264_DATA_PATH=\"${source}/plugins/obs-x264/data\""
+      ],
+      "artifact_definitions": {
+        "GRAPHICS_MODULE_PATH": "OBS::libobs-opengl",
+        "FFMPEG_MUX_PATH": "OBS::ffmpeg-mux",
+        "X264_MODULE_PATH": "obs-x264"
+      },
+      "link_options": [
+        "-Wl,--wrap=os_get_executable_path_ptr"
+      ]
+    }
+  },
+  "tests": {
+    "test_e2e_av_sync": {
+      "target": "test_e2e_av_sync",
+      "suite": "core",
+      "requires": {
+        "all": [
+          "OS_LINUX",
+          "HAVE_OBS_FFMPEG",
+          "HAVE_X11_DISPLAY"
+        ]
+      },
+      "command": [
+        "${target}"
+      ],
+      "timeout_seconds": 90,
+      "working_directory": "${runtime}",
+      "resource_locks": [
+        "timing"
+      ]
+    }
+  }
+}
