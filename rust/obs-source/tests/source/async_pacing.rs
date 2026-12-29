@@ -4,8 +4,8 @@
 //! 1:1, under the same case names, in the same order, with the same inputs
 //! and expectations, the model queue of the sequences included.
 //!
-//! The `edge_*` cases are new. They check [`pace`] against a model of the
-//! original `get_closest_frame()` and `ready_async_frame()` written as the
+//! The `edge_*` cases are new. They check [`pace`] against a model of
+//! `get_closest_frame()` and `ready_async_frame()` written as the
 //! C was, on a `Vec` queue that erases at index 0 and records each frame it
 //! releases: over every queue of up to three special values of the `u64`
 //! range and the thresholds +-1, and proptests over full-range queues of 1
@@ -246,7 +246,17 @@ fn steps_reanchor_in_walk() {
     ts[2] = a + MAX_TS_VAR + 33 * MS;
     check_pace(&ts, VT, L, VT, false, 0, true, L);
 
-    check_pace(&[a, a - SEC], VT, L, VT, false, 1, true, L - SEC);
+    check_pace(&[a, a - MAX_TS_VAR], VT, L, VT, false, 1, true, L);
+    check_pace(
+        &[a, a - MAX_TS_VAR - 1],
+        VT,
+        L,
+        VT,
+        false,
+        1,
+        true,
+        L - MAX_TS_VAR - 1,
+    );
 
     // Characterized, not endorsed: the re-anchor drops this tick's 20 ms.
     let twice = [a, a + 3 * SEC, a + 6 * SEC, a + 6 * SEC + 50 * MS];
@@ -257,12 +267,21 @@ fn steps_reanchor_in_walk() {
 }
 
 #[test]
+fn reordered_frames_do_not_move_the_source_clock_back() {
+    let a = L - 10 * MS;
+    for jitter in [1, MS, 16 * MS] {
+        let ts = [a, a - jitter, a + 33 * MS];
+        check_pace(&ts, VT + 5 * MS, L, VT, false, 1, true, L + 5 * MS);
+    }
+}
+
+#[test]
 fn steps_timestamps_backwards() {
     let a = L - 10 * MS;
-    check_pace(&[a, a - 1, a + 33 * MS], VT, L, VT, false, 1, true, L - 1);
+    check_pace(&[a, a - 1, a + 33 * MS], VT, L, VT, false, 1, true, L);
 
     let descending = [L - 10 * MS, L - 20 * MS, L - 30 * MS, L - 40 * MS];
-    check_pace(&descending, VT, L, VT, false, 3, true, L - 30 * MS);
+    check_pace(&descending, VT, L, VT, false, 3, true, L);
 
     check_pace(&[L - SEC], VT, L, VT, false, 0, true, L);
 }
@@ -452,7 +471,7 @@ impl OriginalModel {
             }
             frame = Some(next_frame);
             next_frame = self.queue[1];
-            if next_frame.1.wrapping_sub(frame_time) > 2_000_000_000 {
+            if next_frame.1.abs_diff(frame_time) > 2_000_000_000 {
                 self.last_frame_ts = next_frame.1.wrapping_sub(frame_offset);
             }
             frame_time = next_frame.1;
