@@ -466,6 +466,23 @@ static bool holds_ok(const struct field_count *f, const struct cadence *c)
 	return c->allowed_held == SIZE_MAX || (f->max_held <= c->allowed_held + 1 && f->over_held <= 1);
 }
 
+/* May a failed case run again (#456)? On a machine that starves the graphics
+ * thread, libobs misses ticks and the fields due at them are never shown. Every
+ * failure measured that way had missed at least STARVED_TICKS ticks, on the
+ * C reference too, and no case failed without. So a case that failed with that
+ * many lagged frames says nothing about the cadence and runs again, up to
+ * MAX_ATTEMPTS times in total. With fewer, or with a step back in time, which
+ * no missed tick explains, it fails at once. */
+#define STARVED_TICKS 5
+#define MAX_ATTEMPTS 3
+static bool may_repeat(const struct field_count *f, uint32_t lagged, int attempt)
+{
+	UNUSED_PARAMETER(f);
+	UNUSED_PARAMETER(lagged);
+	UNUSED_PARAMETER(attempt);
+	return false;
+}
+
 static void check_field_order(enum obs_deinterlace_mode mode, bool top_first, bool unbuffered, const struct rates *r,
 			      enum start start)
 {
@@ -919,6 +936,37 @@ static void one_late_tick_is_allowed_once(void **state)
 	assert_false(skips_ok(&f, &matched_rate));
 }
 
+/* A failed case runs again only when libobs missed enough ticks (#456). */
+static void starved_case_runs_again(void **state)
+{
+	UNUSED_PARAMETER(state);
+	const struct field_count f = {0};
+	assert_true(may_repeat(&f, STARVED_TICKS, 1));
+	assert_true(may_repeat(&f, STARVED_TICKS + 30, 2));
+}
+
+static void unstarved_case_fails_at_once(void **state)
+{
+	UNUSED_PARAMETER(state);
+	const struct field_count f = {0};
+	assert_false(may_repeat(&f, 0, 1));
+	assert_false(may_repeat(&f, STARVED_TICKS - 1, 1));
+}
+
+static void step_back_fails_at_once(void **state)
+{
+	UNUSED_PARAMETER(state);
+	const struct field_count f = {.backwards = 1};
+	assert_false(may_repeat(&f, STARVED_TICKS + 30, 1));
+}
+
+static void last_attempt_fails(void **state)
+{
+	UNUSED_PARAMETER(state);
+	const struct field_count f = {0};
+	assert_false(may_repeat(&f, STARVED_TICKS + 30, MAX_ATTEMPTS));
+}
+
 /* Named for the 50i into 50 entry, so CMOCKA_TEST_FILTER runs them there. */
 #define ACCOUNTING_CASE(name) {"accounting_" #name "_50i_into_50", name, NULL, NULL, NULL}
 
@@ -990,6 +1038,10 @@ int main(void)
 		ACCOUNTING_CASE(stall_repeats_are_not_holds),
 		ACCOUNTING_CASE(hold_without_stall_fails),
 		ACCOUNTING_CASE(one_late_tick_is_allowed_once),
+		ACCOUNTING_CASE(starved_case_runs_again),
+		ACCOUNTING_CASE(unstarved_case_fails_at_once),
+		ACCOUNTING_CASE(step_back_fails_at_once),
+		ACCOUNTING_CASE(last_attempt_fails),
 	};
 
 	return cmocka_run_group_tests(tests, setup, teardown);
