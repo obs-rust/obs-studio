@@ -1005,32 +1005,34 @@ def setup_soldr_steps(path: Path | None = None) -> list[str]:
 
 
 class AllowSecretsTest(unittest.TestCase):
-    """Repository secrets a workflow reads are recorded in ci.toml (#3115).
+    """Retired S3 build-cache credentials and canary stay out of ci.toml and workflows (#8233).
 
-    #3061 gave every `zackees/setup-soldr` step in build-project.yaml the S3
-    remote cache's two credentials, but did not record them in
-    [allow].secrets, so ci-lint's SEC-001 reported 22 violations instead of an
-    approved baseline. The allowlist is where this repository says which
-    repository secrets its workflows may read, and the S3 half has to be
-    all-or-nothing: a step with one key configured is a silent cache miss.
+    Forge-native local disk caching and `fleet-cache: auto` replaced the DO
+    Spaces S3 build-cache tier. Neither S3 secret may remain in [allow].secrets
+    or any workflow, and s3-cache-canary.yaml must remain absent from
+    [allow].workflows and .github/workflows/.
     """
 
     S3_SECRETS = ("SOLDR_S3_CACHE_ACCESS_KEY", "SOLDR_S3_CACHE_SECRET_KEY")
 
-    def test_s3_cache_secrets_are_allowlisted(self):
+    def test_s3_cache_secrets_are_not_allowlisted_or_used(self):
         allowed = set(load()["allow"]["secrets"])
         for name in self.S3_SECRETS:
             with self.subTest(secret=name):
-                self.assertIn(name, allowed, f"{name} is read by a workflow but not in [allow].secrets")
+                self.assertNotIn(name, allowed, f"Retired {name} must be removed from [allow].secrets")
+        for path in sorted(WORKFLOWS.glob("*.y*ml")):
+            text = path.read_text(encoding="utf-8")
+            for name in self.S3_SECRETS:
+                with self.subTest(workflow=path.name, secret=name):
+                    self.assertNotIn(name, text, f"Retired {name} must not appear in {path.name}")
 
-    def test_every_setup_soldr_step_configures_both_s3_credentials(self):
-        steps = setup_soldr_steps()
-        self.assertTrue(steps, "build-project.yaml calls zackees/setup-soldr")
-        for index, step in enumerate(steps):
-            configured = [name for name in self.S3_SECRETS if f"secrets.{name}" in step]
-            with self.subTest(step=index):
-                self.assertEqual(configured, list(self.S3_SECRETS),
-                                 f"setup-soldr step {index} configures only {configured}")
+    def test_s3_cache_canary_is_retired(self):
+        allowed_workflows = load()["allow"]["workflows"]
+        self.assertNotIn("s3-cache-canary.yaml", allowed_workflows)
+        self.assertFalse((WORKFLOWS / "s3-cache-canary.yaml").exists())
+        self.assertFalse((ROOT / "ci" / "s3_cache_canary.sh").exists())
+        canary = (WORKFLOWS / "pool-signal-canary.yaml").read_text(encoding="utf-8")
+        self.assertNotIn("s3-cache-canary", canary)
 
 
 if __name__ == "__main__":
