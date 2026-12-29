@@ -87,6 +87,18 @@ static bool new_stream(struct ffmpeg_data *data, AVStream **stream, const char *
 	return true;
 }
 
+/* FFmpeg may read AV_INPUT_BUFFER_PADDING_SIZE bytes past the extradata, and
+ * wants them to be zero. */
+static bool copy_extradata(AVCodecParameters *par, const struct encoder_packet *header)
+{
+	par->extradata = av_mallocz(header->size + AV_INPUT_BUFFER_PADDING_SIZE);
+	if (!par->extradata)
+		return false;
+	memcpy(par->extradata, header->data, header->size);
+	par->extradata_size = (int)header->size;
+	return true;
+}
+
 static bool get_audio_headers(struct ffmpeg_output *stream, struct ffmpeg_data *data, int idx)
 {
 	AVCodecParameters *par = data->audio_infos[idx].stream->codecpar;
@@ -94,8 +106,8 @@ static bool get_audio_headers(struct ffmpeg_output *stream, struct ffmpeg_data *
 	struct encoder_packet packet = {.type = OBS_ENCODER_AUDIO, .timebase_den = 1, .track_idx = (size_t)idx};
 
 	if (obs_encoder_get_extra_data(aencoder, &packet.data, &packet.size)) {
-		par->extradata = av_memdup(packet.data, packet.size);
-		par->extradata_size = (int)packet.size;
+		if (!copy_extradata(par, &packet))
+			return 0;
 		avcodec_parameters_to_context(data->audio_infos[idx].ctx, par);
 		return 1;
 	}
@@ -109,8 +121,8 @@ static bool get_video_headers(struct ffmpeg_output *stream, struct ffmpeg_data *
 	struct encoder_packet packet = {.type = OBS_ENCODER_VIDEO, .timebase_den = 1};
 
 	if (obs_encoder_get_extra_data(vencoder, &packet.data, &packet.size)) {
-		par->extradata = av_memdup(packet.data, packet.size);
-		par->extradata_size = (int)packet.size;
+		if (!copy_extradata(par, &packet))
+			return 0;
 		avcodec_parameters_to_context(data->video_ctx, data->video->codecpar);
 		return 1;
 	}
