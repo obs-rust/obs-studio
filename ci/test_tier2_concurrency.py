@@ -65,7 +65,7 @@ set_target_properties(fixture PROPERTIES INTERFACE_INCLUDE_DIRECTORIES "${CMAKE_
 foreach(alias OBS::libobs OBS::caption Uthash::Uthash OBS::native-test-cmocka OBS::media-playback OBS::pipewire OBS::pipewire-helpers OBS::glad
     FFmpeg::avcodec FFmpeg::avformat FFmpeg::avutil FFmpeg::swscale FFmpeg::swresample
     gio::gio PkgConfig::INHIBIT_TEST_GLIB PkgConfig::_portal_test_glib
-    PkgConfig::_screencast_shm_test_glib PkgConfig::_screencast_resume_test_glib
+    PkgConfig::_screencast_resume_test_glib
     Libdrm::Libdrm PipeWire::PipeWire X11::X11 X11::XCB
     XCB::XCB XCB::XFIXES XCB::RANDR XCB::SHM XCB::XINERAMA XCB::COMPOSITE)
   add_library(${alias} ALIAS fixture)

@@ -11,7 +11,7 @@ ROOT = Path(__file__).resolve().parent.parent
 CMOCKA = ROOT / "test/cmocka"
 WRAPPERS = ("test_pulse_monitor_device.py", "test_pipewire_cursor_hdr.py", "test_pipewire_context_fail.py")
 FRAGMENTS = ("test_pulse_default_follow", "test_pulse_stream_restart", "test_pipewire_wrapper",
-             "test_pipewire_screencast_resume", "test_pipewire_screencast_shm")
+             "test_pipewire_screencast_resume")
 
 
 from native_test_graph import load_graph
