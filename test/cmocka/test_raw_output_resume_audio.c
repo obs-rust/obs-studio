@@ -329,6 +329,22 @@ static int case_teardown(void **state)
 	return 0;
 }
 
+/* May the case run again after too many breaks (#838)? libobs starts without
+ * extra audio buffering, so a packet that comes more than one block late misses
+ * its turn in the mix, on the C reference too. The hole adds about 1000 breaks,
+ * but the source made it. Up to MAX_ATTEMPTS in total; with every packet on
+ * time, or with a block of the wrong size, which no late packet explains, the
+ * case fails at once. */
+#define BLOCK_NS (PACKET_FRAMES * 1000000000ULL / RATE)
+#define MAX_ATTEMPTS 3
+static bool may_repeat(uint64_t late_ns, long long wrong_blocks, int attempt)
+{
+	UNUSED_PARAMETER(wrong_blocks);
+	UNUSED_PARAMETER(late_ns);
+	UNUSED_PARAMETER(attempt);
+	return false;
+}
+
 /* A mono 16-bit recording, paused and resumed PAUSES times, keeps the ramp
  * whole: at most one break per resume, none inside the resumed audio. */
 static void test_mono_s16_resume_keeps_ramp(void **state)
@@ -406,9 +422,22 @@ static void test_mono_s16_resume_keeps_ramp(void **state)
 	assert_true(breaks <= PAUSES);
 }
 
+/* The rule for a repeat, without video. */
+static void only_a_late_source_runs_again(void **state)
+{
+	UNUSED_PARAMETER(state);
+	assert_true(may_repeat(BLOCK_NS + 1, 0, 1));
+	assert_true(may_repeat(5 * BLOCK_NS, 0, MAX_ATTEMPTS - 1));
+	assert_false(may_repeat(0, 0, 1));
+	assert_false(may_repeat(BLOCK_NS, 0, 1));
+	assert_false(may_repeat(5 * BLOCK_NS, 1, 1));
+	assert_false(may_repeat(5 * BLOCK_NS, 0, MAX_ATTEMPTS));
+}
+
 int main(void)
 {
 	const struct CMUnitTest tests[] = {
+		cmocka_unit_test(only_a_late_source_runs_again),
 		cmocka_unit_test_teardown(test_mono_s16_resume_keeps_ramp, case_teardown),
 	};
 	return cmocka_run_group_tests(tests, group_setup, group_teardown);

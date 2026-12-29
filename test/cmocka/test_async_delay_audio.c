@@ -436,6 +436,21 @@ static void listen(void)
 	pthread_mutex_unlock(&program.mutex);
 }
 
+/* May a failed tone case run again (#838)? One thread hands over the video
+ * and the audio of the source. When the machine starves it, the delayed video
+ * moves and the audio follows it to stay in sync, on the C reference too: that
+ * is a break in the tone, but the source made it. The shortest stall that did
+ * so was 140 ms. Up to MAX_ATTEMPTS in total; with every packet on time the
+ * case fails at once. */
+#define LATE_NS (100 * MSEC)
+#define MAX_ATTEMPTS 3
+static bool may_repeat(uint64_t late_ns, int attempt)
+{
+	UNUSED_PARAMETER(late_ns);
+	UNUSED_PARAMETER(attempt);
+	return false;
+}
+
 static void expect_continuous_tone(int delay_ms)
 {
 	start_delayed(false, delay_ms);
@@ -564,9 +579,21 @@ static void audio_not_delayed_without_filter(void **state)
 	expect_audio_delay(-1);
 }
 
+/* The rule for a repeat, without video. */
+static void only_a_late_source_runs_again(void **state)
+{
+	UNUSED_PARAMETER(state);
+	assert_true(may_repeat(LATE_NS, 1));
+	assert_true(may_repeat(5 * LATE_NS, MAX_ATTEMPTS - 1));
+	assert_false(may_repeat(0, 1));
+	assert_false(may_repeat(LATE_NS - 1, 1));
+	assert_false(may_repeat(5 * LATE_NS, MAX_ATTEMPTS));
+}
+
 int main(void)
 {
 	const struct CMUnitTest tests[] = {
+		cmocka_unit_test(only_a_late_source_runs_again),
 		cmocka_unit_test_teardown(tone_continuous_with_3s_video_delay, case_teardown),
 		cmocka_unit_test_teardown(tone_continuous_with_5s_video_delay, case_teardown),
 		cmocka_unit_test_teardown(audio_follows_3s_video_delay, case_teardown),
