@@ -7,3 +7,5 @@ mod decode;
 mod decode_layout;
 mod decode_parity;
 mod fake_host;
+mod frame_format;
+mod frame_format_parity;

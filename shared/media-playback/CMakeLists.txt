@@ -2,8 +2,9 @@ cmake_minimum_required(VERSION 3.28...3.30)
 
 find_package(FFmpeg 8.0 REQUIRED avcodec avdevice avutil avformat)
 
-# The decoder and packet queue (media-playback/decode.h) and the playback
-# clock (media-playback/clock.h), #7691. The hybrid backend links the Rust
+# The decoder and packet queue (media-playback/decode.h), the playback clock
+# (media-playback/clock.h) and the frame description
+# (media-playback/frame-format.h), #7691. The hybrid backend links the Rust
 # port and the C file with the decoder's FFmpeg calls; the C backend compiles
 # the originals. Both are INTERFACE sources, as the rest of
 # this library, so the unchanged tests get whichever backend is built.
@@ -25,7 +26,10 @@ if(OBS_LIBOBS_BACKEND STREQUAL HYBRID)
     target_link_options(media-decode INTERFACE "LINKER:--exclude-libs,ALL")
   endif()
 else()
-  target_sources(media-decode INTERFACE build/media-playback.decode+.h.c build/media-playback.clock+.h.c)
+  target_sources(
+    media-decode
+    INTERFACE build/media-playback.decode+.h.c build/media-playback.clock+.h.c build/media-playback.frame-format+.h.c
+  )
 endif()
 
 add_library(media-playback INTERFACE)
@@ -43,6 +47,7 @@ target_sources(
     media-playback/clock.h
     media-playback/closest-format.h
     media-playback/decode.h
+    media-playback/frame-format.h
     media-playback/media-playback.h
     media-playback/media.h
     media-playback/network-timeout.h

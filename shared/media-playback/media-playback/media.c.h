@@ -18,126 +18,51 @@
 
 static int64_t base_sys_ts = 0;
 
-static inline enum video_format convert_pixel_format(int f)
-{
-	switch (f) {
-	case AV_PIX_FMT_NONE:
-		return VIDEO_FORMAT_NONE;
-	case AV_PIX_FMT_YUV420P:
-		return VIDEO_FORMAT_I420;
-	case AV_PIX_FMT_YUYV422:
-		return VIDEO_FORMAT_YUY2;
-	case AV_PIX_FMT_YUV422P:
-		return VIDEO_FORMAT_I422;
-	case AV_PIX_FMT_YUV422P10LE:
-		return VIDEO_FORMAT_I210;
-	case AV_PIX_FMT_YUV444P:
-		return VIDEO_FORMAT_I444;
-	case AV_PIX_FMT_YUV444P12LE:
-		return VIDEO_FORMAT_I412;
-	case AV_PIX_FMT_UYVY422:
-		return VIDEO_FORMAT_UYVY;
-	case AV_PIX_FMT_YVYU422:
-		return VIDEO_FORMAT_YVYU;
-	case AV_PIX_FMT_NV12:
-		return VIDEO_FORMAT_NV12;
-	case AV_PIX_FMT_RGBA:
-		return VIDEO_FORMAT_RGBA;
-	case AV_PIX_FMT_BGRA:
-		return VIDEO_FORMAT_BGRA;
-	case AV_PIX_FMT_YUVA420P:
-		return VIDEO_FORMAT_I40A;
-	case AV_PIX_FMT_YUV420P10LE:
-		return VIDEO_FORMAT_I010;
-	case AV_PIX_FMT_YUVA422P:
-		return VIDEO_FORMAT_I42A;
-	case AV_PIX_FMT_YUVA444P:
-		return VIDEO_FORMAT_YUVA;
-	case AV_PIX_FMT_YUVA444P12LE:
-		return VIDEO_FORMAT_YA2L;
-	case AV_PIX_FMT_BGR0:
-		return VIDEO_FORMAT_BGRX;
-	case AV_PIX_FMT_P010LE:
-		return VIDEO_FORMAT_P010;
-	default:;
-	}
-
-	return VIDEO_FORMAT_NONE;
-}
-
-static inline enum audio_format convert_sample_format(int f)
-{
-	switch (f) {
-	case AV_SAMPLE_FMT_U8:
-		return AUDIO_FORMAT_U8BIT;
-	case AV_SAMPLE_FMT_S16:
-		return AUDIO_FORMAT_16BIT;
-	case AV_SAMPLE_FMT_S32:
-		return AUDIO_FORMAT_32BIT;
-	case AV_SAMPLE_FMT_FLT:
-		return AUDIO_FORMAT_FLOAT;
-	case AV_SAMPLE_FMT_U8P:
-		return AUDIO_FORMAT_U8BIT_PLANAR;
-	case AV_SAMPLE_FMT_S16P:
-		return AUDIO_FORMAT_16BIT_PLANAR;
-	case AV_SAMPLE_FMT_S32P:
-		return AUDIO_FORMAT_32BIT_PLANAR;
-	case AV_SAMPLE_FMT_FLTP:
-		return AUDIO_FORMAT_FLOAT_PLANAR;
-	default:;
-	}
-
-	return AUDIO_FORMAT_UNKNOWN;
-}
-
-static inline enum speaker_layout convert_speaker_layout(uint8_t channels)
-{
-	switch (channels) {
-	case 0:
-		return SPEAKERS_UNKNOWN;
-	case 1:
-		return SPEAKERS_MONO;
-	case 2:
-		return SPEAKERS_STEREO;
-	case 3:
-		return SPEAKERS_2POINT1;
-	case 4:
-		return SPEAKERS_4POINT0;
-	case 5:
-		return SPEAKERS_4POINT1;
-	case 6:
-		return SPEAKERS_5POINT1;
-	case 8:
-		return SPEAKERS_7POINT1;
-	default:
-		return SPEAKERS_UNKNOWN;
-	}
-}
-
-static inline enum video_colorspace convert_color_space(enum AVColorSpace s, enum AVColorTransferCharacteristic trc,
-							enum AVColorPrimaries color_primaries)
-{
-	switch (s) {
-	case AVCOL_SPC_BT709:
-		return (trc == AVCOL_TRC_IEC61966_2_1) ? VIDEO_CS_SRGB : VIDEO_CS_709;
-	case AVCOL_SPC_FCC:
-	case AVCOL_SPC_BT470BG:
-	case AVCOL_SPC_SMPTE170M:
-	case AVCOL_SPC_SMPTE240M:
-		return VIDEO_CS_601;
-	case AVCOL_SPC_BT2020_NCL:
-		return (trc == AVCOL_TRC_ARIB_STD_B67) ? VIDEO_CS_2100_HLG : VIDEO_CS_2100_PQ;
-	default:
-		return (color_primaries == AVCOL_PRI_BT2020)
-			       ? ((trc == AVCOL_TRC_ARIB_STD_B67) ? VIDEO_CS_2100_HLG : VIDEO_CS_2100_PQ)
-			       : VIDEO_CS_DEFAULT;
-	}
-}
-
-static inline enum video_range_type convert_color_range(enum AVColorRange r)
-{
-	return r == AVCOL_RANGE_JPEG ? VIDEO_RANGE_FULL : VIDEO_RANGE_DEFAULT;
-}
+/* frame-format.h names the FFmpeg values it maps (#7691): they must be
+ * libavutil's. */
+_Static_assert(MP_AV_PIX_FMT_NONE == AV_PIX_FMT_NONE, "AV_PIX_FMT_NONE");
+_Static_assert(MP_AV_PIX_FMT_YUV420P == AV_PIX_FMT_YUV420P, "AV_PIX_FMT_YUV420P");
+_Static_assert(MP_AV_PIX_FMT_YUYV422 == AV_PIX_FMT_YUYV422, "AV_PIX_FMT_YUYV422");
+_Static_assert(MP_AV_PIX_FMT_YUV422P == AV_PIX_FMT_YUV422P, "AV_PIX_FMT_YUV422P");
+_Static_assert(MP_AV_PIX_FMT_YUV444P == AV_PIX_FMT_YUV444P, "AV_PIX_FMT_YUV444P");
+_Static_assert(MP_AV_PIX_FMT_UYVY422 == AV_PIX_FMT_UYVY422, "AV_PIX_FMT_UYVY422");
+_Static_assert(MP_AV_PIX_FMT_NV12 == AV_PIX_FMT_NV12, "AV_PIX_FMT_NV12");
+_Static_assert(MP_AV_PIX_FMT_RGBA == AV_PIX_FMT_RGBA, "AV_PIX_FMT_RGBA");
+_Static_assert(MP_AV_PIX_FMT_BGRA == AV_PIX_FMT_BGRA, "AV_PIX_FMT_BGRA");
+_Static_assert(MP_AV_PIX_FMT_YUVA420P == AV_PIX_FMT_YUVA420P, "AV_PIX_FMT_YUVA420P");
+_Static_assert(MP_AV_PIX_FMT_YUV420P10LE == AV_PIX_FMT_YUV420P10LE, "AV_PIX_FMT_YUV420P10LE");
+_Static_assert(MP_AV_PIX_FMT_YUV422P10LE == AV_PIX_FMT_YUV422P10LE, "AV_PIX_FMT_YUV422P10LE");
+_Static_assert(MP_AV_PIX_FMT_YUVA422P == AV_PIX_FMT_YUVA422P, "AV_PIX_FMT_YUVA422P");
+_Static_assert(MP_AV_PIX_FMT_YUVA444P == AV_PIX_FMT_YUVA444P, "AV_PIX_FMT_YUVA444P");
+_Static_assert(MP_AV_PIX_FMT_YVYU422 == AV_PIX_FMT_YVYU422, "AV_PIX_FMT_YVYU422");
+_Static_assert(MP_AV_PIX_FMT_BGR0 == AV_PIX_FMT_BGR0, "AV_PIX_FMT_BGR0");
+_Static_assert(MP_AV_PIX_FMT_YUV444P12LE == AV_PIX_FMT_YUV444P12LE, "AV_PIX_FMT_YUV444P12LE");
+_Static_assert(MP_AV_PIX_FMT_P010LE == AV_PIX_FMT_P010LE, "AV_PIX_FMT_P010LE");
+_Static_assert(MP_AV_PIX_FMT_YUVA444P12LE == AV_PIX_FMT_YUVA444P12LE, "AV_PIX_FMT_YUVA444P12LE");
+_Static_assert(MP_AV_SAMPLE_FMT_U8 == AV_SAMPLE_FMT_U8, "AV_SAMPLE_FMT_U8");
+_Static_assert(MP_AV_SAMPLE_FMT_S16 == AV_SAMPLE_FMT_S16, "AV_SAMPLE_FMT_S16");
+_Static_assert(MP_AV_SAMPLE_FMT_S32 == AV_SAMPLE_FMT_S32, "AV_SAMPLE_FMT_S32");
+_Static_assert(MP_AV_SAMPLE_FMT_FLT == AV_SAMPLE_FMT_FLT, "AV_SAMPLE_FMT_FLT");
+_Static_assert(MP_AV_SAMPLE_FMT_U8P == AV_SAMPLE_FMT_U8P, "AV_SAMPLE_FMT_U8P");
+_Static_assert(MP_AV_SAMPLE_FMT_S16P == AV_SAMPLE_FMT_S16P, "AV_SAMPLE_FMT_S16P");
+_Static_assert(MP_AV_SAMPLE_FMT_S32P == AV_SAMPLE_FMT_S32P, "AV_SAMPLE_FMT_S32P");
+_Static_assert(MP_AV_SAMPLE_FMT_FLTP == AV_SAMPLE_FMT_FLTP, "AV_SAMPLE_FMT_FLTP");
+_Static_assert(MP_AVCOL_SPC_BT709 == AVCOL_SPC_BT709, "AVCOL_SPC_BT709");
+_Static_assert(MP_AVCOL_SPC_FCC == AVCOL_SPC_FCC, "AVCOL_SPC_FCC");
+_Static_assert(MP_AVCOL_SPC_BT470BG == AVCOL_SPC_BT470BG, "AVCOL_SPC_BT470BG");
+_Static_assert(MP_AVCOL_SPC_SMPTE170M == AVCOL_SPC_SMPTE170M, "AVCOL_SPC_SMPTE170M");
+_Static_assert(MP_AVCOL_SPC_SMPTE240M == AVCOL_SPC_SMPTE240M, "AVCOL_SPC_SMPTE240M");
+_Static_assert(MP_AVCOL_SPC_BT2020_NCL == AVCOL_SPC_BT2020_NCL, "AVCOL_SPC_BT2020_NCL");
+_Static_assert(MP_AVCOL_TRC_BT709 == AVCOL_TRC_BT709, "AVCOL_TRC_BT709");
+_Static_assert(MP_AVCOL_TRC_GAMMA22 == AVCOL_TRC_GAMMA22, "AVCOL_TRC_GAMMA22");
+_Static_assert(MP_AVCOL_TRC_GAMMA28 == AVCOL_TRC_GAMMA28, "AVCOL_TRC_GAMMA28");
+_Static_assert(MP_AVCOL_TRC_SMPTE170M == AVCOL_TRC_SMPTE170M, "AVCOL_TRC_SMPTE170M");
+_Static_assert(MP_AVCOL_TRC_SMPTE240M == AVCOL_TRC_SMPTE240M, "AVCOL_TRC_SMPTE240M");
+_Static_assert(MP_AVCOL_TRC_IEC61966_2_1 == AVCOL_TRC_IEC61966_2_1, "AVCOL_TRC_IEC61966_2_1");
+_Static_assert(MP_AVCOL_TRC_SMPTE2084 == AVCOL_TRC_SMPTE2084, "AVCOL_TRC_SMPTE2084");
+_Static_assert(MP_AVCOL_TRC_ARIB_STD_B67 == AVCOL_TRC_ARIB_STD_B67, "AVCOL_TRC_ARIB_STD_B67");
+_Static_assert(MP_AVCOL_PRI_BT2020 == AVCOL_PRI_BT2020, "AVCOL_PRI_BT2020");
+_Static_assert(MP_AVCOL_RANGE_JPEG == AVCOL_RANGE_JPEG, "AVCOL_RANGE_JPEG");
 
 static inline struct mp_decode *get_packet_decoder(mp_media_t *media, const AVPacket *pkt)
 {
@@ -427,9 +352,9 @@ void mp_media_next_audio(mp_media_t *m)
 	for (size_t i = 0; i < MAX_AV_PLANES; i++)
 		audio.data[i] = f->data[i];
 
-	audio.samples_per_sec = (uint32_t)(f->sample_rate * m->speed / 100);
-	audio.speakers = convert_speaker_layout((uint8_t)f->ch_layout.nb_channels);
-	audio.format = convert_sample_format(f->format);
+	audio.samples_per_sec = mp_format_audio_rate(f->sample_rate, m->speed);
+	audio.speakers = mp_format_speakers((uint8_t)f->ch_layout.nb_channels);
+	audio.format = mp_format_audio(f->format);
 	audio.frames = (uint32_t)f->nb_samples;
 	audio.timestamp = mp_media_frame_ts(m, d);
 
@@ -483,7 +408,7 @@ void mp_media_next_video(mp_media_t *m, bool preload)
 		if (!preload)
 			m->scale_ready = false;
 
-		flip = m->scale_linesizes[0] < 0 && m->scale_linesizes[1] == 0;
+		flip = mp_format_flipped(m->scale_linesizes[0], m->scale_linesizes[1]);
 		for (size_t i = 0; i < 4; i++) {
 			frame->data[i] = m->scale_pic[i];
 			frame->linesize[i] = (uint32_t)abs(m->scale_linesizes[i]);
@@ -492,7 +417,7 @@ void mp_media_next_video(mp_media_t *m, bool preload)
 	} else {
 		if (!preload)
 			m->scale_ready = false;
-		flip = f->linesize[0] < 0 && f->linesize[1] == 0;
+		flip = mp_format_flipped(f->linesize[0], f->linesize[1]);
 
 		for (size_t i = 0; i < MAX_AV_PLANES; i++) {
 			frame->data[i] = f->data[i];
@@ -503,9 +428,9 @@ void mp_media_next_video(mp_media_t *m, bool preload)
 	if (flip)
 		frame->data[0] -= frame->linesize[0] * ((size_t)f->height - 1);
 
-	new_format = convert_pixel_format(m->scale_format);
-	new_space = convert_color_space(f->colorspace, f->color_trc, f->color_primaries);
-	new_range = m->force_range == VIDEO_RANGE_DEFAULT ? convert_color_range(f->color_range) : m->force_range;
+	new_format = mp_format_video(m->scale_format);
+	new_space = mp_format_color_space(f->colorspace, f->color_trc, f->color_primaries);
+	new_range = mp_format_color_range(m->force_range, f->color_range);
 
 	if (new_format != frame->format || new_space != m->cur_space || new_range != m->cur_range) {
 		bool success;
@@ -536,24 +461,7 @@ void mp_media_next_video(mp_media_t *m, bool preload)
 	frame->max_luminance = d->max_luminance;
 	frame->flip = flip;
 	frame->flags = m->is_linear_alpha ? OBS_SOURCE_FRAME_LINEAR_ALPHA : 0;
-	switch (f->color_trc) {
-	case AVCOL_TRC_BT709:
-	case AVCOL_TRC_GAMMA22:
-	case AVCOL_TRC_GAMMA28:
-	case AVCOL_TRC_SMPTE170M:
-	case AVCOL_TRC_SMPTE240M:
-	case AVCOL_TRC_IEC61966_2_1:
-		frame->trc = VIDEO_TRC_SRGB;
-		break;
-	case AVCOL_TRC_SMPTE2084:
-		frame->trc = VIDEO_TRC_PQ;
-		break;
-	case AVCOL_TRC_ARIB_STD_B67:
-		frame->trc = VIDEO_TRC_HLG;
-		break;
-	default:
-		frame->trc = VIDEO_TRC_DEFAULT;
-	}
+	frame->trc = mp_format_trc(f->color_trc);
 
 	if (!m->is_local_file && !d->got_first_keyframe) {
 		if (!mp_decode_is_keyframe(d, f))

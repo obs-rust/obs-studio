@@ -740,12 +740,12 @@ fn configure_transport_test_sdks(
             graph::Dependency::package(&build.target, package)?,
         );
     }
-    // This builder has no obs-media-playback-plugin archive, so the decoder
-    // and the playback clock come from the original C here, as
-    // OBS::filters-dsp does. CMake's Tier 2 links the Rust staticlib.
+    // This builder has no obs-media-playback-plugin archive, so the decoder,
+    // the playback clock and the frame description come from the original C
+    // here, as OBS::filters-dsp does. CMake's Tier 2 links the Rust staticlib.
     let mut decoder = SharedLibrary {
         name: "media-decode-c-reference".into(),
-        sources: ["decode", "clock"]
+        sources: ["decode", "clock", "frame-format"]
             .iter()
             .map(|group| {
                 root.join(format!(
