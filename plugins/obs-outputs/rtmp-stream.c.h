@@ -518,6 +518,7 @@ static int send_audio_packet_ex(struct rtmp_stream *stream, struct encoder_packe
 
 	free_sent_packet(packet, is_header);
 
+	stream->total_bytes_sent += size;
 	return ret;
 }
 
@@ -1209,6 +1210,11 @@ static bool build_dbr_interpolation_table(struct rtmp_stream *stream, const char
 		}
 	}
 
+	if (!malformed_data && !all_array_size) {
+		warn("the bitrate interpolation data is empty");
+		malformed_data = true;
+	}
+
 	if (malformed_data)
 		goto error;
 
@@ -1217,20 +1223,23 @@ static bool build_dbr_interpolation_table(struct rtmp_stream *stream, const char
 	for (size_t i = 0; i < all_array_size; ++i) {
 		struct dbr_interpolation_point *dbr_point = da_push_back_new(stream->dbr_interpolation_table);
 		for (size_t j = 0; j < MAX_OUTPUT_VIDEO_ENCODERS; ++j) {
-			const json_t *array = json_array_get(root, j);
-			if (!array)
+			if (!obs_output_get_video_encoder2(stream->output, j))
 				continue;
 
-			const json_t *entry = json_array_get(array, i);
-			if (!json_is_integer(entry)) {
-				warn("interpolation entry %zu for track %zu is not an integer (type: %d)", i, j,
-				     json_typeof(entry));
+			/* 0 if it is not a number */
+			const json_t *entry = json_array_get(json_array_get(root, j), i);
+			const double bitrate = json_number_value(entry);
+			if (!json_is_number(entry) || bitrate < 0.0 || bitrate > INT_MAX) {
+				warn("interpolation entry %zu for track %zu is not a bitrate", i, j);
 				malformed_data = true;
 				continue;
 			}
-			dbr_point->bitrates[j] = (long)json_integer_value(entry);
+			dbr_point->bitrates[j] = (long)bitrate;
 		}
 	}
+
+	if (malformed_data)
+		goto error;
 
 	json_decref(root);
 	return true;
@@ -1604,7 +1613,10 @@ static void dbr_set_bitrate(struct rtmp_stream *stream)
 	if (stream->dbr_interpolation_table.array == NULL || stream->dbr_interpolation_table.num == 0)
 		return;
 
-	size_t dbr_base_column = stream->dbr_interpolation_table.num - 1;
+	/* Below the lowest level, the bitrates are its bitrates scaled down. */
+	static const struct dbr_interpolation_point zero_point = {0};
+	const struct dbr_interpolation_point *dbr_base_point = &zero_point;
+	size_t dbr_upper_column = 0;
 	for (size_t column = 0; column < stream->dbr_interpolation_table.num; ++column) {
 		struct dbr_interpolation_point *dbr_point = &stream->dbr_interpolation_table.array[column];
 		long column_bitrate = 0;
@@ -1614,14 +1626,13 @@ static void dbr_set_bitrate(struct rtmp_stream *stream)
 		if (column_bitrate > stream->dbr_cur_bitrate)
 			break;
 
-		dbr_base_column = column;
+		dbr_base_point = dbr_point;
+		dbr_upper_column = column + 1;
 	}
 
-	size_t dbr_upper_column = dbr_base_column + 1;
 	if (dbr_upper_column >= stream->dbr_interpolation_table.num)
 		dbr_upper_column = stream->dbr_interpolation_table.num - 1;
 
-	struct dbr_interpolation_point *dbr_base_point = &stream->dbr_interpolation_table.array[dbr_base_column];
 	struct dbr_interpolation_point *dbr_upper_point = &stream->dbr_interpolation_table.array[dbr_upper_column];
 	long deltas[MAX_OUTPUT_VIDEO_ENCODERS] = {0};
 	long remaining_bitrate = stream->dbr_cur_bitrate;
@@ -1931,7 +1942,10 @@ static float rtmp_stream_congestion(void *data)
 		/* The socket thread mutates the ring under write_buf_mutex (#7453);
 		 * read the backlog under the same mutex. */
 		pthread_mutex_lock(&stream->write_buf_mutex);
-		float congestion = (float)stream->write_ring.len / (float)stream->write_ring.capacity;
+		/* There is no ring before the stream is connected. */
+		float congestion = stream->write_ring.capacity
+					   ? (float)stream->write_ring.len / (float)stream->write_ring.capacity
+					   : 0.0f;
 		pthread_mutex_unlock(&stream->write_buf_mutex);
 		return congestion;
 	} else
