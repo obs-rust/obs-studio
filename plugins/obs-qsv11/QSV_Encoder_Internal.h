@@ -83,6 +83,7 @@ public:
 
 protected:
 	mfxStatus InitParams(qsv_param_t *pParams, enum qsv_codec codec);
+	void SetBitrates();
 	mfxStatus AllocateSurfaces();
 	mfxStatus GetVideoParam(enum qsv_codec codec);
 	mfxStatus InitBitstream();
@@ -114,6 +115,11 @@ private:
 	mfxVideoParam m_parameter;
 	std::vector<mfxExtBuffer *> extendedBuffers;
 	mfxExtCodingOption3 m_co3;
+	/* The bitrates and buffer sizes before SetBitrates() scales them. */
+	mfxU32 m_targetKbps = 0;
+	mfxU32 m_maxKbps = 0;
+	mfxU32 m_bufferSizeKB = 0;
+	mfxU32 m_initialDelayKB = 0;
 	mfxExtCodingOption2 m_co2;
 	mfxExtCodingOption m_co;
 	mfxExtHEVCParam m_ExtHEVCParam{};

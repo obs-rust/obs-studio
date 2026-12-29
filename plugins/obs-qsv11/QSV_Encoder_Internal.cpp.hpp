@@ -189,12 +189,17 @@ static inline bool HasAV1ScreenContentSupport(const mfxPlatform &platform, const
 PRAGMA_WARN_POP
 
 /* The sliding-window maximum for optimized CBR: a margin above the target,
- * held within the field's 16 bits. */
+ * held within the field's 16 bits. The target is as the encoder gets it, over
+ * the multiplier of SetBitrates(), which VPL applies to this field too. */
 static inline mfxU16 WinBRCMaxAvgKbps(mfxU32 codecId, mfxU16 targetKbps)
 {
 	const double kbps = (codecId == MFX_CODEC_AV1 ? 1.2 : 1.3) * targetKbps;
 	return kbps < 65535.0 ? (mfxU16)kbps : (mfxU16)65535;
 }
+
+/* The largest buffer, whatever the bitrate: each task gets a bitstream of this
+ * size. */
+static constexpr mfxU32 MAX_BUFFER_KB = 65535;
 
 /* How long EncodeFrameAsync may keep returning a warning without taking the
  * frame (MFX_WRN_DEVICE_BUSY) before the encode gives up. The runtime asks
@@ -262,21 +267,24 @@ mfxStatus QSV_Encoder_Internal::InitParams(qsv_param_t *pParams, enum qsv_codec 
 
 	switch (pParams->nRateControl) {
 	case MFX_RATECONTROL_CBR:
-		m_mfxEncParams.mfx.TargetKbps = pParams->nTargetBitRate;
+		m_targetKbps = pParams->nTargetBitRate;
 
 		if (HasOptimizedBRCSupport(platform, m_ver, pParams->nRateControl)) {
-			m_mfxEncParams.mfx.BufferSizeInKB = (pParams->nTargetBitRate / 8) * 1;
+			m_bufferSizeKB = (pParams->nTargetBitRate / 8) * 1;
 		} else {
-			m_mfxEncParams.mfx.BufferSizeInKB = (pParams->nTargetBitRate / 8) * 2;
+			m_bufferSizeKB = (pParams->nTargetBitRate / 8) * 2;
 		}
 
-		m_mfxEncParams.mfx.InitialDelayInKB = m_mfxEncParams.mfx.BufferSizeInKB / 2;
+		m_bufferSizeKB = std::min(m_bufferSizeKB, MAX_BUFFER_KB);
+		m_initialDelayKB = m_bufferSizeKB / 2;
+		SetBitrates();
 		break;
 	case MFX_RATECONTROL_VBR:
-		m_mfxEncParams.mfx.TargetKbps = pParams->nTargetBitRate;
-		m_mfxEncParams.mfx.MaxKbps = pParams->nMaxBitRate;
-		m_mfxEncParams.mfx.BufferSizeInKB = (pParams->nTargetBitRate / 8) * 2;
-		m_mfxEncParams.mfx.InitialDelayInKB = (pParams->nTargetBitRate / 8) * 1;
+		m_targetKbps = pParams->nTargetBitRate;
+		m_maxKbps = pParams->nMaxBitRate;
+		m_bufferSizeKB = std::min((pParams->nTargetBitRate / 8) * 2, MAX_BUFFER_KB);
+		m_initialDelayKB = std::min((pParams->nTargetBitRate / 8) * 1, MAX_BUFFER_KB / 2);
+		SetBitrates();
 		break;
 	case MFX_RATECONTROL_CQP:
 		m_mfxEncParams.mfx.QPI = pParams->nQPI;
@@ -337,9 +345,9 @@ mfxStatus QSV_Encoder_Internal::InitParams(qsv_param_t *pParams, enum qsv_codec 
 		memset(&m_co3, 0, sizeof(mfxExtCodingOption3));
 		m_co3.Header.BufferId = MFX_EXTBUFF_CODING_OPTION3;
 		m_co3.Header.BufferSz = sizeof(m_co3);
-		m_co3.WinBRCSize = pParams->nFpsNum / pParams->nFpsDen;
+		m_co3.WinBRCSize = (mfxU16)(pParams->nFpsNum / pParams->nFpsDen);
 
-		m_co3.WinBRCMaxAvgKbps = WinBRCMaxAvgKbps(m_mfxEncParams.mfx.CodecId, pParams->nTargetBitRate);
+		m_co3.WinBRCMaxAvgKbps = WinBRCMaxAvgKbps(m_mfxEncParams.mfx.CodecId, m_mfxEncParams.mfx.TargetKbps);
 		extendedBuffers.push_back((mfxExtBuffer *)&m_co3);
 	}
 
@@ -455,13 +463,32 @@ mfxStatus QSV_Encoder_Internal::InitParams(qsv_param_t *pParams, enum qsv_codec 
 	return sts;
 }
 
+/* VPL has 16 bits for the bitrates and the buffer sizes, and one multiplier for
+ * all of them (#8301). Up to 65535 kbps it is not used. The buffer keeps the
+ * size it was started with. */
+void QSV_Encoder_Internal::SetBitrates()
+{
+	const mfxU32 multiplier = (std::max(m_targetKbps, m_maxKbps) + 65534) / 65535;
+	const mfxU32 divisor = std::max<mfxU32>(multiplier, 1);
+	const auto scaled = [divisor](mfxU32 value) {
+		return (mfxU16)((value + divisor / 2) / divisor);
+	};
+
+	mfxInfoMFX &mfx = m_mfxEncParams.mfx;
+	mfx.BRCParamMultiplier = divisor > 1 ? (mfxU16)divisor : 0;
+	mfx.TargetKbps = scaled(m_targetKbps);
+	mfx.MaxKbps = scaled(m_maxKbps);
+	mfx.BufferSizeInKB = scaled(m_bufferSizeKB);
+	mfx.InitialDelayInKB = scaled(m_initialDelayKB);
+}
+
 /* Applies a live bitrate change to the encoder parameters. Returns whether
  * anything changed, that is whether the encoder needs a reset. */
 bool QSV_Encoder_Internal::UpdateParams(qsv_param_t *pParams)
 {
 	mfxInfoMFX &mfx = m_mfxEncParams.mfx;
-	mfxU16 target = mfx.TargetKbps;
-	mfxU16 max = mfx.MaxKbps;
+	mfxU32 target = m_targetKbps;
+	mfxU32 max = m_maxKbps;
 
 	/* The rate control the encoder runs: InitParams rewrites
 	 * pParams->nRateControl to a lookahead mode for "low" and "normal"
@@ -473,16 +500,17 @@ bool QSV_Encoder_Internal::UpdateParams(qsv_param_t *pParams)
 		max = pParams->nMaxBitRate;
 	}
 
-	if (target == mfx.TargetKbps && max == mfx.MaxKbps) {
+	if (target == m_targetKbps && max == m_maxKbps) {
 		return false;
 	}
 
-	mfx.TargetKbps = target;
-	mfx.MaxKbps = max;
+	m_targetKbps = target;
+	m_maxKbps = max;
+	SetBitrates();
 
 	if (std::find(extendedBuffers.begin(), extendedBuffers.end(), (mfxExtBuffer *)&m_co3) !=
 	    extendedBuffers.end()) {
-		m_co3.WinBRCMaxAvgKbps = WinBRCMaxAvgKbps(mfx.CodecId, target);
+		m_co3.WinBRCMaxAvgKbps = WinBRCMaxAvgKbps(mfx.CodecId, mfx.TargetKbps);
 	}
 
 	return true;
@@ -614,6 +642,9 @@ void QSV_Encoder_Internal::GetVpsSpsPps(mfxU8 **pVPSBuf, mfxU8 **pSPSBuf, mfxU8 
 
 mfxStatus QSV_Encoder_Internal::InitBitstream()
 {
+	const mfxU32 multiplier = std::max<mfxU32>(m_parameter.mfx.BRCParamMultiplier, 1);
+	const mfxU32 max_length = m_parameter.mfx.BufferSizeInKB * multiplier * 1000;
+
 	m_nTaskPool = m_parameter.AsyncDepth;
 	m_nFirstSyncTask = 0;
 
@@ -621,7 +652,7 @@ mfxStatus QSV_Encoder_Internal::InitBitstream()
 	memset(m_pTaskPool, 0, sizeof(Task) * m_nTaskPool);
 
 	for (int i = 0; i < m_nTaskPool; i++) {
-		m_pTaskPool[i].mfxBS.MaxLength = m_parameter.mfx.BufferSizeInKB * 1000;
+		m_pTaskPool[i].mfxBS.MaxLength = max_length;
 		m_pTaskPool[i].mfxBS.Data = new mfxU8[m_pTaskPool[i].mfxBS.MaxLength];
 		m_pTaskPool[i].mfxBS.DataOffset = 0;
 		m_pTaskPool[i].mfxBS.DataLength = 0;
@@ -630,7 +661,7 @@ mfxStatus QSV_Encoder_Internal::InitBitstream()
 	}
 
 	memset(&m_outBitstream, 0, sizeof(mfxBitstream));
-	m_outBitstream.MaxLength = m_parameter.mfx.BufferSizeInKB * 1000;
+	m_outBitstream.MaxLength = max_length;
 	m_outBitstream.Data = new mfxU8[m_outBitstream.MaxLength];
 	m_outBitstream.DataOffset = 0;
 	m_outBitstream.DataLength = 0;

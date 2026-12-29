@@ -2589,6 +2589,11 @@ area.
   at each resume; stereo float and multichannel formats no longer get a
   shuffled first block. *All*, pending merge. Issue
   [#6502](https://github.com/obs-rust/obs-studio/issues/6502).
+- **Intel Quick Sync takes bitrates over 65535 kbps.** The settings allowed
+  them, but the encoder got the value cut to 16 bits: 34464 instead of 100000
+  kbps. It also was told 54.41 fps instead of 119.88. *Windows and Linux*,
+  pending merge. Issue
+  [#8301](https://github.com/obs-rust/obs-studio/issues/8301).
 - Two outputs with the same Rescale Output size that start at the same
   moment (a stream and a recording started together, say) no longer leave
   one of them on a rescale mix that is freed when the other stops, which
