@@ -60,6 +60,12 @@ prints each stack with function names, after the CTest output, as
 have addresses only, no memory contents. To read a log again, run it where the
 binaries are at the same path.
 
+A test that runs out of time prints the stacks of all its threads before it is
+killed: CTest (`test/cmocka/timeout-stacks.cmake`) and `serial-runner.py` send it
+SIGUSR1 five seconds before, and the same library answers. The report starts with
+`== timeout: out of time in <program>`. A wrapper script prints its own stack too,
+and passes the signal on to the test. A thread that blocks the signal is only named.
+
 ## Test timing persistence
 
 `OBS_TIER2_COST_DIR` supplies historical CTest costs for longest-first

@@ -72,6 +72,9 @@ int main(int argc, char **argv)
 	if (argc > 1 && strcmp(argv[1], "pass") == 0)
 		return 0;
 	pthread_t threads[3];
+	/* as many as the software renderer has on a large machine */
+	for (int i = 0; i < 64; i++)
+		pthread_create(&threads[0], NULL, takes_no_signals, NULL);
 	pthread_mutex_lock(&held);
 	pthread_create(&threads[0], NULL, takes_no_signals, NULL);
 	pthread_setname_np(threads[0], "deaf");
@@ -157,6 +160,7 @@ class TimeoutStacks(unittest.TestCase):
         self.check_waits(log)
         # a thread that takes no signals is named at least
         self.assertRegex(log, r"thread \d+ \(deaf\).*no answer")
+        self.assertEqual(len(re.findall(r"  thread .*no answer", log)), 65)
         self.assertEqual(self.left_over(), [])
 
     def test_a_test_behind_a_wrapper(self) -> None:
