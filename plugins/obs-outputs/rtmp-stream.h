@@ -83,6 +83,9 @@ struct rtmp_stream {
 	volatile bool active;
 	volatile bool disconnected;
 	volatile bool encode_error;
+	/* The encoder that has no usable header data, NULL if all have. Only
+	 * the send thread uses it. */
+	const obs_encoder_t *encoder_without_header;
 	pthread_t send_thread;
 
 	int max_shutdown_time_sec;
