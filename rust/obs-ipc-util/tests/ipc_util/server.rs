@@ -187,11 +187,18 @@ fn the_reader_thread_leaves_no_read_pending_when_it_stops() {
     assert_eq!(recorder.wait_for_end().last(), Some(&Event::End));
     // SAFETY: `overlap` is the struct's first field and `Internal` the
     // OVERLAPPED's first, a ULONG_PTR.
-    let internal = unsafe { std::ptr::from_ref(&*server.0).cast::<usize>().read_volatile() };
+    let internal = unsafe {
+        std::ptr::from_ref(&*server.0)
+            .cast::<usize>()
+            .read_volatile()
+    };
     let pending = internal == STATUS_PENDING;
     // The hook's next message, which a pending read would take.
     let _ = client.write(&text("second"));
     server.free();
     drop(client);
-    assert!(!pending, "the reader thread ended with a read still pending");
+    assert!(
+        !pending,
+        "the reader thread ended with a read still pending"
+    );
 }

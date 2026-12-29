@@ -174,7 +174,9 @@ impl Recorder {
         let (events, timeout) = self
             .changed
             .wait_timeout_while(events, END_TIMEOUT, |events| {
-                !events.iter().any(|event| matches!(event, Event::Message(_)))
+                !events
+                    .iter()
+                    .any(|event| matches!(event, Event::Message(_)))
             })
             .expect("recorder lock");
         assert!(!timeout.timed_out(), "no message arrived: {events:?}");

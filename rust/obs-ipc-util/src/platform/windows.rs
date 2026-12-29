@@ -139,7 +139,7 @@ struct ServerPtr(*mut IpcPipeServer);
 
 // SAFETY: the struct outlives the thread (server_free joins it before it
 // clears the struct), and the thread only reads the fields start set before
-// it was spawned, plus the OVERLAPPED the kernel and CancelIoEx share.
+// it was spawned, plus the OVERLAPPED it shares with the kernel.
 unsafe impl Send for ServerPtr {}
 
 impl ServerPtr {
@@ -261,6 +261,65 @@ fn notify(callback: Option<ReadCallback>, param: *mut c_void, data: *mut u8, siz
     }
 }
 
+/// The result of one overlapped connect or read.
+struct Io {
+    finished: bool,
+    /// A message-mode read filled the buffer before the message ended.
+    more: bool,
+    bytes: u32,
+}
+
+/// Cancel the pending connect or read on `overlap` and wait until it has
+/// completed or been cancelled: until then the kernel may still write the
+/// OVERLAPPED and the read buffer. `CancelIoEx()` alone does not wait, and
+/// a read that completes at the same time wins the race (upstream
+/// obsproject/obs-studio#14393).
+///
+/// # Safety
+/// `handle` is the pipe and `overlap` its OVERLAPPED.
+unsafe fn cancel_and_wait(handle: Handle, overlap: *mut Overlapped) {
+    let mut bytes = 0_u32;
+    // SAFETY: the caller's pipe and OVERLAPPED. A failed cancel only means
+    // nothing is pending, and the wait then returns at once.
+    unsafe {
+        CancelIoEx(handle, overlap);
+        GetOverlappedResult(handle, overlap, &raw mut bytes, 1);
+    }
+}
+
+/// Wait for the connect or read pending on `overlap`, or for `stop`, which
+/// wins when both are set. On `stop` (or a failed wait) the I/O is cancelled
+/// and waited for, and the result is `None`.
+///
+/// # Safety
+/// `handle` is the pipe, `overlap` its OVERLAPPED with `ready` as its event,
+/// and `stop` the server's stop event.
+unsafe fn wait_for_io(
+    handle: Handle,
+    overlap: *mut Overlapped,
+    ready: Handle,
+    stop: Handle,
+) -> Option<Io> {
+    let handles = [stop, ready];
+    // SAFETY: two live events.
+    let woke = unsafe { WaitForMultipleObjects(2, handles.as_ptr(), 0, INFINITE) };
+    if woke != WAIT_OBJECT_0 + 1 {
+        // SAFETY: the caller's pipe and OVERLAPPED.
+        unsafe { cancel_and_wait(handle, overlap) };
+        return None;
+    }
+    let mut bytes = 0_u32;
+    // SAFETY: the I/O on this OVERLAPPED, signalled complete.
+    let finished = unsafe { GetOverlappedResult(handle, overlap, &raw mut bytes, 1) } != 0;
+    // SAFETY: the error of the GetOverlappedResult above.
+    let more = !finished && unsafe { GetLastError() } == ERROR_MORE_DATA;
+    Some(Io {
+        finished,
+        more,
+        bytes,
+    })
+}
+
 /// `ipc_pipe_internal_server_thread()`.
 fn server_thread(server: &ServerPtr) {
     let pipe = server.get();
@@ -275,23 +334,24 @@ fn server_thread(server: &ServerPtr) {
             (*pipe).param,
         )
     };
-    // SAFETY: the OVERLAPPED in the caller's struct, shared with the kernel
-    // and with server_free's CancelIoEx, as in the C.
+    // SAFETY: the OVERLAPPED in the caller's struct, shared with the kernel;
+    // only this thread starts or cancels I/O on it while it runs.
     let overlap = unsafe { addr_of_mut!((*pipe).overlap) };
     let mut buffer = [0_u8; READ_SIZE];
     let mut assembler = MessageAssembler::new();
 
-    // SAFETY: the connect event.
-    if unsafe { WaitForSingleObject(ready, INFINITE) } != WAIT_OBJECT_0 {
+    // Finish the connect before the OVERLAPPED is reused for reads.
+    // SAFETY: the pipe, its OVERLAPPED and both live events.
+    if unsafe { wait_for_io(handle, overlap, ready, stop) }.is_none() {
         notify(callback, param, ptr::null_mut(), 0);
         return;
     }
 
-    let handles = [ready, stop];
-    loop {
-        // SAFETY: an overlapped read into a buffer that outlives it: the
-        // loop waits for its result, and an early exit only happens after
-        // the read completed or server_free cancelled it.
+    // SAFETY: the stop event; a zero wait only polls it.
+    while unsafe { WaitForSingleObject(stop, 0) } != WAIT_OBJECT_0 {
+        // SAFETY: an overlapped read into a buffer that outlives it: every
+        // way out of the loop below waits for the read to complete or to
+        // be cancelled first (wait_for_io).
         let started = unsafe {
             ReadFile(
                 handle,
@@ -309,17 +369,15 @@ fn server_thread(server: &ServerPtr) {
             }
         }
 
-        // SAFETY: two live events.
-        let woke = unsafe { WaitForMultipleObjects(2, handles.as_ptr(), 0, INFINITE) };
-        if woke != WAIT_OBJECT_0 {
-            break;
-        }
-
-        let mut bytes = 0_u32;
         // SAFETY: the read started above, on the same OVERLAPPED.
-        let finished = unsafe { GetOverlappedResult(handle, overlap, &raw mut bytes, 1) } != 0;
-        // SAFETY: the error of the GetOverlappedResult above.
-        let more = !finished && unsafe { GetLastError() } == ERROR_MORE_DATA;
+        let Some(Io {
+            finished,
+            more,
+            bytes,
+        }) = (unsafe { wait_for_io(handle, overlap, ready, stop) })
+        else {
+            break;
+        };
         if (!finished && !more) || bytes == 0 {
             break;
         }
@@ -384,8 +442,8 @@ pub unsafe fn server_start(
     started
 }
 
-/// `ipc_pipe_server_free()`: cancel the pending read, stop and join the
-/// reader thread, close every handle and clear the struct.
+/// `ipc_pipe_server_free()`: stop and join the reader thread, which cancels
+/// and waits for its own read, close every handle and clear the struct.
 ///
 /// # Safety
 /// `pipe` is NULL or points to a `struct ipc_pipe_server` that is zeroed or
@@ -402,8 +460,13 @@ pub unsafe fn server_free(pipe: *mut IpcPipeServer) {
             let handle = (*pipe).handle;
             if is_valid(handle) {
                 let thread = (*pipe).thread;
-                if !thread.is_null() {
-                    CancelIoEx(handle, addr_of_mut!((*pipe).overlap));
+                if thread.is_null() {
+                    // No reader thread drains the connect start left
+                    // pending in this struct.
+                    cancel_and_wait(handle, addr_of_mut!((*pipe).overlap));
+                } else {
+                    // Only the reader thread knows when its last read
+                    // started: it cancels and waits for it itself.
                     SetEvent(stop);
                     WaitForSingleObject(thread, INFINITE);
                     CloseHandle(thread);

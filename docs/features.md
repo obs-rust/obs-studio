@@ -1905,6 +1905,13 @@ area.
   rest of the capture, so later hook errors never reached the OBS log. The
   pipe server is now Rust and reads such a message whole. *Windows*, pending
   merge. Issue [#7695](https://github.com/obs-rust/obs-studio/issues/7695).
+- Game capture no longer can crash OBS while it stops or retries a capture.
+  The pipe that carries the graphics hook's log could finish one last read
+  after its thread had ended, and the hook's next message then overwrote
+  that thread's stack. The thread now cancels and waits for its own read
+  before it ends. *Windows*, pending merge. Issue
+  [#8272](https://github.com/obs-rust/obs-studio/issues/8272), upstream
+  [obsproject/obs-studio#14393](https://github.com/obsproject/obs-studio/pull/14393).
 
 ### Audio
 
