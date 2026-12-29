@@ -886,6 +886,100 @@ static void a_monitor_stopped_during_its_reopen_stays_stopped(void **state)
 	assert_true(still_hung);
 }
 
+static void *change_device_to_b(void *unused)
+{
+	UNUSED_PARAMETER(unused);
+	obs_set_audio_monitoring_device("Sink B", SINK_B);
+	return NULL;
+}
+
+static void *reset_monitoring(void *unused)
+{
+	UNUSED_PARAMETER(unused);
+	obs_reset_audio_monitoring();
+	return NULL;
+}
+
+/* Starts `reset` on a thread, up to the lookup of the first monitor's reopen,
+ * which the server does not answer. */
+static pthread_t reset_with_a_hung_lookup(void *(*reset)(void *))
+{
+	pthread_t resetter;
+	hang_next_lookup = true;
+	assert_int_equal(pthread_create(&resetter, NULL, reset, NULL), 0);
+	if (!wait_until(&lookup_hangs)) {
+		pthread_join(resetter, NULL);
+		fail_msg("the reset did not look for its sink");
+	}
+	return resetter;
+}
+
+/* obs-rust/obs-studio#7981: a device change (and a server restart, which
+ * resets the same way) opens every monitor again without the monitors' lock,
+ * so another source still starts and stops monitoring while the server does
+ * not answer. */
+static void a_hung_device_change_blocks_no_other_monitor(void **state)
+{
+	UNUSED_PARAMETER(state);
+	obs_source_t *other = obs_source_create_private(SOURCE_ID, "other", NULL);
+	assert_non_null(other);
+	obs_source_set_monitoring_enabled(source, true);
+	wait_for_stream_on(SINK_A);
+	pthread_t changer_thread = reset_with_a_hung_lookup(change_device_to_b);
+
+	pthread_t toggler;
+	os_atomic_set_bool(&other_done, false);
+	assert_int_equal(pthread_create(&toggler, NULL, start_and_stop_monitoring, other), 0);
+	bool done = wait_until(&other_done);
+	bool still_hung = os_atomic_load_bool(&lookup_hangs);
+	answer_hung_lookup_found();
+	pthread_join(toggler, NULL);
+	pthread_join(changer_thread, NULL);
+	obs_source_release(other);
+	assert_true(done);
+	assert_true(still_hung);
+	/* The monitor moved to the new device. */
+	wait_for_stream_on(SINK_B);
+}
+
+/* A monitor stopped while its reset waits for the server stops at once, and
+ * the late answer installs no stream for it. The other monitor is reset onto
+ * its sink after it. */
+static void a_monitor_stopped_during_its_reset_stays_stopped(void **state)
+{
+	UNUSED_PARAMETER(state);
+	obs_source_t *other = obs_source_create_private(SOURCE_ID, "other", NULL);
+	assert_non_null(other);
+	obs_source_inc_active(other);
+	obs_source_set_monitoring_enabled(source, true);
+	wait_for_stream_on(SINK_A);
+	obs_source_set_monitoring_enabled(other, true);
+	pthread_t resetter = reset_with_a_hung_lookup(reset_monitoring);
+
+	pthread_t stopper;
+	os_atomic_set_bool(&monitoring_stopped, false);
+	assert_int_equal(pthread_create(&stopper, NULL, stop_monitoring, source), 0);
+	bool stopped = wait_until(&monitoring_stopped);
+	bool still_hung = os_atomic_load_bool(&lookup_hangs);
+	answer_hung_lookup_found();
+	pthread_join(stopper, NULL);
+	pthread_join(resetter, NULL);
+
+	/* Only the other monitor plays, on a stream of its reset: the two first
+	 * ones, the late one that was closed, and the other's new one. */
+	wait_for_stream_on(SINK_A);
+	assert_int_equal(os_atomic_load_long(&streams_created), 4);
+	/* And no later audio reaches a stopped stream: use() would end the test. */
+	send_audio(source);
+
+	obs_source_set_monitoring_enabled(other, false);
+	obs_source_dec_active(other);
+	obs_source_release(other);
+	assert_int_equal(live_streams(), 0);
+	assert_true(stopped);
+	assert_true(still_hung);
+}
+
 static void the_device_changes_while_audio_plays(void **state)
 {
 	UNUSED_PARAMETER(state);
@@ -1094,6 +1188,10 @@ int main(void)
 		cmocka_unit_test_setup_teardown(a_monitor_reset_during_its_lookup_stays, open_source, close_source),
 		cmocka_unit_test_setup_teardown(a_hung_reopen_blocks_no_other_monitor, open_source, close_source),
 		cmocka_unit_test_setup_teardown(a_monitor_stopped_during_its_reopen_stays_stopped, open_source,
+						close_source),
+		cmocka_unit_test_setup_teardown(a_hung_device_change_blocks_no_other_monitor, open_source,
+						close_source),
+		cmocka_unit_test_setup_teardown(a_monitor_stopped_during_its_reset_stays_stopped, open_source,
 						close_source),
 		cmocka_unit_test_setup_teardown(the_device_changes_while_audio_plays, open_source, close_source),
 		cmocka_unit_test_setup_teardown(monitoring_turned_off_while_it_starts_is_off, open_source,
