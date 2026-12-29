@@ -240,6 +240,9 @@ fn monitoring_mix_concurrent_backpressure_preserves_lr_lockstep() {
     let mut stalled_once = false;
 
     loop {
+        // Read done before the mix: an empty mix that started after the
+        // producer finished means the ring is drained.
+        let producer_finished = done.load(Ordering::Acquire);
         let q = quanta[quantum_idx % quanta.len()];
         quantum_idx += 1;
         out_l[..q].fill(0.0);
@@ -262,7 +265,7 @@ fn monitoring_mix_concurrent_backpressure_preserves_lr_lockstep() {
                     thread::yield_now();
                 }
             }
-            if done.load(Ordering::Acquire) {
+            if producer_finished {
                 break;
             }
             thread::yield_now();
