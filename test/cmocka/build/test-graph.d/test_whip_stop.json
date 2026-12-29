@@ -1,0 +1,36 @@
+{
+  "schema": 1,
+  "targets": {
+    "test_whip_stop": {
+      "sources": [
+        "test/cmocka/test_whip_stop.cpp"
+      ],
+      "cpp_standard": "17",
+      "includes": [
+        ".",
+        "plugins/obs-webrtc"
+      ],
+      "libraries": [
+        "OBS::libobs",
+        "OBS::native-test-cmocka",
+        {
+          "name": "Threads::Threads",
+          "requires": {
+            "not": "MSVC"
+          }
+        }
+      ],
+      "watch_inputs": [
+        "test/cmocka",
+        "plugins/obs-webrtc",
+        "shared/output-stop/output-stop.h"
+      ]
+    }
+  },
+  "tests": {
+    "test_whip_stop": {
+      "target": "test_whip_stop",
+      "timeout_seconds": 60
+    }
+  }
+}
