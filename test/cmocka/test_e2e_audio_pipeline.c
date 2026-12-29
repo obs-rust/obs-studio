@@ -654,6 +654,21 @@ static bool is_the_tone(const struct quality *q, double level, const struct limi
 	       q->separation_db >= 60.0 && q->worst < limits->worst * level;
 }
 
+/* How many samples the right channel comes after the left one: the shared tone
+ * tells up to half its period, 648 samples. AAC makes both channels the same if
+ * they differ this little, so behind it a lag shows from about 4 samples on. */
+static double channel_lag(const struct quality q[2])
+{
+	return remainder(q[0].shared_phase - q[1].shared_phase, 2.0 * M_PI) / (2.0 * M_PI) * RATE / SHARED_HZ;
+}
+
+static bool in_step(const char *what, const struct quality q[2])
+{
+	const double lag = channel_lag(q);
+	fprintf(stderr, "%s: the right channel is %.3f samples late\n", what, lag);
+	return fabs(lag) < 0.5;
+}
+
 static void print_quality(const char *what, int ch, const struct quality *q)
 {
 	fprintf(stderr, "%s, %s: level %.4f, SNR %.1f dB, pitch off by %.4f Hz, separation %.1f dB, worst error %.5f\n",
@@ -774,11 +789,13 @@ static void damage_fails_the_measurements(void **state)
 	for (enum damage damage = NOTHING; damage < DAMAGES; damage++) {
 		play(data, damage);
 		bool good = true;
+		struct quality q[2];
 		for (int ch = 0; ch < 2; ch++) {
-			const struct quality q = measure(data[ch], ch);
-			print_quality(damage_names[damage], ch, &q);
-			good = good && is_the_tone(&q, AMPLITUDE, &UNCHANGED);
+			q[ch] = measure(data[ch], ch);
+			print_quality(damage_names[damage], ch, &q[ch]);
+			good = good && is_the_tone(&q[ch], AMPLITUDE, &UNCHANGED);
 		}
+		good = in_step(damage_names[damage], q) && good;
 		if (good != (damage == NOTHING)) {
 			fprintf(stderr, "%s: the measurements %s\n", damage_names[damage], good ? "pass" : "fail");
 			wrong++;
@@ -869,12 +886,13 @@ static bool capture(const struct path *path)
 	assert_true(full);
 
 	bool good = !path->file || read_file();
+	struct quality q[2];
 	for (int ch = 0; ch < 2; ch++) {
-		const struct quality q = measure(recording.data[ch], ch);
-		print_quality(path->name, ch, &q);
-		good = good && is_the_tone(&q, level, &path->limits);
+		q[ch] = measure(recording.data[ch], ch);
+		print_quality(path->name, ch, &q[ch]);
+		good = good && is_the_tone(&q[ch], level, &path->limits);
 	}
-	return good;
+	return in_step(path->name, q) && good;
 }
 
 /* On an overloaded machine without real-time priority the sound now and then
