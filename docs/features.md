@@ -2331,6 +2331,10 @@ area.
   [#487](https://github.com/obs-rust/obs-studio/issues/487),
   [#686](https://github.com/obs-rust/obs-studio/issues/686), PR
   [#704](https://github.com/obs-rust/obs-studio/pull/704).
+- **HDR in P416 has the right colors.** Saturated colors were too strong: pure
+  blue came out almost twice as bright. White and gray were right.
+  *All platforms*, pending merge.
+  Issue [#8319](https://github.com/obs-rust/obs-studio/issues/8319).
 - A RIST stream that fails to open no longer can crash OBS by freeing its
   credentials twice. *All*, 2026-10-14. Issues
   [#482](https://github.com/obs-rust/obs-studio/issues/482),
