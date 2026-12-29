@@ -159,6 +159,11 @@ class RenderTest(unittest.TestCase):
     def test_control_characters_do_not_break_the_document(self):
         ET.fromstring(self.svg([issue(1, "ready", "P0", title="bad\x00\x1b[31m title")]))
 
+    def test_the_card_names_the_worker_repository(self):
+        root = ET.fromstring(self.svg([issue(1, "ready", "P0")]))
+        self.assertIn("Read the worker skill at https://github.com/obs-rust/obs-studio and work on issue #<number>",
+                      "".join(root.itertext()))
+
     def test_the_refresh_time_is_on_the_card(self):
         self.assertIn("2026-12-25 02:00 UTC", self.svg([issue(1, "ready", "P0")]))
 
@@ -196,7 +201,7 @@ class WiringTest(unittest.TestCase):
 
     def test_the_readme_prompt_takes_an_issue_number(self):
         text = README.read_text(encoding="utf-8")
-        self.assertIn("Read the worker skill and work on issue #<NUMBER FROM THE CARD>", text)
+        self.assertIn("Read the worker skill at https://github.com/obs-rust/obs-studio and work on issue #<NUMBER FROM THE CARD>", text)
 
 
 if __name__ == "__main__":
