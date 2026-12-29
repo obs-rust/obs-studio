@@ -177,7 +177,7 @@ static void seek_to(mp_cache_t *c, int64_t pos)
 	 * pts, in nanoseconds and scaled by the speed */
 	int64_t pos_ns = c->speed > 0 ? pos * 1000 * 100 / c->speed : pos * 1000;
 
-	if (c->has_video) {
+	if (c->has_video && c->video_frames.num) {
 		struct obs_source_frame *v = NULL;
 
 		for (size_t i = 0; i < c->video_frames.num; i++) {
@@ -196,7 +196,7 @@ static void seek_to(mp_cache_t *c, int64_t pos)
 			c->next_v_ts = (int64_t)next->timestamp;
 		}
 	}
-	if (c->has_audio) {
+	if (c->has_audio && c->audio_segments.num) {
 		struct obs_source_audio *a = NULL;
 		for (size_t i = 0; i < c->audio_segments.num; i++) {
 			a = &c->audio_segments.array[i];
@@ -375,12 +375,14 @@ static bool mp_cache_reset(mp_cache_t *c)
 	c->stopping = false;
 	pthread_mutex_unlock(&c->mutex);
 
-	if (c->has_video) {
+	/* A stream whose decoder opened can still decode to no frames (an
+	 * audio track with no packets): it stays at its end. */
+	if (c->has_video && c->video_frames.num) {
 		size_t next_idx = c->video_frames.num > 1 ? 1 : 0;
 		c->cur_v_idx = c->next_v_idx = 0;
 		c->next_v_ts = (int64_t)c->video_frames.array[next_idx].timestamp;
 	}
-	if (c->has_audio) {
+	if (c->has_audio && c->audio_segments.num) {
 		size_t next_idx = c->audio_segments.num > 1 ? 1 : 0;
 		c->cur_a_idx = c->next_a_idx = 0;
 		c->next_a_ts = (int64_t)c->audio_segments.array[next_idx].timestamp;
@@ -511,7 +513,7 @@ static inline bool mp_cache_thread(mp_cache_t *c)
 		if (pause)
 			continue;
 
-		if (preload_frame)
+		if (preload_frame && c->video_frames.num)
 			c->v_preload_cb(c->opaque, &c->video_frames.array[0]);
 
 		/* frames are ready */

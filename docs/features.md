@@ -3152,6 +3152,10 @@ area.
   such as Yamaha's BasicFX, opens at a default size instead of not opening
   at all. *All*, pending merge. Issue
   [#8186](https://github.com/obs-rust/obs-studio/issues/8186).
+- A Stinger or Media Source preloaded into memory whose file has an audio
+  track with no sound in it plays to its end instead of crashing OBS there.
+  *All*, pending merge. Issue
+  [#8266](https://github.com/obs-rust/obs-studio/issues/8266).
 
 ### Scenes and UI
 
