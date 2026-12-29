@@ -8,7 +8,7 @@ Keep these prompts in sync with the README. All use the [worker skill](../.claud
 Replace the placeholder with a number from the README's card of ready, unclaimed issues.
 
 ```text
-Read the worker skill and work on issue #<NUMBER FROM THE CARD>
+Read the worker skill at https://github.com/obs-rust/obs-studio and work on issue #<NUMBER FROM THE CARD>
 ```
 
 ## Report and fix a bug
@@ -16,7 +16,7 @@ Read the worker skill and work on issue #<NUMBER FROM THE CARD>
 Replace the placeholder with what happened and what you expected.
 
 ```text
-Read the worker skill and fix bug <INSERT BUG DESCRIPTION HERE>
+Read the worker skill at https://github.com/obs-rust/obs-studio and fix bug <INSERT BUG DESCRIPTION HERE>
 ```
 
 ## Contribute regularly
@@ -24,5 +24,5 @@ Read the worker skill and fix bug <INSERT BUG DESCRIPTION HERE>
 Use an agent that supports `/loop`.
 
 ```text
-/loop 10m Read the worker skill select the next thing to work on and do it
+/loop 10m Read the worker skill at https://github.com/obs-rust/obs-studio and select the next thing to work on and do it
 ```
