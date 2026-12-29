@@ -1058,6 +1058,17 @@ static void a_cut_inside_a_fragment_header_keeps_the_earlier_fragments(void **st
 		print_message("ffprobe/ffmpeg not found: skipping the cut-file comparison\n");
 		skip();
 	}
+	/* The external packet comparison needs an ffprobe that can read the file.
+	 * The bundled Windows ffprobe (obs-deps, FFmpeg 8.1) cannot read the PCM
+	 * (ipcm) fragmented MP4 this test writes: even the complete file fails to
+	 * parse at its ipcm/chnl sample entry, so this is a tool limitation, not a
+	 * cut regression. On Windows only the structural byte-prefix checks below
+	 * run; the external comparison is exercised on Linux Tier 2. */
+#ifdef _WIN32
+	const bool external = false;
+#else
+	const bool external = true;
+#endif
 
 	/* Record the complete fragmented file and find its fourth fragment header. */
 	struct serializer file_s = {0};
@@ -1089,14 +1100,15 @@ static void a_cut_inside_a_fragment_header_keeps_the_earlier_fragments(void **st
 	record_cut_file(REFERENCE_FILE, 4, 0, false, NULL);
 	assert_cut_file(REFERENCE_FILE, full, moof_offset, 0, "free");
 	char *reference_probe = NULL, *reference_demux = NULL;
-	assert_true(probe_packets(REFERENCE_FILE, &reference_probe));
-	assert_non_null(reference_probe);
-	assert_true(reference_probe[0]);
-	assert_true(demux_packets(REFERENCE_FILE, &reference_demux));
-	assert_non_null(reference_demux);
-	assert_true(reference_demux[0]);
-
 	bool ok = true;
+	if (external) {
+		assert_true(probe_packets(REFERENCE_FILE, &reference_probe));
+		assert_non_null(reference_probe);
+		assert_true(reference_probe[0]);
+		assert_true(demux_packets(REFERENCE_FILE, &reference_demux));
+		assert_non_null(reference_demux);
+		assert_true(reference_demux[0]);
+	}
 
 	/* Cuts inside the header, including the old failure edges (40 bytes
 	 * and the end). The file ends with a short "free" header write. */
@@ -1107,10 +1119,12 @@ static void a_cut_inside_a_fragment_header_keeps_the_earlier_fragments(void **st
 			continue;
 		record_cut_file(CUT_FILE, 4, keep, false, NULL);
 		assert_cut_file(CUT_FILE, full, moof_offset, keep, "free");
-		const bool same = cut_file_packets_match(CUT_FILE, reference_probe, reference_demux);
-		print_message("cut %zu of %zu bytes into the fourth header: %s\n", keep, moof_size,
-			      same ? "same packets as before the header" : "FAILED");
-		ok = ok && same;
+		if (external) {
+			const bool same = cut_file_packets_match(CUT_FILE, reference_probe, reference_demux);
+			print_message("cut %zu of %zu bytes into the fourth header: %s\n", keep, moof_size,
+				      same ? "same packets as before the header" : "FAILED");
+			ok = ok && same;
+		}
 	}
 
 	/* At the end of the header before the patch: a complete free box and no
@@ -1119,23 +1133,31 @@ static void a_cut_inside_a_fragment_header_keeps_the_earlier_fragments(void **st
 	record_cut_file(CUT_FILE, 4, moof_size, true, &cut_header_size);
 	assert_int_equal(cut_header_size, moof_size);
 	assert_cut_file(CUT_FILE, full, moof_offset, moof_size, "free");
-	const bool free_end_ok = cut_file_packets_match(CUT_FILE, reference_probe, reference_demux);
-	print_message("cut at the header end before the patch: %s\n",
-		      free_end_ok ? "same packets as before the header" : "FAILED");
-	ok = ok && free_end_ok;
+	if (external) {
+		const bool free_end_ok = cut_file_packets_match(CUT_FILE, reference_probe, reference_demux);
+		print_message("cut at the header end before the patch: %s\n",
+			      free_end_ok ? "same packets as before the header" : "FAILED");
+		ok = ok && free_end_ok;
+	}
 
 	/* And at the end of the header after the patch, as the final file would
 	 * be if cut there. */
 	assert_true(write_file_prefix(CUT_FILE, full, moof_offset + moof_size));
-	const bool moof_end_ok = cut_file_packets_match(CUT_FILE, reference_probe, reference_demux);
-	print_message("cut at the header end after the patch: %s\n",
-		      moof_end_ok ? "same packets as before the header" : "FAILED");
-	ok = ok && moof_end_ok;
+	if (external) {
+		const bool moof_end_ok = cut_file_packets_match(CUT_FILE, reference_probe, reference_demux);
+		print_message("cut at the header end after the patch: %s\n",
+			      moof_end_ok ? "same packets as before the header" : "FAILED");
+		ok = ok && moof_end_ok;
+	}
 
-	bfree(reference_probe);
-	bfree(reference_demux);
+	if (external) {
+		bfree(reference_probe);
+		bfree(reference_demux);
+	}
 	bfree(full);
 	assert_true(ok);
+	if (!external)
+		print_message("external packet comparison skipped on this host; structural cut checks passed\n");
 }
 
 /* ------------------------------------------------------------------------ */
