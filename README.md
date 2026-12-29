@@ -80,7 +80,7 @@ These are ready to work on and nobody has claimed them, highest priority and sma
 Replace the placeholder with a number from the card.
 
 ```text
-Read the worker skill and work on issue #<NUMBER FROM THE CARD>
+Read the worker skill at https://github.com/obs-rust/obs-studio and work on issue #<NUMBER FROM THE CARD>
 ```
 
 ### Report and fix a bug
@@ -88,7 +88,7 @@ Read the worker skill and work on issue #<NUMBER FROM THE CARD>
 Replace the placeholder with what happened and what you expected.
 
 ```text
-Read the worker skill and fix bug <INSERT BUG DESCRIPTION HERE>
+Read the worker skill at https://github.com/obs-rust/obs-studio and fix bug <INSERT BUG DESCRIPTION HERE>
 ```
 
 ### Contribute regularly
@@ -96,7 +96,7 @@ Read the worker skill and fix bug <INSERT BUG DESCRIPTION HERE>
 Use an agent that supports `/loop`.
 
 ```text
-/loop 10m Read the worker skill select the next thing to work on and do it
+/loop 10m Read the worker skill at https://github.com/obs-rust/obs-studio and select the next thing to work on and do it
 ```
 
 # Install

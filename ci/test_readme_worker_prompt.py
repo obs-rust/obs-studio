@@ -28,10 +28,11 @@ class ReadmeWorkerPromptTest(unittest.TestCase):
         self.assertEqual(self.prompts, FENCE.findall(canonical))
 
     def test_issue_pick_specific_bug_and_general_loop(self):
+        worker = "Read the worker skill at https://github.com/obs-rust/obs-studio and"
         self.assertEqual(self.prompts, [
-            "Read the worker skill and work on issue #<NUMBER FROM THE CARD>\n",
-            "Read the worker skill and fix bug <INSERT BUG DESCRIPTION HERE>\n",
-            "/loop 10m Read the worker skill select the next thing to work on and do it\n",
+            f"{worker} work on issue #<NUMBER FROM THE CARD>\n",
+            f"{worker} fix bug <INSERT BUG DESCRIPTION HERE>\n",
+            f"/loop 10m {worker} select the next thing to work on and do it\n",
         ])
 
 

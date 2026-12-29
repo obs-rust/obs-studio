@@ -197,7 +197,7 @@ def render_svg(picks: list[Pick], updated: str) -> str:
         text(
             24,
             height - 13,
-            "Tell your agent: Read the worker skill and work on issue #<number>",
+            "Read the worker skill at https://github.com/obs-rust/obs-studio and work on issue #<number>",
             font_size="12",
             fill="#9aa0b0",
         )
