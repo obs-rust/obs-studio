@@ -24,6 +24,8 @@ struct Info {
 	QString label;
 	QStringList details;
 	QStringList causes;
+	/* What the user should know about the renderer itself, or empty (#8331). */
+	QString notice;
 	QStringList gpus;
 	/* OBS log lines that explain the state. */
 	QStringList logLines;

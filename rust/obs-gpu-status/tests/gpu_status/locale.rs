@@ -193,3 +193,16 @@ fn json_carries_the_keys_and_args() {
     assert!(j.contains("\"summaryArgs\":[\"Mesa llvmpipe\"]"), "{j}");
     assert!(j.contains("\"causeKeys\":[\"Basic.StatusBar.GpuStatus.Cause.Driver\",\"Basic.StatusBar.GpuStatus.Cause.RenderNode\"]"), "{j}");
 }
+
+#[test]
+fn the_notice_has_an_en_us_string_matching_the_english_text() {
+    let strings = en_us();
+    let notices: Vec<_> = reports().iter().filter_map(Report::notice).collect();
+    assert_eq!(notices.len(), 2, "one for each llvmpipe report");
+    for n in notices {
+        let template = strings
+            .get(n.key)
+            .unwrap_or_else(|| panic!("missing {}", n.key));
+        assert_eq!(render(template, &n.args), n.english, "{}", n.key);
+    }
+}

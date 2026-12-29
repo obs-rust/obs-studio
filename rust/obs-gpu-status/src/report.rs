@@ -177,6 +177,12 @@ impl Report {
             .is_some_and(TelemetryFrame::offload_saturation_advisory)
     }
 
+    /// What the user should know about the renderer itself, whatever the
+    /// state's causes are.
+    pub fn notice(&self) -> Option<Text> {
+        None
+    }
+
     /// Attach the render adapter's utilization ([`crate::usage::Sampler`]).
     pub fn with_usage(self, usage: Option<UsageSample>) -> Self {
         Self { usage, ..self }
