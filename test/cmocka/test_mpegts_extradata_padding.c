@@ -4,6 +4,8 @@
 #include <stdint.h>
 #include <setjmp.h>
 #include <cmocka.h>
+/* cmocka 2 has a macro of this name, the output has a function. */
+#undef stop
 
 #include <malloc.h>
 #include <stdio.h>
