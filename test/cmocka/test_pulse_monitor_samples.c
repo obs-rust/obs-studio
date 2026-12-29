@@ -25,16 +25,22 @@
  * pipewire-pulse stack started by test_pulse_monitor_device.py (no hardware,
  * its own runtime dir and D-Bus). For each sample format it loads a null sink
  * in that format, records the sink's monitor with parec, and plays a constant
- * +0.75 (left) / -0.75 (right) at source volumes 0.5, 1 and 2, 0.3 s each.
+ * +0.75 (left) / -0.75 (right) at source volumes 0.5, 1 and 2.
  * The recording must hold at least 0.1 s of each expected level (float is
  * not clamped: 1.5 at volume 2); where in the recording they are (start-up
- * silence, latency) is not assumed. Without that stack or parec the test
+ * silence, latency) is not assumed. Each volume plays for at least 0.3 s, and
+ * until its level is in the recording: on a busy machine the sound server or
+ * parec can stand still for longer than that (#7960). Without that stack or parec the test
  * exits 77 and ctest reports a skip. */
 
 #define SOURCE_ID "pulse_monitor_samples_test_source"
 #define RATE 48000
 #define PACKET_FRAMES 480
-#define STEP_PACKETS 30 /* 0.3 s per volume */
+#define STEP_PACKETS 30  /* 0.3 s per volume, at least */
+#define CHECK_PACKETS 10 /* then look at the recording every 0.1 s */
+/* The most to play a volume for. A wrong level never gets into the recording:
+ * the volumes after it are not played, so a failing case ends in time. */
+#define STEP_LIMIT_NS 5000000000ULL
 #define MIN_MATCH_FRAMES (RATE / 10)
 #define LEVEL 0.75f
 
@@ -169,36 +175,6 @@ static bool has_source_output(void)
 	return run("pactl list short source-outputs 2>/dev/null", line, sizeof(line)) && *line;
 }
 
-static void play_steps(obs_source_t *source, const float *volumes, size_t count)
-{
-	static float left[PACKET_FRAMES], right[PACKET_FRAMES];
-	for (size_t i = 0; i < PACKET_FRAMES; i++) {
-		left[i] = LEVEL;
-		right[i] = -LEVEL;
-	}
-
-	uint64_t t = os_gettime_ns();
-	for (size_t step = 0; step < count; step++) {
-		obs_source_set_volume(source, volumes[step]);
-		for (int n = 0; n < STEP_PACKETS; n++) {
-			struct obs_source_audio a = {
-				.frames = PACKET_FRAMES,
-				.speakers = SPEAKERS_STEREO,
-				.format = AUDIO_FORMAT_FLOAT_PLANAR,
-				.samples_per_sec = RATE,
-				.timestamp = t,
-			};
-			a.data[0] = (const uint8_t *)left;
-			a.data[1] = (const uint8_t *)right;
-			obs_source_output_audio(source, &a);
-			t += (uint64_t)PACKET_FRAMES * 1000000000ULL / RATE;
-			os_sleepto_ns(t);
-		}
-	}
-	/* Let the monitor's buffer play out. */
-	os_sleepto_ns(t + 300000000ULL);
-}
-
 static uint8_t *read_file(const char *path, size_t *size)
 {
 	FILE *f = fopen(path, "rb");
@@ -211,6 +187,71 @@ static uint8_t *read_file(const char *path, size_t *size)
 	*size = len > 0 ? fread(data, 1, (size_t)len, f) : 0;
 	fclose(f);
 	return data;
+}
+
+/* The frames of a recording that hold LEVEL at a volume. */
+static size_t count_level(const struct format *f, const uint8_t *data, size_t frames, double vol)
+{
+	const double want_l = expected(f, LEVEL, vol);
+	const double want_r = expected(f, -LEVEL, vol);
+	const size_t frame_bytes = f->bytes * 2;
+	size_t match = 0;
+	for (size_t i = 0; i < frames; i++) {
+		double l = sample_value(f, data + i * frame_bytes);
+		double r = sample_value(f, data + i * frame_bytes + f->bytes);
+		if (l > want_l - f->tolerance && l < want_l + f->tolerance && r > want_r - f->tolerance &&
+		    r < want_r + f->tolerance)
+			match++;
+	}
+	return match;
+}
+
+static bool is_recorded(const struct format *f, const char *path, double vol)
+{
+	size_t size = 0;
+	uint8_t *data = read_file(path, &size);
+	if (!data)
+		return false;
+	const size_t match = count_level(f, data, size / (f->bytes * 2), vol);
+	free(data);
+	return match >= MIN_MATCH_FRAMES;
+}
+
+/* Plays the volumes one after the other, each until the recording holds it. */
+static void play_steps(obs_source_t *source, const struct format *f, const char *path, const float *volumes,
+		       size_t count)
+{
+	static float left[PACKET_FRAMES], right[PACKET_FRAMES];
+	for (size_t i = 0; i < PACKET_FRAMES; i++) {
+		left[i] = LEVEL;
+		right[i] = -LEVEL;
+	}
+
+	uint64_t t = os_gettime_ns();
+	bool recorded = true;
+	for (size_t step = 0; step < count && recorded; step++) {
+		const uint64_t start = os_gettime_ns();
+		obs_source_set_volume(source, volumes[step]);
+		recorded = false;
+		for (int n = 1; !recorded && os_gettime_ns() - start < STEP_LIMIT_NS; n++) {
+			struct obs_source_audio a = {
+				.frames = PACKET_FRAMES,
+				.speakers = SPEAKERS_STEREO,
+				.format = AUDIO_FORMAT_FLOAT_PLANAR,
+				.samples_per_sec = RATE,
+				.timestamp = t,
+			};
+			a.data[0] = (const uint8_t *)left;
+			a.data[1] = (const uint8_t *)right;
+			obs_source_output_audio(source, &a);
+			t += (uint64_t)PACKET_FRAMES * 1000000000ULL / RATE;
+			os_sleepto_ns(t);
+			if (n >= STEP_PACKETS && n % CHECK_PACKETS == 0)
+				recorded = is_recorded(f, path, volumes[step]);
+		}
+		fprintf(stderr, "%s, volume %.1f: %s after %.1f s\n", f->name, volumes[step],
+			recorded ? "recorded" : "not recorded", (double)(os_gettime_ns() - start) / 1e9);
+	}
 }
 
 /* Prints the most common frames of a recording, for a failure message. */
@@ -294,7 +335,7 @@ static void check_format(const struct format *f)
 		obs_source_set_monitoring_enabled(source, true);
 		/* The monitor plays only active sources. */
 		obs_set_output_source(0, source);
-		play_steps(source, volumes, steps);
+		play_steps(source, f, path, volumes, steps);
 		obs_set_output_source(0, NULL);
 		obs_source_release(source);
 	}
@@ -318,14 +359,7 @@ static void check_format(const struct format *f)
 	for (size_t s = 0; s < steps; s++) {
 		double want_l = expected(f, LEVEL, volumes[s]);
 		double want_r = expected(f, -LEVEL, volumes[s]);
-		size_t match = 0;
-		for (size_t i = 0; i < frames; i++) {
-			double l = sample_value(f, data + i * frame_bytes);
-			double r = sample_value(f, data + i * frame_bytes + f->bytes);
-			if (l > want_l - f->tolerance && l < want_l + f->tolerance && r > want_r - f->tolerance &&
-			    r < want_r + f->tolerance)
-				match++;
-		}
+		const size_t match = count_level(f, data, frames, volumes[s]);
 		if (match < MIN_MATCH_FRAMES) {
 			fprintf(stderr, "%s, volume %.1f: %zu frames at L %+.5f R %+.5f, expected at least %d\n",
 				f->name, volumes[s], match, want_l, want_r, MIN_MATCH_FRAMES);
