@@ -27,7 +27,7 @@
         "plugins/linux-jack/build/linux-jack-nix.pch.h"
       ],
       "link_options": [
-        "-Wl,--wrap=obs_source_get_name,--wrap=obs_source_set_async_compensation,--wrap=obs_source_output_audio,--wrap=obs_output_get_name,--wrap=obs_output_begin_data_capture,--wrap=obs_output_end_data_capture"
+        "-Wl,--wrap=obs_source_get_name,--wrap=obs_source_set_async_compensation,--wrap=obs_source_output_audio,--wrap=obs_output_get_name,--wrap=obs_output_begin_data_capture,--wrap=obs_output_end_data_capture,--wrap=obs_output_set_mixers"
       ]
     }
   },
