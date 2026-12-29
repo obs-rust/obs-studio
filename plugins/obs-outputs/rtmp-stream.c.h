@@ -856,13 +856,8 @@ static bool send_video_metadata(struct rtmp_stream *stream, size_t idx)
 		uint8_t *data;
 		size_t size;
 
-		video_t *global_video = obs_get_video();
-		const struct video_output_info *global_info = video_output_get_info(global_video);
-		enum video_format format = global_info->format;
-		enum video_colorspace global_colorspace = global_info->colorspace;
-
 		int bits_per_raw_sample;
-		switch (format) {
+		switch (info->format) {
 		case VIDEO_FORMAT_I010:
 		case VIDEO_FORMAT_P010:
 		case VIDEO_FORMAT_I210:
@@ -877,7 +872,7 @@ static bool send_video_metadata(struct rtmp_stream *stream, size_t idx)
 		}
 
 		int pri = 0, trc = 0, spc = 0;
-		switch (global_colorspace) {
+		switch (colorspace) {
 		case VIDEO_CS_601:
 			pri = OBSCOL_PRI_SMPTE170M;
 			trc = OBSCOL_PRI_SMPTE170M;

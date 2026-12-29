@@ -2743,8 +2743,9 @@ area.
   standard recording, the replay buffer and HLS wrote the color space, color
   range and frame rate of the main canvas into the file. If the second canvas
   uses other colors, a player that trusts the file showed them wrong. An encoder
-  that takes only every second frame was marked with the full rate. *All*,
-  pending merge. Issue
+  that takes only every second frame was marked with the full rate. An HDR
+  stream of a second canvas over Enhanced RTMP sends its own HDR values too.
+  *All*, pending merge. Issue
   [#8164](https://github.com/obs-rust/obs-studio/issues/8164).
 - A chapter set just before a Hybrid MP4 or MOV recording stopped could be
   missing from the chapter list, and the chapter before it could end too
