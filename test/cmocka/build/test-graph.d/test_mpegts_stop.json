@@ -1,0 +1,69 @@
+{
+  "schema": 1,
+  "targets": {
+    "test_mpegts_stop": {
+      "sources": [
+        "test/cmocka/test_mpegts_stop.c",
+        "plugins/obs-ffmpeg/obs-ffmpeg-url-log.c.h"
+      ],
+      "libraries": [
+        "OBS::libobs",
+        "FFmpeg::avcodec",
+        "FFmpeg::avformat",
+        "FFmpeg::avutil",
+        "Librist::Librist",
+        "Libsrt::Libsrt",
+        "OBS::native-test-cmocka"
+      ],
+      "requires": {
+        "all": [
+          "HAVE_LIBRIST_TEST_SDK",
+          "HAVE_SRT_TEST_SDK"
+        ]
+      },
+      "includes": [
+        ".",
+        "plugins/obs-ffmpeg"
+      ],
+      "definitions": [
+        "NEW_MPEGTS_OUTPUT"
+      ],
+      "link_options": [
+        "-Wl,--wrap=obs_output_get_pause_offset",
+        "-Wl,--wrap=obs_output_signal_stop",
+        "-Wl,--wrap=srt_bstats",
+        "-Wl,--wrap=srt_cleanup",
+        "-Wl,--wrap=srt_close",
+        "-Wl,--wrap=srt_epoll_release",
+        "-Wl,--wrap=srt_epoll_wait",
+        "-Wl,--wrap=srt_getlasterror",
+        "-Wl,--wrap=srt_getsockflag",
+        "-Wl,--wrap=srt_getsockstate",
+        "-Wl,--wrap=srt_send"
+      ],
+      "watch_inputs": [
+        "plugins/obs-ffmpeg/build/obs-ffmpeg-mpegts.pch.h",
+        "plugins/obs-ffmpeg/obs-ffmpeg-mpegts.c.h",
+        "plugins/obs-ffmpeg/obs-ffmpeg-output.h",
+        "plugins/obs-ffmpeg/obs-ffmpeg-rist.h",
+        "plugins/obs-ffmpeg/obs-ffmpeg-srt.h",
+        "shared/output-stop/output-stop.h"
+      ],
+      "header_libraries": [
+        "OBS::ffmpeg-net-host"
+      ]
+    }
+  },
+  "tests": {
+    "test_mpegts_stop": {
+      "target": "test_mpegts_stop",
+      "requires": {
+        "all": [
+          "HAVE_LIBRIST_TEST_SDK",
+          "HAVE_SRT_TEST_SDK"
+        ]
+      },
+      "timeout_seconds": 60
+    }
+  }
+}

@@ -2564,6 +2564,11 @@ area.
   merge. Issue [#6139](https://github.com/obs-rust/obs-studio/issues/6139),
   upstream
   [obsproject/obs-studio#14283](https://github.com/obsproject/obs-studio/issues/14283).
+- **SRT and RIST streams end where you stop them.** The last second was
+  missing: a stop closed the connection before the encoder had given out its
+  last frames. A forced stop still ends at once. *All platforms*, pending
+  merge. Issue
+  [#8307](https://github.com/obs-rust/obs-studio/issues/8307).
 - When a streaming server rejects the stream (for example TikTok after a
   stale stream key), the output error now gives the server's reason and says
   to check the stream key, instead of failing without one. *All*, pending
