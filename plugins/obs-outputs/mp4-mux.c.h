@@ -104,6 +104,44 @@ static void describe_sound(struct obs_outputs_mp4_track *out, obs_encoder_t *enc
 	out->frame_size = (uint32_t)obs_encoder_get_frame_size(enc);
 }
 
+/* Configuration records without parameter sets (ISO/IEC 14496-15, 5.3.3.1 and
+ * 8.3.3.1), for an encoder that reports none. FFmpeg refuses the whole file, the
+ * sound included, if a track has no record. With one of these the file opens, and
+ * the video plays if its packets carry the parameter sets. The profile and level
+ * are placeholders. Both say that the length of a NAL unit has 4 bytes. */
+static const uint8_t avc_config_without_sets[] = {
+	1,    77, 0, 40, /* version, Main, compatibility, level 4.0 */
+	0xff,            /* 4 bytes for a length */
+	0xe0, 0,         /* no SPS, no PPS */
+};
+static const uint8_t hevc_config_without_sets[] = {
+	1,    0x01, 0x60, 0, 0, 0, /* version, Main and its compatibility flags */
+	0,    0,    0,    0, 0, 0, /* no constraints */
+	120,                       /* level 4.0 */
+	0xf0, 0,    0xfc,          /* segmentation, parallelism: unknown */
+	0xfd, 0xf8, 0xf8,          /* 4:2:0, 8 bits */
+	0,    0,    0x0f,          /* frame rate unknown, 1 layer, 4 bytes for a length */
+	0,                         /* no parameter sets */
+};
+
+static void describe_missing_config(struct obs_outputs_mp4_track *out, const struct mp4_track *track)
+{
+	/* PCM has none to report. */
+	if (track->codec == MP4_CODEC_PCM_I16 || track->codec == MP4_CODEC_PCM_I24 || track->codec == MP4_CODEC_PCM_F32)
+		return;
+	blog(LOG_ERROR, "[mp4 muxer] encoder '%s' reported no header data, its track may not play",
+	     obs_encoder_get_name(track->encoder));
+
+	if (track->codec == MP4_CODEC_H264) {
+		out->config = avc_config_without_sets;
+		out->config_size = sizeof(avc_config_without_sets);
+	} else if (track->codec == MP4_CODEC_HEVC) {
+		out->config = hevc_config_without_sets;
+		out->config_size = sizeof(hevc_config_without_sets);
+	}
+	out->has_config = out->config != NULL;
+}
+
 /* The contents of the codec's configuration box. Returns what to free. */
 static uint8_t *describe_config(struct obs_outputs_mp4_track *out, const struct mp4_track *track)
 {
@@ -114,8 +152,10 @@ static uint8_t *describe_config(struct obs_outputs_mp4_track *out, const struct 
 	if (track->codec == MP4_CODEC_PRORES)
 		return NULL;
 	out->has_config = obs_encoder_get_extra_data(track->encoder, &extra_data, &size);
-	if (!out->has_config)
+	if (!out->has_config) {
+		describe_missing_config(out, track);
 		return NULL;
+	}
 
 	if (track->codec == MP4_CODEC_H264) {
 		size = obs_parse_avc_header(&header, extra_data, size);
