@@ -5,8 +5,8 @@
 
 use criterion::Criterion;
 use obs_c_oracle::media_clock::{
-    oracle_mp_clock_advance, oracle_mp_clock_can_play, oracle_mp_clock_frame_ts, oracle_mp_clock_min_pts,
-    oracle_mp_clock_wait,
+    oracle_mp_clock_advance, oracle_mp_clock_can_play, oracle_mp_clock_frame_ts,
+    oracle_mp_clock_min_pts, oracle_mp_clock_wait,
 };
 use obs_media_playback::ffi::clock as rust;
 
@@ -34,11 +34,25 @@ fn second(side: &Side) -> u64 {
         (next_ns, play_sys_ts) = (next, play);
         sum = sum.wrapping_add(u64::from(wait_ms));
         if (side.can_play)(false, true, v_pts, next_pts_ns) {
-            sum = sum.wrapping_add((side.frame_ts)(false, v_pts, 0, 0, play_sys_ts, 7_000_000_000));
+            sum = sum.wrapping_add((side.frame_ts)(
+                false,
+                v_pts,
+                0,
+                0,
+                play_sys_ts,
+                7_000_000_000,
+            ));
             v_pts += VIDEO_NS;
         }
         if (side.can_play)(false, true, a_pts, next_pts_ns) {
-            sum = sum.wrapping_add((side.frame_ts)(false, a_pts, 0, 0, play_sys_ts, 7_000_000_000));
+            sum = sum.wrapping_add((side.frame_ts)(
+                false,
+                a_pts,
+                0,
+                0,
+                play_sys_ts,
+                7_000_000_000,
+            ));
             a_pts += AUDIO_NS;
         }
         let min = (side.min_pts)(true, v_pts, true, a_pts);
@@ -68,7 +82,9 @@ pub fn benchmarks(criterion: &mut Criterion) {
             (w.next_ns, w.play_sys_ts, w.wait_ms)
         },
         // SAFETY: a pure C function.
-        can_play: |full, ready, pts, next| unsafe { oracle_mp_clock_can_play(full, ready, pts, next) },
+        can_play: |full, ready, pts, next| unsafe {
+            oracle_mp_clock_can_play(full, ready, pts, next)
+        },
         // SAFETY: a pure C function.
         frame_ts: |full, pts, base, start, play, sys| unsafe {
             oracle_mp_clock_frame_ts(full, pts, base, start, play, sys)
