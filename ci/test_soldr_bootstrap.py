@@ -180,7 +180,11 @@ class CMakeDockerAgreementTest(unittest.TestCase):
 
     def test_docker_reads_the_record_and_hardcodes_no_version(self):
         text = DOCKER_TASK.read_text(encoding="utf-8")
-        self.assertIn("from soldr_bootstrap import", text)
+        # The shared helper is loaded by path, not by a bare import: ci/ is not
+        # on sys.path when docker_task.py is exec'd through uv or loaded by a
+        # test's importlib (#8248 review).
+        self.assertIn("spec_from_file_location", text)
+        self.assertIn("soldr_bootstrap.py", text)
         self.assertIn("ci/soldr-bootstrap.json", text)
         self.assertNotRegex(text, r"(?m)^SOLDR_VERSION\s*=\s*\"[0-9]")
 

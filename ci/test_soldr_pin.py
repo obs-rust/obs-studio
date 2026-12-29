@@ -60,7 +60,7 @@ def workflow_pins() -> dict[str, set[str]]:
             # a shallower line (the next "- " step or the next job).
             indent = len(line) - len(line.lstrip())
             version = "implicit action default"
-            for follow in lines[i + 1:]:
+            for follow in lines[i + 1 :]:
                 if follow.strip() and len(follow) - len(follow.lstrip()) < indent:
                     break
                 m = re.match(rf"\s+version:\s*['\"]?({VERSION_PATTERN})", follow)
@@ -108,7 +108,7 @@ class SoldrPinTest(unittest.TestCase):
         for host, spec in targets.items():
             with self.subTest(host=host):
                 self.assertRegex(spec["sha256"], r"^[0-9a-f]{64}$")
-                self.assertRegex(spec["archive"], rf"^soldr-v[0-9.]+-.+\.tar\.zst$")
+                self.assertRegex(spec["archive"], r"^soldr-v[0-9.]+-.+\.tar\.zst$")
 
 
 if __name__ == "__main__":

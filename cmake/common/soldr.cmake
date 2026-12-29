@@ -33,7 +33,15 @@ string(JSON OBS_SOLDR_VERSION GET "${_obs_soldr_record}" version)
 string(JSON _obs_soldr_repo GET "${_obs_soldr_record}" repo)
 string(JSON _obs_soldr_tag GET "${_obs_soldr_record}" release_tag)
 string(REPLACE "+" "%2B" _obs_soldr_tag "${_obs_soldr_tag}")
-foreach(_obs_triple x86_64-unknown-linux-gnu aarch64-unknown-linux-gnu x86_64-apple-darwin aarch64-apple-darwin x86_64-pc-windows-msvc aarch64-pc-windows-msvc)
+foreach(
+  _obs_triple
+  x86_64-unknown-linux-gnu
+  aarch64-unknown-linux-gnu
+  x86_64-apple-darwin
+  aarch64-apple-darwin
+  x86_64-pc-windows-msvc
+  aarch64-pc-windows-msvc
+)
   string(JSON _obs_sha GET "${_obs_soldr_record}" targets ${_obs_triple} sha256)
   string(JSON _obs_archive GET "${_obs_soldr_record}" targets ${_obs_triple} archive)
   set(_obs_soldr_sha256_${_obs_triple} "${_obs_sha}")
