@@ -2531,6 +2531,11 @@ area.
   not started yet. Such a recording now stops at once and can start
   again. *All*, 2026-11-06. Issue
   [#3739](https://github.com/obs-rust/obs-studio/issues/3739).
+- **The stream bitrate that OBS shows counts every audio track.** RTMP left
+  out all but the first, for example Twitch's track for past broadcasts. And
+  dynamic bitrate no longer raises the bitrate on a slow connection, or sets
+  it to 0, with some bitrate tables of a service. *All platforms*, pending
+  merge. Issue [#8166](https://github.com/obs-rust/obs-studio/issues/8166).
 - OBS no longer crashes when a recording stops or fails right after it was
   started, before it got any data, with an older Source Record filter
   (before 0.5.0): such a stop sent the output's stop signal twice, and the
