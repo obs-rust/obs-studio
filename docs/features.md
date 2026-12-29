@@ -2721,6 +2721,10 @@ area.
 - An FLV recording with H.264 video no longer leaks the video header of its
   first track (about 60 bytes per recording). *All*, pending merge. Issue
   [#8039](https://github.com/obs-rust/obs-studio/issues/8039).
+- In an FLV recording with several tracks, a video encoder that reports no
+  header data no longer costs the other tracks their headers, without which they
+  cannot be played. The log names the encoder. *All*, pending merge. Issue
+  [#8033](https://github.com/obs-rust/obs-studio/issues/8033).
 - A replay buffer save requested while the previous replay was still being
   prepared is no longer dropped when the earlier save starts. Requests are
   matched by their microsecond timestamp, not a sequence number, so two

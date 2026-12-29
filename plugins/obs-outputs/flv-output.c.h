@@ -166,6 +166,9 @@ static bool write_audio_header(struct flv_output *stream, size_t idx)
 		} else {
 			write_audio_packet_ex(stream, &packet, true, idx);
 		}
+	} else {
+		do_log(LOG_ERROR, "No header for audio track %zu: encoder '%s' reported none", idx,
+		       obs_encoder_get_name(aencoder));
 	}
 
 	return true;
@@ -341,8 +344,15 @@ static void write_headers(struct flv_output *stream)
 		if (!enc)
 			continue;
 
-		if (!write_video_header(stream, i) || !write_video_metadata(stream, i))
-			return;
+		/* A track without a header must not cost the others theirs. The
+		 * recording goes on: some codecs also have it in their packets. */
+		if (!write_video_header(stream, i)) {
+			do_log(LOG_ERROR,
+			       "No header for video track %zu: encoder '%s' reported none, or an unusable one", i,
+			       obs_encoder_get_name(enc));
+			continue;
+		}
+		write_video_metadata(stream, i);
 	}
 
 	for (size_t i = 1; write_audio_header(stream, i); i++)
