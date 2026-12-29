@@ -1,0 +1,5 @@
+# `obs-media-playback::clock`
+
+| C source | Rust | Notes |
+|---|---|---|
+| `shared/media-playback/media-playback/clock.c.h` | `obs-media-playback::clock` | Linked into the hybrid `obs-ffmpeg` through `obs-media-playback-plugin` (#7691, step 2). The playback clock of the media thread, moved out of `media.c.h` into `clock.h` with plain values in and out: `mp_clock_can_play` (the frame gate and its `MAX_TS_VAR` jump), `_frame_ts` (the audio and video timestamps), `_min_pts`, `_base_pts`, `_advance` (the step of the clock, 0 after a seek and for a step back or one over 3 s), `_wait` (the wait for the next frame, at most 200 ms, and the resume of a stalled local file, #7602), `_hold` (how long the last frame is held when playback ends), `_loop_base` and `_shift` (the restart of a loop), and `_position_ms`. The thread, its lock, the system clock and FFmpeg stay in `media.c.h`. Intended differences: signed overflow wraps, where the C is undefined; a `_DEBUG` (MSVC debug) build of the C asserts that the clock does not step back, where the Rust treats that step as 0 in every build, as the C's release build does. |

@@ -390,44 +390,24 @@ bool mp_media_prepare_frames(mp_media_t *m)
 
 static inline int64_t mp_media_get_next_min_pts(mp_media_t *m)
 {
-	int64_t min_next_ns = 0x7FFFFFFFFFFFFFFFLL;
-
-	if (m->has_video && m->v.frame_ready) {
-		if (m->v.frame_pts < min_next_ns)
-			min_next_ns = m->v.frame_pts;
-	}
-	if (m->has_audio && m->a.frame_ready) {
-		if (m->a.frame_pts < min_next_ns)
-			min_next_ns = m->a.frame_pts;
-	}
-
-	return min_next_ns;
+	return mp_clock_min_pts(m->has_video && m->v.frame_ready, m->v.frame_pts, m->has_audio && m->a.frame_ready,
+				m->a.frame_pts);
 }
 
 static inline int64_t mp_media_get_base_pts(mp_media_t *m)
 {
-	int64_t base_ts = 0;
-
-	if (os_atomic_load_bool(&m->has_video) && m->v.next_pts > base_ts)
-		base_ts = m->v.next_pts;
-	if (os_atomic_load_bool(&m->has_audio) && m->a.next_pts > base_ts)
-		base_ts = m->a.next_pts;
-
-	return base_ts;
+	return mp_clock_base_pts(os_atomic_load_bool(&m->has_video), m->v.next_pts, os_atomic_load_bool(&m->has_audio),
+				 m->a.next_pts);
 }
-
-/* maximum timestamp variance in nanoseconds */
-#define MAX_TS_VAR 2000000000LL
-
-/* longest the last frame is held when playback ends, in nanoseconds (the
- * same limit as the wait between two frames) */
-#define MAX_HOLD_NS 3000000000LL
 
 static inline bool mp_media_can_play_frame(mp_media_t *m, struct mp_decode *d)
 {
-	if (m->full_decode)
-		return d->frame_ready;
-	return d->frame_ready && (d->frame_pts <= m->next_pts_ns || (d->frame_pts - m->next_pts_ns > MAX_TS_VAR));
+	return mp_clock_can_play(m->full_decode, d->frame_ready, d->frame_pts, m->next_pts_ns);
+}
+
+static inline uint64_t mp_media_frame_ts(mp_media_t *m, struct mp_decode *d)
+{
+	return mp_clock_frame_ts(m->full_decode, d->frame_pts, m->base_ts, m->start_ts, m->play_sys_ts, base_sys_ts);
 }
 
 void mp_media_next_audio(mp_media_t *m);
@@ -451,9 +431,7 @@ void mp_media_next_audio(mp_media_t *m)
 	audio.speakers = convert_speaker_layout((uint8_t)f->ch_layout.nb_channels);
 	audio.format = convert_sample_format(f->format);
 	audio.frames = (uint32_t)f->nb_samples;
-	audio.timestamp = m->full_decode
-				  ? (uint64_t)d->frame_pts
-				  : (uint64_t)(m->base_ts + d->frame_pts - m->start_ts + m->play_sys_ts - base_sys_ts);
+	audio.timestamp = mp_media_frame_ts(m, d);
 
 	if (audio.format == AUDIO_FORMAT_UNKNOWN)
 		return;
@@ -551,9 +529,7 @@ void mp_media_next_video(mp_media_t *m, bool preload)
 	if (frame->format == VIDEO_FORMAT_NONE)
 		return;
 
-	frame->timestamp = m->full_decode
-				   ? (uint64_t)d->frame_pts
-				   : (uint64_t)(m->base_ts + d->frame_pts - m->start_ts + m->play_sys_ts - base_sys_ts);
+	frame->timestamp = mp_media_frame_ts(m, d);
 
 	frame->width = (uint32_t)f->width;
 	frame->height = (uint32_t)f->height;
@@ -600,22 +576,9 @@ void mp_media_next_video(mp_media_t *m, bool preload)
 static void mp_media_calc_next_ns(mp_media_t *m)
 {
 	int64_t min_next_ns = mp_media_get_next_min_pts(m);
-	int64_t delta = min_next_ns - m->next_pts_ns;
 
-	if (m->seek_next_ts) {
-		delta = 0;
-		m->seek_next_ts = false;
-	} else {
-#ifdef _DEBUG
-		assert(delta >= 0);
-#endif
-		if (delta < 0)
-			delta = 0;
-		if (delta > 3000000000)
-			delta = 0;
-	}
-
-	m->next_ns += (uint64_t)delta;
+	m->next_ns += mp_clock_advance(min_next_ns, m->next_pts_ns, m->seek_next_ts);
+	m->seek_next_ts = false;
 	m->next_pts_ns = min_next_ns;
 }
 
@@ -676,15 +639,9 @@ bool mp_media_reset(mp_media_t *m)
 
 	int64_t next_ts = mp_media_get_base_pts(m);
 	int64_t offset = next_ts - m->next_pts_ns;
-	/* The time stamps sent so far are counted from start_ts, so they end
-	 * at base_ts + next_ts - start_ts: go on from there. Adding next_ts
-	 * alone started every loop late by the start time of the file (the
-	 * decoder delay of an .mp3, or more). start_ts is INT64_MAX when no
-	 * frame was ready. */
-	int64_t played_from = m->start_ts <= next_ts ? m->start_ts : 0;
 
 	m->eof = false;
-	m->base_ts += next_ts - played_from;
+	m->base_ts = mp_clock_loop_base(m->base_ts, next_ts, m->start_ts);
 	m->seek_next_ts = false;
 
 	seek_to(m, m->start_time, false);
@@ -702,8 +659,7 @@ bool mp_media_reset(mp_media_t *m)
 		if (!m->play_sys_ts)
 			m->play_sys_ts = (int64_t)os_gettime_ns();
 		m->start_ts = m->next_pts_ns = mp_media_get_next_min_pts(m);
-		if (m->next_ns)
-			m->next_ns += (uint64_t)offset;
+		m->next_ns = mp_clock_shift(m->next_ns, offset);
 	} else {
 		m->start_ts = m->next_pts_ns = mp_media_get_next_min_pts(m);
 		m->play_sys_ts = (int64_t)os_gettime_ns();
@@ -738,46 +694,17 @@ static inline void mp_media_wake(mp_media_t *m)
 		os_event_signal(m->wake);
 }
 
-/* Further behind its clock than this, the thread of a local file does not
- * catch up (obs-rust/obs-studio#7602). In nanoseconds. */
-#define MAX_LAG_NS 250000000LL
-
-/* The thread fell behind its clock: a frame callback or the decoder was
- * slow, or the machine was busy. Catching up would send every frame it
- * missed at once, with timestamps long past. libobs's clock for the source's
- * video stops while no frame comes, so it showed them late, but it placed
- * their audio by its timestamps: picture and sound came apart by about the
- * stall. Instead, playback goes on from where it is with a timestamp jump of
- * more than MAX_TS_VAR, on which libobs re-anchors the source's video and
- * its audio, both at the time the jump arrives, as it does after a restart
- * or a seek. */
-static inline void mp_media_resume_after_lag(mp_media_t *m, uint64_t t)
-{
-	const int64_t lag = (int64_t)(t - m->next_ns);
-	m->play_sys_ts += lag + MAX_TS_VAR + MAX_LAG_NS;
-	m->next_ns = t;
-}
-
+/* Wait until the next frames are due (clock.c). A local file that fell
+ * behind its clock goes on from now instead of catching up (#7602). */
 static inline bool mp_media_sleep(mp_media_t *m)
 {
-	bool timeout = false;
+	struct mp_clock_wait wait = mp_clock_wait(m->is_local_file, os_gettime_ns(), m->next_ns, m->play_sys_ts);
+	bool timeout = wait.timeout;
 
-	if (!m->next_ns) {
-		m->next_ns = os_gettime_ns();
-	} else {
-		const uint64_t t = os_gettime_ns();
-		if (m->is_local_file && t > m->next_ns + (uint64_t)MAX_LAG_NS) {
-			mp_media_resume_after_lag(m, t);
-		} else if (m->next_ns > t) {
-			const uint32_t delta_ms = (uint32_t)((m->next_ns - t + 500000) / 1000000);
-			if (delta_ms > 0) {
-				static const uint32_t timeout_ms = 200;
-				timeout = delta_ms > timeout_ms;
-				if (os_event_timedwait(m->wake, timeout ? timeout_ms : delta_ms) == 0)
-					timeout = true;
-			}
-		}
-	}
+	m->next_ns = wait.next_ns;
+	m->play_sys_ts = wait.play_sys_ts;
+	if (wait.wait_ms && os_event_timedwait(m->wake, wait.wait_ms) == 0)
+		timeout = true;
 
 	return timeout;
 }
@@ -831,16 +758,8 @@ static bool mp_media_hold_last_frame(mp_media_t *m)
 	if (looping)
 		return false;
 
-	int64_t hold = mp_media_get_base_pts(m) - m->next_pts_ns;
-	if (hold < 0 || hold > MAX_HOLD_NS)
-		hold = 0;
-
-	if (m->has_video) {
-		int64_t interval = m->v_output_interval;
-		if (interval < 0 || interval > MAX_HOLD_NS)
-			interval = 0;
-		hold += interval + 2 * (int64_t)obs_get_frame_interval_ns();
-	}
+	int64_t hold = mp_clock_hold(mp_media_get_base_pts(m), m->next_pts_ns, m->has_video, m->v_output_interval,
+				     m->has_video ? obs_get_frame_interval_ns() : 0);
 
 	if (!hold)
 		return false;
@@ -965,7 +884,7 @@ static bool init_avformat(mp_media_t *m)
 
 static void reset_ts(mp_media_t *m)
 {
-	m->base_ts += mp_media_get_base_pts(m);
+	m->base_ts = mp_clock_loop_base(m->base_ts, mp_media_get_base_pts(m), 0);
 	m->play_sys_ts = (int64_t)os_gettime_ns();
 	m->start_ts = m->next_pts_ns = mp_media_get_next_min_pts(m);
 	m->next_ns = 0;
@@ -1330,9 +1249,9 @@ void mp_media_stop(mp_media_t *m)
 int64_t mp_media_get_current_time(mp_media_t *m)
 {
 	pthread_mutex_lock(&m->mutex);
-	int64_t t = mp_media_get_base_pts(m) * (int64_t)m->speed / 100000000LL - m->start_time / 1000;
+	int64_t t = mp_clock_position_ms(mp_media_get_base_pts(m), m->speed, m->start_time);
 	pthread_mutex_unlock(&m->mutex);
-	return t > 0 ? t : 0;
+	return t;
 }
 
 /* The header's duration, or the measured one where that is longer. A file
@@ -1406,9 +1325,6 @@ void mp_media_seek(mp_media_t *m, int64_t pos)
 
 /* File-local macros (BUILD.md): out of the next file in the unity group. */
 #undef FIXED_1_0
-#undef MAX_TS_VAR
-#undef MAX_HOLD_NS
-#undef MAX_LAG_NS
 #undef RIST_PROTO
 #undef MP_LIVE_PROBESIZE
 #undef MP_LIVE_ANALYZE_DURATION_US

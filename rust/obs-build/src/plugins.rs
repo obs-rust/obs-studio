@@ -329,9 +329,9 @@ pub struct FfmpegOptions {
     pub mpegts: bool,
     pub nvenc: bool,
     pub mux_debug: bool,
-    /// `obs-media-playback-plugin`'s staticlib, the hybrid media decoder
-    /// (`shared/media-playback/media-playback/decode.h`, #7691). `None`
-    /// compiles the original C in its place.
+    /// `obs-media-playback-plugin`'s staticlib, the hybrid media decoder and
+    /// playback clock (`shared/media-playback/media-playback/decode.h` and
+    /// `clock.h`, #7691). `None` compiles the original C in its place.
     pub rust_archive: Option<PathBuf>,
     /// `obs-mux-helper-plugin`'s staticlib, the core of the helper process
     /// (#7693). `None` compiles the original C in its place.
@@ -657,11 +657,12 @@ pub fn build_ffmpeg(
                 .dependencies
                 .push(archive.canonicalize().map_err(|e| e.to_string())?);
             crate::platform::configure_rust_module_archive(&build.target, &mut library)?;
-            "decode-ffmpeg"
+            &["decode-ffmpeg"][..]
         }
-        None => "decode",
+        // The original C decoder and playback clock.
+        None => &["decode", "clock"][..],
     };
-    for group in ["cache", "core", decoder] {
+    for group in ["cache", "core"].iter().chain(decoder) {
         library.sources.push(root.join(format!(
             "shared/media-playback/build/media-playback.{group}+.h.c"
         )));
