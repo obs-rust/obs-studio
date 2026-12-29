@@ -873,8 +873,8 @@ static inline bool create_inject_process(struct game_capture *gc, const char *in
 	HANDLE process = NULL;
 	DWORD error = 0;
 
-	switch (obs_gc_start_inject_helper(inject_path, hook_dll, anti_cheat, anti_cheat ? gc->thread_id : gc->process_id,
-					   &process, &error)) {
+	switch (obs_gc_start_inject_helper(inject_path, hook_dll, anti_cheat,
+					   anti_cheat ? gc->thread_id : gc->process_id, &process, &error)) {
 	case OBS_GC_INJECT_STARTED:
 		gc->injector_process = process;
 		return true;

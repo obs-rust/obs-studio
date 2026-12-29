@@ -45,7 +45,20 @@ pub fn command_line(
     anti_cheat: bool,
     target_id: u32,
 ) -> Option<Vec<u16>> {
-    // RED stub (#7695): the port follows.
-    let _ = (inject_path, hook_dll, anti_cheat, target_id);
-    None
+    if inject_path.is_empty() || hook_dll.is_empty() {
+        return None;
+    }
+    let tail = format!(" {} {target_id}", u8::from(anti_cheat));
+    let mut line = Vec::with_capacity(inject_path.len() + hook_dll.len() + tail.len() + 6);
+    line.push(u16::from(b'"'));
+    line.extend_from_slice(inject_path);
+    line.extend("\" \"".encode_utf16());
+    line.extend_from_slice(hook_dll);
+    line.push(u16::from(b'"'));
+    line.extend(tail.encode_utf16());
+    if line.len() >= COMMAND_LINE_MAX {
+        return None;
+    }
+    line.push(0);
+    Some(line)
 }

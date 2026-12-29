@@ -8,6 +8,9 @@ cfg_select! {
         #[allow(unsafe_code)] // named pipes, events, overlapped reads and the C struct
         mod windows;
         pub use windows::{IpcPipeServer, ReadCallback, server_free, server_start};
+        #[allow(unsafe_code)] // CreateProcessW
+        mod windows_inject;
+        pub use windows_inject::start_process;
     }
     _ => {}
 }

@@ -2,7 +2,7 @@
 autotests = false
 name = "obs-ipc-util-plugin"
 version = "0.1.0"
-description = "The Rust staticlib plugins/win-capture links for the ipc-util pipe server; see rust/README.md"
+description = "The Rust staticlib plugins/win-capture links for the ipc-util pipe server and the inject helper start; see rust/README.md"
 edition.workspace = true
 rust-version.workspace = true
 license.workspace = true
