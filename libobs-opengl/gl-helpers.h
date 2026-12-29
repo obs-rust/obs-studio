@@ -278,6 +278,14 @@ static inline uint32_t gl_compressed_size(enum gs_color_format format, uint32_t 
 	return gl_compressed_pitch(format, width) * ((height + 3) / 4);
 }
 
+/* Whether the rows of an image in the caller's memory follow each other
+ * without padding, as the ones for gs_texture_create() do. GL's default is a
+ * multiple of 4 bytes, which the buffers of gs_texture_map() have (#8314). */
+static inline void gl_unpack_tight_rows(bool tight)
+{
+	glPixelStorei(GL_UNPACK_ALIGNMENT, tight ? 1 : 4);
+}
+
 extern bool gl_init_face(GLenum target, GLenum type, uint32_t num_levels, GLenum format, GLint internal_format,
 			 bool compressed, uint32_t width, uint32_t height, uint32_t size, const uint8_t ***p_data);
 

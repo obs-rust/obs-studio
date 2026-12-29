@@ -39,11 +39,13 @@ static bool gl_init_volume(GLenum type, uint32_t num_levels, enum gs_color_forma
 				success = false;
 
 		} else {
+			gl_unpack_tight_rows(true);
 			gl_clear_errors();
 			glTexImage3D(GL_TEXTURE_3D, (GLint)i, internal_format, (GLsizei)width, (GLsizei)height,
 				     (GLsizei)depth, 0, format, type, data ? *data : NULL);
 			if (!gl_success("glTexImage3D"))
 				success = false;
+			gl_unpack_tight_rows(false);
 		}
 
 		if (data)
