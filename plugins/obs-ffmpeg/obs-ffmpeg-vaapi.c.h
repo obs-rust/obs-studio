@@ -213,7 +213,8 @@ static const rc_mode_t *get_rc_mode(const char *name)
 	while (!!rc_mode->name && astrcmpi(rc_mode->name, name) != 0)
 		rc_mode++;
 
-	return rc_mode ? rc_mode : RC_MODES;
+	/* the end of the table has no name: an unknown rate control is CBR */
+	return rc_mode->name ? rc_mode : RC_MODES;
 }
 
 static bool vaapi_device_codec_supported(const char *path, enum codec_type codec);
@@ -1510,6 +1511,7 @@ struct obs_encoder_info av1_vaapi_encoder_info = {
 	.get_sei_data = vaapi_sei_data,
 	.get_video_info = vaapi_video_info,
 	.caps = OBS_ENCODER_CAP_INTERNAL,
+	.request_keyframe = vaapi_request_keyframe,
 };
 
 struct obs_encoder_info av1_vaapi_encoder_tex_info = {
@@ -1526,6 +1528,7 @@ struct obs_encoder_info av1_vaapi_encoder_tex_info = {
 	.get_sei_data = vaapi_sei_data,
 	.get_video_info = vaapi_video_info,
 	.caps = OBS_ENCODER_CAP_PASS_TEXTURE,
+	.request_keyframe = vaapi_request_keyframe,
 };
 
 #ifdef ENABLE_HEVC
