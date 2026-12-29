@@ -15,14 +15,9 @@ from __future__ import annotations
 import os
 import re
 import subprocess
-import sys
 import unittest
 from pathlib import Path
 from unittest import mock
-
-CI = Path(__file__).resolve().parent
-if str(CI) not in sys.path:
-    sys.path.insert(0, str(CI))
 
 import windows_link_check
 
