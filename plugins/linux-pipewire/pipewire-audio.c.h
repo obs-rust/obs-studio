@@ -882,6 +882,9 @@ static bool pw_output_start(void *vptr)
 	if (pw_thread_loop_start(out->loop) < 0)
 		goto fail;
 
+	/* libobs gives an output only the tracks that it asked for (#8315). */
+	if (!out->use_monitoring)
+		obs_output_set_mixers(out->output, (size_t)1 << out->mix_idx);
 	if (!obs_output_begin_data_capture(out->output, 0))
 		goto fail;
 

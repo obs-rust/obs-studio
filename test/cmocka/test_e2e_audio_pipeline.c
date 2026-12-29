@@ -725,6 +725,7 @@ static int group_setup(void **state)
 	obs_register_encoder(&picture_info);
 	obs_register_output(&decoder_info);
 	obs_register_output(&ffmpeg_muxer);
+	obs_register_output(&pipewire_audio_output_info);
 	obs_module_t *filters;
 	if (obs_open_module(&filters, FILTERS_MODULE_PATH, FILTERS_DATA_PATH) != MODULE_SUCCESS ||
 	    !obs_init_module(filters))
@@ -837,6 +838,29 @@ static void add_noise_suppression(obs_source_t *source, const char *method, int 
 	obs_source_release(filter);
 }
 
+/* Tools > Low-Latency Audio Outputs, without the monitoring mix: the sound of
+ * the first track (#8315). */
+static obs_output_t *start_low_latency(void)
+{
+	obs_data_t *settings = obs_data_create();
+	obs_data_set_string(settings, "device_id", PHONES_NODE);
+	obs_data_set_bool(settings, "use_monitoring", false);
+	obs_output_t *output = obs_output_create("pipewire_audio_output", "low latency", settings, NULL);
+	obs_data_release(settings);
+	assert_non_null(output);
+	assert_true(obs_output_start(output));
+	return output;
+}
+
+static void stop_low_latency(obs_output_t *output)
+{
+	obs_output_stop(output);
+	for (int i = 0; i < 1000 && obs_output_active(output); i++)
+		os_sleep_ms(10);
+	assert_false(obs_output_active(output));
+	obs_output_release(output);
+}
+
 /* The way of the sound from the server to the recording. */
 struct path {
 	const char *name;
@@ -848,6 +872,7 @@ struct path {
 	const char *encoder;    /* NULL: right from the mixer */
 	bool file;              /* through a file, not right from the encoder */
 	bool monitor;           /* what the headphones get instead */
+	bool low_latency;       /* the headphones get the mix from the PipeWire output */
 	struct limits limits;
 };
 
@@ -884,6 +909,8 @@ static bool capture(const struct path *path)
 	if (path->monitor) {
 		assert_true(obs_set_audio_monitoring_device(PHONES_NODE, PHONES_NODE));
 		obs_source_set_monitoring_enabled(source, true);
+	} else if (path->low_latency) {
+		output = start_low_latency();
 	} else if (path->encoder && !path->file) {
 		output = start_decoder(path->encoder);
 	} else {
@@ -901,9 +928,11 @@ static bool capture(const struct path *path)
 	if (path->file) {
 		os_sleep_ms(SETTLE_MS);
 		stop_file(output);
+	} else if (path->low_latency) {
+		stop_low_latency(output);
 	} else if (output)
 		stop_decoder(output);
-	if (!path->monitor && (path->file || !path->encoder))
+	if (!path->monitor && !path->low_latency && (path->file || !path->encoder))
 		obs_remove_raw_audio_callback(0, record, &recording);
 	obs_set_output_source(0, NULL);
 	obs_source_release(source);
@@ -1036,6 +1065,15 @@ static void monitoring_is_clean(void **state)
 					 .limits = UNCHANGED});
 }
 
+static void low_latency_output_plays_the_mix(void **state)
+{
+	UNUSED_PARAMETER(state);
+	capture_and_check(&(struct path){.name = "low latency",
+					 .source = "pipewire_audio_capture",
+					 .low_latency = true,
+					 .limits = UNCHANGED});
+}
+
 int main(void)
 {
 	const struct CMUnitTest tests[] = {
@@ -1049,6 +1087,7 @@ int main(void)
 		cmocka_unit_test(aac_keeps_the_tone),
 		cmocka_unit_test(recorded_file_keeps_the_tone),
 		cmocka_unit_test(monitoring_is_clean),
+		cmocka_unit_test(low_latency_output_plays_the_mix),
 	};
 	return cmocka_run_group_tests(tests, group_setup, group_teardown);
 }
