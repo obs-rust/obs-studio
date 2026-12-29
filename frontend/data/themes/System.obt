@@ -133,10 +133,15 @@ VolumeMeter {
 }
 
 /* macOS Separator Fix */
+/* This is also the area that the mouse can grab. */
 QMainWindow::separator {
     background: transparent;
-    width: 4px;
-    height: 4px;
+    width: 6px;
+    height: 6px;
+}
+
+QMainWindow::separator:hover {
+    background: palette(highlight);
 }
 
 /* Preview background color */

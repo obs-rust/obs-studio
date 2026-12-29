@@ -612,16 +612,18 @@ QMenu {
 
 /* macOS Separator Fix */
 
+/* This is also the area that the mouse can grab, so it does not get smaller
+ * with the density. */
 QMainWindow::separator {
     background: transparent;
-    width: var(--spacing_large);
-    height: var(--spacing_large);
+    width: 6px;
+    height: 6px;
     margin: 0px;
 }
 
 QMainWindow::separator:hover {
     border: 1px solid var(--separator_hover);
-    margin: 1px;
+    margin: 2px;
 }
 
 /* General Widgets */

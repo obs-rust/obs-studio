@@ -2355,6 +2355,10 @@ area.
 - With bitrate limiting on, the VideoToolbox encoder on macOS gets the
   configured limit values; before, it got wrong values. *macOS*, 2026-10-16.
   PR [#996](https://github.com/obs-rust/obs-studio/pull/996).
+- **Docks are easier to resize.** The mouse grabs the line between two docks
+  in 6 pixels instead of 2 to 4, and the System theme highlights it under the
+  pointer. *All platforms*, pending merge.
+  Issue [#8318](https://github.com/obs-rust/obs-studio/issues/8318).
 - An SRT stream that fails to connect no longer disconnects the other SRT
   streams and Media Sources in OBS. *All*, 2026-10-16. Issue
   [#1101](https://github.com/obs-rust/obs-studio/issues/1101), PR
