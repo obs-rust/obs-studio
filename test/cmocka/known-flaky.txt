@@ -1,3 +1,2 @@
 # <ctest name regex> #<open issue number> <one-line reason>
 # Full-name matches only. Remove entries when their tracking issue is resolved.
-^test_frontend_screenshot_srgb$ #3960 I010 and I210 orange cases intermittently sample a black program frame after a correct screenshot
