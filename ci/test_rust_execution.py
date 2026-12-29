@@ -118,6 +118,8 @@ class RustExecutionTest(unittest.TestCase):
             with self.subTest(env=env), \
                  mock.patch.dict(gate.os.environ, {}, clear=False), \
                  mock.patch.object(gate, 'soldr_cargo') as cargo, \
+                 mock.patch.object(gate, 'tracked_files', return_value=[]), \
+                 mock.patch.object(gate, 'rust_workspace_fmt'), \
                  mock.patch.object(gate, 'native_registration_fmt'):
                 for key in CI_ENV_VARS:
                     gate.os.environ.pop(key, None)
