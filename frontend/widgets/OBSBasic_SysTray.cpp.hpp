@@ -64,17 +64,12 @@ void OBSBasic::SystemTrayInit()
 	trayMenu->addSeparator();
 	trayMenu->addAction(exit);
 	trayIcon->setContextMenu(trayMenu);
-	trayIcon->show();
 
 	if (outputHandler && !outputHandler->replayBuffer) {
 		sysTrayReplayBuffer->setEnabled(false);
 	}
 
 	sysTrayVirtualCam->setEnabled(vcamEnabled);
-
-	if (Active()) {
-		OnActivate(true);
-	}
 
 	connect(trayIcon.data(), &QSystemTrayIcon::activated, this, &OBSBasic::IconActivated);
 	connect(showHide, &QAction::triggered, this, &OBSBasic::ToggleShowHide);
@@ -116,18 +111,17 @@ void OBSBasic::SystemTray(bool firstStarted)
 	bool sysTrayEnabled = config_get_bool(App()->GetUserConfig(), "BasicWindow", "SysTrayEnabled");
 
 	if (firstStarted) {
+		/* Not shown yet, see ShowSystemTrayLater(). */
 		SystemTrayInit();
-	}
-
-	if (!sysTrayEnabled) {
-		trayIcon->hide();
-	} else {
-		trayIcon->show();
-		if (firstStarted && (sysTrayWhenStarted || opt_minimize_tray)) {
+		if (sysTrayEnabled && (sysTrayWhenStarted || opt_minimize_tray)) {
 			EnablePreviewDisplay(false);
 			SetPlatformDockIconVisible(false);
 			opt_minimize_tray = false;
 		}
+	} else if (sysTrayEnabled) {
+		trayIcon->show();
+	} else {
+		trayIcon->hide();
 	}
 
 	if (isVisible()) {
@@ -137,7 +131,22 @@ void OBSBasic::SystemTray(bool firstStarted)
 	}
 }
 
-void OBSBasic::ShowSystemTrayLater() {}
+/* The last step of OBSInit(). Showing the icon waits for the desktop's answer,
+ * and on macOS that once never came while the event loop was not running yet
+ * (#3241). */
+void OBSBasic::ShowSystemTrayLater()
+{
+	QTimer::singleShot(0, this, [this]() {
+		if (isClosing() || App()->quitRequested()) {
+			return;
+		}
+		SystemTray(false);
+		/* An output that started meanwhile found no visible icon. */
+		if (Active()) {
+			SetTrayIconActive();
+		}
+	});
+}
 
 bool OBSBasic::sysTrayMinimizeToTray()
 {
