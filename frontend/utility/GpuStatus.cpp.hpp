@@ -166,6 +166,8 @@ static Info Parse(int state, const char *json)
 	for (qsizetype i = 0; i < causes.size(); i++) {
 		info.causes << Localized(causeKeys.at(i), {}, causes.at(i).toString());
 	}
+	const QJsonObject notice = obj["notice"].toObject();
+	info.notice = Localized(notice["key"], notice["args"].toArray(), notice["text"].toString());
 	const QJsonArray logLinesArr = obj["logLines"].toArray();
 	for (const auto line : logLinesArr) {
 		info.logLines << line.toString();
@@ -512,6 +514,9 @@ void Init()
 	}
 	for (const QString &cause : std::as_const(info.causes)) {
 		blog(LOG_WARNING, "  possible cause: %s", cause.toUtf8().constData());
+	}
+	if (!info.notice.isEmpty()) {
+		blog(LOG_WARNING, "  note: %s", info.notice.toUtf8().constData());
 	}
 #endif
 }

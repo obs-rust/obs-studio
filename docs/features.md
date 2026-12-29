@@ -2257,6 +2257,10 @@ area.
   [#310](https://github.com/obs-rust/obs-studio/issues/310), PR
   [#311](https://github.com/obs-rust/obs-studio/pull/311), upstream
   [obsproject/obs-studio#13785](https://github.com/obsproject/obs-studio/issues/13785).
+- When OBS draws on the processor with Mesa's llvmpipe, the GPU status dialog
+  and the log say that this can crash OBS in rare cases, because of a bug in
+  Mesa. *Linux*, pending merge. Issue
+  [#8331](https://github.com/obs-rust/obs-studio/issues/8331).
 - With Rescale Output on, Stats counts frames skipped due to encoding lag
   and the status bar warns about encoder overload. *All*, 2026-10-12. Issue
   [#336](https://github.com/obs-rust/obs-studio/issues/336), PR

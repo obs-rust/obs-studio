@@ -121,6 +121,8 @@ private:
 	QLabel *summaryLabel = nullptr;
 	QLabel *adapterLabel = nullptr;
 
+	QFrame *noticeBanner = nullptr;
+	QLabel *noticeLabel = nullptr;
 	QFrame *idleDgpuBanner = nullptr;
 	QLabel *idleDgpuLabel = nullptr;
 	QToolButton *switchHelpToggle = nullptr;
