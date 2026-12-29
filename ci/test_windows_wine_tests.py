@@ -12,19 +12,15 @@ import json
 import os
 import stat
 import subprocess
-import sys
 import tempfile
 import threading
 import unittest
 from pathlib import Path
 from unittest import mock
 
-CI = Path(__file__).resolve().parent
-ROOT = CI.parent
-if str(CI) not in sys.path:
-    sys.path.insert(0, str(CI))
-
 import windows_wine_tests
+
+ROOT = Path(__file__).resolve().parent.parent
 
 
 def _sample_metadata(root: Path) -> dict:
