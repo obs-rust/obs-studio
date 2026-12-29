@@ -2477,6 +2477,11 @@ area.
   a caption track behind in the slot it could not take. *All*, pending
   merge. Issue
   [#2491](https://github.com/obs-rust/obs-studio/issues/2491).
+- **10-bit RGB capture has all its greens.** Green from a DeckLink card in
+  10-bit RGB had 64 levels instead of 1024, which shows as banding. Very
+  bright pixels no longer overflow in I010 output, and opaque 12-bit video
+  with alpha is fully opaque. *All platforms*, pending merge.
+  Issue [#8311](https://github.com/obs-rust/obs-studio/issues/8311).
 - A Windows stream to an `rtmps://` service keeps "Enable network
   optimizations" and low-latency mode instead of turning both off with a log
   line. The optimized socket loop now waits for the TLS layer (a full buffer
