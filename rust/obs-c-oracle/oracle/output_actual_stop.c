@@ -82,6 +82,9 @@ struct at_script {
 	uint8_t plugin_does;
 	/* A stop is already running (#6491). */
 	uint8_t busy;
+	/* #8296: bit 0 a video encoder, bit 1 an audio encoder (each in the
+	 * last slot), bit 2 the interleaver got audio. */
+	uint8_t encoders;
 	/* Bit i: video slot i has a caption track; bit i + 16: it has nothing
 	 * queued (only its tail). */
 	uint32_t tracks;
@@ -293,6 +296,7 @@ static void at_wait(uint32_t ms)
 #define obs_output_actual_stop_entry_data_active at_real_data_active
 #define obs_output_actual_stop_entry_delay_capturing at_real_delay_capturing
 #define obs_output_actual_stop_entry_delivered_packet at_real_delivered_packet
+#define obs_output_actual_stop_entry_waits_for_video at_real_waits_for_video
 #define obs_output_actual_stop_entry_flags at_real_flags
 #define obs_output_actual_stop_entry_has_data at_real_has_data
 #define obs_output_actual_stop_entry_clear_delay_active at_real_clear_delay_active
@@ -322,6 +326,7 @@ static void at_wait(uint32_t ms)
 #undef obs_output_actual_stop_entry_clear_delay_active
 #undef obs_output_actual_stop_entry_has_data
 #undef obs_output_actual_stop_entry_flags
+#undef obs_output_actual_stop_entry_waits_for_video
 #undef obs_output_actual_stop_entry_delivered_packet
 #undef obs_output_actual_stop_entry_delay_capturing
 #undef obs_output_actual_stop_entry_data_active
@@ -364,6 +369,7 @@ bool obs_output_actual_stop_entry_active(const obs_output_t *output);
 bool obs_output_actual_stop_entry_data_active(obs_output_t *output);
 bool obs_output_actual_stop_entry_delay_capturing(const obs_output_t *output);
 bool obs_output_actual_stop_entry_delivered_packet(obs_output_t *output);
+bool obs_output_actual_stop_entry_waits_for_video(obs_output_t *output);
 uint32_t obs_output_actual_stop_entry_flags(const obs_output_t *output);
 bool obs_output_actual_stop_entry_has_data(const obs_output_t *output);
 void obs_output_actual_stop_entry_clear_delay_active(obs_output_t *output);
@@ -471,6 +477,11 @@ bool obs_output_actual_stop_entry_delay_capturing(const obs_output_t *output)
 bool obs_output_actual_stop_entry_delivered_packet(obs_output_t *output)
 {
 	return own(output) && at_real_delivered_packet(output);
+}
+
+bool obs_output_actual_stop_entry_waits_for_video(obs_output_t *output)
+{
+	return own(output) && at_real_waits_for_video(output);
 }
 
 uint32_t obs_output_actual_stop_entry_flags(const obs_output_t *output)
@@ -604,6 +615,9 @@ struct mutant_shape {
 	bool deferred_ignores_active;
 	/* #7577: the reset before the reconnect thread's join */
 	bool reset_before_reconnect;
+	/* #8296 */
+	bool never_waits_for_video;
+	bool forced_waits_for_video;
 };
 
 static AT_TLS const struct mutant_shape *current_shape;
@@ -672,7 +686,9 @@ static void mutant_stop_once(obs_output_t *output, bool force, uint64_t ts)
 							   was_reconnecting,
 							   oracle_obs_output_stop_encoded(output->info.flags), true);
 
-		if (plan.end_capture && !m->no_end_capture)
+		if (plan.end_capture && !m->no_end_capture &&
+		    ((force && !m->forced_waits_for_video) || m->never_waits_for_video ||
+		     !obs_output_actual_stop_entry_waits_for_video(output)))
 			obs_output_end_data_capture(output);
 
 		if (plan.reconnect_finish)
@@ -744,7 +760,7 @@ static void mutant_actual_stop(obs_output_t *output, bool force, uint64_t ts)
 #pragma pop_macro("pthread_mutex_unlock")
 #pragma pop_macro("pthread_mutex_lock")
 
-#define AT_MUTANTS 21
+#define AT_MUTANTS 23
 
 static const struct mutant_shape shapes[AT_MUTANTS] = {
 	{.no_refusal = true},
@@ -768,6 +784,8 @@ static const struct mutant_shape shapes[AT_MUTANTS] = {
 	{.deferred_ignores_stopping = true},
 	{.deferred_ignores_active = true},
 	{.reset_before_reconnect = true},
+	{.never_waits_for_video = true},
+	{.forced_waits_for_video = true},
 };
 
 static struct caption_text *new_caption(double duration)
@@ -809,6 +827,14 @@ static void run(struct at_log *log, stop_fn stop, const struct at_script *s)
 	os_atomic_set_bool(&output->delay_active, s->delay_active != 0);
 	os_atomic_set_bool(&output->delay_capturing, s->delay_capturing != 0);
 	os_atomic_set_bool(&output->delivered_packet, s->delivered_packet != 0);
+	/* Only looked at, never followed. */
+	if (s->encoders & 1u)
+		output->video_encoders[MAX_OUTPUT_VIDEO_ENCODERS - 1] = (obs_encoder_t *)state;
+	if (s->encoders & 2u)
+		output->audio_encoders[MAX_OUTPUT_AUDIO_ENCODERS - 1] = (obs_encoder_t *)state;
+	output->received_audio = (s->encoders & 4u) != 0;
+	if (pthread_mutex_init(&output->interleaved_mutex, NULL) != 0)
+		abort();
 	os_atomic_set_long(&output->stop_state, s->busy ? OBS_OUTPUT_STOP_RUNNING : 0);
 	for (uint32_t i = 0; i < s->keyframes; i++) {
 		struct keyframe_group_data *group = da_push_back_new(output->keyframe_group_tracking);
@@ -859,6 +885,7 @@ static void run(struct at_log *log, stop_fn stop, const struct at_script *s)
 	current_run = NULL;
 	free(tracks);
 	da_free(output->keyframe_group_tracking);
+	pthread_mutex_destroy(&output->interleaved_mutex);
 	os_event_destroy(output->reconnect_stop_event);
 	os_event_destroy(output->stopping_event);
 	free(state->output);

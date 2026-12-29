@@ -31,6 +31,7 @@ bool obs_output_actual_stop_entry_active(const obs_output_t *output);
 bool obs_output_actual_stop_entry_data_active(obs_output_t *output);
 bool obs_output_actual_stop_entry_delay_capturing(const obs_output_t *output);
 bool obs_output_actual_stop_entry_delivered_packet(obs_output_t *output);
+bool obs_output_actual_stop_entry_waits_for_video(obs_output_t *output);
 uint32_t obs_output_actual_stop_entry_flags(const obs_output_t *output);
 bool obs_output_actual_stop_entry_has_data(const obs_output_t *output);
 void obs_output_actual_stop_entry_clear_delay_active(obs_output_t *output);
@@ -94,6 +95,28 @@ bool obs_output_actual_stop_entry_delay_capturing(const obs_output_t *output)
 bool obs_output_actual_stop_entry_delivered_packet(obs_output_t *output)
 {
 	return os_atomic_load_bool(&output->delivered_packet);
+}
+
+/* An output that got no packet yet: only its video is missing. A video encoder
+ * holds back its first packets while it fills its lookahead (#8296). An audio
+ * encoder does not, so audio that is missing may never come (#3739).
+ * received_audio belongs to the interleaver, under its mutex: the caller is
+ * never inside a packet of this output, which would count as delivered. */
+bool obs_output_actual_stop_entry_waits_for_video(obs_output_t *output)
+{
+	bool has_video = false;
+	bool has_audio = false;
+	for (size_t i = 0; i < MAX_OUTPUT_VIDEO_ENCODERS; i++)
+		has_video = has_video || output->video_encoders[i];
+	for (size_t i = 0; i < MAX_OUTPUT_AUDIO_ENCODERS; i++)
+		has_audio = has_audio || output->audio_encoders[i];
+	if (!has_video || !has_audio)
+		return has_video;
+
+	pthread_mutex_lock(&output->interleaved_mutex);
+	const bool received_audio = output->received_audio;
+	pthread_mutex_unlock(&output->interleaved_mutex);
+	return received_audio;
 }
 
 uint32_t obs_output_actual_stop_entry_flags(const obs_output_t *output)

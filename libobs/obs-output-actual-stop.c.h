@@ -10,6 +10,9 @@ static inline bool data_active(struct obs_output *output);
 static inline void signal_stop(struct obs_output *output);
 static inline void join_end_data_capture_thread(struct obs_output *output);
 
+/* Defined by obs-output-actual-stop-fields.c.h in core-output. */
+bool obs_output_actual_stop_entry_waits_for_video(obs_output_t *output);
+
 /* Defined by obs-output-reconnect-thread-fields.c.h in core-output. */
 void obs_output_reconnect_thread_wait_current(obs_output_t *output);
 
@@ -80,8 +83,10 @@ static void actual_stop_seen(obs_output_t *output, bool force, uint64_t ts, bool
 		 * counts as active while its end thread runs) would otherwise
 		 * send the stop signal again, and a handler that frees its data
 		 * on the first one (source-record before 0.5.0) runs on freed
-		 * data (#3799). */
-		if (plan.end_capture)
+		 * data (#3799). Not if only the video is missing: its encoder
+		 * still fills its lookahead, and the recording would be lost
+		 * (#8296). A forced stop does not wait for that. */
+		if (plan.end_capture && (force || !obs_output_actual_stop_entry_waits_for_video(output)))
 			obs_output_end_data_capture(output);
 
 		/* Stopped while it waited to reconnect: its data capture ended
