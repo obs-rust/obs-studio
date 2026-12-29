@@ -171,3 +171,46 @@ uint32_t mp_format_audio_rate(int sample_rate, int speed)
 {
 	return (uint32_t)(sample_rate * speed / 100);
 }
+
+int mp_format_sws_colorspace(int av_space)
+{
+	switch (av_space) {
+	case MP_AVCOL_SPC_BT709:
+		return MP_SWS_CS_ITU709;
+	case MP_AVCOL_SPC_FCC:
+		return MP_SWS_CS_FCC;
+	case MP_AVCOL_SPC_BT470BG:
+		return MP_SWS_CS_ITU624;
+	case MP_AVCOL_SPC_SMPTE170M:
+		return MP_SWS_CS_SMPTE170M;
+	case MP_AVCOL_SPC_SMPTE240M:
+		return MP_SWS_CS_SMPTE240M;
+	case MP_AVCOL_SPC_BT2020_NCL:
+		return MP_SWS_CS_BT2020;
+	default:
+		break;
+	}
+
+	return MP_SWS_CS_ITU709;
+}
+
+int mp_format_sws_range(int av_range)
+{
+	return av_range == MP_AVCOL_RANGE_JPEG ? 1 : 0;
+}
+
+enum mp_format_scale mp_format_scale(int scale_format, struct mp_format_scale_src frame, bool has_scaler,
+				     struct mp_format_scale_src scaler)
+{
+	if (scale_format == frame.format)
+		return MP_FORMAT_SCALE_NONE;
+
+	if (has_scaler && frame.format == scaler.format && frame.width == scaler.width &&
+	    frame.height == scaler.height) {
+		if (frame.space != scaler.space || frame.range != scaler.range)
+			return MP_FORMAT_SCALE_COLOR;
+		return MP_FORMAT_SCALE_KEEP;
+	}
+
+	return MP_FORMAT_SCALE_REBUILD;
+}

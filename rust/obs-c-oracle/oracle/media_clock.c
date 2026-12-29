@@ -15,11 +15,14 @@
 #define mp_clock_seek oracle_mp_clock_seek
 #define mp_clock_next_ts oracle_mp_clock_next_ts
 #define mp_clock_cache_ts oracle_mp_clock_cache_ts
+#define mp_clock_duration oracle_mp_clock_duration
+#define mp_clock_frames oracle_mp_clock_frames
 
 /* Its precompiled header (build/media-playback-clock.pch.h), with the
  * declarations renamed by the macros above. */
 #include "shared/media-playback/media-playback/clock.h"
 
 #include <assert.h>
+#include <math.h>
 
 #include "media-clock-original.inc"

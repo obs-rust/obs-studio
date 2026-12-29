@@ -64,6 +64,14 @@ pub mod av {
 
     // enum AVColorRange
     pub const COL_RANGE_JPEG: i32 = 2;
+
+    // The SWS_CS_* color spaces of libswscale/swscale.h
+    pub const SWS_CS_ITU709: i32 = 1;
+    pub const SWS_CS_FCC: i32 = 4;
+    pub const SWS_CS_ITU624: i32 = 5;
+    pub const SWS_CS_SMPTE170M: i32 = 5;
+    pub const SWS_CS_SMPTE240M: i32 = 7;
+    pub const SWS_CS_BT2020: i32 = 9;
 }
 
 /// The libobs values the description returns (`media-io/video-io.h` and
@@ -262,4 +270,59 @@ pub const fn flipped(linesize0: i32, linesize1: i32) -> bool {
 #[must_use]
 pub const fn audio_rate(sample_rate: i32, speed: i32) -> u32 {
     (sample_rate.wrapping_mul(speed) / 100).cast_unsigned()
+}
+
+// The scaler of the media thread converts a frame OBS does not take to the
+// closest format it does (`mp_media_check_scaling()` in `media.c.h`).
+
+/// The `SWS_CS_*` color space the scaler uses for an `AVColorSpace`: BT.709
+/// for one it has none for.
+#[must_use]
+pub const fn sws_colorspace(av_space: i32) -> i32 {
+    let _ = av_space;
+    0
+}
+
+/// The scaler's range of an `AVColorRange`: 1 (full) for `AVCOL_RANGE_JPEG`,
+/// else 0.
+#[must_use]
+pub const fn sws_range(av_range: i32) -> i32 {
+    let _ = av_range;
+    -1
+}
+
+/// A frame as the scaler sees it, or the frame the scaler was built for
+/// (`struct mp_format_scale_src`): its `AVPixelFormat`, size, and
+/// [`sws_colorspace`] and [`sws_range`].
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct ScaleSrc {
+    pub format: i32,
+    pub width: i32,
+    pub height: i32,
+    pub space: i32,
+    pub range: i32,
+}
+
+/// What the scaler does for a frame (`enum mp_format_scale`).
+pub mod scale {
+    /// The frame is in the scale format: no scaler, drop one there is.
+    pub const NONE: u32 = 0;
+    /// The scaler converts the frame as it is.
+    pub const KEEP: u32 = 1;
+    /// Same format and size, new color details: set them on the scaler.
+    pub const COLOR: u32 = 2;
+    /// No scaler, or one for another format or size: build a new one.
+    pub const REBUILD: u32 = 3;
+}
+
+/// What the scaler does for `frame` ([`scale`]). `scale_format` is the
+/// closest format OBS takes to the frame's; `scaler` is the frame the scaler
+/// was built for, `None` while there is no scaler. Each frame is checked: the
+/// format, size and color details of a stream can change from one frame to
+/// the next.
+#[must_use]
+pub const fn scale_action(scale_format: i32, frame: ScaleSrc, scaler: Option<ScaleSrc>) -> u32 {
+    let _ = (scale_format, frame, scaler);
+    u32::MAX
 }

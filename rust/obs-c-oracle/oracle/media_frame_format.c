@@ -10,6 +10,9 @@
 #define mp_format_trc oracle_mp_format_trc
 #define mp_format_flipped oracle_mp_format_flipped
 #define mp_format_audio_rate oracle_mp_format_audio_rate
+#define mp_format_sws_colorspace oracle_mp_format_sws_colorspace
+#define mp_format_sws_range oracle_mp_format_sws_range
+#define mp_format_scale oracle_mp_format_scale
 
 /* Its precompiled header (build/media-playback-frame-format.pch.h), with the
  * declarations renamed by the macros above. */

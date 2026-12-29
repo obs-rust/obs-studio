@@ -215,6 +215,33 @@ pub const fn position_ms(base_pts: i64, speed: i32, start_time: i64) -> i64 {
     if t > 0 { t } else { 0 }
 }
 
+// The duration and frame count of `mp_media_get_duration()` and
+// `mp_media_get_frames()` (`media.c.h`). Durations are in `AV_TIME_BASE`
+// units (microseconds), which `media.c.h` checks at compile time.
+
+/// The duration of the media in microseconds: the header's (0 for none), or
+/// the measured one where that is longer.
+#[must_use]
+pub const fn duration(header_duration: i64, measured_duration: i64) -> i64 {
+    let _ = (header_duration, measured_duration);
+    -1
+}
+
+/// The number of video frames: the header's count, or where it has none (0
+/// or less) an estimate from `duration` in microseconds and the average frame
+/// rate `rate_num / rate_den`; `measured_frames` where that is larger.
+#[must_use]
+pub fn frames(
+    nb_frames: i64,
+    duration: i64,
+    rate_num: i32,
+    rate_den: i32,
+    measured_frames: i64,
+) -> i64 {
+    let _ = (nb_frames, duration, rate_num, rate_den, measured_frames);
+    -1
+}
+
 // The preload cache (`cache.c.h`). Its cached frames count from 0, like the
 // media time and seek positions.
 

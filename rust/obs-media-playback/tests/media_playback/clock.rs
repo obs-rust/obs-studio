@@ -431,3 +431,58 @@ fn a_cached_timestamp_counts_from_the_start_time() {
         "above i64::MAX is negative, as the C's cast"
     );
 }
+
+#[test]
+fn the_duration_is_the_longer_of_the_header_and_the_measured_one() {
+    assert_eq!(clock::duration(10_000_000, 0), 10_000_000);
+    // A file holding more than its header says (#6702).
+    assert_eq!(clock::duration(10_000_000, 12_500_000), 12_500_000);
+    assert_eq!(clock::duration(0, 0), 0);
+    assert_eq!(clock::duration(-5, 0), 0);
+    assert_eq!(clock::duration(i64::MAX, i64::MIN), i64::MAX);
+}
+
+#[test]
+fn the_header_frame_count_wins_unless_more_were_measured() {
+    // The rate is not read while the header has a count.
+    assert_eq!(clock::frames(300, 999_000_000, 1, 0, 0), 300);
+    assert_eq!(clock::frames(300, 10_000_000, 30, 1, 301), 301);
+    assert_eq!(clock::frames(300, 10_000_000, 30, 1, 299), 300);
+}
+
+#[test]
+fn without_a_header_count_the_frames_are_estimated_up() {
+    // 10 s at 29.97 fps: 299.7 frames.
+    assert_eq!(clock::frames(0, 10_000_000, 30_000, 1001, 0), 300);
+    assert_eq!(clock::frames(-1, 10_000_000, 30_000, 1001, 0), 300);
+    // Exactly 10 s at 30 fps.
+    assert_eq!(clock::frames(0, 10_000_000, 30, 1, 0), 300);
+    // One microsecond more is one frame more.
+    assert_eq!(clock::frames(0, 10_000_001, 30, 1, 0), 301);
+    assert_eq!(clock::frames(0, 10_000_000, 30, 1, 400), 400);
+    assert_eq!(clock::frames(0, 0, 30, 1, 0), 0);
+}
+
+#[test]
+fn an_estimate_that_is_no_number_counts_as_none() {
+    // A stream without an average frame rate (FFmpeg's 0/0) and one with a
+    // rate of n/0: the C converts NaN or infinity to int64_t, which is
+    // undefined. Here they count as 0, so the measured count stands, as it
+    // does in the C on x86-64.
+    assert_eq!(clock::frames(0, 10_000_000, 0, 0, 0), 0);
+    assert_eq!(clock::frames(0, 10_000_000, 0, 0, 250), 250);
+    assert_eq!(clock::frames(0, 10_000_000, 30, 0, 250), 250);
+    assert_eq!(clock::frames(0, 10_000_000, -30, 0, 250), 250);
+    assert_eq!(clock::frames(0, 0, 30, 0, 7), 7);
+    // An estimate past int64_t counts as 0 too.
+    assert_eq!(clock::frames(0, i64::MAX, i32::MAX, 1, 3), 3);
+    assert_eq!(clock::frames(0, i64::MIN, i32::MAX, 1, 3), 3);
+}
+
+#[test]
+fn a_negative_estimate_is_kept() {
+    // The C keeps a negative estimate too; the measured count, never
+    // negative, then wins.
+    assert_eq!(clock::frames(0, -10_000_000, 30, 1, i64::MIN), -300);
+    assert_eq!(clock::frames(0, -10_000_000, 30, 1, 0), 0);
+}

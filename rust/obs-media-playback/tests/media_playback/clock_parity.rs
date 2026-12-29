@@ -15,10 +15,10 @@
 
 use obs_c_oracle::media_clock::{
     OracleClockWait, oracle_mp_clock_advance, oracle_mp_clock_base_pts, oracle_mp_clock_cache_ts,
-    oracle_mp_clock_can_play, oracle_mp_clock_frame_ts, oracle_mp_clock_hold,
-    oracle_mp_clock_loop_base, oracle_mp_clock_min_pts, oracle_mp_clock_next_ts,
-    oracle_mp_clock_position_ms, oracle_mp_clock_seek, oracle_mp_clock_seek_ns,
-    oracle_mp_clock_shift, oracle_mp_clock_wait,
+    oracle_mp_clock_can_play, oracle_mp_clock_duration, oracle_mp_clock_frame_ts,
+    oracle_mp_clock_frames, oracle_mp_clock_hold, oracle_mp_clock_loop_base,
+    oracle_mp_clock_min_pts, oracle_mp_clock_next_ts, oracle_mp_clock_position_ms,
+    oracle_mp_clock_seek, oracle_mp_clock_seek_ns, oracle_mp_clock_shift, oracle_mp_clock_wait,
 };
 use obs_media_playback::clock::{MAX_ADVANCE_NS, MAX_HOLD_NS, MAX_LAG_NS, MAX_TS_VAR, NO_FRAME};
 use obs_media_playback::ffi::clock as rust;
@@ -256,4 +256,96 @@ fn cached_frames() -> impl Strategy<Value = Vec<CachedFrame>> {
         1 => prop::collection::vec(0u64..1u64 << 62, 1..40)
             .prop_map(move |ts| ts.into_iter().map(frame).collect()),
     ]
+}
+
+proptest! {
+    #![proptest_config(ProptestConfig::with_cases(1024))]
+
+    #[test]
+    fn duration_matches_the_c(header in any::<i64>(), measured in any::<i64>()) {
+        // SAFETY: a pure C function.
+        let c = unsafe { oracle_mp_clock_duration(header, measured) };
+        prop_assert_eq!(rust::mp_clock_duration(header, measured), c);
+    }
+
+    /// The estimate stays a finite double that fits an int64_t, where the
+    /// C's conversion is defined: a rate with a denominator, durations up to
+    /// about 115 days. Tier 1 covers the rest.
+    #[test]
+    fn frames_match_the_c_where_the_estimate_is_defined(
+        nb_frames in prop_oneof![
+            2 => Just(0i64),
+            1 => -3i64..0,
+            2 => 1i64..1_000_000_000,
+        ],
+        duration in prop_oneof![
+            4 => 0i64..10_000_000_000_000,
+            1 => -10_000_000_000_000i64..0,
+            1 => Just(0),
+        ],
+        rate_num in prop_oneof![
+            4 => 0i32..=240_000,
+            1 => -240_000i32..0,
+            1 => Just(30_000),
+        ],
+        rate_den in prop_oneof![
+            4 => 1i32..=100_000,
+            1 => -100_000i32..0,
+            1 => Just(1001),
+        ],
+        measured in prop_oneof![
+            2 => Just(0i64),
+            2 => 0i64..1_000_000_000,
+            1 => any::<i64>(),
+        ],
+    ) {
+        // SAFETY: a pure C function; |estimate| < 2^52, and rate_den != 0.
+        let c = unsafe {
+            oracle_mp_clock_frames(nb_frames, duration, rate_num, rate_den, measured)
+        };
+        prop_assert_eq!(
+            rust::mp_clock_frames(nb_frames, duration, rate_num, rate_den, measured),
+            c
+        );
+    }
+}
+
+#[test]
+fn frames_match_the_c_at_common_rates() {
+    // 23.976, 24, 25, 29.97, 30, 50, 59.94, 60 and 120 fps.
+    let rates = [
+        (24_000, 1001),
+        (24, 1),
+        (25, 1),
+        (30_000, 1001),
+        (30, 1),
+        (50, 1),
+        (60_000, 1001),
+        (60, 1),
+        (120, 1),
+    ];
+    // Around whole seconds and frames, where the rounding up decides.
+    let durations = [
+        0,
+        1,
+        999_999,
+        1_000_000,
+        1_000_001,
+        41_708,
+        10_010_000,
+        3_600_000_000,
+    ];
+    for (num, den) in rates {
+        for duration in durations {
+            for measured in [0, 1, 1_000_000] {
+                // SAFETY: a pure C function, a defined estimate.
+                let c = unsafe { oracle_mp_clock_frames(0, duration, num, den, measured) };
+                assert_eq!(
+                    rust::mp_clock_frames(0, duration, num, den, measured),
+                    c,
+                    "{duration} us at {num}/{den}, {measured} measured"
+                );
+            }
+        }
+    }
 }

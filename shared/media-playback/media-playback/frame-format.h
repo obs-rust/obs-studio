@@ -92,6 +92,14 @@ extern "C" {
 /* enum AVColorRange */
 #define MP_AVCOL_RANGE_JPEG 2
 
+/* The SWS_CS_* color spaces of libswscale/swscale.h */
+#define MP_SWS_CS_ITU709 1
+#define MP_SWS_CS_FCC 4
+#define MP_SWS_CS_ITU624 5
+#define MP_SWS_CS_SMPTE170M 5
+#define MP_SWS_CS_SMPTE240M 7
+#define MP_SWS_CS_BT2020 9
+
 /* The OBS format of an AVPixelFormat, VIDEO_FORMAT_NONE for one OBS does not
  * take. */
 enum video_format mp_format_video(int av_format);
@@ -121,6 +129,45 @@ bool mp_format_flipped(int linesize0, int linesize1);
 /* The sample rate an audio frame is sent with at a playback speed in
  * percent. */
 uint32_t mp_format_audio_rate(int sample_rate, int speed);
+
+/* The scaler of the media thread converts a frame OBS does not take to the
+ * closest format it does. */
+
+/* The SWS_CS_* color space the scaler uses for an AVColorSpace: BT.709 for
+ * one it has none for. */
+int mp_format_sws_colorspace(int av_space);
+
+/* The scaler's range of an AVColorRange: 1 (full) for AVCOL_RANGE_JPEG, else
+ * 0. */
+int mp_format_sws_range(int av_range);
+
+/* A frame as the scaler sees it, or the frame the scaler was built for: its
+ * AVPixelFormat, size, and mp_format_sws_colorspace() and _range(). */
+struct mp_format_scale_src {
+	int format;
+	int width;
+	int height;
+	int space;
+	int range;
+};
+
+enum mp_format_scale {
+	/* The frame is in the scale format: no scaler, drop one there is. */
+	MP_FORMAT_SCALE_NONE,
+	/* The scaler converts the frame as it is. */
+	MP_FORMAT_SCALE_KEEP,
+	/* Same format and size, new color details: set them on the scaler. */
+	MP_FORMAT_SCALE_COLOR,
+	/* No scaler, or one for another format or size: build a new one. */
+	MP_FORMAT_SCALE_REBUILD,
+};
+
+/* What the scaler does for a frame (each frame is checked: the format, size
+ * and color details of a stream can change from one frame to the next).
+ * scale_format is the closest format OBS takes to the frame's; scaler is the
+ * frame the scaler was built for, read only when has_scaler. */
+enum mp_format_scale mp_format_scale(int scale_format, struct mp_format_scale_src frame, bool has_scaler,
+				     struct mp_format_scale_src scaler);
 
 #ifdef __cplusplus
 }
