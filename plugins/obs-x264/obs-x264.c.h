@@ -753,14 +753,16 @@ static void add_roi(struct obs_x264 *obsx264, x264_picture_t *pic)
 	const uint32_t mb_height = (height + MB_SIZE - 1) / MB_SIZE;
 	const size_t map_size = sizeof(float) * mb_width * mb_height;
 
-	float *map = bzalloc(map_size);
+	/* x264 reads the map during x264_encoder_encode() only, so one is enough. */
+	if (!obsx264->quant_offsets)
+		obsx264->quant_offsets = bmalloc(map_size);
+	memset(obsx264->quant_offsets, 0, map_size);
 
-	struct roi_params par = {mb_width, mb_height, map};
+	struct roi_params par = {mb_width, mb_height, obsx264->quant_offsets};
 
 	obs_encoder_enum_roi(obsx264->encoder, roi_cb, &par);
 
-	pic->prop.quant_offsets = map;
-	obsx264->quant_offsets = map;
+	pic->prop.quant_offsets = obsx264->quant_offsets;
 	obsx264->roi_increment = increment;
 }
 

@@ -1,0 +1,50 @@
+{
+  "schema": 1,
+  "targets": {
+    "test_x264_roi": {
+      "sources": [
+        "test/cmocka/test_x264_roi.c"
+      ],
+      "requires": {
+        "all": [
+          "OS_LINUX",
+          "HAVE_X11_DISPLAY"
+        ]
+      },
+      "libraries": [
+        "OBS::libobs",
+        "OBS::native-test-cmocka"
+      ],
+      "includes": [
+        "."
+      ],
+      "definitions": [
+        "X264_DATA_PATH=\"${source}/plugins/obs-x264/data\""
+      ],
+      "artifact_definitions": {
+        "GRAPHICS_MODULE_PATH": "OBS::libobs-opengl",
+        "X264_MODULE_PATH": "obs-x264"
+      },
+      "watch_inputs": [
+        "plugins/obs-x264/obs-x264.c.h"
+      ]
+    }
+  },
+  "tests": {
+    "test_x264_roi": {
+      "target": "test_x264_roi",
+      "suite": "core",
+      "requires": {
+        "all": [
+          "OS_LINUX",
+          "HAVE_X11_DISPLAY"
+        ]
+      },
+      "command": [
+        "${target}"
+      ],
+      "timeout_seconds": 60,
+      "working_directory": "${runtime}"
+    }
+  }
+}

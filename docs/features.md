@@ -2744,6 +2744,11 @@ area.
   early. This happened mostly when the encoder used B-frames.
   *All*, pending merge. Issue
   [#7887](https://github.com/obs-rust/obs-studio/issues/7887).
+- **A moving region of interest no longer uses more and more memory with
+  x264.** Each time a plugin changed the regions that get extra quality, the
+  x264 encoder lost the map of the ones before: about 32 KB at 1080p, or 2 MB a
+  second for a region that follows something at 60 fps. *All*, pending merge.
+  Issue [#8164](https://github.com/obs-rust/obs-studio/issues/8164).
 
 ### Sources and filters
 
