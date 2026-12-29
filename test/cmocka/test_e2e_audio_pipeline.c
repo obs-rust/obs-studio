@@ -482,9 +482,9 @@ static void stop_file(obs_output_t *output)
 }
 
 /* Decodes the sound of the file. The recording gets the last RECORD_FRAMES
- * frames before TAIL_FRAMES: the start has the silence before the capture, and
- * the end is where the encoder stopped. Returns false if the packets do not
- * follow each other without a gap or an overlap. */
+ * frames before TAIL_FRAMES: the start is where the encoder was still
+ * settling (see SETTLE_MS), and the end is where the encoder stopped. Returns
+ * false if the packets do not follow each other without a gap or an overlap. */
 #define FILE_FRAMES (RATE * 20)
 #define TAIL_FRAMES 4096
 static bool read_file(void)
@@ -801,6 +801,12 @@ struct path {
 	struct limits limits;
 };
 
+/* The AAC encoder needs time to reach its quality: in the first 0.8 to 2.3 s
+ * of a file the errors are 20 to 100 times larger than later, while the
+ * mixer's sound is clean. The part of the file that is measured, counted from
+ * its end, must start after that. */
+#define SETTLE_MS 3000
+
 /* One capture with a new source: true if the tone comes out. */
 static bool capture(const struct path *path)
 {
@@ -838,9 +844,10 @@ static bool capture(const struct path *path)
 	 * libobs is already mixing. */
 	os_sleep_ms(1500);
 	const bool full = record_output();
-	if (path->file)
+	if (path->file) {
+		os_sleep_ms(SETTLE_MS);
 		stop_file(output);
-	else if (output)
+	} else if (output)
 		stop_decoder(output);
 	if (!path->monitor && (path->file || !path->encoder))
 		obs_remove_raw_audio_callback(0, record, &recording);
