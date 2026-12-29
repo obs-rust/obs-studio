@@ -325,6 +325,12 @@ pub trait Host {
     fn source_get_ref(&mut self, source: Self::Source) -> Option<Self::Source>;
     /// `obs_source_release(source)`.
     fn source_release(&mut self, source: Self::Source);
+    /// Adds a monitor `audio_monitor_reset()` noted, with its opening and a
+    /// source reference, to the file-scope list. With the monitors' lock
+    /// held.
+    fn note_reset(&mut self, monitor: Self::Monitor, opening: u64, source: Self::Source);
+    /// Takes that list, emptying it. With the monitors' lock held.
+    fn take_resets(&mut self) -> Vec<(Self::Monitor, u64, Self::Source)>;
     /// `devices_match()`.
     fn devices_match(&mut self, id1: Option<&[u8]>, id2: Option<&[u8]>) -> bool;
     /// `pulseaudio_init()`.
@@ -1140,8 +1146,9 @@ fn stop_if_terminal<H: Host>(host: &mut H, monitor: H::Monitor) {
 /// lock: the server may not answer, and no other source could start or stop
 /// monitoring meanwhile (#7981). The new stream is installed only if the same
 /// opening is still listed; otherwise the monitor was reset, stopped or freed
-/// in between, and the new stream is closed. With `reset`, a failure is
-/// handled as [`reset`] does; without, the monitor stays as it was.
+/// in between, and the new stream is closed. With `reset`, a failure stops a
+/// monitor whose stream is terminal ([`stop_if_terminal`]); without, the
+/// monitor stays as it was.
 fn reopen_noted<H: Host>(host: &mut H, reopens: impl IntoIterator<Item = Reopen<H>>, reset: bool) {
     for reopen in reopens {
         let new_monitor = host.new_monitor();
@@ -1168,39 +1175,31 @@ fn reopen_noted<H: Host>(host: &mut H, reopens: impl IntoIterator<Item = Reopen<
     }
 }
 
-/// `audio_monitor_replace()`: opens a monitor again in place, and returns
-/// whether that worked. When it did not, the monitor stays as it was.
-fn replace<H: Host>(host: &mut H, monitor: H::Monitor) -> bool {
-    let new_monitor = host.new_monitor();
-
-    let Some(source) = host.source(monitor) else {
-        free(host, new_monitor);
-        host.release_monitor(new_monitor);
-        return false;
-    };
-
-    if init(host, new_monitor, source) {
-        free(host, monitor);
-        host.install_monitor(monitor, new_monitor);
-        host.release_monitor(new_monitor);
-        init_final(host, monitor);
-        return true;
+/// `audio_monitor_reset()`: with the monitors' lock held, as
+/// `obs_reset_audio_monitoring()` calls it, only notes the monitor.
+/// [`reset_finish`] opens it again once the lock is released, since the
+/// server may not answer (#7981).
+pub fn reset<H: Host>(host: &mut H, monitor: H::Monitor) {
+    if let Some(reopen) = reopen_note(host, monitor) {
+        host.note_reset(reopen.monitor, reopen.opening, reopen.source);
     }
-
-    free(host, new_monitor);
-    host.release_monitor(new_monitor);
-    false
 }
 
-/// `audio_monitor_reset()`: reopens a monitor in place.
-pub fn reset<H: Host>(host: &mut H, monitor: H::Monitor) {
-    if host.source(monitor).is_none() {
-        replace(host, monitor);
-        return;
-    }
-    if !replace(host, monitor) {
-        stop_if_terminal(host, monitor);
-    }
+/// `audio_monitor_reset_finish()`: without the monitors' lock, opens the
+/// monitors [`reset`] noted again. One that was stopped, reset or freed
+/// meanwhile gets its new stream closed; a failure is handled by
+/// [`stop_if_terminal`], as before.
+pub fn reset_finish<H: Host>(host: &mut H) {
+    host.monitors_lock();
+    let resets = host.take_resets();
+    host.monitors_unlock();
+
+    let reopens = resets.into_iter().map(|(monitor, opening, source)| Reopen {
+        monitor,
+        opening,
+        source,
+    });
+    reopen_noted(host, reopens, true);
 }
 
 /// `audio_monitor_destroy()`: unregisters, stops the queue when last and

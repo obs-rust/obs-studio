@@ -8,10 +8,11 @@
 //! fields - and every other libobs service is one method of [`Libobs`], so
 //! the Tier 3 oracle runs this same host on its fake libobs.
 //!
-//! `audio_monitor_create()`, `audio_monitor_reset()` and
-//! `audio_monitor_destroy()` are the C names `obs-internal.h` declares
-//! without `EXPORT`; the existing hidden-symbol list
-//! (`obs-audio-monitoring-wasapi_monitor.txt`) covers all three. They need
+//! `audio_monitor_create()`, `audio_monitor_reset()`,
+//! `audio_monitor_reset_finish()` and `audio_monitor_destroy()` are the C
+//! names `obs-internal.h` declares without `EXPORT`; the existing
+//! hidden-symbol list (`obs-audio-monitoring-wasapi_monitor.txt`) covers all
+//! four. They need
 //! libobs itself, so they come with the `libobs-adapters` feature.
 
 #![cfg(all(
@@ -40,7 +41,7 @@ use super::pulse_context::{
     pulseaudio_unlock, pulseaudio_unref,
 };
 use super::pulse_format::{pulseaudio_channel_map, pulseaudio_monitor_process_volume};
-use super::pulse_monitor_state::{AudioMonitor, Config, Playback as PlaybackState};
+use super::pulse_monitor_state::{AudioMonitor, Config, NotedReset, Playback as PlaybackState};
 pub use super::pulse_monitor_state::{RawLock, SinkEvents};
 use super::pulse_stream::{Buffer, Stream};
 use crate::pulse_format::{self, DropSplit};
@@ -857,6 +858,38 @@ impl<L: Libobs> Host for Adapter<L> {
         L::source_release(source.0);
     }
 
+    fn note_reset(&mut self, monitor: Monitor, opening: u64, source: Source) {
+        let reset = NotedReset {
+            monitor: monitor.0.cast(),
+            opening,
+            source: source.0,
+        };
+        Self::events()
+            .resets
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .push(reset);
+    }
+
+    fn take_resets(&mut self) -> Vec<(Monitor, u64, Source)> {
+        let resets = mem::take(
+            &mut *Self::events()
+                .resets
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner),
+        );
+        resets
+            .into_iter()
+            .map(|reset| {
+                (
+                    Monitor(reset.monitor.cast()),
+                    reset.opening,
+                    Source(reset.source),
+                )
+            })
+            .collect()
+    }
+
     fn devices_match(&mut self, id1: Option<&[u8]>, id2: Option<&[u8]>) -> bool {
         let (id1, id2) = (c_opt(id1), c_opt(id2));
         let raw = |id: &Option<CString>| id.as_ref().map_or(ptr::null(), |id| id.as_ptr());
@@ -1465,6 +1498,17 @@ pub unsafe fn reset<L: Libobs>(monitor: *mut c_void) {
     core::reset(&mut Adapter::<L>::new(), Monitor(monitor.cast()));
 }
 
+/// `audio_monitor_reset_finish()` on libobs `L`: opens the monitors [`reset`]
+/// noted again.
+///
+/// # Safety
+///
+/// The caller does not hold the monitors' lock, or holds it knowing that the
+/// reopen waits for the server with it.
+pub unsafe fn reset_finish<L: Libobs>() {
+    core::reset_finish(&mut Adapter::<L>::new());
+}
+
 /// `audio_monitor_destroy()` on libobs `L`.
 ///
 /// # Safety
@@ -1745,6 +1789,17 @@ mod live {
     pub unsafe extern "C" fn audio_monitor_reset(monitor: *mut c_void) {
         // SAFETY: the caller's contract.
         unsafe { super::reset::<Live>(monitor) };
+    }
+
+    /// `audio_monitor_reset_finish()`.
+    ///
+    /// # Safety
+    ///
+    /// The core is live; the caller does not hold `monitoring_mutex`.
+    #[unsafe(no_mangle)]
+    pub unsafe extern "C" fn audio_monitor_reset_finish() {
+        // SAFETY: the caller's contract.
+        unsafe { super::reset_finish::<Live>() };
     }
 
     /// `audio_monitor_destroy()`.

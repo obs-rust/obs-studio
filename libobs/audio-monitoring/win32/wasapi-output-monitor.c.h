@@ -310,6 +310,9 @@ void audio_monitor_reset(struct audio_monitor *monitor)
 	}
 }
 
+/* audio_monitor_reset() finished each reset already. */
+void audio_monitor_reset_finish(void) {}
+
 void audio_monitor_destroy(struct audio_monitor *monitor)
 {
 	if (monitor) {

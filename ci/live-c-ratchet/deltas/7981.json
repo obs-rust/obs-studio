@@ -1,0 +1,17 @@
+{
+  "reason": "audio_monitor_reset_finish(): obs_reset_audio_monitoring() lets the backend reopen monitors after the unlock; one adapter in the device fields file and the null backend's no-op forwarder",
+  "areas": {
+    "core": {
+      "accessor": {
+        "files": 0,
+        "lines": 5
+      }
+    },
+    "linux": {
+      "other": {
+        "files": 0,
+        "lines": 1
+      }
+    }
+  }
+}

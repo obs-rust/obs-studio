@@ -2219,7 +2219,12 @@ extern void obs_transition_save(obs_source_t *source, obs_data_t *data);
 extern void obs_transition_load(obs_source_t *source, obs_data_t *data);
 
 struct audio_monitor *audio_monitor_create(obs_source_t *source);
+/* With monitoring_mutex held. A backend may only note the monitor here and
+ * open it again in audio_monitor_reset_finish(). */
 void audio_monitor_reset(struct audio_monitor *monitor);
+/* Without monitoring_mutex, after a pass of audio_monitor_reset(): finishes
+ * the resets that pass noted (obs-rust/obs-studio#7981). */
+void audio_monitor_reset_finish(void);
 extern void audio_monitor_destroy(struct audio_monitor *monitor);
 
 extern obs_source_t *obs_source_create_canvas(obs_canvas_t *canvas, const char *id, const char *name,

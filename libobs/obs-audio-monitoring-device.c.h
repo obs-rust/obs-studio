@@ -13,6 +13,10 @@ void obs_reset_audio_monitoring(void)
 	}
 
 	pthread_mutex_unlock(&obs->audio.monitoring_mutex);
+
+	/* A reset may wait for the sound server: not with the lock held, or no
+	 * other source can start or stop monitoring meanwhile (#7981). */
+	audio_monitor_reset_finish();
 }
 
 _Static_assert(OBS_CORE_SETUP_RULES_DO_NOT_SELF_MONITOR == OBS_SOURCE_DO_NOT_SELF_MONITOR,

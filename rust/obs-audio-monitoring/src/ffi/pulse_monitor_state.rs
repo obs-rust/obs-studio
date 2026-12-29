@@ -19,6 +19,7 @@ use std::cell::UnsafeCell;
 use std::collections::VecDeque;
 use std::ffi::{CString, c_void};
 use std::ptr;
+use std::sync::Mutex;
 use std::sync::atomic::{AtomicBool, AtomicPtr, AtomicU32, AtomicU64};
 
 use super::libpulse::{pa_buffer_attr, pa_sample_spec};
@@ -72,7 +73,22 @@ pub struct SinkEvents {
     pub(super) server_lost_queued: AtomicBool,
     pub(super) server_lost_delay_ms: AtomicU32,
     pub(super) stream_lost_retry_ns: AtomicU64,
+    /// The monitors `audio_monitor_reset()` noted for
+    /// `audio_monitor_reset_finish()` (#7981).
+    pub(super) resets: Mutex<Vec<NotedReset>>,
 }
+
+/// One noted reset: the monitor, its opening and a source reference.
+pub(super) struct NotedReset {
+    pub(super) monitor: *mut c_void,
+    pub(super) opening: u64,
+    pub(super) source: *mut c_void,
+}
+
+// SAFETY: two addresses libobs owns, handed from the thread that noted them to
+// the one that finishes the reset; the reference keeps the source alive, and
+// the monitor is only used once it is found on the list again.
+unsafe impl Send for NotedReset {}
 
 impl SinkEvents {
     pub const fn new() -> Self {
@@ -82,6 +98,7 @@ impl SinkEvents {
             server_lost_queued: AtomicBool::new(false),
             server_lost_delay_ms: AtomicU32::new(SERVER_LOST_FIRST_DELAY_MS),
             stream_lost_retry_ns: AtomicU64::new(0),
+            resets: Mutex::new(Vec::new()),
         }
     }
 }

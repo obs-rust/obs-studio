@@ -815,6 +815,11 @@ pub unsafe extern "C" fn audio_monitor_reset(monitor: *mut c_void) {
     coreaudio_output::reset(&mut adapter, monitor);
 }
 
+/// `audio_monitor_reset_finish()`: nothing to do, [`audio_monitor_reset`]
+/// finished each reset already (#7981).
+#[unsafe(no_mangle)]
+pub extern "C" fn audio_monitor_reset_finish() {}
+
 /// `audio_monitor_destroy()`: frees `monitor` and unregisters it. A null
 /// pointer is ignored, as the C's `if (monitor)` does.
 ///

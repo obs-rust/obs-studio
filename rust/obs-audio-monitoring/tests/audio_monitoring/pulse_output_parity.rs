@@ -44,8 +44,8 @@ use obs_audio_monitoring::pulse_stream_flags::SUBSCRIPTION_EVENT_REMOVE;
 use obs_c_oracle::pulse_output as c;
 use obs_c_oracle::pulse_output::{
     oracle_audio_monitor_create, oracle_audio_monitor_destroy, oracle_audio_monitor_reset,
-    oracle_pulse_output_adapter_reset, oracle_pulse_output_fire_audio,
-    oracle_pulse_output_host_reset, oracle_pulse_output_run_queue,
+    oracle_audio_monitor_reset_finish, oracle_pulse_output_adapter_reset,
+    oracle_pulse_output_fire_audio, oracle_pulse_output_host_reset, oracle_pulse_output_run_queue,
     oracle_pulse_output_set_monitoring_device, oracle_pulse_output_set_time,
     oracle_pulse_output_source_free, oracle_pulse_output_source_new,
     oracle_pulse_output_source_set, oracle_pulse_shim_fire_sink_event,
@@ -306,6 +306,7 @@ fn create_reset_destroy_match() {
                 let created = !monitor.is_null();
                 if created {
                     oracle_audio_monitor_reset(monitor);
+                    oracle_audio_monitor_reset_finish();
                     oracle_audio_monitor_destroy(monitor);
                 }
                 created
@@ -318,6 +319,7 @@ fn create_reset_destroy_match() {
                 let created = !monitor.is_null();
                 if created {
                     rust::audio_monitor_reset(monitor);
+                    rust::audio_monitor_reset_finish();
                     rust::audio_monitor_destroy(monitor);
                 }
                 created
@@ -643,6 +645,7 @@ fn reset_in_state(state: c_int) -> bool {
         state: c_int,
         monitor: *mut core::ffi::c_void,
         reset: unsafe extern "C" fn(*mut core::ffi::c_void),
+        finish: unsafe extern "C" fn(),
         destroy: unsafe extern "C" fn(*mut core::ffi::c_void),
     ) -> bool {
         assert!(!monitor.is_null(), "fixture monitor");
@@ -651,6 +654,7 @@ fn reset_in_state(state: c_int) -> bool {
             let knob = Knob::StreamState.index();
             obs_c_oracle::pulse_wrapper::oracle_pulse_shim_set(knob, state);
             reset(monitor);
+            finish();
             let waited = oracle_pulse_shim_fire_stream_state(STREAM_READY);
             destroy(monitor);
             waited
@@ -669,6 +673,7 @@ fn reset_in_state(state: c_int) -> bool {
                 state,
                 monitor,
                 oracle_audio_monitor_reset,
+                oracle_audio_monitor_reset_finish,
                 oracle_audio_monitor_destroy,
             )
         },
@@ -679,6 +684,7 @@ fn reset_in_state(state: c_int) -> bool {
                 state,
                 monitor,
                 rust::audio_monitor_reset,
+                rust::audio_monitor_reset_finish,
                 rust::audio_monitor_destroy,
             )
         },

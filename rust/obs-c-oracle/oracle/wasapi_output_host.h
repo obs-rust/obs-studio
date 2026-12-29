@@ -23,6 +23,7 @@
 /* The exported functions of the two files, renamed for the oracle. */
 #define audio_monitor_create oracle_wasapi_monitor_create
 #define audio_monitor_reset oracle_wasapi_monitor_reset
+#define audio_monitor_reset_finish oracle_wasapi_monitor_reset_finish
 #define audio_monitor_destroy oracle_wasapi_monitor_destroy
 #define audio_monitor_init_wasapi oracle_wasapi_audio_monitor_init_wasapi
 #define audio_monitor_free_for_reconnect oracle_wasapi_audio_monitor_free_for_reconnect

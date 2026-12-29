@@ -127,6 +127,9 @@ pub struct Fake {
     /// sink info request, and whether each request held the monitors' lock.
     pub during_sink_info: Option<fn(&mut Fake, M)>,
     pub sink_info_locked: Vec<bool>,
+    /// The monitors `reset()` noted, and whether each note held the lock.
+    pub noted_resets: Vec<(M, u64, S)>,
+    pub note_locked: Vec<bool>,
     pub openings: u64,
     pub sink_named: bool,
     pub create_resampler: bool,
@@ -197,6 +200,8 @@ impl Fake {
             during_find_sink: None,
             during_sink_info: None,
             sink_info_locked: Vec::new(),
+            noted_resets: Vec::new(),
+            note_locked: Vec::new(),
             openings: 0,
             sink_named: true,
             create_resampler: true,
@@ -727,6 +732,16 @@ impl Host for Fake {
     }
     fn source_release(&mut self, _source: S) {
         self.step("source_release");
+    }
+    fn note_reset(&mut self, monitor: M, opening: u64, source: S) {
+        self.step("note_reset");
+        self.note_locked.push(self.monitors_locked);
+        self.noted_resets.push((monitor, opening, source));
+    }
+    fn take_resets(&mut self) -> Vec<(M, u64, S)> {
+        self.step("take_resets");
+        assert!(self.monitors_locked, "the list is taken under the lock");
+        std::mem::take(&mut self.noted_resets)
     }
     fn devices_match(&mut self, id1: Option<&[u8]>, id2: Option<&[u8]>) -> bool {
         pulse_format::devices_match(id1, id2, self.default_device.as_deref())

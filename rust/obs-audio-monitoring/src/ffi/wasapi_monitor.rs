@@ -524,6 +524,11 @@ pub unsafe extern "C" fn audio_monitor_reset(monitor: *mut c_void) {
     with_host((), |adapter| wasapi_monitor::reset(adapter, monitor));
 }
 
+/// `audio_monitor_reset_finish()`: nothing to do, [`audio_monitor_reset`]
+/// finished each reset already (#7981).
+#[unsafe(no_mangle)]
+pub extern "C" fn audio_monitor_reset_finish() {}
+
 /// `audio_monitor_destroy()`: frees `monitor` and unregisters it. A null
 /// pointer, which the C dereferences, is ignored.
 ///

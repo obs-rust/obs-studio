@@ -1,7 +1,8 @@
 //! `obs_set_audio_monitoring_device()` and `obs_reset_audio_monitoring()`
 //! over C-owned state: the monitoring fields, their mutex and bmem copies,
-//! the monitor list and `audio_monitor_reset()`, the source enumeration and
-//! the Audio Output Capture notice, behind the private adapters of
+//! the monitor list, `audio_monitor_reset()` and
+//! `audio_monitor_reset_finish()`, the source enumeration and the Audio
+//! Output Capture notice, behind the private adapters of
 //! `libobs/obs-audio-monitoring-device-fields.c.h` (#5491). Which run, and
 //! in what order, is the safe core's ([`crate::audio_monitoring_device`]).
 use core::ffi::{c_char, c_int, c_void};
@@ -20,6 +21,7 @@ unsafe extern "C" {
     fn obs_audio_monitoring_device_store(name: *const c_char, id: *const c_char);
     fn obs_audio_monitoring_device_monitor_count() -> usize;
     fn obs_audio_monitoring_device_reset_monitor(index: usize);
+    fn obs_audio_monitoring_device_reset_finish();
     fn obs_audio_monitoring_device_enum_sources(visit: Visit, param: *mut c_void);
     fn obs_audio_monitoring_device_output_flags(source: *const c_void) -> u32;
     fn obs_audio_monitoring_device_notify(source: *mut c_void);
@@ -49,6 +51,11 @@ impl Monitors for Libobs {
     fn reset(&mut self, index: usize) {
         // SAFETY: `index < count()` under the same hold of monitoring_mutex.
         unsafe { obs_audio_monitoring_device_reset_monitor(index) }
+    }
+    fn reset_finish(&mut self) {
+        // SAFETY: after `unlock`: the backend finishes its resets without
+        // monitoring_mutex.
+        unsafe { obs_audio_monitoring_device_reset_finish() }
     }
 }
 

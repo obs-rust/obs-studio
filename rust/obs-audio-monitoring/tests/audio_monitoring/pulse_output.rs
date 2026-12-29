@@ -420,6 +420,15 @@ fn on_context_failed_queues_reconnect_once() {
 }
 
 /// A registered monitor that plays, over a fake with a sink event queue.
+/// `obs_reset_audio_monitoring()` for one listed monitor: noted under the
+/// monitors' lock, opened again once it is released (#7981).
+fn reset_listed(f: &mut Fake, m: M) {
+    f.monitors_lock();
+    pulse_output::reset(f, m);
+    f.monitors_unlock();
+    pulse_output::reset_finish(f);
+}
+
 fn playing_monitor(f: &mut Fake) -> M {
     if f.queue.is_none() {
         f.create_queue();
@@ -686,7 +695,7 @@ fn a_late_answer_reopens_nothing_else() {
         f.register_monitor(m);
     }
     fn reset(f: &mut Fake, m: M) {
-        pulse_output::reset(f, m);
+        reset_listed(f, m);
     }
     let cases: [(Meanwhile, usize, usize); 3] = [
         (destroyed, 0, 0),
@@ -717,16 +726,18 @@ fn a_reopen_asks_the_server_without_the_lock() {
         pulse_output::destroy(f, Some(m));
     }
     fn reset(f: &mut Fake, m: M) {
-        pulse_output::reset(f, m);
+        reset_listed(f, m);
     }
-    let cases: [(Meanwhile, usize, usize); 3] = [
-        (None, 1, 1),
-        (Some(destroyed), 0, 0),
+    // What happens meanwhile, the streams installed, the monitors listed and
+    // the source references taken (the reset takes one of its own).
+    let cases: [(Meanwhile, usize, usize, usize); 3] = [
+        (None, 1, 1, 1),
+        (Some(destroyed), 0, 0, 1),
         // The reset installs its own stream; the late one is closed.
-        (Some(reset), 1, 1),
+        (Some(reset), 1, 1, 2),
     ];
     for lost in [false, true] {
-        for (case, (meanwhile, installed, listed)) in cases.into_iter().enumerate() {
+        for (case, (meanwhile, installed, listed, refs)) in cases.into_iter().enumerate() {
             let mut f = Fake::new();
             let m = playing_monitor(&mut f);
             f.during_sink_info = meanwhile;
@@ -744,9 +755,9 @@ fn a_reopen_asks_the_server_without_the_lock() {
             assert_eq!(f.sink_info_locked.first(), Some(&false), "{what}");
             assert_eq!(steps(&f, "install_monitor"), installed, "{what}");
             assert_eq!(f.registered.len(), listed, "{what}");
-            // The source reference is given back.
-            assert_eq!(steps(&f, "source_get_ref"), 1, "{what}");
-            assert_eq!(steps(&f, "source_release"), 1, "{what}");
+            // Each source reference is given back.
+            assert_eq!(steps(&f, "source_get_ref"), refs, "{what}");
+            assert_eq!(steps(&f, "source_release"), refs, "{what}");
             assert!(!f.monitors_locked, "{what}");
         }
     }
@@ -790,7 +801,8 @@ fn reset_reopens_in_place_and_ignores_when_context_lost() {
         format: SAMPLE_S16LE,
         ..Monitor::default()
     });
-    pulse_output::reset(&mut f, m);
+    f.register_monitor(m);
+    reset_listed(&mut f, m);
     assert!(f.trace.contains(&"install_monitor".to_string()));
     assert_eq!(f.m(m).source, Some(s));
 
@@ -801,22 +813,78 @@ fn reset_reopens_in_place_and_ignores_when_context_lost() {
         device: Some(b"dev".to_vec()),
         ..Monitor::default()
     });
+    f.register_monitor(m);
     f.monitoring_id = None;
     f.stream_state = Some(CONTEXT_FAILED);
-    pulse_output::reset(&mut f, m);
+    reset_listed(&mut f, m);
     assert!(f.m(m).ignore);
     assert!(!f.m(m).stream);
 }
 
 #[test]
-fn reset_without_source_releases_new_monitor() {
+fn reset_without_source_opens_nothing() {
     let mut f = Fake::new();
     let m = f.add_monitor(Monitor {
         stream: true,
         ..Monitor::default()
     });
-    pulse_output::reset(&mut f, m);
-    assert!(f.trace.contains(&"release_monitor".to_string()));
-    // The existing monitor is left untouched when the new one cannot start.
+    f.register_monitor(m);
+    reset_listed(&mut f, m);
+    // Nothing is noted, so no new monitor is made, and none is left over.
+    assert!(!f.trace.contains(&"note_reset".to_string()));
+    assert_eq!(steps(&f, "new_monitor"), steps(&f, "release_monitor"));
+    // The existing monitor is left untouched.
     assert!(f.m(m).stream);
+}
+
+/// #7981: `audio_monitor_reset()` runs with the monitors' lock held, so it
+/// only notes the monitor; `audio_monitor_reset_finish()` opens it again
+/// without the lock. A monitor stopped or reset again before its new stream
+/// is installed gets that stream closed, and every source reference is given
+/// back once.
+#[test]
+fn a_reset_asks_the_server_without_the_lock() {
+    type Meanwhile = Option<fn(&mut Fake, M)>;
+
+    fn destroyed(f: &mut Fake, m: M) {
+        pulse_output::destroy(f, Some(m));
+    }
+    fn reset_again(f: &mut Fake, m: M) {
+        reset_listed(f, m);
+    }
+    // What happens meanwhile, the streams installed, the monitors listed and
+    // the source references taken.
+    let cases: [(Meanwhile, usize, usize, usize); 3] = [
+        (None, 1, 1, 1),
+        (Some(destroyed), 0, 0, 1),
+        // The second reset installs its own stream; the late one is closed.
+        (Some(reset_again), 1, 1, 2),
+    ];
+    for (case, (meanwhile, installed, listed, refs)) in cases.into_iter().enumerate() {
+        let mut f = Fake::new();
+        let m = playing_monitor(&mut f);
+        f.during_sink_info = meanwhile;
+
+        f.monitors_lock();
+        pulse_output::reset(&mut f, m);
+        // Only noted: nothing asks the server yet.
+        assert!(f.sink_info_locked.is_empty(), "case {case}");
+        assert_eq!(steps(&f, "new_monitor"), 0, "case {case}");
+        f.monitors_unlock();
+        assert_eq!(f.note_locked, [true], "case {case}");
+
+        pulse_output::reset_finish(&mut f);
+        assert_eq!(f.sink_info_locked.first(), Some(&false), "case {case}");
+        assert_eq!(steps(&f, "install_monitor"), installed, "case {case}");
+        assert_eq!(f.registered.len(), listed, "case {case}");
+        assert_eq!(steps(&f, "source_get_ref"), refs, "case {case}");
+        assert_eq!(steps(&f, "source_release"), refs, "case {case}");
+        assert!(f.noted_resets.is_empty(), "case {case}");
+        assert!(!f.monitors_locked, "case {case}");
+
+        // The list was taken: a second finish opens nothing.
+        let before = steps(&f, "new_monitor");
+        pulse_output::reset_finish(&mut f);
+        assert_eq!(steps(&f, "new_monitor"), before, "case {case}");
+    }
 }

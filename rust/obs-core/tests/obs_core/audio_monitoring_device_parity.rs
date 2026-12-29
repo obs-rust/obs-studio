@@ -4,7 +4,8 @@
 //! of `obs-audio-monitoring-device-fields.c.h`. Compared: the result, the
 //! trace of every core read, availability check, lock, compare, free, copy
 //! (each step on the fields checked to run under the lock), monitor reset,
-//! enumeration (checked to run after the unlock) and each source's settings
+//! the finish of the resets and the enumeration (both checked to run after
+//! the unlock) and each source's settings
 //! read, notice (with its own `device_id`) and release, and the stored name
 //! and id. Inputs: NULL, empty and short names and ids, the same id as
 //! stored or not, monitoring available or not, up to eight monitors and up
@@ -65,6 +66,7 @@ unsafe extern "C" {
     fn obs_audio_monitoring_device_store(name: *const c_char, id: *const c_char);
     fn obs_audio_monitoring_device_monitor_count() -> usize;
     fn obs_audio_monitoring_device_reset_monitor(index: usize);
+    fn obs_audio_monitoring_device_reset_finish();
     fn obs_audio_monitoring_device_enum_sources(visit: Visit, param: *mut c_void);
     fn obs_audio_monitoring_device_output_flags(source: *const c_void) -> u32;
     fn obs_audio_monitoring_device_notify(source: *mut c_void);
@@ -208,11 +210,12 @@ fn original_matches_the_characterization() {
         ("ALCU".into(), true, "Old name/old".into())
     );
     // A new id: copies under the lock, both monitors reset under their own
-    // lock, then the two capture sources told, the plain one only asked.
+    // lock, the resets finished after it (#7981), then the two capture
+    // sources told, the plain one only asked.
     assert_eq!(
         Case::new(Some("New"), Some("new")).original(),
         (
-            "ALCFnFiSSUALM0M1UEg0s0N0r0g2s2N2r2".into(),
+            "ALCFnFiSSUALM0M1UWEg0s0N0r0g2s2N2r2".into(),
             true,
             "New/new".into()
         )
@@ -305,6 +308,8 @@ struct Breaks {
     stop_after_first: bool,
     reset_without_check: bool,
     count_once_less: bool,
+    finish_under_lock: bool,
+    no_finish: bool,
 }
 
 thread_local! {
@@ -332,7 +337,13 @@ unsafe extern "C" fn mutant_reset() {
             obs_audio_monitoring_device_reset_monitor(index);
             index += 1;
         }
+        if b.finish_under_lock {
+            obs_audio_monitoring_device_reset_finish();
+        }
         obs_audio_monitoring_device_unlock();
+        if !b.finish_under_lock && !b.no_finish {
+            obs_audio_monitoring_device_reset_finish();
+        }
     }
 }
 
@@ -465,11 +476,30 @@ fn mutants_are_caught() {
         let caught = fixtures.iter().any(|case| case.probe(mutant_set) != 0);
         assert!(caught, "mutant not caught: {label}");
     }
-    let reset_mutants: [(&str, Breaks); 2] = [
+    BREAKS.with(|cell| cell.set(Breaks::default()));
+}
+
+#[test]
+fn reset_mutants_are_caught() {
+    let reset_mutants: [(&str, Breaks); 4] = [
         (
             "reset without the availability check",
             Breaks {
                 reset_without_check: true,
+                ..Breaks::default()
+            },
+        ),
+        (
+            "resets finished under the lock",
+            Breaks {
+                finish_under_lock: true,
+                ..Breaks::default()
+            },
+        ),
+        (
+            "resets never finished",
+            Breaks {
+                no_finish: true,
                 ..Breaks::default()
             },
         ),

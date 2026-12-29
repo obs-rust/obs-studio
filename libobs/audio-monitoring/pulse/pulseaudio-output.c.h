@@ -554,8 +554,9 @@ static void stop_if_terminal(struct audio_monitor *monitor)
  * not answer, and no other source could start or stop monitoring meanwhile
  * (obs-rust/obs-studio#7981). The new stream is installed only if the same
  * opening is still listed; otherwise the monitor was reset, stopped or freed
- * in between, and the new stream is closed. With `reset`, a failure is handled
- * as audio_monitor_reset() does; without, the monitor stays as it was. */
+ * in between, and the new stream is closed. With `reset`, a failure stops a
+ * monitor whose stream is terminal (stop_if_terminal()); without, the monitor
+ * stays as it was. */
 static void reopen_noted(struct pulse_out_reopen *list, size_t count, bool reset)
 {
 	for (size_t i = 0; i < count; i++) {
@@ -652,28 +653,32 @@ fail:
 	return NULL;
 }
 
-/* Opens the monitor again in place. When that fails, it stays as it was. */
-static bool audio_monitor_replace(struct audio_monitor *monitor)
-{
-	struct audio_monitor *new_monitor = pulse_out_zero_monitor();
-	bool opened = audio_monitor_init(new_monitor, pulse_out_source(monitor));
+/* The monitors obs_reset_audio_monitoring() asked to reset, with the
+ * monitors' lock held. */
+static struct pulse_out_reopen *reset_reopens;
+static size_t reset_reopen_count;
 
-	if (opened) {
-		audio_monitor_free(monitor);
-		pulse_out_install_monitor(monitor, new_monitor);
-		pulse_out_free_monitor(new_monitor);
-		audio_monitor_init_final(monitor);
-	} else {
-		audio_monitor_free(new_monitor);
-		pulse_out_free_monitor(new_monitor);
-	}
-	return opened;
-}
-
+/* With the monitors' lock held, as obs_reset_audio_monitoring() calls it: the
+ * monitor is only noted. audio_monitor_reset_finish() opens it again once the
+ * lock is released, since the server may not answer (obs-rust/obs-studio#7981). */
 void audio_monitor_reset(struct audio_monitor *monitor)
 {
-	if (!audio_monitor_replace(monitor))
-		stop_if_terminal(monitor);
+	reopen_note(&reset_reopens, &reset_reopen_count, monitor);
+}
+
+/* Without the monitors' lock: opens the noted monitors again. One that was
+ * stopped, reset or freed meanwhile gets its new stream closed; a failure is
+ * handled as before, by stop_if_terminal(). */
+void audio_monitor_reset_finish(void)
+{
+	pulse_out_monitors_lock();
+	struct pulse_out_reopen *list = reset_reopens;
+	size_t count = reset_reopen_count;
+	reset_reopens = NULL;
+	reset_reopen_count = 0;
+	pulse_out_monitors_unlock();
+
+	reopen_noted(list, count, true);
 }
 
 void audio_monitor_destroy(struct audio_monitor *monitor)
