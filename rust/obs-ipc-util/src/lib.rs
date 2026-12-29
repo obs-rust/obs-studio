@@ -1,5 +1,12 @@
-//! Rust port of the named-pipe server of `shared/ipc-util` (#7695): the
-//! end game capture listens on for the graphics hook's log messages.
+//! Rust port of the game capture helpers of #7695: the named-pipe server of
+//! `shared/ipc-util`, the end game capture listens on for the graphics
+//! hook's log messages, and the start of the inject helper process
+//! (`plugins/win-capture/inject-helper-start.h`).
+//!
+//! [`inject`] builds the helper's command line; [`ffi`] exports
+//! `obs_gc_start_inject_helper()`, which makes both paths absolute through
+//! libobs (`os_get_abs_path_ptr()`, as the C) and starts the helper. The
+//! caller in `game-capture.c.h` logs the failures it reports.
 //!
 //! [`message`] puts one pipe message back together from the reads it took
 //! and bounds it; it has no host code. The Windows server (an overlapped
@@ -25,6 +32,7 @@
 
 #[allow(unsafe_code)] // the C ABI shim
 pub mod ffi;
+pub mod inject;
 pub mod message;
 mod platform;
 

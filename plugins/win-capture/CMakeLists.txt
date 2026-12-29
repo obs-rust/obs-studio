@@ -64,6 +64,13 @@ target_link_libraries(
     advapi32
 )
 
+# The start of the inject helper (#7695): the hybrid build links the Rust
+# one, which comes with OBS::ipc-util's staticlib (rust/obs-ipc-util); the C
+# backend compiles the C. The condition is shared/ipc-util's.
+if(NOT (OBS_LIBOBS_BACKEND STREQUAL HYBRID AND "${OBS_PARENT_ARCHITECTURE}" STREQUAL "${CMAKE_VS_PLATFORM_NAME}"))
+  target_sources(win-capture PRIVATE build/win-capture.inject-helper-windows+.h.c)
+endif()
+
 # Remove once jansson has been fixed on obs-deps
 target_link_options(win-capture PRIVATE /IGNORE:4098)
 

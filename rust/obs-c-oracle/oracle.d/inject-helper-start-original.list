@@ -1,0 +1,1 @@
+inject-helper-start-original.inc|plugins/win-capture/inject-helper-start.c.h|#include "plugins/win-capture/build/win-capture-inject-helper.pch.h"
