@@ -57,7 +57,7 @@ bool obs_enum_sources_scene(const obs_source_t *source)
 	return source->info.type == OBS_SOURCE_TYPE_SCENE;
 }
 
-/* A canvas's own sources (name order). */
+/* A canvas's own sources, a registry of obs-core (#7702). */
 void obs_enum_sources_canvas_lock(obs_canvas_t *canvas);
 void obs_enum_sources_canvas_lock(obs_canvas_t *canvas)
 {
@@ -70,16 +70,10 @@ void obs_enum_sources_canvas_unlock(obs_canvas_t *canvas)
 	pthread_mutex_unlock(&canvas->sources_mutex);
 }
 
-obs_source_t *obs_enum_sources_canvas_first(const obs_canvas_t *canvas);
-obs_source_t *obs_enum_sources_canvas_first(const obs_canvas_t *canvas)
+void **obs_enum_sources_canvas_registry(obs_canvas_t *canvas);
+void **obs_enum_sources_canvas_registry(obs_canvas_t *canvas)
 {
-	return canvas->sources;
-}
-
-obs_source_t *obs_enum_sources_canvas_next(const obs_source_t *source);
-obs_source_t *obs_enum_sources_canvas_next(const obs_source_t *source)
-{
-	return (obs_source_t *)source->context.hh.next;
+	return &canvas->sources_registry;
 }
 
 /* The core's named canvases (name order). */

@@ -177,7 +177,7 @@ fn original_c_is_the_characterized_walk() {
     // Canvas 1's own table, reversed; a non-scene skipped, a stop releases.
     assert_eq!(
         original(&[SCENE, 0, GROUP], SCENES, stop(0)),
-        "L1gc+cc2rcU1"
+        "L1gc+U1cc2rc"
     );
 }
 

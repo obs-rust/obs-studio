@@ -2,8 +2,8 @@
 
 /* Private adapters for the Rust obs_canvas_insert_source() and
  * obs_canvas_remove_source() (obs-core::canvas_source_list, #6604): the source
- * and canvas layouts, the references, the canvas name table, the signals and
- * the scene enumerations stay C. The original is in obs-canvas-source-list.c.h
+ * and canvas layouts, the references, the signals and the scene enumerations
+ * stay C; the canvas's list is a registry of obs-core (#7702). The original is in obs-canvas-source-list.c.h
  * (group libobs.ported-canvas-source-list). */
 
 /* What obs_canvas_source_list_leave_dying() did. */
@@ -67,7 +67,13 @@ void obs_canvas_source_list_set_weak(obs_source_t *source, obs_canvas_t *canvas)
 
 void obs_canvas_source_list_insert_name(obs_canvas_t *canvas, obs_source_t *source)
 {
-	obs_context_data_insert_name(&source->context, &canvas->sources_mutex, &canvas->sources);
+	pthread_mutex_t *link = obs_source_canvas_link_mutex(source);
+
+	/* Before the insert: once listed, another thread can take it out. */
+	pthread_mutex_lock(link);
+	source->listed_in_canvas = true;
+	pthread_mutex_unlock(link);
+	obs_canvas_registry_insert(&canvas->sources_registry, &canvas->sources_mutex, &source->context);
 }
 
 void obs_canvas_source_list_signal(const char *signal, obs_canvas_t *canvas, obs_source_t *source)
@@ -90,11 +96,11 @@ void obs_canvas_source_list_release_weak(obs_weak_canvas_t *weak)
 	obs_weak_canvas_release(weak);
 }
 
-/* The caller holds canvas->sources_mutex and the source is in the table. */
+/* The caller holds canvas->sources_mutex and the source is in the list. */
 static void obs_canvas_source_list_unlist(obs_canvas_t *canvas, obs_source_t *source)
 {
-	obs_context_data_remove_name(&source->context, &canvas->sources_mutex, &canvas->sources);
-	source->context.hh.tbl = NULL;
+	obs_canvas_registry_remove(&canvas->sources_registry, &source->context);
+	source->listed_in_canvas = false;
 }
 
 /* False when another thread took the source out of the canvas's list. A private
@@ -103,7 +109,7 @@ static void obs_canvas_source_list_unlist(obs_canvas_t *canvas, obs_source_t *so
 bool obs_canvas_source_list_remove_name(obs_canvas_t *canvas, obs_source_t *source)
 {
 	pthread_mutex_lock(&canvas->sources_mutex);
-	bool listed = obs_canvas_lists_source(canvas, source);
+	bool listed = obs_canvas_registry_contains(&canvas->sources_registry, &source->context);
 	if (listed)
 		obs_canvas_source_list_unlist(canvas, source);
 	pthread_mutex_unlock(&canvas->sources_mutex);
@@ -113,8 +119,8 @@ bool obs_canvas_source_list_remove_name(obs_canvas_t *canvas, obs_source_t *sour
 /* Takes the source out of the list of a canvas that has no strong reference
  * left. obs_canvas_destroy() frees that canvas once it has emptied the list,
  * and before that it takes each listed source's link mutex, with sources_mutex
- * held, to clear hh.tbl (obs_canvas_lifecycle_source_unlisted()). So while this
- * holds the link mutex and hh.tbl is set, the canvas is still there. The two
+ * held, to clear listed_in_canvas (obs_canvas_lifecycle_source_unlisted()). So
+ * while this holds the link mutex and listed_in_canvas is set, the canvas is still there. The two
  * locks are taken in the opposite order here, so the second one is only tried
  * (#7744). */
 enum obs_canvas_source_list_leave obs_canvas_source_list_leave_dying(obs_source_t *source, obs_weak_canvas_t *weak)
@@ -123,7 +129,7 @@ enum obs_canvas_source_list_leave obs_canvas_source_list_leave_dying(obs_source_
 	pthread_mutex_t *link = obs_source_canvas_link_mutex(source);
 
 	pthread_mutex_lock(link);
-	if (weak && source->canvas == weak && source->context.hh.tbl) {
+	if (weak && source->canvas == weak && source->listed_in_canvas) {
 		obs_canvas_t *canvas = weak->canvas;
 		if (pthread_mutex_trylock(&canvas->sources_mutex) == 0) {
 			obs_canvas_source_list_unlist(canvas, source);

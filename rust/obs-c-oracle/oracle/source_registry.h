@@ -18,6 +18,10 @@ struct oracle_source_registry_ops {
 	bool (*contains)(bool public_only, const struct obs_context_data *context);
 	struct obs_context_data *(*find)(bool public_only, const char *key);
 	struct obs_context_data *(*walk)(bool public_only, uint64_t *place);
+	/* `registry` is the address of canvas->sources_registry. */
+	void (*canvas_insert)(void **registry, struct obs_context_data *context, const char *key);
+	void (*canvas_remove)(void **registry, struct obs_context_data *context);
+	struct obs_context_data *(*canvas_first)(void **registry);
 };
 
 /* The calls, the same for every thread. */
@@ -30,6 +34,10 @@ void oracle_source_registry_sync(void);
 /* Take every source out, and end the use. */
 void oracle_source_registry_end(void);
 size_t oracle_source_registry_count(bool public_only);
+/* The same for one canvas: list in its registry what the hash links of its
+ * table list, and empty the registry again. */
+void oracle_canvas_registry_fill(struct obs_canvas *canvas);
+void oracle_canvas_registry_end(struct obs_canvas *canvas);
 /* obs_source_registry_walk() of the C reference, over the hash tables of the
  * core in use. */
 struct obs_context_data *oracle_source_registry_original_walk(bool public_only, uint64_t *place);

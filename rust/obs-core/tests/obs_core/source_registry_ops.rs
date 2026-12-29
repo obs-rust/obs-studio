@@ -8,6 +8,8 @@ use obs_core::ffi::context_names::obs_context_name_hints_forget;
 use obs_core::ffi::context_registry::{Held, Kind, obs_context_data, obs_source_registry_walk};
 
 type Context = *mut obs_context_data;
+/// `&canvas->sources_registry`.
+type Slot = *mut *mut c_void;
 
 #[repr(C)]
 struct Ops {
@@ -16,6 +18,9 @@ struct Ops {
     contains: unsafe extern "C" fn(bool, *const obs_context_data) -> bool,
     find: unsafe extern "C" fn(bool, *const c_char) -> Context,
     walk: unsafe extern "C" fn(bool, *mut u64) -> Context,
+    canvas_insert: unsafe extern "C" fn(Slot, Context, *const c_char),
+    canvas_remove: unsafe extern "C" fn(Slot, Context),
+    canvas_first: unsafe extern "C" fn(Slot) -> Context,
 }
 
 unsafe extern "C" {
@@ -64,12 +69,35 @@ unsafe extern "C" fn find(public_only: bool, key: *const c_char) -> Context {
         .map_or(ptr::null_mut(), |found| found.as_ptr().cast())
 }
 
+/// The registry of one canvas of a fixture.
+fn canvas(registry: Slot) -> Held {
+    // SAFETY: the fixture's canvas, which only this thread uses.
+    unsafe { Held::of_canvas(NonNull::new(registry).expect("a registry")) }
+}
+
+unsafe extern "C" fn canvas_insert(registry: Slot, context: Context, key: *const c_char) {
+    canvas(registry).insert(object(context), bytes(key));
+}
+
+unsafe extern "C" fn canvas_remove(registry: Slot, context: Context) {
+    canvas(registry).remove(object(context));
+}
+
+unsafe extern "C" fn canvas_first(registry: Slot) -> Context {
+    canvas(registry)
+        .at(Place::default())
+        .map_or(ptr::null_mut(), |(_, first)| first.as_ptr().cast())
+}
+
 static OPS: Ops = Ops {
     insert,
     remove,
     contains,
     find,
     walk: obs_source_registry_walk,
+    canvas_insert,
+    canvas_remove,
+    canvas_first,
 };
 
 /// Give the oracles the calls. They are the same each time.

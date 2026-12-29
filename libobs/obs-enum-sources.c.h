@@ -45,27 +45,45 @@ void obs_enum_sources(bool (*enum_proc)(void *, obs_source_t *), void *param)
 	}
 }
 
-void obs_canvas_enum_scenes(obs_canvas_t *canvas, bool (*enum_proc)(void *, obs_source_t *), void *param)
+/* The first source at place `*from` of the canvas or after it that has a
+ * reference left, with a new one. `*from` is the place after it then. A rename moves a source to the end of the
+ * table, so its order is not that of the places. */
+static obs_source_t *canvas_source_alive(obs_canvas_t *canvas, uint64_t *from)
 {
-	obs_source_t *source;
+	obs_source_t *alive = NULL;
 
 	pthread_mutex_lock(&canvas->sources_mutex);
-
-	source = canvas->sources;
-	while (source) {
-		obs_source_t *s = obs_source_get_ref(source);
-		if (s) {
-			if (source->info.type == OBS_SOURCE_TYPE_SCENE && !enum_proc(param, s)) {
-				obs_source_release(s);
-				break;
-			}
-			obs_source_release(s);
+	while (!alive) {
+		obs_source_t *first = NULL;
+		for (obs_source_t *s = canvas->sources; s; s = (obs_source_t *)s->context.hh.next) {
+			if (s->canvas_order >= *from && (!first || s->canvas_order < first->canvas_order))
+				first = s;
 		}
-
-		source = (obs_source_t *)source->context.hh.next;
+		if (!first)
+			break;
+		*from = first->canvas_order + 1;
+		alive = obs_source_get_ref(first);
 	}
-
 	pthread_mutex_unlock(&canvas->sources_mutex);
+	return alive;
+}
+
+/* The callback and the release run without the mutex (#8020). A scene can leave
+ * the canvas meanwhile, so the walk goes on from its place, not its link. */
+void obs_canvas_enum_scenes(obs_canvas_t *canvas, bool (*enum_proc)(void *, obs_source_t *), void *param)
+{
+	uint64_t place = 0;
+	obs_source_t *source = canvas_source_alive(canvas, &place);
+
+	while (source) {
+		obs_source_t *next = NULL;
+
+		if (source->info.type != OBS_SOURCE_TYPE_SCENE || enum_proc(param, source))
+			next = canvas_source_alive(canvas, &place);
+
+		obs_source_release(source);
+		source = next;
+	}
 }
 
 static inline void obs_enum_uuid(void *pstart, pthread_mutex_t *mutex, bool (*enum_proc)(void *, void *), void *param)

@@ -2,4 +2,5 @@
 
 #include "libobs/build/libobs.pch.h"
 
+#include "libobs/obs-canvas-registry-reference.c.h"
 #include "libobs/obs-canvas-source-list.c.h"

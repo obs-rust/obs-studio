@@ -679,6 +679,22 @@ void oracle_source_registry_end(void)
 	cr_sources_core = NULL;
 }
 
+void oracle_canvas_registry_fill(struct obs_canvas *canvas)
+{
+	for (struct obs_source *s = canvas->sources; s; s = (struct obs_source *)s->context.hh.next)
+		cr_sources_ops->canvas_insert(&canvas->sources_registry, &s->context, s->context.name);
+}
+
+void oracle_canvas_registry_end(struct obs_canvas *canvas)
+{
+	struct obs_context_data *context;
+
+	while ((context = cr_sources_ops->canvas_first(&canvas->sources_registry)) != NULL)
+		cr_sources_ops->canvas_remove(&canvas->sources_registry, context);
+	if (canvas->sources_registry)
+		abort();
+}
+
 size_t oracle_source_registry_count(bool public_only)
 {
 	uint64_t place = 0;

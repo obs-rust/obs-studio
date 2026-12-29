@@ -29,7 +29,8 @@ unsafe extern "C" {
     fn obs_context_lookup_lock(kind: u32, canvas: *mut Context);
     fn obs_context_lookup_unlock(kind: u32, canvas: *mut Context);
     fn obs_context_lookup_find_uuid(kind: u32, uuid: *const c_char) -> *mut Context;
-    fn obs_context_lookup_first(kind: u32, canvas: *mut Context) -> *mut Context;
+    fn obs_context_lookup_first() -> *mut Context;
+    fn obs_context_lookup_canvas_registry(kind: u32, canvas: *mut Context) -> *mut *mut c_void;
     fn obs_context_lookup_has_hash_table(first: *const Context) -> bool;
     fn obs_context_lookup_hash_find(first: *mut Context, name: *const c_char) -> *mut Context;
     fn obs_context_lookup_is_private(context: *const Context) -> bool;
@@ -56,7 +57,7 @@ impl Kind {
         }
     }
 
-    /// `canvas->sources` and its mutex.
+    /// The sources of `canvas` and its mutex.
     fn on(canvas: *mut Context) -> Self {
         Self {
             kind: CANVAS_SOURCES,
@@ -72,6 +73,14 @@ impl Kind {
         let kind = match self.kind {
             SOURCES => context_registry::Kind::Source,
             PUBLIC_SOURCES => context_registry::Kind::PublicSource,
+            MAIN_CANVAS_SOURCES | CANVAS_SOURCES => {
+                // SAFETY: the main canvas of an initialized core, or the
+                // caller's live one, whose mutex this thread holds.
+                return unsafe {
+                    let state = obs_context_lookup_canvas_registry(self.kind, self.canvas);
+                    NonNull::new(state).map(|state| Held::of_canvas(state))
+                };
+            }
             _ => return None,
         };
         // SAFETY: the caller of the shim passes an initialized core.
@@ -142,7 +151,7 @@ impl crate::registry_by_name::NameRegistry for Kind {
         match unsafe { self.registry() } {
             Some(sources) => sources.at(Place::default()).map(|(_, first)| first),
             // SAFETY: as above.
-            None => NonNull::new(unsafe { obs_context_lookup_first(self.kind, self.canvas) }),
+            None => NonNull::new(unsafe { obs_context_lookup_first() }),
         }
     }
 

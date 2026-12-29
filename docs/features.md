@@ -2275,6 +2275,12 @@ area.
   [#359](https://github.com/obs-rust/obs-studio/issues/359), PR
   [#360](https://github.com/obs-rust/obs-studio/pull/360), upstream
   [obsproject/obs-studio#13249](https://github.com/obsproject/obs-studio/issues/13249).
+- Another way for OBS to hang is gone: listing the scenes of a canvas, as
+  saving, removing a scene and plugins do, no longer keeps other threads from
+  using the canvas until it is done. A scene that was just removed is no longer
+  visited, and a renamed scene keeps its place in the list. *All*, pending
+  merge. Issues [#8020](https://github.com/obs-rust/obs-studio/issues/8020) and
+  [#7702](https://github.com/obs-rust/obs-studio/issues/7702).
 - In Advanced output mode, "Ignore streaming service setting
   recommendations" keeps your encoder settings, such as CQP or CRF. *All*,
   2026-10-12. Issue

@@ -1469,6 +1469,12 @@ struct obs_canvas {
 
 	/* Hash table containing scenes (and groups) associated with this canvas */
 	struct obs_source *sources;
+	/* The same list in the hybrid, where `sources` stays NULL: a registry of
+	 * obs-core (#7702), under sources_mutex too. */
+	void *sources_registry;
+	/* C reference only: the canvas_order of the next source, for
+	 * obs_canvas_enum_scenes(). Guarded by sources_mutex. */
+	uint64_t next_canvas_order;
 	pthread_mutex_t sources_mutex;
 
 	/* For now, canvas objects mainly act as a proxy for the existing view and video mix objects,
@@ -1855,6 +1861,13 @@ struct obs_source {
 	/* canvas this source belongs to (only used for scenes);
 	 * guarded by obs_source_canvas_link_mutex() */
 	obs_weak_canvas_t *canvas;
+	/* Hybrid only: the source is in the list of a canvas, which is then not
+	 * freed yet. The canvas's destroy clears it under
+	 * obs_source_canvas_link_mutex(). */
+	bool listed_in_canvas;
+	/* C reference only: the source's place in its canvas, which a rename
+	 * does not change. */
+	uint64_t canvas_order;
 };
 
 /* The lock on source->canvas: the source's rename mutex, which is taken last
@@ -1865,13 +1878,14 @@ static inline pthread_mutex_t *obs_source_canvas_link_mutex(const obs_source_t *
 	return (pthread_mutex_t *)(uintptr_t)&source->context.rename_cache_mutex;
 }
 
-/* Whether the source is in the canvas's name table. The caller holds
- * canvas->sources_mutex. In the hybrid a source that leaves a canvas's table
- * gets hh.tbl = NULL, so a table freed and allocated again cannot match. */
-static inline bool obs_canvas_lists_source(const obs_canvas_t *canvas, const obs_source_t *source)
-{
-	return canvas->sources && source->context.hh.tbl == canvas->sources->context.hh.tbl;
-}
+/* The registry of one canvas's sources (obs-core, #7702). `registry` is the
+ * address of canvas->sources_registry. The caller of all but the insert holds
+ * canvas->sources_mutex; the insert takes it. */
+extern void obs_canvas_registry_insert(void **registry, pthread_mutex_t *mutex, struct obs_context_data *context);
+extern void obs_canvas_registry_remove(void **registry, struct obs_context_data *context);
+extern bool obs_canvas_registry_contains(void **registry, struct obs_context_data *context);
+/* Takes the oldest source out; NULL when there is none. */
+extern struct obs_context_data *obs_canvas_registry_take(void **registry);
 
 /* Borrowed field addresses only; no locking, type validation or references.
  * The caller keeps the filter live and synchronizes exactly as for the C getters. */

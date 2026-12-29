@@ -11,14 +11,14 @@
 //! Plus what the C test cannot see: the exact order of every read and call
 //! (the head and each next read under the lock, except the canvases' head,
 //! which the original reads before locking; the callback and the release of
-//! `obs_enum_sources()` without the lock; the private flag, input type and group id asked of a
+//! `obs_enum_sources()` and `obs_canvas_enum_scenes()` without the lock; the private flag, input type and group id asked of a
 //! referenced source in that order), uthash's next read before each
 //! callback of the unreferenced walks, an input whose id is the group's
 //! called back twice, and the scene type asked of every referenced entry of
 //! a canvas.
 use obs_core::context_registry::{Place, Registry};
 use obs_core::enum_sources::{
-    Referenced, Scenes, Sources, Table, canvas_enum_scenes, enum_canvases, enum_sources,
+    Scenes, Sources, Table, canvas_enum_scenes, enum_canvases, enum_sources,
 };
 use obs_core::source_walk::{self, Listed, each};
 
@@ -234,8 +234,9 @@ impl Host {
     }
 }
 
-impl Referenced for Host {
-    fn get_ref(&mut self, entry: usize) -> Option<usize> {
+impl source_walk::Sources for Host {
+    type Strong = usize;
+    fn strong(&mut self, entry: usize) -> Option<usize> {
         self.assert_locked("get_ref");
         let e = &mut self.entries[entry];
         let got = e.refs > -1;
@@ -244,17 +245,6 @@ impl Referenced for Host {
         }
         self.events.push(Event::GetRef(entry, got));
         got.then_some(entry)
-    }
-    fn release(&mut self, entry: usize) {
-        self.assert_locked("release");
-        self.released_entry(entry);
-    }
-}
-
-impl source_walk::Sources for Host {
-    type Strong = usize;
-    fn strong(&mut self, source: usize) -> Option<usize> {
-        self.get_ref(source)
     }
 }
 
@@ -282,6 +272,12 @@ impl Sources for Host {
 }
 
 impl Scenes for Host {
+    fn call(&mut self, source: usize) -> bool {
+        Sources::call(self, source)
+    }
+    fn give_back(&mut self, source: usize) {
+        Sources::give_back(self, source);
+    }
     fn scene(&mut self, source: usize) -> bool {
         self.events.push(Event::Scene(source));
         self.entries[source].kind == Kind::Scene
@@ -615,39 +611,44 @@ fn canvas_enum_scenes_step_order() {
         host.events,
         [
             Lock,
-            First(1),
             GetRef(0, true),
+            Unlock,
             Scene(0),
             Visit(0),
-            Release(0),
-            Next(0),
+            Lock,
             GetRef(1, false),
-            Next(1),
             GetRef(2, true),
+            Unlock,
+            Release(0),
             Scene(2),
-            Release(2),
-            Next(2),
+            Lock,
             GetRef(3, true),
+            Unlock,
+            Release(2),
             Scene(3),
             Visit(3),
-            Release(3),
-            Next(3),
+            Lock,
             Unlock,
+            Release(3),
         ]
     );
-    // A stop releases, then unlocks without reading on.
+    // A stop releases without reading on.
     let mut stop = Host::stopping(&[entry(Kind::Scene); 2], 1);
     stop.scenes();
     assert_eq!(
         stop.events,
         [
             Lock,
-            First(1),
             GetRef(0, true),
+            Unlock,
             Scene(0),
             Visit(0),
             Release(0),
-            Unlock
         ]
     );
+    // A scene that leaves the canvas in its callback does not end the walk.
+    let mut leaving = Host::new(&[entry(Kind::Scene); 3]);
+    leaving.unlink_at = Some(0);
+    leaving.scenes();
+    assert_eq!(leaving.visited(), [0, 1, 2]);
 }

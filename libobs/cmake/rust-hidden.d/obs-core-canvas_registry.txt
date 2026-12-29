@@ -1,0 +1,6 @@
+# The registry of a canvas's sources (#7702): the C adapters of the canvas's list
+# and lifecycle call it inside libobs; declared in obs-internal.h without EXPORT.
+obs_canvas_registry_contains
+obs_canvas_registry_insert
+obs_canvas_registry_remove
+obs_canvas_registry_take

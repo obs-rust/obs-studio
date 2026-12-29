@@ -151,6 +151,25 @@ unsafe fn live(table: Option<NonNull<c_void>>) -> Live<'static> {
     }
 }
 
+/// [`obs_context_data_insert_name`] for a registry that no table address names:
+/// one canvas's sources.
+///
+/// # Safety
+/// `context` is live and in no registry of names; `mutex` is initialized and
+/// guards `registry`.
+pub(crate) unsafe fn insert_in(
+    registry: Held,
+    context: NonNull<obs_context_data>,
+    mutex: NonNull<pthread_mutex_t>,
+) {
+    let mut host = Live {
+        tables: PhantomData,
+        registry: Some(registry),
+    };
+    // With a registry, the host does not use the table's address.
+    context_table_names::insert(&mut host, context, mutex, NonNull::dangling());
+}
+
 /// Same contract as C `obs_context_data_insert_name`: store `mutex` in the
 /// context, then under it add the context to the table at `pfirst`, after
 /// renaming it when its name is already in that table.

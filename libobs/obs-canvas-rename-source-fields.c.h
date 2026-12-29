@@ -2,11 +2,11 @@
 
 /* Private adapters for the Rust obs_canvas_rename_source()
  * (obs-core::canvas_rename_source, #6593): the source and canvas layouts, the
- * canvas name table and the signal handlers stay C. The original is in
+ * canvas's mutex and the signal handlers stay C. The original is in
  * obs-canvas-rename-source.c.h (group libobs.ported-canvas-rename-source). */
 
 obs_canvas_t *obs_canvas_rename_source_canvas(obs_source_t *source);
-/* A rename inside a name table the caller has locked. */
+/* A rename inside a registry the caller has locked: `phead` is its address. */
 typedef void (*obs_canvas_rename_source_setname_t)(struct obs_context_data *context, const char *name, void *phead,
 						   struct obs_context_names *names);
 bool obs_canvas_rename_source_set(obs_source_t *source, const char *name, obs_canvas_t *canvas,
@@ -29,9 +29,9 @@ bool obs_canvas_rename_source_set(obs_source_t *source, const char *name, obs_ca
 				  struct obs_context_names *names, obs_canvas_rename_source_setname_t setname)
 {
 	pthread_mutex_lock(&canvas->sources_mutex);
-	bool listed = obs_canvas_lists_source(canvas, source);
+	bool listed = obs_canvas_registry_contains(&canvas->sources_registry, &source->context);
 	if (listed)
-		setname(&source->context, name, &canvas->sources, names);
+		setname(&source->context, name, &canvas->sources_registry, names);
 	pthread_mutex_unlock(&canvas->sources_mutex);
 	return listed;
 }

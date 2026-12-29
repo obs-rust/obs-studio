@@ -8,7 +8,10 @@ void obs_canvas_insert_source(obs_canvas_t *canvas, obs_source_t *source)
 		obs_canvas_remove_source(source);
 
 	source->canvas = obs_canvas_get_weak_canvas(canvas);
+	pthread_mutex_lock(&canvas->sources_mutex);
+	source->canvas_order = canvas->next_canvas_order++;
 	obs_context_data_insert_name(&source->context, &canvas->sources_mutex, &canvas->sources);
+	pthread_mutex_unlock(&canvas->sources_mutex);
 	canvas_dosignal_source("source_add", canvas, source);
 }
 
