@@ -1,6 +1,7 @@
 """Every remote Rust consumer uses soldr's managed rustc wrapper (#3437, #6876)
 while keeping Actions build-cache archive transfer off for the 10 GB ci.toml budget.
-The store reaches hosted runners through the remote tiers instead (#7241)."""
+Forge Dell runners cache natively on local NVMe disk (`persistent-root`), and
+hosted/non-Linux runners use `fleet-cache: auto` (S3 retired in #8233)."""
 
 import json
 import re
@@ -24,27 +25,35 @@ WORKFLOWS = ("build-project.yaml", "release-rust.yaml")
 SETUP_SOLDR_PIN = "4e8ca709287ad3cb2d95284f3f582596d8de2d06"
 SOLDR_VERSION = "0.9.70"
 
-# Trust model (#7241, #7242): pull requests restore and never write a remote
-# tier. Master writes everything. A merge-queue run (its gh-readonly-queue ref)
-# writes the remote tiers (`auto` lets setup-soldr's S3 gate save) while `auto`
-# still keeps its Actions saves off, because that ref is not the default branch.
+# Trust model (#7241, #7242, #8233): pull requests restore and never write a
+# remote tier. Master writes everything. A merge-queue run (its
+# gh-readonly-queue ref) writes the fleet remote tier while `auto` still keeps
+# Actions build-cache saves off, because that ref is not the default branch.
 QUEUE = "startsWith(github.ref, 'refs/heads/gh-readonly-queue/')"
 SAVE_CACHE_REMOTE = f"${{{{ github.ref == 'refs/heads/master' && 'true' || {QUEUE} && 'auto' || 'false' }}}}"
 FLEET_CACHE_PUBLISH = f"${{{{ (github.ref == 'refs/heads/master' || {QUEUE}) && 'auto' || 'off' }}}}"
 # Each step env line names its credential; a Dell-capable step may blank the
 # secrets for a pool PR (`inputs.mq-heavy-labels`), as ci.yml does.
 REMOTE_TIER_ENV = {
-    "SOLDR_S3_CACHE_ACCESS_KEY": "secrets.SOLDR_S3_CACHE_ACCESS_KEY",
-    "SOLDR_S3_CACHE_SECRET_KEY": "secrets.SOLDR_S3_CACHE_SECRET_KEY",
     "FLEET_CACHE_URL": "vars.FLEET_CACHE_URL",
     "FLEET_CACHE_TOKEN": "secrets.FLEET_CACHE_TOKEN",
 }
+RETIRED_S3_TOKENS = (
+    "s3-bucket",
+    "s3-endpoint",
+    "s3-region",
+    "s3-cache-limit",
+    "SOLDR_S3_CACHE_ACCESS_KEY",
+    "SOLDR_S3_CACHE_SECRET_KEY",
+    "digitaloceanspaces",
+)
 # The lanes with a cache floor (ci/cache-floors.toml) and the setup-soldr step
-# whose remote-tier restore makes their Rust counter warm.
+# whose remote-tier or Forge persistent-root cache makes their Rust counter warm.
 FLOOR_LANES = ("fast-gate", "rust-tests-macos-build", "rust-tests-windows", "tier2-linux-build")
 # Fast Gate's mode: off when its scope step found no Rust work (#7330).
 SCOPED_VERIFY = "${{ steps.rust-scope.outputs.compiles == 'false' && 'off' || 'warn' }}"
 RUST_WARM = "steps.setup-soldr.outputs.build-cache-matched-key != ''"
+PERSISTENT_ROOT_WARM = "steps.setup-soldr.outputs.persistent-root != ''"
 
 
 def setup_soldr_steps(name: str) -> list[str]:
@@ -139,18 +148,23 @@ class RustCachePolicyTest(unittest.TestCase):
         self.assertIn("from soldr_bootstrap import", push)
         self.assertNotRegex(push, r"0\.9\.\d+")
 
-    def test_every_rust_consumer_has_both_remote_build_cache_tiers(self):
-        """#7241: fleet (primary, the tier a merge_group run publishes to) and
-        S3 (provisioned fallback) on every call site; PRs only read them."""
+    def test_every_rust_consumer_uses_fleet_cache_and_no_s3(self):
+        """#8233: S3 build cache is retired across every setup-soldr callsite;
+        all 17 callsites retain build-cache: false and fleet-cache: auto."""
+        for path in sorted((ROOT / ".github/workflows").glob("*.y*ml")):
+            for index, step in enumerate(setup_soldr_steps(path.name), 1):
+                for token in RETIRED_S3_TOKENS:
+                    with self.subTest(workflow=path.name, callsite=index, token=token):
+                        self.assertNotIn(token, step, f"Retired S3 token {token!r} found in {path.name}")
+
         found = 0
         for name in WORKFLOWS:
             for step in setup_soldr_steps(name):
                 found += 1
                 with self.subTest(workflow=name, callsite=found):
+                    self.assertRegex(step, r"(?m)^          build-cache: false$")
                     self.assertRegex(step, r"(?m)^          fleet-cache: auto$")
                     self.assertIn(f"          fleet-cache-publish: {FLEET_CACHE_PUBLISH}\n", step)
-                    self.assertRegex(step, r"(?m)^          s3-bucket: forge-ci$")
-                    self.assertRegex(step, r"(?m)^          s3-endpoint: nyc3\.digitaloceanspaces\.com$")
                     self.assertIn(f"          save-cache-remote: {SAVE_CACHE_REMOTE}\n", step)
                     self.assertNotRegex(step, r"(?m)^          save-cache: ")
                     for var, source in REMOTE_TIER_ENV.items():
@@ -158,6 +172,17 @@ class RustCachePolicyTest(unittest.TestCase):
                         self.assertIsNotNone(line, f"{var} is not passed to the step")
                         self.assertIn(source, line[1])
         self.assertEqual(found, 17)
+
+    def test_cache_probe_retires_s3_phase(self):
+        """#8233: cache-probe workflow and script no longer probe S3."""
+        probe_wf = (ROOT / ".github/workflows/cache-probe.yml").read_text()
+        for token in ("skip_s3", "PROBE_S3_", "SOLDR_S3_CACHE_", "digitaloceanspaces", "--skip-s3"):
+            with self.subTest(file="cache-probe.yml", token=token):
+                self.assertNotIn(token, probe_wf)
+        probe_py = (ROOT / "ci/cache_probe.py").read_text()
+        for token in ("probe_s3", "skip_s3", "--skip-s3", "PROBE_S3_", "SOLDR_S3_CACHE_"):
+            with self.subTest(file="ci/cache_probe.py", token=token):
+                self.assertNotIn(token, probe_py)
 
     def test_setup_soldr_actions_families_are_declared(self):
         """The janitor deletes any cache no family matches (#3166). The pinned
@@ -167,9 +192,9 @@ class RustCachePolicyTest(unittest.TestCase):
         prefixes = {fam.get("prefix") for fam in families.values()}
         self.assertIn("solo-toolchain-v4-", prefixes)
 
-    def test_floor_lanes_count_a_remote_tier_restore_as_warm(self):
-        """The cache floor (#7247) only judges a lane warm when told so; a fleet
-        or S3 restore is what makes the Rust counter warm now."""
+    def test_floor_lanes_count_remote_and_persistent_root_as_warm(self):
+        """The cache floor (#7247, #8233) counts both a remote-tier restore and
+        a Forge local NVMe persistent-root cache as warm for the Rust counter."""
         text = (ROOT / ".github/workflows/build-project.yaml").read_text()
         for lane in FLOOR_LANES:
             with self.subTest(lane=lane):
@@ -177,7 +202,10 @@ class RustCachePolicyTest(unittest.TestCase):
                 warm = re.search(r"(?m)^          warm: (.*)$", ledger)
                 self.assertIsNotNone(warm, f"{lane} passes no warm: to its cache floor")
                 self.assertIn(RUST_WARM, warm[1])
+                self.assertIn(PERSISTENT_ROOT_WARM, warm[1])
                 self.assertIn("'rust'", warm[1])
+                if lane == "tier2-linux-build":
+                    self.assertIn("'native'", warm[1])
                 # The job holding this ledger step: from its `  <job-id>:` header on.
                 job = re.split(r"(?m)^  [A-Za-z0-9_-]+:\n", text.split(f"          lane: {lane}\n", 1)[0])[-1]
                 steps = [s for s in re.split(r"(?m)^      - ", job) if "setup-soldr@" in s]

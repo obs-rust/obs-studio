@@ -129,17 +129,25 @@ Rust compiles go through soldr's managed zccache wrapper in every workflow:
 no workflow sets `SOLDR_RUSTC_WRAPPER=none` (#3437, #6876;
 `ci/test_rust_cache_policy.py` fails one that does). All seventeen
 setup-soldr call sites set `build-cache: false`, which keeps the compiler
-store out of the 10 GB Actions cache budget, and carry it on the two remote
-tiers instead (#7241): the fleet cache (`fleet-cache: auto`, forge-ci/cache)
-and S3 (`s3-bucket: forge-ci`, DO Spaces). Since forge-ci/setup-soldr#797,
-`build-cache: false` turns off only the Actions transport. Pull requests
-restore the remote tiers and never write them (`save-cache-remote: false`,
-`fleet-cache-publish: off`). Master writes everything. A merge-group run
-writes the remote tiers (`save-cache-remote: auto`), and its Actions saves
-stay off because its `gh-readonly-queue` ref is not the default branch. The
-fleet service answers 503 until forge-ci/signal.forge-ci.com#301 lands, so
-each fleet restore is a logged miss and S3 serves the store. A remote-tier
-restore sets the Rust counter warm for the cache floors below. Cook, registry
+store out of the 10 GB Actions cache budget. On Forge Dell NVMe runners,
+Forge-native local disk caching is the primary cache architecture (#8233):
+`setup-soldr` auto-detects the host's `persistent-root` btrfs node cache
+(`FORGE_NODE_CACHE`, `SETUP_SOLDR_PERSISTENT_CHECKPOINT=boot`), reuses the
+slot/host cook store (`SETUP_SOLDR_SHARED_COOK_STORE`) and read-only
+toolchain/cargo CAS (`SOLDR_TOOLCHAIN_LOWER`), and cargo workspace jobs reuse
+the leader's compiled seed under `SOLDRIX_WORKSPACE` alongside
+`SOLDR_CACHE_LIFECYCLE=job` and `ZCCACHE_STAGED_REFLINK_DIR` — with zero
+network tarball round-trips. On hosted, non-Linux, and fork runners (where no
+Forge local disk exists), `fleet-cache: auto` (`forge-ci/cache`, failing open
+when unavailable) plus the Actions foundation layers (cook, cargo-registry,
+toolchain, verdicts) serve the build; DigitalOcean Spaces S3 was retired in
+#8233. Pull requests restore the remote tier and never write it
+(`save-cache-remote: false`, `fleet-cache-publish: off`). Master writes
+everything; a merge-group run writes the fleet tier (`save-cache-remote: auto`,
+`fleet-cache-publish: auto`), while its Actions saves stay off because its
+`gh-readonly-queue` ref is not the default branch. Either a remote-tier
+restore (`build-cache-matched-key`) or a Forge `persistent-root` local disk
+store sets the Rust counter warm for the cache floors below. Cook, registry
 and toolchain layers are kept (the
 Tier 2 builds set `prebuild-deps: none`: Linux compiles Rust only in
 Corrosion's own target dir, #3027, and macOS/Windows only there and in

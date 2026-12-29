@@ -284,27 +284,18 @@ jobs:
           verify-compile-cache: warn
           prebuild-deps-flags: --release
           cache-key-suffix: ${{ matrix.os == 'linux' && 'linux-host-v3' || '' }}
-          # PRs restore the remote tiers and never write them; master writes
+          # PRs restore the remote tier and never write it; master writes
           # everything; a merge-queue run (its gh-readonly-queue ref) writes the
-          # fleet and S3 tiers, and auto keeps its Actions saves off (#7241).
+          # fleet tier, and auto keeps its Actions saves off (#7241, #8233).
           save-cache-remote: ${{ github.ref == 'refs/heads/master' && 'true' || startsWith(github.ref, 'refs/heads/gh-readonly-queue/') && 'auto' || 'false' }}
           shims: true
           # Cross matrix legs add target std libraries after setup (#507/#969).
           solo-toolchain-cache: false
-          # Fleet cache (forge-ci/cache): the tier a merge_group run may publish
-          # to. Its service answers 503 until forge-ci/signal.forge-ci.com#301
-          # lands; every restore is then a logged miss and S3 serves the store.
+          # Fleet cache (forge-ci/cache): remote cache tier for hosted/non-Linux
+          # runners; fails open when unavailable (#8233).
           fleet-cache: auto
           fleet-cache-publish: ${{ (github.ref == 'refs/heads/master' || startsWith(github.ref, 'refs/heads/gh-readonly-queue/')) && 'auto' || 'off' }}
-          # S3 remote cache: bucket forge-ci on DO Spaces nyc3; the 50G watermark is
-          # enforced only on the merge_group singleton. No bucket/creds = feature off.
-          s3-bucket: forge-ci
-          s3-endpoint: nyc3.digitaloceanspaces.com
-          s3-region: nyc3
-          s3-cache-limit: 50G
         env:
-          SOLDR_S3_CACHE_ACCESS_KEY: ${{ secrets.SOLDR_S3_CACHE_ACCESS_KEY }}
-          SOLDR_S3_CACHE_SECRET_KEY: ${{ secrets.SOLDR_S3_CACHE_SECRET_KEY }}
           FLEET_CACHE_URL: ${{ vars.FLEET_CACHE_URL }}
           FLEET_CACHE_TOKEN: ${{ secrets.FLEET_CACHE_TOKEN }}
 
