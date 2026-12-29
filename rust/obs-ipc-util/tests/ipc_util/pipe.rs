@@ -168,6 +168,18 @@ impl Recorder {
         events.clone()
     }
 
+    /// Wait until the server has handed out a message.
+    pub fn wait_for_message(&self) {
+        let events = self.events.lock().expect("recorder lock");
+        let (events, timeout) = self
+            .changed
+            .wait_timeout_while(events, END_TIMEOUT, |events| {
+                !events.iter().any(|event| matches!(event, Event::Message(_)))
+            })
+            .expect("recorder lock");
+        assert!(!timeout.timed_out(), "no message arrived: {events:?}");
+    }
+
     pub fn after(&self) -> Vec<u8> {
         self.after.lock().expect("recorder lock").clone()
     }

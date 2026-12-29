@@ -2,7 +2,7 @@
 //! long, oversized and rapidly repeated messages, and the start/free
 //! contract game capture relies on.
 
-use super::pipe::{Event, Recorder, Server, messages, record, run, unique_name};
+use super::pipe::{Client, Event, Recorder, Server, messages, record, run, unique_name};
 use obs_ipc_util::ffi::{IpcPipeServer, ipc_pipe_server_free, ipc_pipe_server_start};
 use obs_ipc_util::{MAX_MESSAGE_SIZE, READ_SIZE};
 use std::ffi::CString;
@@ -156,4 +156,42 @@ fn start_without_a_name_fails() {
     };
     assert!(!started);
     assert!(server.is_cleared());
+}
+
+/// `STATUS_PENDING`, what `OVERLAPPED::Internal` holds while a read is
+/// still outstanding.
+const STATUS_PENDING: usize = 0x103;
+
+#[link(name = "kernel32")]
+unsafe extern "system" {
+    fn SetEvent(event: *mut std::ffi::c_void) -> i32;
+}
+
+/// Upstream obsproject/obs-studio#14393: `ipc_pipe_server_free()` cancels
+/// the read and then signals `stop`. A reader thread between two reads at
+/// that moment starts a new one, sees `stop` and must not leave that read
+/// pending: it would land in the thread's dead stack with the hook's next
+/// message.
+#[test]
+fn the_reader_thread_leaves_no_read_pending_when_it_stops() {
+    let name = unique_name("stop-pending");
+    let recorder = Recorder::new(true);
+    let mut server = RustServer::new();
+    assert!(server.start(&name, &recorder));
+    let client = Client::open(&name);
+    assert!(client.write(&text("first")));
+    recorder.wait_for_message();
+    // What server_free does after a CancelIoEx that found no read.
+    // SAFETY: the stop event start created; free has not closed it.
+    unsafe { SetEvent(server.0.stop_event) };
+    assert_eq!(recorder.wait_for_end().last(), Some(&Event::End));
+    // SAFETY: `overlap` is the struct's first field and `Internal` the
+    // OVERLAPPED's first, a ULONG_PTR.
+    let internal = unsafe { std::ptr::from_ref(&*server.0).cast::<usize>().read_volatile() };
+    let pending = internal == STATUS_PENDING;
+    // The hook's next message, which a pending read would take.
+    let _ = client.write(&text("second"));
+    server.free();
+    drop(client);
+    assert!(!pending, "the reader thread ended with a read still pending");
 }
