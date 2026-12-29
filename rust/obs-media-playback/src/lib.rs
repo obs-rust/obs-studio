@@ -3,9 +3,9 @@
 //!
 //! Ported so far: [`decode`], the decoder and packet queue of one stream
 //! (`decode.c.h`), and [`clock`], the playback clock of the media thread
-//! (`clock.c.h`). The media thread and the preload cache are still C and use
-//! the decoder through the unchanged `decode.h` and the clock through
-//! `clock.h`.
+//! and the preload cache (`clock.c.h`). The media thread and the preload cache
+//! are still C and use the decoder through the unchanged `decode.h` and the
+//! clock through `clock.h`.
 //!
 //! No crate links FFmpeg. As in the media-remux port, its calls and struct
 //! layouts stay in a private C file (`decode-ffmpeg.c.h`), which [`ffi`] puts

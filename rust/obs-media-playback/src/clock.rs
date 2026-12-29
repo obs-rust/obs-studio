@@ -1,7 +1,9 @@
 //! The playback clock of the media thread (`media-playback/clock.h`, step 2
 //! of #7691): when a decoded frame is due, the timestamp it is sent with, how
 //! long the thread waits for the next one, and how the clock moves on after a
-//! loop, a stall or the end of the file.
+//! loop, a stall or the end of the file. The preload cache's thread uses it
+//! too (step 4), with [`seek`], [`next_ts`] and [`cache_ts`] for its cached
+//! frames.
 //!
 //! Pure arithmetic on plain values. The thread, its lock, the system clock
 //! and FFmpeg stay in `media.c.h`, which passes the fields in and stores what
@@ -221,7 +223,12 @@ pub const fn position_ms(base_pts: i64, speed: i32, start_time: i64) -> i64 {
 /// or less counts as 100.
 #[must_use]
 pub const fn seek_ns(pos: i64, speed: i32) -> i64 {
-    0
+    let pos_ns = pos.wrapping_mul(1000);
+    if speed > 0 {
+        pos_ns.wrapping_mul(100) / speed as i64
+    } else {
+        pos_ns
+    }
 }
 
 /// Where a seek lands in the cached frames.
@@ -244,7 +251,20 @@ pub fn seek(
     pos_ns: i64,
     final_duration: i64,
 ) -> Option<Seek> {
-    None
+    if count == 0 {
+        return None;
+    }
+    // The first frame at or after pos_ns, else the last; the timestamps are
+    // read as signed, as the C's casts do.
+    let index = (0..count)
+        .find(|&i| timestamp(i) as i64 >= pos_ns)
+        .unwrap_or(count - 1);
+    let next_ts = if index + 1 == count {
+        (timestamp(index) as i64).wrapping_add(final_duration)
+    } else {
+        timestamp(index + 1) as i64
+    };
+    Some(Seek { index, next_ts })
 }
 
 /// `next_ts` after the cached frame at `frame_ts` is sent: moved by the
@@ -257,12 +277,20 @@ pub const fn next_ts(
     frame_ts: u64,
     final_duration: i64,
 ) -> i64 {
-    0
+    let offset = match next_frame_ts {
+        Some(next) => next.wrapping_sub(frame_ts) as i64,
+        None => final_duration,
+    };
+    next_ts.wrapping_add(offset)
 }
 
 /// A decoded timestamp counted from the file's start time (`start_ns`), 0 at
 /// the least: the decoded timestamps of an MPEG-TS file can start anywhere.
 #[must_use]
 pub const fn cache_ts(decoded: u64, start_ns: i64) -> u64 {
-    0
+    if decoded as i64 > start_ns {
+        decoded.wrapping_sub(start_ns as u64)
+    } else {
+        0
+    }
 }
