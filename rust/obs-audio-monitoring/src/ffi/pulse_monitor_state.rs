@@ -7,6 +7,8 @@
 //! - [`Config`] is written while nobody else can reach the monitor: before it
 //!   is registered, and by a reset, which holds `monitoring_mutex` and has
 //!   removed the capture callback. Everyone else reads it.
+//! - The opening number is read and written under `monitoring_mutex`, also
+//!   while the capture callback runs, so it is an atomic of its own.
 //! - [`Playback`] belongs to the holder of the playback lock, or to a thread
 //!   that has removed the capture callback.
 
@@ -125,8 +127,6 @@ pub(super) struct Config {
     /// default sink only because the chosen one is missing.
     pub(super) sink_idx: u32,
     pub(super) fallback: bool,
-    /// A number no other opening has.
-    pub(super) opening: u64,
 }
 
 impl Default for Config {
@@ -143,7 +143,6 @@ impl Default for Config {
             ignore: false,
             sink_idx: 0,
             fallback: false,
-            opening: 0,
         }
     }
 }
@@ -199,4 +198,8 @@ pub(super) struct AudioMonitor {
     pub(super) playback_lock: RawLock,
     pub(super) config: UnsafeCell<Config>,
     pub(super) playback: UnsafeCell<Playback>,
+    /// A number no other opening has. Outside [`Config`]: a reset gives a
+    /// playing monitor a new one under `monitoring_mutex` while its capture
+    /// callback still reads the configuration (#7981).
+    pub(super) opening: AtomicU64,
 }

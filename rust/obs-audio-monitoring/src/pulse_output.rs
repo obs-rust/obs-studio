@@ -158,6 +158,9 @@ pub trait Host {
     /// `monitor->opening`: a number no other opening has. A reset, and a new
     /// monitor at the same address, get another one.
     fn opening(&mut self, monitor: Self::Monitor) -> u64;
+    /// `pulse_out_renumber()`: gives the monitor an opening no other has,
+    /// so a reopen noted with the old one no longer finds it listed.
+    fn renumber(&mut self, monitor: Self::Monitor);
     /// `monitor->fallback`.
     fn fallback(&mut self, monitor: Self::Monitor) -> bool;
     /// `monitor->fallback = fallback`.
@@ -1178,8 +1181,11 @@ fn reopen_noted<H: Host>(host: &mut H, reopens: impl IntoIterator<Item = Reopen<
 /// `audio_monitor_reset()`: with the monitors' lock held, as
 /// `obs_reset_audio_monitoring()` calls it, only notes the monitor.
 /// [`reset_finish`] opens it again once the lock is released, since the
-/// server may not answer (#7981).
+/// server may not answer (#7981). It gets a new opening first, so a reopen
+/// still waiting from before (a sink event, a lost stream, possibly for the
+/// old device) closes its stream instead of installing it over the reset's.
 pub fn reset<H: Host>(host: &mut H, monitor: H::Monitor) {
+    host.renumber(monitor);
     if let Some(reopen) = reopen_note(host, monitor) {
         host.note_reset(reopen.monitor, reopen.opening, reopen.source);
     }

@@ -187,6 +187,11 @@ impl Monitor {
         unsafe { &(*self.0).playback_lock }
     }
 
+    fn opening(&self) -> &AtomicU64 {
+        // SAFETY: a live monitor; the atomic is shared by every thread.
+        unsafe { &(*self.0).opening }
+    }
+
     fn config<R>(self, read: impl FnOnce(&Config) -> R) -> R {
         // SAFETY: a live monitor. Whoever writes the configuration has it to
         // itself (see `pulse_monitor_state`), and `read` calls nothing that
@@ -236,6 +241,9 @@ impl<L: Libobs> Adapter<L> {
     }
 }
 
+/// The next opening number: one no other opening has.
+static OPENINGS: AtomicU64 = AtomicU64::new(1);
+
 /// The bytes of a string C lends, copied.
 fn owned(string: *const c_char) -> Option<Vec<u8>> {
     if string.is_null() {
@@ -281,11 +289,14 @@ impl<L: Libobs> Host for Adapter<L> {
     type Info = Info;
 
     fn new_monitor(&mut self) -> Monitor {
-        static OPENINGS: AtomicU64 = AtomicU64::new(1);
         let monitor = Monitor(Box::into_raw(Box::default()));
-        let opening = OPENINGS.fetch_add(1, Relaxed);
-        monitor.set_config(|config| config.opening = opening);
+        self.renumber(monitor);
         monitor
+    }
+
+    fn renumber(&mut self, monitor: Monitor) {
+        let opening = OPENINGS.fetch_add(1, Relaxed);
+        monitor.opening().store(opening, Relaxed);
     }
 
     fn duplicate_monitor(&mut self, monitor: Monitor) -> Monitor {
@@ -300,6 +311,9 @@ impl<L: Libobs> Host for Adapter<L> {
         let playback = new_monitor.playback(mem::take);
         monitor.set_config(|old| *old = config);
         monitor.playback(|old| *old = playback);
+        monitor
+            .opening()
+            .store(new_monitor.opening().load(Relaxed), Relaxed);
     }
 
     fn release_monitor(&mut self, monitor: Monitor) {
@@ -316,6 +330,8 @@ impl<L: Libobs> Host for Adapter<L> {
             };
         });
         monitor.playback(|playback| *playback = PlaybackState::default());
+        // `*monitor = (struct audio_monitor){...}` zeroes the opening too.
+        monitor.opening().store(0, Relaxed);
     }
 
     fn source(&mut self, monitor: Monitor) -> Option<Source> {
@@ -463,7 +479,7 @@ impl<L: Libobs> Host for Adapter<L> {
     }
 
     fn opening(&mut self, monitor: Monitor) -> u64 {
-        monitor.config(|config| config.opening)
+        monitor.opening().load(Relaxed)
     }
 
     fn fallback(&mut self, monitor: Monitor) -> bool {

@@ -888,3 +888,46 @@ fn a_reset_asks_the_server_without_the_lock() {
         assert_eq!(steps(&f, "new_monitor"), before, "case {case}");
     }
 }
+
+/// #7981: a sink event opens the monitor again for the old device and waits
+/// for the server; the device changes meanwhile, and its reset is noted. The
+/// older reopen gets its answer first: the reset gave the monitor a new
+/// opening, so that stream is closed, and the reset's reopen installs the new
+/// device.
+#[test]
+fn a_device_change_wins_over_an_older_reopen() {
+    fn device_changed(f: &mut Fake, m: M) {
+        f.monitoring_id = Some(b"new".to_vec());
+        f.monitors_lock();
+        pulse_output::reset(f, m);
+        f.monitors_unlock();
+    }
+    for lost in [false, true] {
+        let mut f = Fake::new();
+        f.monitoring_id = Some(b"old".to_vec());
+        let m = playing_monitor(&mut f);
+        let before = f.m(m).opening;
+        f.during_sink_info = Some(device_changed);
+        if lost {
+            f.stream_failed.push(m);
+            pulse_output::handle_stream_lost(&mut f);
+        } else {
+            f.mm(m).sink_idx = 5;
+            f.reset_on_sink_event = true;
+            let event = f.event_new(SUBSCRIPTION_EVENT_REMOVE, 5);
+            pulse_output::handle_sink_event(&mut f, event);
+        }
+        let what = format!("lost {lost}");
+        assert_ne!(f.m(m).opening, before, "{what}: the reset renumbers");
+        // The older reopen's stream, for the old device, is not installed.
+        assert_eq!(steps(&f, "install_monitor"), 0, "{what}");
+
+        pulse_output::reset_finish(&mut f);
+        assert_eq!(steps(&f, "install_monitor"), 1, "{what}");
+        assert_eq!(f.m(m).device.as_deref(), Some(&b"new"[..]), "{what}");
+        assert_eq!(f.registered, [m], "{what}");
+        assert_eq!(steps(&f, "source_get_ref"), 2, "{what}");
+        assert_eq!(steps(&f, "source_release"), 2, "{what}");
+        assert!(!f.monitors_locked, "{what}");
+    }
+}

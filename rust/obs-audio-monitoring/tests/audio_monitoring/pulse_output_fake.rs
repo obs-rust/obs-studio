@@ -445,6 +445,13 @@ impl Host for Fake {
         self.m(monitor).opening
     }
 
+    fn renumber(&mut self, monitor: M) {
+        self.step("renumber");
+        self.openings += 1;
+        let opening = self.openings;
+        self.mm(monitor).opening = opening;
+    }
+
     fn fallback(&mut self, monitor: M) -> bool {
         self.m(monitor).fallback
     }

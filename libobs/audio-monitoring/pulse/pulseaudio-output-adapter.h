@@ -197,6 +197,9 @@ uint64_t pulse_out_backlog_excess(struct audio_monitor *monitor, uint64_t now_ns
 int32_t pulse_out_get_server_info(struct audio_monitor *monitor, pulse_out_server_info_cb cb);
 /* monitor->opening */
 long pulse_out_opening(const struct audio_monitor *monitor);
+/* Gives the monitor a number no other opening has: a reopen noted with the
+ * old one no longer finds it listed (obs-rust/obs-studio#7981). */
+void pulse_out_renumber(struct audio_monitor *monitor);
 /* Frees what pulse_out_strdup() returned. */
 void pulse_out_free_string(char *string);
 /* The index of the sink of this name, or PA_INVALID_INDEX if there is none.

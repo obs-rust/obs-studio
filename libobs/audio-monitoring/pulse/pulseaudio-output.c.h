@@ -660,9 +660,13 @@ static size_t reset_reopen_count;
 
 /* With the monitors' lock held, as obs_reset_audio_monitoring() calls it: the
  * monitor is only noted. audio_monitor_reset_finish() opens it again once the
- * lock is released, since the server may not answer (obs-rust/obs-studio#7981). */
+ * lock is released, since the server may not answer (obs-rust/obs-studio#7981).
+ * It gets a new opening first, so a reopen still waiting from before (a sink
+ * event, a lost stream, possibly for the old device) closes its stream
+ * instead of installing it over the reset's. */
 void audio_monitor_reset(struct audio_monitor *monitor)
 {
+	pulse_out_renumber(monitor);
 	reopen_note(&reset_reopens, &reset_reopen_count, monitor);
 }
 
