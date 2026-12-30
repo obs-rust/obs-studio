@@ -281,8 +281,10 @@ pub fn frames(
 /// The timestamp of a packet: its pts, or its dts where it has no pts.
 #[must_use]
 pub const fn packet_ts(pts: Option<i64>, dts: Option<i64>) -> Option<i64> {
-    let _ = pts;
-    dts
+    match pts {
+        Some(pts) => Some(pts),
+        None => dts,
+    }
 }
 
 /// Where a packet at `ts` lasting `duration` ends, in its stream's time base.
@@ -291,8 +293,12 @@ pub const fn packet_ts(pts: Option<i64>, dts: Option<i64>) -> Option<i64> {
 /// than 0.
 #[must_use]
 pub const fn packet_end(ts: i64, duration: i64, is_video: bool, frame_ticks: i64) -> i64 {
-    let _ = (duration, is_video, frame_ticks);
-    ts
+    let duration = if is_video && duration <= 0 {
+        frame_ticks
+    } else {
+        duration
+    };
+    ts.wrapping_add(if duration < 0 { 0 } else { duration })
 }
 
 /// The end of the media so far (`None` before the first packet) after a
@@ -300,8 +306,10 @@ pub const fn packet_end(ts: i64, duration: i64, is_video: bool, frame_ticks: i64
 /// two.
 #[must_use]
 pub const fn measured_end(end: Option<i64>, packet_end: i64) -> i64 {
-    let _ = end;
-    packet_end
+    match end {
+        Some(end) if end >= packet_end => end,
+        _ => packet_end,
+    }
 }
 
 /// The measured duration once every packet is read: from the file's `start`
@@ -309,8 +317,10 @@ pub const fn measured_end(end: Option<i64>, packet_end: i64) -> i64 {
 /// ended after the start.
 #[must_use]
 pub const fn measured_duration(measured_duration: i64, end: Option<i64>, start: i64) -> i64 {
-    let _ = (end, start);
-    measured_duration
+    match end {
+        Some(end) if end > start => end.wrapping_sub(start),
+        _ => measured_duration,
+    }
 }
 
 // The preload cache (`cache.c.h`). Its cached frames count from 0, like the

@@ -634,7 +634,10 @@ fn the_measured_duration_runs_to_the_latest_packet_end() {
     );
 
     // The file starts at 1.4 s (an MPEG-TS start time).
-    assert_eq!(clock::measured_duration(0, Some(11_400_000), 1_400_000), 10_000_000);
+    assert_eq!(
+        clock::measured_duration(0, Some(11_400_000), 1_400_000),
+        10_000_000
+    );
     assert_eq!(
         clock::measured_duration(7, None, 1_400_000),
         7,
