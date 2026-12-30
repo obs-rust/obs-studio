@@ -308,6 +308,32 @@ fn adapter_id_and_engine_capabilities_helpers() {
     );
 }
 
+/// The telemetry marks the display's GPU, also when OBS renders on the CPU
+/// (#8332).
+#[test]
+fn no_gpu_is_active_when_obs_renders_on_the_cpu() {
+    let roles = |adapter: &str, frame: TelemetryFrame| -> Vec<GpuPipelineRoles> {
+        let r = Report::new(Some(adapter), vec![], None).with_telemetry(Some(frame));
+        let telemetry = r.telemetry.expect("the telemetry stays");
+        telemetry.gpus.iter().map(|g| g.roles).collect()
+    };
+    let none = GpuPipelineRoles::default();
+    let all = GpuPipelineRoles::all_on_one();
+    let cpu = "Mesa llvmpipe (LLVM 21.1.8, 256 bits)";
+    assert_eq!(roles(cpu, dual_dgpu_frame(0)), [none, none]);
+    assert_eq!(roles(RTX_ADAPTER, dual_dgpu_frame(1)), [none, all]);
+
+    // A GPU that only encodes really does, also for a CPU that draws.
+    let encode = GpuPipelineRoles {
+        encode: true,
+        ..none
+    };
+    let mut split = dual_dgpu_frame(0);
+    split.gpus[0].roles.encode = false;
+    split.gpus[1].roles = encode;
+    assert_eq!(roles(cpu, split), [none, encode]);
+}
+
 #[test]
 fn json_serializes_capabilities_gpus_advisory_and_cross_adapter_transfer_additively() {
     let mut frame = hybrid_ryzen_frame(0, 99);

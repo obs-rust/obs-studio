@@ -145,7 +145,22 @@ impl Report {
     }
 
     /// Attach multi-GPU telemetry and runtime capability flags (#6895).
-    pub fn with_telemetry(self, telemetry: Option<TelemetryFrame>) -> Self {
+    ///
+    /// The telemetry gives its roles to the display's GPU without knowing the
+    /// renderer. When OBS renders on the CPU, that GPU is not in use, so it
+    /// loses them (#8332). A GPU that only encodes keeps its role.
+    pub fn with_telemetry(self, mut telemetry: Option<TelemetryFrame>) -> Self {
+        let on_cpu = self
+            .adapter
+            .as_deref()
+            .is_some_and(crate::is_software_renderer);
+        if on_cpu && let Some(frame) = &mut telemetry {
+            for gpu in &mut frame.gpus {
+                if gpu.roles.composite {
+                    gpu.roles = GpuPipelineRoles::default();
+                }
+            }
+        }
         Self { telemetry, ..self }
     }
 

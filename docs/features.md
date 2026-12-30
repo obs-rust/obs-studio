@@ -2229,6 +2229,10 @@ area.
   [#225](https://github.com/obs-rust/obs-studio/issues/225), PR
   [#226](https://github.com/obs-rust/obs-studio/pull/226), upstream
   [obsproject/obs-studio#13970](https://github.com/obsproject/obs-studio/issues/13970).
+- When OBS renders on the CPU, the GPU dialog no longer marks a GPU as
+  "OBS Active", and the status light's tooltip says that OBS renders on the
+  CPU. *All platforms*, pending merge. Issue
+  [#8332](https://github.com/obs-rust/obs-studio/issues/8332).
 - When a stream fails to start, OBS shuts down its encoders and releases
   hardware encoder sessions such as NVENC. *All*, 2026-10-11. Issue
   [#236](https://github.com/obs-rust/obs-studio/issues/236), PR
