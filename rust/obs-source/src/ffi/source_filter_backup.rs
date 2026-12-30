@@ -1,4 +1,7 @@
 //! Translate opaque handles to the safe backup sequence.
+use super::source_filter_list::{
+    obs_source_filters_count, obs_source_filters_lock, obs_source_filters_unlock,
+};
 use crate::filter_backup::{self, Backend};
 use core::ffi::{c_char, c_int, c_void};
 use core::ptr::NonNull;
@@ -6,9 +9,6 @@ use core::ptr::NonNull;
 use obs_util::lock_order::{self, Lock};
 
 unsafe extern "C" {
-    fn obs_source_filter_backup_lock(source: *mut c_void);
-    fn obs_source_filter_backup_unlock(source: *mut c_void);
-    fn obs_source_filter_backup_count(source: *const c_void) -> usize;
     fn obs_source_filter_backup_get_ref(source: *mut c_void, index: usize) -> *mut c_void;
     fn obs_source_filter_backup_save(filter: *mut c_void) -> *mut c_void;
     fn obs_source_filter_backup_release(filter: *mut c_void);
@@ -33,12 +33,12 @@ impl Backend for Source {
     }
     fn lock(&mut self) {
         // SAFETY: Source contains a live non-NULL handle with an initialized mutex.
-        unsafe { obs_source_filter_backup_lock(self.0) };
+        unsafe { obs_source_filters_lock(self.0) };
         lock_order::locked(Lock::Filter);
     }
     fn count(&self) -> usize {
         // SAFETY: the core reads the live list only while its mutex is held.
-        unsafe { obs_source_filter_backup_count(self.0) }
+        unsafe { obs_source_filters_count(self.0) }
     }
     fn get_ref(&mut self, index: usize) -> Option<Self::Filter> {
         // SAFETY: the core holds the mutex and checked index against the list,
@@ -64,7 +64,7 @@ impl Backend for Source {
     }
     fn unlock(&mut self) {
         // SAFETY: matches the core's earlier lock of this same live source.
-        unsafe { obs_source_filter_backup_unlock(self.0) };
+        unsafe { obs_source_filters_unlock(self.0) };
         lock_order::unlocked(Lock::Filter);
     }
 }

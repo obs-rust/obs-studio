@@ -16,13 +16,3 @@ void obs_source_save_load_signal(obs_source_t *source, bool save)
 {
 	obs_source_dosignal(source, save ? "source_save" : "source_load", save ? "save" : "load");
 }
-
-size_t obs_source_save_load_filter_count(obs_source_t *source)
-{
-	return source->filters.num;
-}
-
-obs_source_t *obs_source_save_load_filter(obs_source_t *source, size_t index)
-{
-	return source->filters.array[index];
-}

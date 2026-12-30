@@ -1,4 +1,5 @@
 //! Borrowed private-source access. Ordering lives in the safe core.
+use super::source_filter_list::{obs_source_filters_at, obs_source_filters_count};
 use crate::save_load::{self, Backend};
 use core::ffi::{c_char, c_int, c_void};
 
@@ -6,8 +7,6 @@ unsafe extern "C" {
     fn obs_source_save_load_data(source: *mut c_void) -> *mut c_void;
     fn obs_source_save_load_callback(source: *mut c_void, save: bool);
     fn obs_source_save_load_signal(source: *mut c_void, save: bool);
-    fn obs_source_save_load_filter_count(source: *mut c_void) -> usize;
-    fn obs_source_save_load_filter(source: *mut c_void, index: usize) -> *mut c_void;
     fn blog(level: c_int, format: *const c_char, ...);
 }
 
@@ -40,11 +39,11 @@ impl Backend for Source {
     }
     fn filter_count(&mut self, source: Self::Source) -> usize {
         // SAFETY: core validated the parent; callback lifetime is the original API's contract.
-        unsafe { obs_source_save_load_filter_count(source) }
+        unsafe { obs_source_filters_count(source) }
     }
     fn filter(&mut self, source: Self::Source, index: usize) -> Self::Source {
         // SAFETY: core uses the original reverse index loop over the caller-owned filter array.
-        unsafe { obs_source_save_load_filter(source, index) }
+        unsafe { obs_source_filters_at(source, index) }
     }
 }
 

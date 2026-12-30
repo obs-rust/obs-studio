@@ -1,0 +1,11 @@
+{
+  "reason": "the shims over a source's filter list share one set of adapters (#7703)",
+  "areas": {
+    "core": {
+      "accessor": {
+        "files": 0,
+        "lines": -187
+      }
+    }
+  }
+}

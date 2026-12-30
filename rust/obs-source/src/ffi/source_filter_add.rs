@@ -1,14 +1,15 @@
 //! `obs_source_filter_add()`; the lock, the filter list, the flags, the
 //! reference, the links, the signals, the log lines and the callback stay
 //! behind the adapters of `obs-source-filter-add-fields.c.h`.
+use super::source_filter_list::{
+    obs_source_filters_at, obs_source_filters_count, obs_source_filters_lock,
+    obs_source_filters_unlock,
+};
 use crate::filter_add::{FilterList, add};
 use core::ffi::{CStr, c_char, c_int, c_void};
 use core::ptr::NonNull;
 
 unsafe extern "C" {
-    fn obs_source_filter_add_lock(source: *mut c_void);
-    fn obs_source_filter_add_count(source: *const c_void) -> usize;
-    fn obs_source_filter_add_at(source: *const c_void, index: usize) -> *mut c_void;
     fn obs_source_filter_add_has_parent(filter: *const c_void) -> bool;
     fn obs_source_filter_add_warn_present();
     fn obs_source_filter_add_owns_info_id(source: *const c_void) -> bool;
@@ -17,7 +18,6 @@ unsafe extern "C" {
     fn obs_source_filter_add_set_parent(filter: *mut c_void, source: *mut c_void);
     fn obs_source_filter_add_set_target(filter: *mut c_void, target: *mut c_void);
     fn obs_source_filter_add_insert_front(source: *mut c_void, filter: *mut c_void);
-    fn obs_source_filter_add_unlock(source: *mut c_void);
     fn obs_source_filter_add_signal(source: *mut c_void, filter: *mut c_void);
     fn obs_source_filter_add_log(source: *mut c_void, filter: *mut c_void);
     fn obs_source_filter_add_has_callback(filter: *const c_void) -> bool;
@@ -37,16 +37,16 @@ impl FilterList for Live {
     }
     fn lock(&self) {
         // SAFETY: a live source owns an initialized filter_mutex.
-        unsafe { obs_source_filter_add_lock(self.source.as_ptr()) }
+        unsafe { obs_source_filters_lock(self.source.as_ptr()) }
     }
     fn count(&self) -> usize {
         // SAFETY: a live source, read under its filter_mutex.
-        unsafe { obs_source_filter_add_count(self.source.as_ptr()) }
+        unsafe { obs_source_filters_count(self.source.as_ptr()) }
     }
     fn filter(&self, index: usize) -> *mut c_void {
         // SAFETY: the core asks only below a count read under the held
         // filter_mutex, the original C's contract for the array.
-        unsafe { obs_source_filter_add_at(self.source.as_ptr(), index) }
+        unsafe { obs_source_filters_at(self.source.as_ptr(), index) }
     }
     fn has_parent(&self, filter: *mut c_void) -> bool {
         // SAFETY: the caller's live, non-NULL filter (the original read the
@@ -90,7 +90,7 @@ impl FilterList for Live {
     }
     fn unlock(&self) {
         // SAFETY: matches the lock the core took on this live source.
-        unsafe { obs_source_filter_add_unlock(self.source.as_ptr()) }
+        unsafe { obs_source_filters_unlock(self.source.as_ptr()) }
     }
     fn signal(&self, filter: *mut c_void) {
         // SAFETY: a live source with its signal handler, after the unlock;

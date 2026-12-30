@@ -1,18 +1,18 @@
 //! `obs_source_restore_filters()`; the lock, the filter list, the links,
 //! the array reads, the references, the loads and the releases stay behind
 //! the adapters of `obs-source-restore-filters-fields.c.h`.
+use super::source_filter_list::{
+    obs_source_filters_at, obs_source_filters_count, obs_source_filters_lock,
+    obs_source_filters_unlock,
+};
 use crate::restore_filters::{RestoreList, restore};
 use core::ffi::{CStr, c_char, c_int, c_void};
 use core::ptr::{NonNull, null_mut};
 
 unsafe extern "C" {
-    fn obs_source_restore_filters_lock(source: *mut c_void);
-    fn obs_source_restore_filters_count(source: *const c_void) -> usize;
-    fn obs_source_restore_filters_at(source: *const c_void, index: usize) -> *mut c_void;
     fn obs_source_restore_filters_set_parent(filter: *mut c_void, parent: *mut c_void);
     fn obs_source_restore_filters_set_target(filter: *mut c_void, target: *mut c_void);
     fn obs_source_restore_filters_free_list(source: *mut c_void);
-    fn obs_source_restore_filters_unlock(source: *mut c_void);
     fn obs_source_restore_filters_item_count(array: *mut c_void) -> usize;
     fn obs_source_restore_filters_item(array: *mut c_void, index: usize) -> *mut c_void;
     fn obs_source_restore_filters_item_name(item: *mut c_void) -> *const c_char;
@@ -55,16 +55,16 @@ impl RestoreList for Live {
     }
     fn lock(&self) {
         // SAFETY: a live source owns an initialized filter_mutex.
-        unsafe { obs_source_restore_filters_lock(self.source.as_ptr()) }
+        unsafe { obs_source_filters_lock(self.source.as_ptr()) }
     }
     fn count(&self) -> usize {
         // SAFETY: a live source, read under its filter_mutex.
-        unsafe { obs_source_restore_filters_count(self.source.as_ptr()) }
+        unsafe { obs_source_filters_count(self.source.as_ptr()) }
     }
     fn filter(&self, index: usize) -> *mut c_void {
         // SAFETY: the core asks only below a count read under the held
         // filter_mutex, the original C's contract for the array.
-        unsafe { obs_source_restore_filters_at(self.source.as_ptr(), index) }
+        unsafe { obs_source_filters_at(self.source.as_ptr(), index) }
     }
     fn unlink(&self, filter: *mut c_void) {
         // SAFETY: a listed filter, alive (the list's reference, which the
@@ -81,7 +81,7 @@ impl RestoreList for Live {
     }
     fn unlock(&self) {
         // SAFETY: matches the lock the core took on this live source.
-        unsafe { obs_source_restore_filters_unlock(self.source.as_ptr()) }
+        unsafe { obs_source_filters_unlock(self.source.as_ptr()) }
     }
     fn item_count(&self) -> usize {
         // SAFETY: the caller's live, non-NULL array.

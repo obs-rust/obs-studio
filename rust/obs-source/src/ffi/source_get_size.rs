@@ -2,6 +2,10 @@
 //! private fields and `filter_mutex` stay C, reached through
 //! `obs-source-get-size-fields.c.h` (no `EXPORT`); the base size is
 //! `obs_source_base_width()` / `obs_source_base_height()`.
+use super::source_filter_list::{
+    obs_source_filters_at, obs_source_filters_count, obs_source_filters_lock,
+    obs_source_filters_unlock,
+};
 use super::source_filter_walk::{self, Walk};
 use crate::get_size::{self, Axis};
 use core::ffi::{CStr, c_char, c_int, c_void};
@@ -12,10 +16,6 @@ use obs_util::lock_order::{self, Lock};
 unsafe extern "C" {
     fn obs_source_get_size_has_data(source: *const c_void) -> bool;
     fn obs_source_get_size_type(source: *const c_void) -> c_int;
-    fn obs_source_get_size_lock(source: *mut c_void);
-    fn obs_source_get_size_unlock(source: *mut c_void);
-    fn obs_source_get_size_filter_count(source: *const c_void) -> usize;
-    fn obs_source_get_size_filter(source: *const c_void, index: usize) -> *mut c_void;
     fn obs_source_base_width(source: *const c_void) -> u32;
     fn obs_source_base_height(source: *const c_void) -> u32;
     fn blog(level: c_int, format: *const c_char, ...);
@@ -57,24 +57,24 @@ impl get_size::Libobs for Libobs {
 
     fn lock_filters(&mut self, source: Self::Source) {
         // SAFETY: a live source with an initialized filter_mutex.
-        unsafe { obs_source_get_size_lock(source.as_ptr()) };
+        unsafe { obs_source_filters_lock(source.as_ptr()) };
         lock_order::locked(Lock::Filter);
     }
 
     fn unlock_filters(&mut self, source: Self::Source) {
         // SAFETY: the core unlocks only what it locked, on this thread.
-        unsafe { obs_source_get_size_unlock(source.as_ptr()) };
+        unsafe { obs_source_filters_unlock(source.as_ptr()) };
         lock_order::unlocked(Lock::Filter);
     }
 
     fn filter_count(&mut self, source: Self::Source) -> usize {
         // SAFETY: a live source whose filter_mutex this thread holds.
-        unsafe { obs_source_get_size_filter_count(source.as_ptr()) }
+        unsafe { obs_source_filters_count(source.as_ptr()) }
     }
 
     fn filter(&mut self, source: Self::Source, index: usize) -> Option<Self::Source> {
         // SAFETY: as `filter_count`, which `index` is below.
-        NonNull::new(unsafe { obs_source_get_size_filter(source.as_ptr(), index) })
+        NonNull::new(unsafe { obs_source_filters_at(source.as_ptr(), index) })
     }
 
     fn begin_walk(&mut self, source: Self::Source) -> Walk {

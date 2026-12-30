@@ -3,16 +3,16 @@
 //! calls; the lock, the filter list, the naming, the compatibility check
 //! and every libobs call stay behind the adapters of
 //! `obs-source-copy-filters-fields.c.h`.
+use super::source_filter_list::{
+    obs_source_filters_at, obs_source_filters_count, obs_source_filters_lock,
+    obs_source_filters_unlock,
+};
 use crate::copy_filters::{FilterCopy, copy_filters, copy_single_filter, duplicate_filters};
 use core::ffi::{CStr, c_char, c_int, c_void};
 
 unsafe extern "C" {
     fn obs_source_copy_filters_private(dst: *const c_void) -> bool;
-    fn obs_source_copy_filters_lock(src: *mut c_void);
-    fn obs_source_copy_filters_count(src: *const c_void) -> usize;
-    fn obs_source_copy_filters_at(src: *const c_void, index: usize) -> *mut c_void;
     fn obs_source_copy_filters_get_ref(filter: *mut c_void) -> *mut c_void;
-    fn obs_source_copy_filters_unlock(src: *mut c_void);
     fn obs_source_copy_filters_compatible(dst: *mut c_void, filter: *mut c_void) -> bool;
     fn obs_source_copy_filters_new_name(dst: *mut c_void, filter: *mut c_void) -> *mut c_char;
     fn obs_source_copy_filters_enabled(filter: *const c_void) -> bool;
@@ -41,16 +41,16 @@ impl FilterCopy for Libobs {
     }
     fn lock(&self, src: *mut c_void) {
         // SAFETY: a live source owns an initialized filter_mutex.
-        unsafe { obs_source_copy_filters_lock(src) }
+        unsafe { obs_source_filters_lock(src) }
     }
     fn count(&self, src: *mut c_void) -> usize {
         // SAFETY: a live source, read under its filter_mutex.
-        unsafe { obs_source_copy_filters_count(src) }
+        unsafe { obs_source_filters_count(src) }
     }
     fn filter(&self, src: *mut c_void, index: usize) -> *mut c_void {
         // SAFETY: the core asks only below a count read under the held
         // filter_mutex, the original C's contract for the array.
-        unsafe { obs_source_copy_filters_at(src, index) }
+        unsafe { obs_source_filters_at(src, index) }
     }
     fn get_ref(&self, filter: *mut c_void) -> Option<*mut c_void> {
         // SAFETY: an entry of the list, under the held lock.
@@ -59,7 +59,7 @@ impl FilterCopy for Libobs {
     }
     fn unlock(&self, src: *mut c_void) {
         // SAFETY: matches the lock the core took on this live source.
-        unsafe { obs_source_copy_filters_unlock(src) }
+        unsafe { obs_source_filters_unlock(src) }
     }
     fn compatible(&self, dst: *mut c_void, filter: *mut c_void) -> bool {
         // SAFETY: both live and non-NULL, checked by the core.
