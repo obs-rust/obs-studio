@@ -122,13 +122,13 @@ void obs_source_destroy_unlock_audio_sources(void)
 bool obs_source_destroy_has_filter_parent(const obs_source_t *source);
 bool obs_source_destroy_has_filter_parent(const obs_source_t *source)
 {
-	return source->filter_parent != NULL;
+	return obs_filter_link_load(&source->filter_parent) != NULL;
 }
 
 void obs_source_destroy_remove_from_parent(obs_source_t *source);
 void obs_source_destroy_remove_from_parent(obs_source_t *source)
 {
-	obs_source_filter_remove_refless(source->filter_parent, source);
+	obs_source_filter_remove_refless(obs_filter_link_load(&source->filter_parent), source);
 }
 
 bool obs_source_destroy_has_filters(const obs_source_t *source);

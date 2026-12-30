@@ -17,7 +17,7 @@ bool obs_source_filter_remove_refless(obs_source_t *source, obs_source_t *filter
 
 	if (obs_source_filter_chain_remove_retarget(idx, &prev_idx)) {
 		obs_source_t *prev = source->filters.array[prev_idx];
-		obs_filter_link_store(&prev->filter_target, filter->filter_target);
+		obs_filter_link_store(&prev->filter_target, obs_filter_link_load(&filter->filter_target));
 	}
 
 	da_erase(source->filters, idx);
@@ -37,7 +37,7 @@ bool obs_source_filter_remove_refless(obs_source_t *source, obs_source_t *filter
 	     filter->info.id, obs_context_data_name(&source->context));
 
 	if (filter->info.filter_remove)
-		filter->info.filter_remove(filter->context.data, filter->filter_parent);
+		filter->info.filter_remove(filter->context.data, obs_filter_link_load(&filter->filter_parent));
 
 	obs_filter_link_store(&filter->filter_parent, NULL);
 	obs_filter_link_store(&filter->filter_target, NULL);

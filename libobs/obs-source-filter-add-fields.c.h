@@ -9,7 +9,7 @@
 bool obs_source_filter_add_has_parent(const obs_source_t *filter);
 bool obs_source_filter_add_has_parent(const obs_source_t *filter)
 {
-	return filter->filter_parent != NULL;
+	return obs_filter_link_load(&filter->filter_parent) != NULL;
 }
 
 void obs_source_filter_add_warn_present(void);
@@ -86,5 +86,5 @@ bool obs_source_filter_add_has_callback(const obs_source_t *filter)
 void obs_source_filter_add_callback(obs_source_t *filter);
 void obs_source_filter_add_callback(obs_source_t *filter)
 {
-	filter->info.filter_add(filter->context.data, filter->filter_parent);
+	filter->info.filter_add(filter->context.data, obs_filter_link_load(&filter->filter_parent));
 }

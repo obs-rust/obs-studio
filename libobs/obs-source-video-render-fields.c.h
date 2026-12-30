@@ -54,7 +54,7 @@ uint32_t obs_source_video_render_flags(const obs_source_t *source)
 bool obs_source_video_render_has_filter_parent(const obs_source_t *source);
 bool obs_source_video_render_has_filter_parent(const obs_source_t *source)
 {
-	return source->filter_parent != NULL;
+	return obs_filter_link_load(&source->filter_parent) != NULL;
 }
 
 void obs_source_video_render_skip(obs_source_t *source);
@@ -114,7 +114,7 @@ bool obs_source_video_render_has_video_render(const obs_source_t *source)
 obs_source_t *obs_source_video_render_filter_target(const obs_source_t *source);
 obs_source_t *obs_source_video_render_filter_target(const obs_source_t *source)
 {
-	return source->filter_target;
+	return obs_filter_link_load(&source->filter_target);
 }
 
 void obs_source_video_render_draw_filters(obs_source_t *source);

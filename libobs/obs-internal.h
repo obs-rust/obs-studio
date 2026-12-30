@@ -2083,14 +2083,14 @@ extern void obs_source_filter_walk_release_later(obs_source_t *filter);
  * obs_source_release(). */
 static inline obs_source_t *obs_filter_get_target_ref(obs_source_t *filter)
 {
-	obs_source_t *parent = filter->filter_parent;
+	obs_source_t *parent = obs_filter_link_load(&filter->filter_parent);
 	obs_source_t *target;
 
 	if (!parent)
-		return obs_source_get_ref(filter->filter_target);
+		return obs_source_get_ref(obs_filter_link_load(&filter->filter_target));
 
 	pthread_mutex_lock(&parent->filter_mutex);
-	target = obs_source_get_ref(filter->filter_target);
+	target = obs_source_get_ref(obs_filter_link_load(&filter->filter_target));
 	pthread_mutex_unlock(&parent->filter_mutex);
 	return target;
 }

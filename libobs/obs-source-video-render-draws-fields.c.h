@@ -69,7 +69,7 @@ uint32_t obs_source_video_render_draws_flags(const obs_source_t *source)
 bool obs_source_video_render_draws_has_filter_parent(const obs_source_t *source);
 bool obs_source_video_render_draws_has_filter_parent(const obs_source_t *source)
 {
-	return source->filter_parent != NULL;
+	return obs_filter_link_load(&source->filter_parent) != NULL;
 }
 
 bool obs_source_video_render_draws_has_filters(const obs_source_t *source);
