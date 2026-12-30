@@ -259,12 +259,39 @@ static void test_6894_split_pipeline_roles_badges()
 	      "shown dialog refreshes at 1 Hz");
 }
 
+/* OBS renders on the CPU, so no GPU has a role: the tooltip says so and marks
+ * no GPU as the one in use (#8332). */
+static void test_no_gpu_in_use()
+{
+	using namespace GpuStatusViewModel;
+	ReportModel model;
+	model.summary = "Rendering on the CPU";
+	for (const char *name : {"First GPU", "Second GPU"}) {
+		AdapterSnapshot gpu;
+		gpu.index = static_cast<int>(model.gpus.size());
+		gpu.name = name;
+		gpu.utilization = 22;
+		model.gpus.push_back(gpu);
+	}
+	const auto lines = BuildTooltipLines(model);
+	check(!lines.empty() && lines[0] == model.summary, "the tooltip starts with the summary");
+	bool listed = false;
+	bool marked = false;
+	for (const auto &line : lines) {
+		listed = listed || line.find("First GPU") != std::string::npos;
+		marked = marked || line.find("★") != std::string::npos;
+	}
+	check(listed, "the GPUs are still listed");
+	check(!marked, "no GPU is marked as the one in use");
+}
+
 int main()
 {
 	test_windows_full_pdh_capability_gating();
 	test_linux_amd_fdinfo_and_flatpak_sandboxed();
 	test_macos_apple_silicon_excludes_media_engine();
 	test_6894_split_pipeline_roles_badges();
+	test_no_gpu_in_use();
 
 	if (failures) {
 		std::fprintf(stderr, "%d failure(s)\n", failures);
