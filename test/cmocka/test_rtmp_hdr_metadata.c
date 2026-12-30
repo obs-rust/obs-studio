@@ -105,8 +105,10 @@ static void send_metadata(size_t track)
 
 	(void)send_video_metadata(stream, track);
 
+	/* Like the output's disconnect: frees the channels that RTMP_Write()
+	 * allocated and closes this end of the pair (obs-rust/obs-studio#8347). */
+	RTMP_Close(&stream->rtmp);
 	RTMP_TLS_Free(&stream->rtmp);
-	close(sv[0]);
 	close(sv[1]);
 	bfree(stream);
 	fprintf(stderr, "%d calls, %d bits, primaries %d, transfer %d, matrix %d, up to %d nits\n", sent.calls,
