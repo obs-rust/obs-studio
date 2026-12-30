@@ -144,8 +144,7 @@ impl Control {
         let turn = Turn {
             action,
             preload_frame: self.preload_frame,
-            // RED stub: the pause request is not reported yet.
-            pause: false,
+            pause: self.pause,
             seek_pos: self.seek_pos,
         };
         self.reset = false;
