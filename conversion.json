@@ -2,16 +2,16 @@
   "app": {
     "by_dir": {
       "frontend": 93639,
-      "libobs": 140777,
-      "plugins": 162577,
-      "shared": 17816
+      "libobs": 140918,
+      "plugins": 162583,
+      "shared": 17846
     },
-    "percent": 22.55,
-    "ported_lines": 93547,
-    "total_lines": 414809
+    "percent": 22.58,
+    "ported_lines": 93699,
+    "total_lines": 414986
   },
-  "commit": "d6146285",
-  "date": "2026-12-29",
+  "commit": "f617cec9",
+  "date": "2026-12-30",
   "excluded": [
     "rust/obs-c-oracle/legacy/ (Tier 3 oracle copy of the original C)",
     "test/ and any tests/ or test/ directory (tests, not product code)",
@@ -29,9 +29,9 @@
     "all": {
       "areas": {
         "core": {
-          "percent": 59.25,
-          "ported_lines": 61934,
-          "total_lines": 104525
+          "percent": 59.32,
+          "ported_lines": 62086,
+          "total_lines": 104666
         },
         "graphics": {
           "percent": 77.6,
@@ -49,19 +49,19 @@
           "total_lines": 16203
         }
       },
-      "files": 1624,
-      "hybrid_lines": 47230,
-      "percent": 66.45,
-      "ported_lines": 93547,
-      "total_lines": 140777
+      "files": 1625,
+      "hybrid_lines": 47219,
+      "percent": 66.49,
+      "ported_lines": 93699,
+      "total_lines": 140918
     },
     "hosts": {
       "linux": {
         "areas": {
           "core": {
-            "percent": 60.15,
-            "ported_lines": 58580,
-            "total_lines": 97383
+            "percent": 60.22,
+            "ported_lines": 58726,
+            "total_lines": 97518
           },
           "graphics": {
             "percent": 78.15,
@@ -79,9 +79,9 @@
             "total_lines": 12699
           }
         },
-        "files": 1575,
-        "hybrid_lines": 43131,
-        "percent": 66.8,
+        "files": 1576,
+        "hybrid_lines": 43120,
+        "percent": 66.85,
         "ported_files": [
           "audio-monitoring/monitoring-mix-engine-reference.c.h",
           "audio-monitoring/monitoring-mix-outputs.c.h",
@@ -233,6 +233,7 @@
           "obs-canvas-public-constructors.c.h",
           "obs-canvas-readonly-getters.c.h",
           "obs-canvas-ref.c.h",
+          "obs-canvas-registry-reference.c.h",
           "obs-canvas-release.c.h",
           "obs-canvas-remove.c.h",
           "obs-canvas-removed.c.h",
@@ -1094,15 +1095,15 @@
           "util/threading-posix.c.h",
           "util/utf8.c.h"
         ],
-        "ported_lines": 86790,
-        "total_lines": 129921
+        "ported_lines": 86936,
+        "total_lines": 130056
       },
       "macos": {
         "areas": {
           "core": {
-            "percent": 58.34,
-            "ported_lines": 53125,
-            "total_lines": 91058
+            "percent": 58.38,
+            "ported_lines": 53188,
+            "total_lines": 91110
           },
           "graphics": {
             "percent": 78.15,
@@ -1120,9 +1121,9 @@
             "total_lines": 12642
           }
         },
-        "files": 1551,
-        "hybrid_lines": 42261,
-        "percent": 65.79,
+        "files": 1552,
+        "hybrid_lines": 42250,
+        "percent": 65.81,
         "ported_files": [
           "audio-monitoring/monitoring-mix-engine-reference.c.h",
           "audio-monitoring/monitoring-mix-outputs.c.h",
@@ -1270,6 +1271,7 @@
           "obs-canvas-public-constructors.c.h",
           "obs-canvas-readonly-getters.c.h",
           "obs-canvas-ref.c.h",
+          "obs-canvas-registry-reference.c.h",
           "obs-canvas-release.c.h",
           "obs-canvas-remove.c.h",
           "obs-canvas-removed.c.h",
@@ -2114,15 +2116,15 @@
           "util/threading-posix.c.h",
           "util/utf8.c.h"
         ],
-        "ported_lines": 81278,
-        "total_lines": 123539
+        "ported_lines": 81341,
+        "total_lines": 123591
       },
       "windows": {
         "areas": {
           "core": {
-            "percent": 59.04,
-            "ported_lines": 54741,
-            "total_lines": 92722
+            "percent": 59.07,
+            "ported_lines": 54804,
+            "total_lines": 92774
           },
           "graphics": {
             "percent": 77.67,
@@ -2140,9 +2142,9 @@
             "total_lines": 13497
           }
         },
-        "files": 1572,
-        "hybrid_lines": 42605,
-        "percent": 66.25,
+        "files": 1573,
+        "hybrid_lines": 42594,
+        "percent": 66.28,
         "ported_files": [
           "audio-monitoring/monitor-delay.c.h",
           "audio-monitoring/monitor-speaker-layout.c.h",
@@ -2294,6 +2296,7 @@
           "obs-canvas-public-constructors.c.h",
           "obs-canvas-readonly-getters.c.h",
           "obs-canvas-ref.c.h",
+          "obs-canvas-registry-reference.c.h",
           "obs-canvas-release.c.h",
           "obs-canvas-remove.c.h",
           "obs-canvas-removed.c.h",
@@ -3150,12 +3153,12 @@
           "util/windows/window-helpers.c.h",
           "util/windows/window-match.c.h"
         ],
-        "ported_lines": 83648,
-        "total_lines": 126253
+        "ported_lines": 83711,
+        "total_lines": 126305
       }
     }
   },
   "rust": {
-    "lines": 426947
+    "lines": 427316
   }
 }
