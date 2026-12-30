@@ -8,10 +8,11 @@
 //! (`frame-format.c.h`); [`control`], the requests to the media thread and
 //! what each of its turns takes from them (`control.c.h`);
 //! [`open_options`], what the media thread asks of FFmpeg when it opens and
-//! seeks (`open-options.c.h`); and [`cursor`], the playback cursor of the
-//! preload cache's thread (`cursor.c.h`). The media thread and the preload
-//! cache's thread are still C and use them through `decode.h`, `clock.h`,
-//! `frame-format.h`, `control.h`, `open-options.h` and `cursor.h`.
+//! seeks (`open-options.c.h`); [`cursor`], the playback cursor of the
+//! preload cache's thread (`cursor.c.h`); and [`cache_thread`], that
+//! thread's loop (`cache-thread.c.h`), which calls the cache through a C
+//! table of its steps. The media thread is still C and uses them through
+//! `decode.h`, `clock.h`, `frame-format.h`, `control.h` and `open-options.h`.
 //!
 //! No crate links FFmpeg. As in the media-remux port, its calls and struct
 //! layouts stay in a private C file (`decode-ffmpeg.c.h`), which [`ffi`] puts
@@ -19,6 +20,7 @@
 
 #![deny(unsafe_code)]
 
+pub mod cache_thread;
 pub mod clock;
 pub mod control;
 pub mod cursor;

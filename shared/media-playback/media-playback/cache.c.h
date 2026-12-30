@@ -23,8 +23,6 @@ extern void mp_media_next_video(mp_media_t *m, bool preload);
 extern void mp_media_next_audio(mp_media_t *m);
 extern bool mp_media_reset(mp_media_t *m);
 
-static bool mp_cache_reset(mp_cache_t *c);
-
 static int64_t base_sys_ts = 0;
 
 /* Every timing decision of the cache thread is in clock.h and cursor.h
@@ -88,21 +86,6 @@ static inline bool mp_cache_sleep(mp_cache_t *c)
 	}
 
 	return timeout;
-}
-
-static bool mp_cache_eof(mp_cache_t *c)
-{
-	struct mp_cache_frames f = mp_cache_frames(c);
-
-	if (!mp_cache_cursor_ended(&c->cur, &f))
-		return false;
-
-	pthread_mutex_lock(&c->mutex);
-	mp_control_end(&c->ctl);
-	pthread_mutex_unlock(&c->mutex);
-
-	mp_cache_reset(c);
-	return true;
 }
 
 bool mp_cache_decode(mp_cache_t *c);
@@ -215,155 +198,223 @@ static void mp_cache_next_audio(mp_cache_t *c)
 	pthread_mutex_unlock(&c->mutex);
 }
 
-/* As in media.c: playback that ends without looping keeps its last frame up
- * until libobs has shown it. The cache has already waited for that frame's
- * own duration when it gets here, but stopping clears the source (with
- * "Show nothing when playback ends"), which drops the frames libobs has not
- * shown yet. libobs shows a buffered async frame up to one frame interval
- * plus one output frame after it is output, so wait for that, and one more
- * output frame for jitter. */
-static bool mp_cache_hold_last_frame(mp_cache_t *c)
+/* The steps the thread's loop (cache-thread.h) calls. */
+static bool host_decode(void *o)
 {
+	return mp_cache_decode(o);
+}
+
+static struct mp_cache_facts host_facts(void *o)
+{
+	mp_cache_t *c = o;
+	struct mp_cache_facts facts = {
+		.has_video = c->has_video,
+		.has_audio = c->has_audio,
+		.has_video_frames = c->video_frames.num != 0,
+		.has_seek_cb = c->v_seek_cb != NULL,
+		.has_preload_cb = c->v_preload_cb != NULL,
+		.has_stop_cb = c->stop_cb != NULL,
+	};
+	return facts;
+}
+
+static struct mp_cache_state host_state(void *o)
+{
+	mp_cache_t *c = o;
+	struct mp_cache_state state;
+
+	pthread_mutex_lock(&c->mutex);
+	state.active = c->ctl.active;
+	state.pause = c->ctl.pause;
+	pthread_mutex_unlock(&c->mutex);
+	return state;
+}
+
+static bool host_wait(void *o)
+{
+	mp_cache_t *c = o;
+	return os_sem_wait(c->sem) >= 0;
+}
+
+static bool host_sleep(void *o)
+{
+	return mp_cache_sleep(o);
+}
+
+static struct mp_control_turn host_take(void *o)
+{
+	mp_cache_t *c = o;
+
+	pthread_mutex_lock(&c->mutex);
+	struct mp_control_turn turn = mp_control_take(&c->ctl);
+	pthread_mutex_unlock(&c->mutex);
+	return turn;
+}
+
+static void host_reset_ts(void *o)
+{
+	reset_ts(o);
+}
+
+static void host_seek_to(void *o, int64_t pos)
+{
+	seek_to(o, pos);
+}
+
+static void host_seek_next_ts(void *o)
+{
+	mp_cache_t *c = o;
+	c->seek_next_ts = true;
+}
+
+static void host_due_now(void *o)
+{
+	mp_cache_t *c = o;
+	c->next_ns = 0;
+}
+
+static void host_next_video(void *o, bool preload)
+{
+	mp_cache_next_video(o, preload);
+}
+
+static void host_next_audio(void *o)
+{
+	mp_cache_next_audio(o);
+}
+
+static void host_send_preload_frame(void *o)
+{
+	mp_cache_t *c = o;
+	c->v_preload_cb(c->opaque, &c->video_frames.array[0]);
+}
+
+static bool host_reach_end(void *o)
+{
+	mp_cache_t *c = o;
 	struct mp_cache_frames f = mp_cache_frames(c);
 
-	if (!mp_cache_cursor_reach_end(&c->cur, &f))
-		return false;
+	return mp_cache_cursor_reach_end(&c->cur, &f);
+}
+
+static bool host_looping(void *o)
+{
+	mp_cache_t *c = o;
 
 	pthread_mutex_lock(&c->mutex);
 	bool looping = c->ctl.looping;
 	pthread_mutex_unlock(&c->mutex);
-	if (looping || !c->has_video)
-		return false;
-
-	mp_cache_cursor_hold(&c->cur, obs_get_frame_interval_ns());
-	return true;
+	return looping;
 }
 
-static bool mp_cache_reset(mp_cache_t *c)
+static void host_hold(void *o)
 {
+	mp_cache_t *c = o;
+	mp_cache_cursor_hold(&c->cur, obs_get_frame_interval_ns());
+}
+
+static bool host_ended(void *o)
+{
+	mp_cache_t *c = o;
 	struct mp_cache_frames f = mp_cache_frames(c);
-	int64_t offset = mp_cache_cursor_begin_restart(&c->cur, &f);
 
-	seek_to(c, 0);
+	return mp_cache_cursor_ended(&c->cur, &f);
+}
 
-	/* The restart writes the next timestamps (cursor.h). */
+static void host_end(void *o)
+{
+	mp_cache_t *c = o;
+
+	pthread_mutex_lock(&c->mutex);
+	mp_control_end(&c->ctl);
+	pthread_mutex_unlock(&c->mutex);
+}
+
+static int64_t host_begin_restart(void *o)
+{
+	mp_cache_t *c = o;
+	struct mp_cache_frames f = mp_cache_frames(c);
+
+	return mp_cache_cursor_begin_restart(&c->cur, &f);
+}
+
+/* The restart writes the next timestamps (cursor.h). */
+static struct mp_control_reset host_restart(void *o, int64_t offset)
+{
+	mp_cache_t *c = o;
+	struct mp_cache_frames f = mp_cache_frames(c);
+
 	pthread_mutex_lock(&c->mutex);
 	struct mp_control_reset pending = mp_control_begin_reset(&c->ctl);
 	mp_cache_cursor_restart(&c->cur, &f, pending.active, offset, os_gettime_ns());
 	pthread_mutex_unlock(&c->mutex);
-	bool stopping = pending.stopping;
-	bool active = pending.active;
-
-	c->ctl.pause = false;
-
-	if (!active && c->v_preload_cb)
-		mp_cache_next_video(c, true);
-
-	/* A Play after the stop flag was read above (Stop and Play on the
-	 * same tick) starts playback again: the stop is superseded and must
-	 * not be reported, or the source reports a playing media as ended
-	 * (#7000). mp_cache_play() sets active under the mutex. */
-	if (stopping) {
-		pthread_mutex_lock(&c->mutex);
-		stopping = !mp_control_stop_superseded(&c->ctl);
-		pthread_mutex_unlock(&c->mutex);
-	}
-	if (stopping && c->stop_cb)
-		c->stop_cb(c->opaque);
-	return true;
+	return pending;
 }
 
-static void mp_cache_calc_next_ns(mp_cache_t *c)
+static void host_clear_pause(void *o)
 {
+	mp_cache_t *c = o;
+	c->ctl.pause = false;
+}
+
+static bool host_stop_superseded(void *o)
+{
+	mp_cache_t *c = o;
+
+	pthread_mutex_lock(&c->mutex);
+	bool superseded = mp_control_stop_superseded(&c->ctl);
+	pthread_mutex_unlock(&c->mutex);
+	return superseded;
+}
+
+static void host_report_stop(void *o)
+{
+	mp_cache_t *c = o;
+	c->stop_cb(c->opaque);
+}
+
+static void host_advance(void *o)
+{
+	mp_cache_t *c = o;
 	struct mp_cache_frames f = mp_cache_frames(c);
 
 	mp_cache_cursor_advance(&c->cur, &f);
 }
 
-static inline bool mp_cache_thread(mp_cache_t *c)
-{
-	os_set_thread_name("mp_cache_thread");
-
-	if (!mp_cache_decode(c)) {
-		return false;
-	}
-
-	for (;;) {
-		bool is_active, pause;
-		bool timeout = false;
-
-		pthread_mutex_lock(&c->mutex);
-		is_active = c->ctl.active;
-		pause = c->ctl.pause;
-		pthread_mutex_unlock(&c->mutex);
-
-		if (!is_active || pause) {
-			if (os_sem_wait(c->sem) < 0)
-				return false;
-			if (pause)
-				reset_ts(c);
-		} else {
-			timeout = mp_cache_sleep(c);
-		}
-
-		pthread_mutex_lock(&c->mutex);
-		struct mp_control_turn turn = mp_control_take(&c->ctl);
-		pthread_mutex_unlock(&c->mutex);
-
-		if (turn.action == MP_CONTROL_KILL) {
-			break;
-		}
-		if (turn.action == MP_CONTROL_RESET) {
-			mp_cache_reset(c);
-			continue;
-		}
-
-		if (turn.action == MP_CONTROL_SEEK) {
-			c->seek_next_ts = true;
-			seek_to(c, turn.seek_pos);
-			/* the seek frame is due now, not at the old next frame (#6564) */
-			c->next_ns = 0;
-			/* As in media.c, publish the seek frame only while paused. */
-			if (turn.pause && c->has_video && c->v_seek_cb)
-				mp_cache_next_video(c, true);
-			continue;
-		}
-
-		if (turn.action == MP_CONTROL_RESET_TIME) {
-			reset_ts(c);
-			continue;
-		}
-
-		if (turn.action == MP_CONTROL_PAUSE)
-			continue;
-
-		if (turn.preload_frame && c->video_frames.num)
-			c->v_preload_cb(c->opaque, &c->video_frames.array[0]);
-
-		/* frames are ready */
-		if (is_active && !timeout) {
-			if (c->has_video)
-				mp_cache_next_video(c, false);
-			if (c->has_audio)
-				mp_cache_next_audio(c);
-
-			if (mp_cache_hold_last_frame(c))
-				continue;
-			if (mp_cache_eof(c))
-				continue;
-
-			mp_cache_calc_next_ns(c);
-		}
-	}
-
-	return true;
-}
-
 static void *mp_cache_thread_start(void *opaque)
 {
 	mp_cache_t *c = opaque;
+	const struct mp_cache_host host = {
+		.opaque = c,
+		.decode = host_decode,
+		.facts = host_facts,
+		.state = host_state,
+		.wait = host_wait,
+		.sleep = host_sleep,
+		.take = host_take,
+		.reset_ts = host_reset_ts,
+		.seek_to = host_seek_to,
+		.seek_next_ts = host_seek_next_ts,
+		.due_now = host_due_now,
+		.next_video = host_next_video,
+		.next_audio = host_next_audio,
+		.send_preload_frame = host_send_preload_frame,
+		.reach_end = host_reach_end,
+		.looping = host_looping,
+		.hold = host_hold,
+		.ended = host_ended,
+		.end = host_end,
+		.begin_restart = host_begin_restart,
+		.restart = host_restart,
+		.clear_pause = host_clear_pause,
+		.stop_superseded = host_stop_superseded,
+		.report_stop = host_report_stop,
+		.advance = host_advance,
+	};
 
-	if (!mp_cache_thread(c)) {
+	os_set_thread_name("mp_cache_thread");
+
+	if (!mp_cache_thread_run(&host)) {
 		if (c->stop_cb) {
 			c->stop_cb(c->opaque);
 		}
