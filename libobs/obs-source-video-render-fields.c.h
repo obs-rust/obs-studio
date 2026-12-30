@@ -117,6 +117,12 @@ obs_source_t *obs_source_video_render_filter_target(const obs_source_t *source)
 	return obs_filter_link_load(&source->filter_target);
 }
 
+obs_source_t *obs_source_video_render_filter_target_ref(obs_source_t *source);
+obs_source_t *obs_source_video_render_filter_target_ref(obs_source_t *source)
+{
+	return obs_filter_get_target_ref(source);
+}
+
 void obs_source_video_render_draw_filters(obs_source_t *source);
 void obs_source_video_render_draw_filters(obs_source_t *source)
 {
@@ -127,12 +133,6 @@ void obs_source_video_render_draw_main(obs_source_t *source);
 void obs_source_video_render_draw_main(obs_source_t *source)
 {
 	obs_source_video_render_main_render(source);
-}
-
-void obs_source_video_render_draw_target(obs_source_t *target);
-void obs_source_video_render_draw_target(obs_source_t *target)
-{
-	obs_source_video_render(target);
 }
 
 void obs_source_video_render_draw_deinterlace(obs_source_t *source);

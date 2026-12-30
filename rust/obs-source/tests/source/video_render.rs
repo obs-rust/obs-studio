@@ -38,9 +38,9 @@ enum Event {
     HasFilters(usize),
     HasVideoRender(usize),
     FilterTarget(usize),
+    FilterTargetRef(usize),
     RenderFilters(usize),
     MainRender(usize),
-    VideoRender(Option<usize>),
     DeinterlaceRender(usize),
     AsyncRender(usize),
     MarkerBegin(&'static str, usize),
@@ -198,6 +198,12 @@ impl Host for Model {
         self.push(Event::FilterTarget(n));
         self.node(n).filter_target
     }
+    fn filter_target_ref(&self, n: usize) -> Option<usize> {
+        self.push(Event::FilterTargetRef(n));
+        let target = self.node(n).filter_target?;
+        self.s.borrow_mut().refs[target] += 1;
+        Some(target)
+    }
     fn render_filters(&self, n: usize) {
         self.push(Event::RenderFilters(n));
         if self.s.borrow().recurse {
@@ -211,12 +217,6 @@ impl Host for Model {
     }
     fn main_render(&self, n: usize) {
         self.push(Event::MainRender(n));
-    }
-    fn video_render(&self, target: Option<usize>) {
-        self.push(Event::VideoRender(target));
-        if self.s.borrow().recurse {
-            video_render(self, target);
-        }
     }
     fn deinterlace_render(&self, n: usize) {
         self.push(Event::DeinterlaceRender(n));
@@ -604,8 +604,18 @@ fn each_route_makes_its_one_draw() {
                 HasFilters(0),
                 HasVideoRender(0),
                 FilterTarget(0),
-                FilterTarget(0),
-                VideoRender(Some(2)),
+                FilterTargetRef(0),
+                // node 2's own draw, on that reference
+                Type(2),
+                Flags(2),
+                Type(2),
+                Flags(2),
+                HasData(2),
+                Enabled(2),
+                HasFilters(2),
+                HasVideoRender(2),
+                MainRender(2),
+                Release(2),
             ],
         ),
         (
@@ -712,29 +722,26 @@ fn the_filter_chain_draws_through_the_core_again() {
             HasFilters(1),
             HasVideoRender(1),
             FilterTarget(1),
-            FilterTarget(1),
-            VideoRender(Some(0)),
+            FilterTargetRef(1),
         ],
     );
-    // the input again, now with rendering_filter set: its main render
-    let target = bracketed(
-        0,
-        &seq(&[
-            &active_input(0),
-            &[
-                HasFilters(0),
-                RenderingFilter(0),
-                HasVideoRender(0),
-                MainRender(0),
-            ],
-        ]),
-    );
+    // the input again, now with rendering_filter set: its main render, on the
+    // reference the filter took
+    let target = seq(&[
+        &active_input(0),
+        &[
+            HasFilters(0),
+            RenderingFilter(0),
+            HasVideoRender(0),
+            MainRender(0),
+        ],
+    ]);
     let mut want = vec![Valid(Some(0)), GetRef(0)];
     want.extend(active_input(0));
     want.extend([HasFilters(0), RenderingFilter(0), RenderFilters(0)]);
     want.extend(filter.iter().copied().take(filter.len() - 1));
     want.extend(target);
-    want.extend([Release(1), Release(0)]);
+    want.extend([Release(0), Release(1), Release(0)]);
     assert_eq!(m.events(), want);
     m.balanced();
     assert!(!m.node(0).rendering_filter);
@@ -745,12 +752,7 @@ fn every_input_draws_at_most_once_and_gives_its_reference_back() {
     let draws = |e: &Event| {
         matches!(
             e,
-            RenderFilters(_)
-                | MainRender(_)
-                | VideoRender(_)
-                | DeinterlaceRender(_)
-                | AsyncRender(_)
-                | Skip(_)
+            RenderFilters(_) | MainRender(_) | DeinterlaceRender(_) | AsyncRender(_) | Skip(_)
         )
     };
     for source_type in [TYPE_INPUT, TYPE_FILTER, TYPE_TRANSITION, TYPE_SCENE] {

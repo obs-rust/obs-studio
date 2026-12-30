@@ -32,9 +32,9 @@ unsafe extern "C" {
     fn obs_source_video_render_has_filters(source: *const c_void) -> bool;
     fn obs_source_video_render_has_video_render(source: *const c_void) -> bool;
     fn obs_source_video_render_filter_target(source: *const c_void) -> *mut c_void;
+    fn obs_source_video_render_filter_target_ref(source: *mut c_void) -> *mut c_void;
     fn obs_source_video_render_draw_filters(source: *mut c_void);
     fn obs_source_video_render_draw_main(source: *mut c_void);
-    fn obs_source_video_render_draw_target(target: *mut c_void);
     fn obs_source_video_render_draw_deinterlace(source: *mut c_void);
     fn obs_source_video_render_draw_async(source: *mut c_void);
     fn obs_source_video_render_marker_begin(format: *const c_char, source: *mut c_void);
@@ -143,6 +143,10 @@ impl Host for Libobs {
         // SAFETY: a live source.
         Source::new(unsafe { obs_source_video_render_filter_target(source.ptr()) })
     }
+    fn filter_target_ref(&self, source: Source) -> Option<Source> {
+        // SAFETY: a live filter, whose parent is live too.
+        Source::new(unsafe { obs_source_video_render_filter_target_ref(source.ptr()) })
+    }
     fn render_filters(&self, source: Source) {
         // SAFETY: a live source with filters, in the graphics context.
         unsafe { obs_source_video_render_draw_filters(source.ptr()) }
@@ -150,11 +154,6 @@ impl Host for Libobs {
     fn main_render(&self, source: Source) {
         // SAFETY: a live source, in the graphics context.
         unsafe { obs_source_video_render_draw_main(source.ptr()) }
-    }
-    fn video_render(&self, target: Option<Source>) {
-        // SAFETY: the filter's target as read (the export checks NULL), in
-        // the graphics context.
-        unsafe { obs_source_video_render_draw_target(raw(target)) }
     }
     fn deinterlace_render(&self, source: Source) {
         // SAFETY: a live source, in the graphics context.
