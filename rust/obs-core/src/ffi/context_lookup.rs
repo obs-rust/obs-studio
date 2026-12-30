@@ -1,9 +1,9 @@
 //! `obs_get_source_by_uuid()`, `obs_get_canvas_by_uuid()`,
 //! `obs_get_source_by_name()`, `obs_get_canvas_by_name()`,
 //! `obs_canvas_get_source_by_name()` and `obs_get_transition_by_name()` over
-//! C-owned state: each table's mutex, head, uthash lookup, per-context fields
-//! and reference helpers behind the private adapters of
-//! `libobs/obs-context-lookup-fields.c.h`. The UUID length rule, the lock
+//! the registries of [`crate::ffi::context_registry`] (#7702). Their mutexes, the
+//! per-context fields and the reference helpers are C, behind the private
+//! adapters of `libobs/obs-context-lookup-fields.c.h`. The UUID length rule, the lock
 //! order, the name walk and the reference taken on a hit are the safe core's
 //! ([`crate::context_lookup`]).
 use crate::context_lookup::UUID_STR_LENGTH;
@@ -28,14 +28,8 @@ const CANVAS_SOURCES: u32 = 5;
 unsafe extern "C" {
     fn obs_context_lookup_lock(kind: u32, canvas: *mut Context);
     fn obs_context_lookup_unlock(kind: u32, canvas: *mut Context);
-    fn obs_context_lookup_find_uuid(kind: u32, uuid: *const c_char) -> *mut Context;
-    fn obs_context_lookup_first() -> *mut Context;
     fn obs_context_lookup_canvas_registry(kind: u32, canvas: *mut Context) -> *mut *mut c_void;
-    fn obs_context_lookup_has_hash_table(first: *const Context) -> bool;
-    fn obs_context_lookup_hash_find(first: *mut Context, name: *const c_char) -> *mut Context;
-    fn obs_context_lookup_is_private(context: *const Context) -> bool;
     fn obs_context_lookup_name(context: *const Context) -> *const c_char;
-    fn obs_context_lookup_next(context: *const Context) -> *mut Context;
     fn obs_context_lookup_is_transition(source: *const Context) -> bool;
     fn obs_context_lookup_addref_safe(kind: u32, context: *mut Context) -> *mut Context;
     fn obs_context_lookup_source_addref_safe(source: *mut Context) -> *mut Context;
@@ -65,15 +59,19 @@ impl Kind {
         }
     }
 
-    /// The registry that replaced this table (#7702).
+    /// The registry that replaced this table (#7702); `None` only for a canvas
+    /// without one.
     ///
     /// # Safety
     /// This thread holds the table's mutex while it uses the result.
     unsafe fn registry(&self) -> Option<Held> {
         let kind = match self.kind {
             SOURCES => context_registry::Kind::Source,
+            CANVASES => context_registry::Kind::Canvas,
             PUBLIC_SOURCES => context_registry::Kind::PublicSource,
-            MAIN_CANVAS_SOURCES | CANVAS_SOURCES => {
+            NAMED_CANVASES => context_registry::Kind::NamedCanvas,
+            // MAIN_CANVAS_SOURCES and CANVAS_SOURCES
+            _ => {
                 // SAFETY: the main canvas of an initialized core, or the
                 // caller's live one, whose mutex this thread holds.
                 return unsafe {
@@ -81,7 +79,6 @@ impl Kind {
                     NonNull::new(state).map(|state| Held::of_canvas(state))
                 };
             }
-            _ => return None,
         };
         // SAFETY: the caller of the shim passes an initialized core.
         Some(unsafe { Held::new(kind) })
@@ -115,15 +112,7 @@ impl crate::context_lookup::UuidTable for Kind {
 
     fn find_uuid(&mut self, uuid: &[u8; UUID_STR_LENGTH]) -> Option<NonNull<Context>> {
         // SAFETY: called under this table's mutex.
-        if let Some(sources) = unsafe { self.registry() } {
-            return sources.find(uuid);
-        }
-        // SAFETY: `uuid` is a table key of exactly `UUID_STR_LENGTH` bytes, so
-        // the hash lookup compares the bytes it hashes; the table is under
-        // this table's mutex.
-        NonNull::new(unsafe {
-            obs_context_lookup_find_uuid(self.kind, uuid.as_ptr().cast::<c_char>())
-        })
+        unsafe { self.registry() }?.find(uuid)
     }
 
     fn addref_safe(&mut self, context: NonNull<Context>) -> Option<NonNull<Context>> {
@@ -148,40 +137,31 @@ impl crate::registry_by_name::NameRegistry for Kind {
 
     fn first(&mut self) -> Option<NonNull<Context>> {
         // SAFETY: read under this table's mutex, which `lock` holds.
-        match unsafe { self.registry() } {
-            Some(sources) => sources.at(Place::default()).map(|(_, first)| first),
-            // SAFETY: as above.
-            None => NonNull::new(unsafe { obs_context_lookup_first() }),
-        }
+        let (_, first) = unsafe { self.registry() }?.at(Place::default())?;
+        Some(first)
     }
 
-    fn has_hash_table(&mut self, first: NonNull<Context>) -> bool {
-        // SAFETY: `first` is the live list head under this table's mutex.
-        unsafe { self.registry().is_some() || obs_context_lookup_has_hash_table(first.as_ptr()) }
+    /// A registry answers a name at once, as a hash table does. So the lookup
+    /// never asks for the three steps of a linear list below.
+    fn has_hash_table(&mut self, _first: NonNull<Context>) -> bool {
+        true
     }
 
-    fn hash_find(&mut self, first: NonNull<Context>, name: &CStr) -> Option<NonNull<Context>> {
+    fn hash_find(&mut self, _first: NonNull<Context>, name: &CStr) -> Option<NonNull<Context>> {
         // SAFETY: called under this table's mutex.
-        if let Some(sources) = unsafe { self.registry() } {
-            return sources.find(name.to_bytes());
-        }
-        // SAFETY: `first` carries a uthash table under this table's mutex and
-        // `name` is a valid NUL-terminated C string.
-        NonNull::new(unsafe { obs_context_lookup_hash_find(first.as_ptr(), name.as_ptr()) })
+        unsafe { self.registry() }?.find(name.to_bytes())
     }
 
-    fn is_private(&mut self, entry: NonNull<Context>) -> bool {
-        // SAFETY: `entry` is a listed context under this table's mutex.
-        unsafe { obs_context_lookup_is_private(entry.as_ptr()) }
+    fn is_private(&mut self, _entry: NonNull<Context>) -> bool {
+        false
     }
 
     fn entry_name(&mut self, entry: NonNull<Context>) -> Option<&CStr> {
         self.name(entry)
     }
 
-    fn next(&mut self, entry: NonNull<Context>) -> Option<NonNull<Context>> {
-        // SAFETY: `entry` is a listed context under this table's mutex.
-        NonNull::new(unsafe { obs_context_lookup_next(entry.as_ptr()) })
+    fn next(&mut self, _entry: NonNull<Context>) -> Option<NonNull<Context>> {
+        None
     }
 
     fn addref_safe(&mut self, entry: NonNull<Context>) -> Option<NonNull<Context>> {

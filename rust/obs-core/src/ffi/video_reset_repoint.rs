@@ -4,7 +4,7 @@
 //! locking order, and the arrays the C callers keep and free.
 //!
 //! The field adapters (`libobs/obs-video-reset-repoint-fields.c.h`) hand out
-//! the mix list, the canvas hash, the output and encoder lists and the record
+//! the mix list, the canvases' mutex, the output and encoder lists and the record
 //! fields, so Rust never mirrors `struct obs_core`, `struct obs_canvas`,
 //! `struct obs_output` or `struct obs_encoder`. The canvas references are the
 //! `obs-core` shims; the encoder references and the output query belong to
@@ -13,9 +13,11 @@
 use core::ffi::c_void;
 use core::ptr;
 
+use crate::context_registry::Place;
 use crate::ffi::canvas_ref::obs_canvas_get_ref;
 use crate::ffi::canvas_release::obs_canvas_release;
 use crate::ffi::canvas_video_getter::obs_canvas_get_video;
+use crate::ffi::context_registry::{Held, Kind};
 use crate::video_reset_repoint::{self as decisions, FreedVideo, UnboundEncoder, Videos};
 
 unsafe extern "C" {
@@ -26,8 +28,6 @@ unsafe extern "C" {
 
     fn obs_video_reset_repoint_canvases_lock();
     fn obs_video_reset_repoint_canvases_unlock();
-    fn obs_video_reset_repoint_canvas_first() -> *mut c_void;
-    fn obs_video_reset_repoint_canvas_next(canvas: *mut c_void) -> *mut c_void;
     fn obs_video_reset_repoint_canvas_mix_video(canvas: *mut c_void) -> *mut c_void;
 
     fn obs_video_reset_repoint_outputs_lock();
@@ -90,7 +90,22 @@ fn pointer(handle: Option<Handle>) -> *mut c_void {
     handle.map_or(ptr::null_mut(), |handle| handle.0)
 }
 
-struct Core;
+/// The live core, and where its walk over the canvases is.
+#[derive(Default)]
+struct Core {
+    canvas: Place,
+}
+
+impl Core {
+    /// The canvas at the walk's place or after it. The walk holds the canvases'
+    /// lock.
+    fn next_canvas(&mut self) -> Option<Handle> {
+        // SAFETY: the initialized core, under the canvases' lock.
+        let (at, canvas) = unsafe { Held::new(Kind::Canvas) }.at(self.canvas)?;
+        self.canvas = at.past();
+        Some(Handle(canvas.as_ptr()))
+    }
+}
 
 impl Videos for Core {
     type Handle = Handle;
@@ -117,7 +132,7 @@ impl Videos for Core {
     }
 
     fn canvases_lock(&mut self) {
-        // SAFETY: the canvas hash's own lock, taken in the original's order.
+        // SAFETY: the canvases' own lock, taken in the original's order.
         unsafe { obs_video_reset_repoint_canvases_lock() };
     }
 
@@ -127,17 +142,16 @@ impl Videos for Core {
     }
 
     fn canvas_first(&mut self) -> Option<Handle> {
-        // SAFETY: the head, read under the canvas hash's lock.
-        present(unsafe { obs_video_reset_repoint_canvas_first() })
+        self.canvas = Place::default();
+        self.next_canvas()
     }
 
-    fn canvas_next(&mut self, canvas: Handle) -> Option<Handle> {
-        // SAFETY: a canvas the iteration reached, still live under the lock.
-        present(unsafe { obs_video_reset_repoint_canvas_next(canvas.0) })
+    fn canvas_next(&mut self, _canvas: Handle) -> Option<Handle> {
+        self.next_canvas()
     }
 
     fn canvas_mix_video(&mut self, canvas: Handle) -> Option<Handle> {
-        // SAFETY: a live canvas, read under the canvas hash's lock.
+        // SAFETY: a live canvas, read under the canvases' lock.
         present(unsafe { obs_video_reset_repoint_canvas_mix_video(canvas.0) })
     }
 
@@ -276,7 +290,7 @@ unsafe fn write_freed(freed: *mut c_void, entries: &[FreedVideo<Handle>]) {
 /// no lock the reset's locks are ordered behind.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn collect_mix_videos(out: *mut *mut c_void, out_num: *mut usize) {
-    let freed = decisions::collect_mix_videos(&mut Core);
+    let freed = decisions::collect_mix_videos(&mut Core::default());
     // SAFETY: the caller's two out-parameters; the array is bmalloc'd for it.
     unsafe {
         let array = obs_video_reset_repoint_freed_alloc(freed.len());
@@ -295,7 +309,7 @@ pub unsafe extern "C" fn collect_mix_videos(out: *mut *mut c_void, out_num: *mut
 pub unsafe extern "C" fn repoint_outputs(freed: *mut c_void, num: usize) {
     // SAFETY: the caller's array, live for the call.
     let entries = unsafe { read_freed(freed, num) };
-    decisions::repoint_outputs(&mut Core, &entries);
+    decisions::repoint_outputs(&mut Core::default(), &entries);
 }
 
 /// `unbind_encoders()`: video encoders unbound from the freed mixes.
@@ -312,7 +326,7 @@ pub unsafe extern "C" fn unbind_encoders(
 ) {
     // SAFETY: the caller's array, live for the call.
     let entries = unsafe { read_freed(freed, num) };
-    let unbound = decisions::unbind_encoders(&mut Core, &entries);
+    let unbound = decisions::unbind_encoders(&mut Core::default(), &entries);
     // SAFETY: the caller's two out-parameters; the array is bmalloc'd for it.
     unsafe {
         let array = obs_video_reset_repoint_unbound_alloc(unbound.len());
@@ -345,7 +359,7 @@ pub unsafe extern "C" fn rebind_encoders(unbound: *mut c_void, num: usize) {
             canvas: present(unsafe { obs_video_reset_repoint_unbound_canvas(unbound, index) }),
         })
         .collect();
-    decisions::rebind_encoders(&mut Core, &entries);
+    decisions::rebind_encoders(&mut Core::default(), &entries);
     // SAFETY: the caller's array, freed here as the original did.
     unsafe { obs_video_reset_repoint_unbound_free(unbound) };
 }
@@ -357,7 +371,7 @@ pub unsafe extern "C" fn rebind_encoders(unbound: *mut c_void, num: usize) {
 /// The core is initialized; the walk takes the output list's lock itself.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn outputs_starting() -> bool {
-    decisions::outputs_starting(&mut Core)
+    decisions::outputs_starting(&mut Core::default())
 }
 
 /// `release_freed_videos()`: every canvas reference dropped, the array freed.
@@ -368,7 +382,7 @@ pub unsafe extern "C" fn outputs_starting() -> bool {
 pub unsafe extern "C" fn release_freed_videos(freed: *mut c_void, num: usize) {
     // SAFETY: the caller's array, live for the call.
     let entries = unsafe { read_freed(freed, num) };
-    decisions::release_freed_videos(&mut Core, &entries);
+    decisions::release_freed_videos(&mut Core::default(), &entries);
     // SAFETY: the caller's array, freed here as the original did.
     unsafe { obs_video_reset_repoint_freed_free(freed) };
 }

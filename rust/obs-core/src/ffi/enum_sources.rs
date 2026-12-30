@@ -1,8 +1,8 @@
 //! `obs_enum_sources()`, `obs_enum_all_sources()`, `obs_enum_canvases()` and
-//! `obs_canvas_enum_scenes()` (#5495). The core's sources and each canvas's are
-//! in a registry ([`crate::ffi::context_registry`], #7702). Still C, behind the private
-//! adapters of `libobs/obs-enum-sources-fields.c.h`: the named canvases with
-//! their links, the mutexes,
+//! `obs_canvas_enum_scenes()` (#5495). The core's sources and canvases and each
+//! canvas's sources are in registries ([`crate::ffi::context_registry`], #7702).
+//! Still C, behind the private adapters of
+//! `libobs/obs-enum-sources-fields.c.h`: the mutexes,
 //! `obs_source_get_ref`/`obs_source_release` and the source fields read. The
 //! walks are the safe cores' ([`crate::enum_sources`], [`crate::source_walk`]); the caller's
 //! callback is called here, with its `param` and the entry.
@@ -10,9 +10,7 @@ use core::ffi::c_void;
 use core::ptr::NonNull;
 
 use crate::context_registry::Place;
-use crate::enum_sources::{
-    Scenes, Sources, Table, canvas_enum_scenes, enum_canvases, enum_sources,
-};
+use crate::enum_sources::{Scenes, Sources, canvas_enum_scenes, enum_sources};
 use crate::ffi::context_registry::{Held, Kind};
 use crate::source_walk::{self, Listed, each};
 
@@ -39,8 +37,6 @@ unsafe extern "C" {
     fn obs_enum_sources_canvas_registry(canvas: *mut Canvas) -> *mut *mut c_void;
     fn obs_enum_sources_canvases_lock();
     fn obs_enum_sources_canvases_unlock();
-    fn obs_enum_sources_canvases_first() -> *mut Canvas;
-    fn obs_enum_sources_canvases_next(canvas: *const Canvas) -> *mut Canvas;
 }
 
 /// The caller's callback and `param`.
@@ -167,8 +163,8 @@ impl Scenes for CanvasSources {
 /// The core's named canvases (`obs_enum_canvases()`).
 struct NamedCanvases(Callback);
 
-impl Table for NamedCanvases {
-    type Entry = NonNull<Canvas>;
+impl Listed for NamedCanvases {
+    type Source = NonNull<Canvas>;
     fn lock(&mut self) {
         // SAFETY: the initialized core's canvases mutex.
         unsafe { obs_enum_sources_canvases_lock() }
@@ -177,17 +173,9 @@ impl Table for NamedCanvases {
         // SAFETY: paired with this walk's own `lock`.
         unsafe { obs_enum_sources_canvases_unlock() }
     }
-    fn first(&mut self) -> Option<NonNull<Canvas>> {
-        // SAFETY: the initialized core's head of the named canvases, read
-        // before the lock as the original reads it.
-        NonNull::new(unsafe { obs_enum_sources_canvases_first() })
-    }
-    fn next(&mut self, entry: NonNull<Canvas>) -> Option<NonNull<Canvas>> {
-        // SAFETY: a named canvas, live while the canvases mutex is held.
-        NonNull::new(unsafe { obs_enum_sources_canvases_next(entry.as_ptr()) })
-    }
-    fn visit(&mut self, entry: NonNull<Canvas>) -> bool {
-        self.0.call(entry)
+    fn at(&mut self, place: Place) -> Option<(Place, NonNull<Canvas>)> {
+        // SAFETY: the walk calls this under the canvases mutex.
+        unsafe { Held::new(Kind::NamedCanvas) }.at(place)
     }
 }
 
@@ -233,7 +221,9 @@ pub unsafe extern "C" fn obs_enum_all_sources(enum_proc: EnumProc, param: *mut c
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn obs_enum_canvases(enum_proc: EnumProc, param: *mut c_void) {
     if let Some(callback) = callback(enum_proc, param) {
-        enum_canvases(&mut NamedCanvases(callback));
+        each(&mut NamedCanvases(callback), |canvases, canvas| {
+            canvases.0.call(canvas)
+        });
     }
 }
 

@@ -847,6 +847,7 @@ struct obs_core_data {
 	struct obs_source *sources;        /* Lookup by UUID (hh_uuid) */
 	struct obs_source *public_sources; /* Lookup by name (hh) */
 
+	/* The same for the canvases. */
 	struct obs_canvas *canvases;       /* Lookup by UUID (hh_uuid) */
 	struct obs_canvas *named_canvases; /* Lookup by name (hh) */
 
@@ -881,10 +882,12 @@ struct obs_core_data {
 	DARRAY(char *) protocols;
 	DARRAY(obs_source_t *) sources_to_tick;
 
-	/* The registries of obs-core (#7702), one per type, and the public
-	 * sources. */
+	/* The registries of obs-core (#7702), one per type, the public sources
+	 * and the named canvases. */
 	void *sources_registry;
 	void *public_sources_registry;
+	void *canvases_registry;
+	void *named_canvases_registry;
 	void *outputs_registry;
 	void *encoders_registry;
 	void *services_registry;
@@ -1196,6 +1199,8 @@ struct obs_context_links {
 /* The registry of the public sources that are in no canvas, next to the
  * values of enum obs_obj_type. */
 #define OBS_CONTEXT_REGISTRY_PUBLIC_SOURCES 100
+/* The registry of the canvases that are not private, by name. */
+#define OBS_CONTEXT_REGISTRY_NAMED_CANVASES 101
 /* The registry that took the place of the table whose head is at this address,
  * or 0. */
 extern int obs_context_registry_of_table(const void *table);
@@ -1212,6 +1217,8 @@ extern struct obs_context_data *obs_context_registry_next(struct obs_context_dat
 /* The walk over all sources or the public ones, oldest first: start with
  * *place = 0; NULL is the end. A source may go between two calls. */
 extern struct obs_context_data *obs_source_registry_walk(bool public_only, uint64_t *place);
+/* The same over all canvases or the named ones. */
+extern struct obs_context_data *obs_canvas_list_walk(bool named_only, uint64_t *place);
 
 extern void obs_context_data_insert(struct obs_context_data *context, pthread_mutex_t *mutex, void *first);
 extern void obs_context_data_insert_name(struct obs_context_data *context, pthread_mutex_t *mutex, void *first);
@@ -1475,6 +1482,8 @@ struct obs_canvas {
 	/* C reference only: the canvas_order of the next source, for
 	 * obs_canvas_enum_scenes(). Guarded by sources_mutex. */
 	uint64_t next_canvas_order;
+	/* C reference only: creation order, for obs_enum_canvases(). */
+	long list_order;
 	pthread_mutex_t sources_mutex;
 
 	/* For now, canvas objects mainly act as a proxy for the existing view and video mix objects,

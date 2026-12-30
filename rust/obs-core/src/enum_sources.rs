@@ -9,11 +9,10 @@
 //!   source table's mutex is held to find the next source only, not for the
 //!   callback or a release (#8020). The next source is found before the
 //!   reference to the last one goes, as the C has to do it.
-//! - `obs_enum_all_sources()` is [`crate::source_walk::each`].
-//! - [`enum_canvases`]: every named canvas, no reference taken; each entry's
-//!   next link is read before its callback (uthash's `HASH_ITER`), so the
-//!   callback may unlink the current entry. A false answer stops it. The head
-//!   is read before the canvases' mutex is taken, as the original does.
+//! - `obs_enum_all_sources()` and `obs_enum_canvases()` are
+//!   [`crate::source_walk::each`]: no reference taken, the mutex held for the
+//!   callback too. The callback may destroy or rename any entry: the walk goes
+//!   on from a place, not to an entry it read before (#7702).
 //! - [`canvas_enum_scenes`]: the same walk over one canvas's sources, under the
 //!   canvas's own mutex: only a scene is called back. A scene may leave the
 //!   canvas during its callback; the walk goes on from its place (#8020). A
@@ -37,24 +36,6 @@
 
 use crate::context_registry::Place;
 use crate::source_walk::{self, next_alive};
-
-/// One hash table walk as the original sees it: its mutex, its head, each
-/// entry's next link and the caller's callback.
-pub trait Table {
-    /// A listed entry, passed by identity.
-    type Entry: Copy;
-    /// Locks the table's mutex (re-entrant for this thread).
-    fn lock(&mut self);
-    /// Unlocks it once.
-    fn unlock(&mut self);
-    /// One read of the table's head.
-    fn first(&mut self) -> Option<Self::Entry>;
-    /// One read of `entry`'s next link.
-    fn next(&mut self, entry: Self::Entry) -> Option<Self::Entry>;
-    /// The caller's callback with its `param` and the entry; `false` stops
-    /// the walk.
-    fn visit(&mut self, entry: Self::Entry) -> bool;
-}
 
 /// The core's sources as [`enum_sources`] reads them, each with a reference
 /// held.
@@ -102,27 +83,6 @@ pub fn enum_sources<S: Sources>(sources: &mut S) {
         };
         sources.give_back(strong);
     }
-}
-
-/// uthash's `HASH_ITER` from `head`: each entry's next link is read before
-/// its callback.
-fn iterate<T: Table>(table: &mut T, head: Option<T::Entry>) {
-    let mut entry = head;
-    while let Some(current) = entry {
-        entry = table.next(current);
-        if !table.visit(current) {
-            break;
-        }
-    }
-}
-
-/// `obs_enum_canvases()` over the named canvases. The head is read before
-/// the canvases' mutex is taken, as the original reads it.
-pub fn enum_canvases<T: Table>(canvases: &mut T) {
-    let head = canvases.first();
-    canvases.lock();
-    iterate(canvases, head);
-    canvases.unlock();
 }
 
 /// `obs_canvas_enum_scenes()` over one canvas's sources.

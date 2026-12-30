@@ -340,6 +340,11 @@ Libobs Objects
    :c:func:`obs_canvas_get_weak_canvas()` if you want to retain a
    reference after obs_enum_canvases finishes.
 
+   The callback can release, rename and create canvases. A canvas that it
+   destroys before its turn is skipped, and a renamed one keeps its place. The
+   list of canvases is locked while the callback runs, so do not wait there for
+   another thread that uses canvases.
+
 ---------------------
 
 .. function:: obs_source_t *obs_get_source_by_name(const char *name)
