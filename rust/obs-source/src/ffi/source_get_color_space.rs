@@ -11,8 +11,10 @@ use std::ffi::c_void;
 use std::os::raw::c_int;
 
 use super::source_color_space::{obs_source_color_space_node, obs_source_color_space_pick};
-use crate::color_space::Node;
-use crate::get_color_space::{self as shell, Libobs};
+use super::source_filter_walk::{self, Walk};
+use crate::color_space::{Node, TYPE_FILTER};
+use crate::get_color_space::{self as shell, Chain, Libobs};
+use std::ptr::NonNull;
 
 unsafe extern "C" {
     fn obs_source_get_color_space_data_valid(source: *const c_void) -> bool;
@@ -92,13 +94,31 @@ impl Libobs for Live {
     }
 }
 
+impl Chain for Live {
+    /// The filter's parent, whose list the walk is over.
+    type Walk = (NonNull<c_void>, Walk);
+
+    fn begin_walk(&mut self, source: *mut c_void) -> Option<Self::Walk> {
+        if source.is_null() || self.node(source).source_type != TYPE_FILTER {
+            return None;
+        }
+        let parent = NonNull::new(self.filter_parent(source))?;
+        // SAFETY: a filter's parent is live, as for its target below.
+        Some((parent, unsafe { source_filter_walk::begin_locked(parent) }))
+    }
+    fn end_walk(&mut self, (parent, walk): Self::Walk) {
+        // SAFETY: the walk begun on this parent, which it keeps alive. What
+        // it found changed is of no use here: the answer is for one frame.
+        unsafe { source_filter_walk::end(parent, walk) };
+    }
+}
+
 /// `enum gs_color_space obs_source_get_color_space(obs_source_t *source,
 /// size_t count, const enum gs_color_space *preferred_spaces)`.
 ///
 /// # Safety
 ///
-/// `source` is NULL or a live source whose filter parent/target chain stays
-/// alive for the call; `preferred_spaces` points to `count` readable
+/// `source` is NULL or a live source; a filter's parent is live too; `preferred_spaces` points to `count` readable
 /// `enum gs_color_space` values (or is NULL with `count` 0).
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn obs_source_get_color_space(
@@ -106,7 +126,7 @@ pub unsafe extern "C" fn obs_source_get_color_space(
     count: usize,
     preferred_spaces: *const c_int,
 ) -> c_int {
-    shell::get(
+    shell::get_alive(
         &mut Live,
         source,
         Preferred {

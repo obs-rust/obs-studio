@@ -70,6 +70,18 @@ pub unsafe fn begin(source: Source) -> Walk {
     }
 }
 
+/// [`begin`], taking the lock for it.
+///
+/// # Safety
+/// The source is live.
+pub unsafe fn begin_locked(source: Source) -> Walk {
+    Libobs.lock_filters(source);
+    // SAFETY: a live source, and the lock is held.
+    let walk = unsafe { begin(source) };
+    Libobs.unlock_filters(source);
+    walk
+}
+
 /// Ends a walk; whether a filter left the list since it began or the list
 /// now starts with another one.
 ///

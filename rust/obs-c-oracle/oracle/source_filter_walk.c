@@ -25,12 +25,20 @@ struct fw_fixture {
 
 static _Thread_local struct fw_fixture *fw_current;
 
+/* Another fixture on this thread whose sources have real controls. */
+static _Thread_local bool fw_real_refs;
+void oracle_filter_walk_real_refs(bool real);
+void oracle_filter_walk_real_refs(bool real)
+{
+	fw_real_refs = real;
+}
+
 /* Asked by oracle/source_refs.c, which holds the adapters of the reference
  * counts. */
 bool oracle_filter_walk_selected(void);
 bool oracle_filter_walk_selected(void)
 {
-	return fw_current != NULL;
+	return fw_current != NULL || fw_real_refs;
 }
 
 static bool fw_locked(struct fw_fixture *f)
