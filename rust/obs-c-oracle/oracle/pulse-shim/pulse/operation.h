@@ -23,4 +23,5 @@ typedef struct pa_operation pa_operation;
 
 pa_operation_state_t pa_operation_get_state(const pa_operation *o);
 void pa_operation_unref(pa_operation *o);
+void pa_operation_cancel(pa_operation *o);
 #endif

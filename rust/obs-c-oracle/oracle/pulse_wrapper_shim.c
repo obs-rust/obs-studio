@@ -478,6 +478,11 @@ void pa_operation_unref(pa_operation *o)
 	shim_append("operation.unref:%d\n", o != NULL);
 }
 
+void pa_operation_cancel(pa_operation *o)
+{
+	shim_append("operation.cancel:%d\n", o != NULL);
+}
+
 /* <pulse/stream.h> */
 
 pa_stream *pa_stream_new_with_proplist(pa_context *c, const char *name, const pa_sample_spec *ss,

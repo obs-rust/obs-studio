@@ -26,6 +26,8 @@ static pa_context *pulseaudio_context = NULL;
 /* Set by whoever wants to hear about a failed context; read on the mainloop
  * thread, so it is atomic. */
 static pulseaudio_context_failed_cb pulseaudio_failed_cb = NULL;
+/* Asked, with the mainloop locked, by a request that waits for the server. */
+static pulseaudio_abandoned_cb pulseaudio_abandoned = NULL;
 
 static void pulseaudio_default_devices(pa_context *c, const pa_server_info *i, void *userdata)
 {
@@ -207,6 +209,40 @@ void pulseaudio_set_context_failed_callback(pulseaudio_context_failed_cb cb)
 	__atomic_store_n(&pulseaudio_failed_cb, cb, __ATOMIC_RELEASE);
 }
 
+void pulseaudio_set_abandoned_callback(pulseaudio_abandoned_cb cb)
+{
+	__atomic_store_n(&pulseaudio_abandoned, cb, __ATOMIC_RELEASE);
+}
+
+void pulseaudio_wake_waiters(void)
+{
+	pthread_mutex_lock(&pulseaudio_mutex);
+	if (pulseaudio_mainloop) {
+		pulseaudio_lock();
+		pulseaudio_signal(0);
+		pulseaudio_unlock();
+	}
+	pthread_mutex_unlock(&pulseaudio_mutex);
+}
+
+/* Waits, with the mainloop locked, until the server answers the request, or
+ * until its caller gives up on it: then the request is cancelled, so that no
+ * late answer reaches the caller's data (obs-rust/obs-studio#7981). */
+static bool pulseaudio_wait_for(pa_operation *op)
+{
+	while (pa_operation_get_state(op) == PA_OPERATION_RUNNING) {
+		pulseaudio_abandoned_cb abandoned = __atomic_load_n(&pulseaudio_abandoned, __ATOMIC_ACQUIRE);
+		if (abandoned && abandoned()) {
+			pa_operation_cancel(op);
+			pa_operation_unref(op);
+			return false;
+		}
+		pulseaudio_wait();
+	}
+	pa_operation_unref(op);
+	return true;
+}
+
 bool pulseaudio_context_good(void)
 {
 	pthread_mutex_lock(&pulseaudio_mutex);
@@ -259,13 +295,11 @@ int_fast32_t pulseaudio_get_source_info_list(pa_source_info_cb_t cb, void *userd
 		pulseaudio_unlock();
 		return -1;
 	}
-	while (pa_operation_get_state(op) == PA_OPERATION_RUNNING)
-		pulseaudio_wait();
-	pa_operation_unref(op);
+	bool answered = pulseaudio_wait_for(op);
 
 	pulseaudio_unlock();
 
-	return 0;
+	return answered ? 0 : -1;
 }
 
 int_fast32_t pulseaudio_get_source_info(pa_source_info_cb_t cb, const char *name, void *userdata)
@@ -280,13 +314,11 @@ int_fast32_t pulseaudio_get_source_info(pa_source_info_cb_t cb, const char *name
 		pulseaudio_unlock();
 		return -1;
 	}
-	while (pa_operation_get_state(op) == PA_OPERATION_RUNNING)
-		pulseaudio_wait();
-	pa_operation_unref(op);
+	bool answered = pulseaudio_wait_for(op);
 
 	pulseaudio_unlock();
 
-	return 0;
+	return answered ? 0 : -1;
 }
 
 int_fast32_t pulseaudio_get_sink_info_list(pa_sink_info_cb_t cb, void *userdata)
@@ -301,13 +333,11 @@ int_fast32_t pulseaudio_get_sink_info_list(pa_sink_info_cb_t cb, void *userdata)
 		pulseaudio_unlock();
 		return -1;
 	}
-	while (pa_operation_get_state(op) == PA_OPERATION_RUNNING)
-		pulseaudio_wait();
-	pa_operation_unref(op);
+	bool answered = pulseaudio_wait_for(op);
 
 	pulseaudio_unlock();
 
-	return 0;
+	return answered ? 0 : -1;
 }
 
 int_fast32_t pulseaudio_get_sink_info(pa_sink_info_cb_t cb, const char *name, void *userdata)
@@ -322,13 +352,11 @@ int_fast32_t pulseaudio_get_sink_info(pa_sink_info_cb_t cb, const char *name, vo
 		pulseaudio_unlock();
 		return -1;
 	}
-	while (pa_operation_get_state(op) == PA_OPERATION_RUNNING)
-		pulseaudio_wait();
-	pa_operation_unref(op);
+	bool answered = pulseaudio_wait_for(op);
 
 	pulseaudio_unlock();
 
-	return 0;
+	return answered ? 0 : -1;
 }
 
 int_fast32_t pulseaudio_get_server_info(pa_server_info_cb_t cb, void *userdata)
@@ -343,12 +371,10 @@ int_fast32_t pulseaudio_get_server_info(pa_server_info_cb_t cb, void *userdata)
 		pulseaudio_unlock();
 		return -1;
 	}
-	while (pa_operation_get_state(op) == PA_OPERATION_RUNNING)
-		pulseaudio_wait();
-	pa_operation_unref(op);
+	bool answered = pulseaudio_wait_for(op);
 
 	pulseaudio_unlock();
-	return 0;
+	return answered ? 0 : -1;
 }
 
 pa_stream *pulseaudio_stream_new(const char *name, const pa_sample_spec *ss, const pa_channel_map *map)

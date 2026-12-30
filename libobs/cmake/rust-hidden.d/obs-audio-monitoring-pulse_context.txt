@@ -13,6 +13,7 @@ pulseaudio_get_source_info
 pulseaudio_get_source_info_list
 pulseaudio_init
 pulseaudio_lock
+pulseaudio_set_abandoned_callback
 pulseaudio_set_context_failed_callback
 pulseaudio_set_underflow_callback
 pulseaudio_signal
@@ -21,4 +22,5 @@ pulseaudio_subscribe_sinks
 pulseaudio_unlock
 pulseaudio_unref
 pulseaudio_wait
+pulseaudio_wake_waiters
 pulseaudio_write_callback

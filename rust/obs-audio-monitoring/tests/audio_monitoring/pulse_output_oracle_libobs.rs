@@ -58,6 +58,7 @@ unsafe extern "C" {
     fn oracle_pulse_output_os_sleep_ms(ms: u32);
     fn oracle_pulse_output_os_task_queue_create() -> *mut c_void;
     fn oracle_pulse_output_os_task_queue_destroy(queue: *mut c_void);
+    fn oracle_pulse_output_os_task_queue_inside(queue: *mut c_void) -> bool;
     fn oracle_pulse_output_os_task_queue_queue_task(
         queue: *mut c_void,
         task: Task,
@@ -218,6 +219,10 @@ unsafe impl Libobs for Oracle {
     fn queue_task(queue: *mut c_void, task: Task, param: *mut c_void) {
         // SAFETY: see the impl.
         assert!(unsafe { oracle_pulse_output_os_task_queue_queue_task(queue, task, param) });
+    }
+    fn queue_inside(queue: *mut c_void) -> bool {
+        // SAFETY: see the impl.
+        unsafe { oracle_pulse_output_os_task_queue_inside(queue) }
     }
 }
 

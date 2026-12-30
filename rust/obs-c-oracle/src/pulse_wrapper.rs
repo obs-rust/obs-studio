@@ -102,6 +102,9 @@ unsafe extern "C" {
         name: *const c_char,
         userdata: *mut c_void,
     ) -> int_fast32_t;
+    pub fn oracle_pulseaudio_set_abandoned_callback(cb: Option<unsafe extern "C" fn() -> bool>);
+    pub fn oracle_pulseaudio_wake_waiters();
+
     pub fn oracle_pulseaudio_get_sink_info_list(
         cb: Option<unsafe extern "C" fn()>,
         userdata: *mut c_void,

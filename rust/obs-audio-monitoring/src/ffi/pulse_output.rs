@@ -36,9 +36,9 @@ use super::libpulse::{
 };
 use super::pulse_context::{
     self, Callback, get_default_id, pulseaudio_context_good, pulseaudio_get_server_info,
-    pulseaudio_get_sink_info, pulseaudio_init, pulseaudio_lock,
+    pulseaudio_get_sink_info, pulseaudio_init, pulseaudio_lock, pulseaudio_set_abandoned_callback,
     pulseaudio_set_context_failed_callback, pulseaudio_signal, pulseaudio_subscribe_sinks,
-    pulseaudio_unlock, pulseaudio_unref,
+    pulseaudio_unlock, pulseaudio_unref, pulseaudio_wake_waiters,
 };
 use super::pulse_format::{pulseaudio_channel_map, pulseaudio_monitor_process_volume};
 use super::pulse_monitor_state::{AudioMonitor, Config, NotedReset, Playback as PlaybackState};
@@ -150,6 +150,8 @@ pub unsafe trait Libobs: 'static {
     fn queue_destroy(queue: *mut c_void);
     /// `os_task_queue_queue_task(queue, task, param)`.
     fn queue_task(queue: *mut c_void, task: Task, param: *mut c_void);
+    /// `os_task_queue_inside(queue)`.
+    fn queue_inside(queue: *mut c_void) -> bool;
 }
 
 /// `struct audio_monitor *`: a live allocation of [`Adapter::new_monitor`].
@@ -1060,6 +1062,7 @@ impl<L: Libobs> Host for Adapter<L> {
     }
 
     fn create_queue(&mut self) {
+        pulseaudio_set_abandoned_callback(Some(on_retiring_queue::<L>));
         Self::events().queue.store(L::queue_create(), Relaxed);
     }
 
@@ -1068,8 +1071,30 @@ impl<L: Libobs> Host for Adapter<L> {
         (!queue.is_null()).then_some(Queue(queue))
     }
 
+    /// Destroying the queue joins its task. A task that waits for a server
+    /// that does not answer (a reopen's sink lookup) gives its request up, so
+    /// that the last monitor's stop does not wait for the server (#7981).
+    /// The monitor is gone already: what the task opens it closes again.
     fn destroy_queue(&mut self, queue: Option<Queue>) {
-        L::queue_destroy(queue.map_or(ptr::null_mut(), |queue| queue.0));
+        let Some(Queue(queue)) = queue else {
+            L::queue_destroy(ptr::null_mut());
+            return;
+        };
+        let retiring = &Self::events().retiring;
+        retiring
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .push(queue.expose_provenance());
+
+        pulseaudio_wake_waiters();
+        L::queue_destroy(queue);
+
+        let mut list = retiring
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        if let Some(index) = list.iter().position(|&q| q == queue.addr()) {
+            list.swap_remove(index);
+        }
     }
 
     fn event_new(&mut self, event: u32, idx: u32) -> Event {
@@ -1536,6 +1561,17 @@ pub unsafe fn destroy<L: Libobs>(monitor: *mut c_void) {
     core::destroy(&mut Adapter::<L>::new(), monitor);
 }
 
+/// `pulse_out_on_retiring_queue()`, asked with the mainloop locked: whether
+/// this thread is the task of a queue that is being destroyed.
+extern "C" fn on_retiring_queue<L: Libobs>() -> bool {
+    L::sink_events()
+        .retiring
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+        .iter()
+        .any(|&queue| L::queue_inside(ptr::with_exposed_provenance_mut(queue)))
+}
+
 /// libobs itself, and the C names it calls.
 #[cfg(feature = "libobs-adapters")]
 mod live {
@@ -1548,7 +1584,7 @@ mod live {
         audio_resampler_create, audio_resampler_destroy, audio_resampler_resample,
     };
     use obs_util::ffi::task::{
-        os_task_queue_create, os_task_queue_destroy, os_task_queue_queue_task,
+        os_task_queue_create, os_task_queue_destroy, os_task_queue_inside, os_task_queue_queue_task,
     };
 
     use crate::pulse_output::MAX_AV_PLANES;
@@ -1781,6 +1817,11 @@ mod live {
         fn queue_task(queue: *mut c_void, task: Task, param: *mut c_void) {
             // SAFETY: a live queue; the task owns its parameter.
             unsafe { os_task_queue_queue_task(queue.cast(), Some(task), param) };
+        }
+
+        fn queue_inside(queue: *mut c_void) -> bool {
+            // SAFETY: a live queue: its destroy has not returned.
+            unsafe { os_task_queue_inside(queue.cast()) }
         }
     }
 

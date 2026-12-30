@@ -209,6 +209,7 @@ unsafe extern "C" {
     ) -> *mut pa_operation;
     pub fn pa_operation_get_state(operation: *const pa_operation) -> c_int;
     pub fn pa_operation_unref(operation: *mut pa_operation);
+    pub fn pa_operation_cancel(operation: *mut pa_operation);
 
     pub fn pa_stream_new_with_proplist(
         context: *mut pa_context,

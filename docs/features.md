@@ -474,7 +474,9 @@ not get a line.
   opened the monitors again while holding the lock every source needs to
   start or stop monitoring. If PulseAudio or PipeWire did not answer that
   request, turning monitoring on or off for any source, or stopping a monitor
-  being reopened, waited for it. *Linux, FreeBSD*, pending merge.
+  being reopened, waited for it. Turning off the last monitored source while
+  such a request waits no longer waits for the server either: the request is
+  given up. *Linux, FreeBSD*, pending merge.
   Issue [#7981](https://github.com/obs-rust/obs-studio/issues/7981).
 
 ### Encoding, streaming and recording

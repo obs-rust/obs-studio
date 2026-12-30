@@ -84,3 +84,4 @@ void oracle_pulse_output_os_sleep_ms(uint32_t ms);
 os_task_queue_t *oracle_pulse_output_os_task_queue_create(void);
 void oracle_pulse_output_os_task_queue_destroy(os_task_queue_t *queue);
 bool oracle_pulse_output_os_task_queue_queue_task(os_task_queue_t *queue, os_task_t task, void *param);
+bool oracle_pulse_output_os_task_queue_inside(os_task_queue_t *queue);
