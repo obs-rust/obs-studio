@@ -337,16 +337,20 @@ static bool mp_cache_reset(mp_cache_t *c)
 	pthread_mutex_unlock(&c->mutex);
 
 	/* A stream whose decoder opened can still decode to no frames (an
-	 * audio track with no packets): it stays at its end. */
+	 * audio track with no packets): it stays at its end.
+	 *
+	 * The next timestamps are those of frame 0, the frame that plays next,
+	 * as before the first play: sending it moves them on to frame 1. Frame
+	 * 1's here put every later pass one frame ahead, in the time reported
+	 * and in the next loop's base, which left a frame-long gap in the
+	 * timestamps at each loop (#8337). */
 	if (c->has_video && c->video_frames.num) {
-		size_t next_idx = c->video_frames.num > 1 ? 1 : 0;
 		c->cur_v_idx = c->next_v_idx = 0;
-		set_next_v_ts(c, (int64_t)c->video_frames.array[next_idx].timestamp);
+		set_next_v_ts(c, (int64_t)c->video_frames.array[0].timestamp);
 	}
 	if (c->has_audio && c->audio_segments.num) {
-		size_t next_idx = c->audio_segments.num > 1 ? 1 : 0;
 		c->cur_a_idx = c->next_a_idx = 0;
-		set_next_a_ts(c, (int64_t)c->audio_segments.array[next_idx].timestamp);
+		set_next_a_ts(c, (int64_t)c->audio_segments.array[0].timestamp);
 	}
 
 	if (active) {
