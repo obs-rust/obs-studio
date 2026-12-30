@@ -69,54 +69,117 @@ pub struct Reset {
 }
 
 impl Control {
-    /// `mp_media_play()`.
-    pub fn play(&mut self, looping: bool, reconnecting: bool) {
-        let _ = (looping, reconnecting);
+    /// `mp_media_play()`. A play while playing restarts the media. A stop
+    /// the thread has not handled yet still resets it, but playback starts
+    /// again, so it must not report that it stopped.
+    pub const fn play(&mut self, looping: bool, reconnecting: bool) {
+        if self.active {
+            self.reset = true;
+        }
+        self.stopping = false;
+        self.looping = looping;
+        self.active = true;
+        self.reconnecting = reconnecting;
     }
 
-    /// `mp_media_stop()`.
-    pub fn stop(&mut self) {}
-
-    /// `mp_media_play_pause()`.
-    pub fn play_pause(&mut self, pause: bool) {
-        let _ = pause;
+    /// `mp_media_stop()`, only while playing.
+    pub const fn stop(&mut self) {
+        if self.active {
+            self.reset = true;
+            self.active = false;
+            self.stopping = true;
+        }
     }
 
-    /// `mp_media_seek()`, `pos_ms` in milliseconds.
-    pub fn seek(&mut self, pos_ms: i64) {
-        let _ = pos_ms;
+    /// `mp_media_play_pause()`, only while playing. Unpausing restarts the
+    /// clock.
+    pub const fn play_pause(&mut self, pause: bool) {
+        if self.active {
+            self.pause = pause;
+            self.reset_ts = !pause;
+        }
+    }
+
+    /// `mp_media_seek()`, only while playing, `pos_ms` in milliseconds. A
+    /// position whose microseconds do not fit an `i64` wraps; the C is
+    /// undefined there.
+    pub const fn seek(&mut self, pos_ms: i64) {
+        if self.active {
+            self.seek = true;
+            self.seek_pos = pos_ms.wrapping_mul(1000);
+        }
     }
 
     /// `mp_media_preload_frame()`.
-    pub fn preload_frame(&mut self) {}
+    pub const fn preload_frame(&mut self) {
+        self.preload_frame = true;
+    }
 
-    /// `mp_media_free()`.
-    pub fn kill(&mut self) {}
+    /// `mp_media_free()`: the thread ends at its next turn.
+    pub const fn kill(&mut self) {
+        self.kill = true;
+    }
 
-    /// One turn of the media thread.
-    pub fn take(&mut self) -> Turn {
-        Turn::default()
+    /// One turn of the media thread: takes the one-shot commands and says
+    /// which it acts on. The pause stays until a request changes it.
+    pub const fn take(&mut self) -> Turn {
+        let action = if self.kill {
+            Action::Kill
+        } else if self.reset {
+            Action::Reset
+        } else if self.seek {
+            Action::Seek
+        } else if self.reset_ts {
+            Action::ResetTime
+        } else if self.pause {
+            Action::Pause
+        } else {
+            Action::Run
+        };
+        let turn = Turn {
+            action,
+            preload_frame: self.preload_frame,
+            seek_pos: self.seek_pos,
+        };
+        self.reset = false;
+        self.kill = false;
+        self.preload_frame = false;
+        self.seek = false;
+        self.reset_ts = false;
+        turn
     }
 
     /// `mp_media_reset()`: takes the pending stop.
-    pub fn begin_reset(&mut self) -> Reset {
-        Reset::default()
+    pub const fn begin_reset(&mut self) -> Reset {
+        let reset = Reset {
+            stopping: self.stopping,
+            active: self.active,
+        };
+        self.stopping = false;
+        reset
     }
 
-    /// `mp_media_reset()`, after the reset.
+    /// `mp_media_reset()`, after the reset: a play since the stop was taken
+    /// (Stop and Play on the same tick) supersedes it, so it is not reported
+    /// (#7000).
     #[must_use]
     pub const fn stop_superseded(&self) -> bool {
-        false
+        self.active
     }
 
-    /// The end of the media. Returns whether it loops.
-    pub fn end(&mut self) -> bool {
-        false
+    /// The end of the media: without looping, playback stops. Returns
+    /// whether it loops.
+    pub const fn end(&mut self) -> bool {
+        if !self.looping {
+            self.active = false;
+            self.stopping = true;
+        }
+        self.looping
     }
 
-    /// FFmpeg's interrupt callback.
+    /// FFmpeg's interrupt callback: the open or read is abandoned.
     #[must_use]
     pub const fn interrupted(&self) -> bool {
-        false
+        self.kill || self.stopping
     }
 }
