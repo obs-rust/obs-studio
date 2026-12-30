@@ -252,7 +252,7 @@ static bool mp_media_scale_frame(mp_media_t *m)
 bool mp_media_prepare_frames(mp_media_t *m);
 bool mp_media_prepare_frames(mp_media_t *m)
 {
-	bool actively_seeking = m->seek_next_ts && m->pause;
+	bool actively_seeking = m->seek_next_ts && m->ctl.pause;
 
 	while (!mp_media_ready_to_start(m)) {
 		if (!m->eof) {
@@ -529,7 +529,7 @@ static void seek_to(mp_media_t *m, int64_t pos, bool exact)
 	if (m->has_video && m->is_local_file) {
 		mp_decode_flush(&m->v);
 		m->scale_ready = false;
-		if (m->seek_next_ts && m->pause && m->v_preload_cb && mp_media_prepare_frames(m))
+		if (m->seek_next_ts && m->ctl.pause && m->v_preload_cb && mp_media_prepare_frames(m))
 			mp_media_next_video(m, true);
 	}
 	if (m->has_audio && m->is_local_file)
@@ -539,9 +539,6 @@ static void seek_to(mp_media_t *m, int64_t pos, bool exact)
 bool mp_media_reset(mp_media_t *m);
 bool mp_media_reset(mp_media_t *m)
 {
-	bool stopping;
-	bool active;
-
 	int64_t next_ts = mp_media_get_base_pts(m);
 	int64_t offset = next_ts - m->next_pts_ns;
 
@@ -552,10 +549,10 @@ bool mp_media_reset(mp_media_t *m)
 	seek_to(m, m->start_time, false);
 
 	pthread_mutex_lock(&m->mutex);
-	stopping = m->stopping;
-	active = m->active;
-	m->stopping = false;
+	struct mp_control_reset pending = mp_control_begin_reset(&m->ctl);
 	pthread_mutex_unlock(&m->mutex);
+	bool stopping = pending.stopping;
+	bool active = pending.active;
 
 	if (!mp_media_prepare_frames(m))
 		return false;
@@ -571,18 +568,16 @@ bool mp_media_reset(mp_media_t *m)
 		m->next_ns = 0;
 	}
 
-	m->pause = false;
+	m->ctl.pause = false;
 
 	if (!active && m->is_local_file && m->v_preload_cb)
 		mp_media_next_video(m, true);
 
-	/* A Play after the stop flag was read above (Stop and Play on the
-	 * same tick) starts playback again: the stop is superseded and must
-	 * not be reported, or the source reports a playing media as ended
-	 * (#7000). mp_media_play() sets active under the mutex. */
+	/* A Play since the stop was taken above supersedes it (#7000).
+	 * mp_media_play() sets active under the mutex. */
 	if (stopping) {
 		pthread_mutex_lock(&m->mutex);
-		stopping = !m->active;
+		stopping = !mp_control_stop_superseded(&m->ctl);
 		pthread_mutex_unlock(&m->mutex);
 	}
 	if (stopping && m->stop_cb)
@@ -622,14 +617,8 @@ bool mp_media_eof(mp_media_t *m)
 	bool eof = v_ended && a_ended;
 
 	if (eof) {
-		bool looping;
-
 		pthread_mutex_lock(&m->mutex);
-		looping = m->looping;
-		if (!looping) {
-			m->active = false;
-			m->stopping = true;
-		}
+		mp_control_end(&m->ctl);
 		pthread_mutex_unlock(&m->mutex);
 
 		mp_media_reset(m);
@@ -658,7 +647,7 @@ static bool mp_media_hold_last_frame(mp_media_t *m)
 	m->last_frame_held = true;
 
 	pthread_mutex_lock(&m->mutex);
-	bool looping = m->looping;
+	bool looping = m->ctl.looping;
 	pthread_mutex_unlock(&m->mutex);
 	if (looping)
 		return false;
@@ -682,7 +671,7 @@ static int interrupt_callback(void *data)
 
 	if ((ts - m->interrupt_poll_ts) > 20000000) {
 		pthread_mutex_lock(&m->mutex);
-		stop = m->kill || m->stopping;
+		stop = mp_control_interrupted(&m->ctl);
 		pthread_mutex_unlock(&m->mutex);
 
 		m->interrupt_poll_ts = ts;
@@ -745,7 +734,7 @@ static bool init_avformat(mp_media_t *m)
 
 	/* mp_media_play sets it under the mutex (#2101). */
 	pthread_mutex_lock(&m->mutex);
-	bool reconnecting = m->reconnecting;
+	bool reconnecting = m->ctl.reconnecting;
 	pthread_mutex_unlock(&m->mutex);
 
 	if (ret < 0) {
@@ -771,7 +760,7 @@ static bool init_avformat(mp_media_t *m)
 	m->header_video_stream = v_stream;
 	m->header_nb_frames = v_stream >= 0 ? fmt->streams[v_stream]->nb_frames : 0;
 	m->header_frame_rate = v_stream >= 0 ? fmt->streams[v_stream]->avg_frame_rate : (AVRational){0, 1};
-	m->reconnecting = false;
+	m->ctl.reconnecting = false;
 	pthread_mutex_unlock(&m->mutex);
 	os_atomic_store_bool(&m->has_video, mp_decode_init(m, AVMEDIA_TYPE_VIDEO, m->hw));
 	os_atomic_store_bool(&m->has_audio, mp_decode_init(m, AVMEDIA_TYPE_AUDIO, m->hw));
@@ -881,13 +870,12 @@ static inline bool mp_media_thread(mp_media_t *m)
 	}
 
 	for (;;) {
-		bool reset, kill, is_active, seek, pause, reset_time, preload_frame;
-		int64_t seek_pos;
+		bool is_active, pause;
 		bool timeout = false;
 
 		pthread_mutex_lock(&m->mutex);
-		is_active = m->active;
-		pause = m->pause;
+		is_active = m->ctl.active;
+		pause = m->ctl.pause;
 		pthread_mutex_unlock(&m->mutex);
 
 		if (!is_active || pause) {
@@ -900,52 +888,38 @@ static inline bool mp_media_thread(mp_media_t *m)
 		}
 
 		pthread_mutex_lock(&m->mutex);
-
-		reset = m->reset;
-		kill = m->kill;
-		m->reset = false;
-		m->kill = false;
-
-		preload_frame = m->preload_frame;
-		pause = m->pause;
-		seek_pos = m->seek_pos;
-		seek = m->seek;
-		reset_time = m->reset_ts;
-		m->preload_frame = false;
-		m->seek = false;
-		m->reset_ts = false;
-
+		struct mp_control_turn turn = mp_control_take(&m->ctl);
 		pthread_mutex_unlock(&m->mutex);
 
-		if (kill) {
+		if (turn.action == MP_CONTROL_KILL) {
 			break;
 		}
-		if (reset) {
+		if (turn.action == MP_CONTROL_RESET) {
 			mp_media_reset(m);
 			continue;
 		}
 
-		if (seek) {
+		if (turn.action == MP_CONTROL_SEEK) {
 			m->seek_next_ts = true;
 			/* seek_pos is a time of the media; the demuxer's
 			 * timestamps count from the file's start time */
-			seek_to(m, m->start_time + seek_pos, true);
+			seek_to(m, m->start_time + turn.seek_pos, true);
 			/* the seek frame is due now, not at the old next frame (#6564) */
 			m->next_ns = 0;
 			continue;
 		}
 
-		if (reset_time) {
+		if (turn.action == MP_CONTROL_RESET_TIME) {
 			reset_ts(m);
 			continue;
 		}
 
-		if (pause)
+		if (turn.action == MP_CONTROL_PAUSE)
 			continue;
 
 		/* see note in mp_media_prepare_frames() for context on the
 		 * pointer check */
-		if (preload_frame && m->obsframe.data[0] && !is_active) {
+		if (turn.preload_frame && m->obsframe.data[0] && !is_active) {
 			m->v_preload_cb(m->opaque, &m->obsframe);
 		}
 
@@ -1060,7 +1034,7 @@ static void mp_kill_thread(mp_media_t *m)
 {
 	if (m->thread_valid) {
 		pthread_mutex_lock(&m->mutex);
-		m->kill = true;
+		mp_control_kill(&m->ctl);
 		pthread_mutex_unlock(&m->mutex);
 		mp_media_wake(m);
 
@@ -1097,17 +1071,7 @@ void mp_media_free(mp_media_t *media)
 void mp_media_play(mp_media_t *m, bool loop, bool reconnecting)
 {
 	pthread_mutex_lock(&m->mutex);
-
-	if (m->active)
-		m->reset = true;
-
-	/* A stop the thread has not handled yet still resets the media, but
-	 * playback starts again, so it must not report that it stopped. */
-	m->stopping = false;
-	m->looping = loop;
-	m->active = true;
-	m->reconnecting = reconnecting;
-
+	mp_control_play(&m->ctl, loop, reconnecting);
 	pthread_mutex_unlock(&m->mutex);
 
 	mp_media_wake(m);
@@ -1116,10 +1080,7 @@ void mp_media_play(mp_media_t *m, bool loop, bool reconnecting)
 void mp_media_play_pause(mp_media_t *m, bool pause)
 {
 	pthread_mutex_lock(&m->mutex);
-	if (m->active) {
-		m->pause = pause;
-		m->reset_ts = !pause;
-	}
+	mp_control_play_pause(&m->ctl, pause);
 	pthread_mutex_unlock(&m->mutex);
 
 	mp_media_wake(m);
@@ -1129,7 +1090,7 @@ void mp_media_preload_frame(mp_media_t *m)
 {
 	if (m->request_preload && m->thread_valid && m->v_preload_cb) {
 		pthread_mutex_lock(&m->mutex);
-		m->preload_frame = true;
+		mp_control_preload_frame(&m->ctl);
 		pthread_mutex_unlock(&m->mutex);
 		mp_media_wake(m);
 	}
@@ -1138,11 +1099,7 @@ void mp_media_preload_frame(mp_media_t *m)
 void mp_media_stop(mp_media_t *m)
 {
 	pthread_mutex_lock(&m->mutex);
-	if (m->active) {
-		m->reset = true;
-		m->active = false;
-		m->stopping = true;
-	}
+	mp_control_stop(&m->ctl);
 	pthread_mutex_unlock(&m->mutex);
 
 	mp_media_wake(m);
@@ -1211,10 +1168,7 @@ int64_t mp_media_get_duration(mp_media_t *m)
 void mp_media_seek(mp_media_t *m, int64_t pos)
 {
 	pthread_mutex_lock(&m->mutex);
-	if (m->active) {
-		m->seek = true;
-		m->seek_pos = pos * 1000;
-	}
+	mp_control_seek(&m->ctl, pos);
 	pthread_mutex_unlock(&m->mutex);
 
 	mp_media_wake(m);

@@ -18,6 +18,7 @@
 
 #include <obs.h>
 #include "decode.h"
+#include "control.h"
 
 #ifdef __cplusplus
 extern "C" {
@@ -58,7 +59,6 @@ struct mp_media {
 	struct mp_decode a;
 	bool request_preload;
 	bool is_local_file;
-	bool reconnecting;
 	bool has_video;
 	bool has_audio;
 	bool is_file;
@@ -101,21 +101,13 @@ struct mp_media {
 	os_sem_t *sem;
 	/* wakes the frame sleep early for a request (#6564) */
 	os_event_t *wake;
-	bool preload_frame;
-	bool stopping;
-	bool looping;
-	bool active;
-	bool reset;
-	bool kill;
+	/* the requests to the thread (control.h), guarded by mutex */
+	struct mp_media_control ctl;
 
 	bool thread_valid;
 	pthread_t thread;
 
-	bool pause;
-	bool reset_ts;
-	bool seek;
 	bool seek_next_ts;
-	int64_t seek_pos;
 
 	/* after a seek, frames that end at or before this time (in decoded
 	 * pts, nanoseconds) are dropped, so playback starts at the seek
