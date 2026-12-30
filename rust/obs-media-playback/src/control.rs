@@ -1,12 +1,14 @@
 //! The requests to the media thread (`media-playback/control.h`, step 3c of
-//! #7691): what `mp_media_play()`, `_stop()`, `_play_pause()`, `_seek()`,
+//! #7691) and to the preload cache's thread, which takes the same ones (step
+//! 4b): what `mp_media_play()`, `_stop()`, `_play_pause()`, `_seek()`,
 //! `_preload_frame()` and the thread's kill ask of it, what one turn of the
 //! thread takes from them and acts on, and what a reset and the end of
 //! playback change.
 //!
-//! Plain state: `struct mp_media_control` lives in `struct mp_media`, and
-//! `media.c.h` holds the media's mutex around every call. The thread, its
-//! wakeups, the decoders and the callbacks stay in C.
+//! Plain state: `struct mp_media_control` lives in `struct mp_media` and
+//! `struct mp_cache`, and `media.c.h` and `cache.c.h` hold their mutex around
+//! every call. The threads, their wakeups, the decoders and the callbacks stay
+//! in C.
 
 /// `struct mp_media_control`.
 #[repr(C)]
@@ -55,6 +57,9 @@ pub struct Turn {
     pub action: Action,
     /// Taken in every turn; the thread acts on it in [`Action::Run`].
     pub preload_frame: bool,
+    /// The pause request as this turn took it; the preload cache's seek
+    /// uses it.
+    pub pause: bool,
     /// Taken in every turn; the thread acts on it in [`Action::Seek`].
     pub seek_pos: i64,
 }
@@ -139,6 +144,7 @@ impl Control {
         let turn = Turn {
             action,
             preload_frame: self.preload_frame,
+            pause: self.pause,
             seek_pos: self.seek_pos,
         };
         self.reset = false;

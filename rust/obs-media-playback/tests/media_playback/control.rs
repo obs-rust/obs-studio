@@ -134,6 +134,7 @@ fn a_turn_takes_every_one_shot_command_at_once() {
         Turn {
             action: Action::Kill,
             preload_frame: true,
+            pause: true,
             seek_pos: 42,
         }
     );
@@ -268,4 +269,23 @@ fn an_open_or_read_is_abandoned_on_a_kill_or_a_stop() {
     let mut c = playing();
     c.kill();
     assert!(c.interrupted());
+}
+
+/// The preload cache's thread publishes the seek frame only when the seek
+/// came while paused, so the turn carries the pause it took with the seek
+/// (step 4b).
+#[test]
+fn a_seek_turn_carries_the_pause_it_took() {
+    let mut c = playing();
+    c.play_pause(true);
+    c.seek(5);
+    let turn = c.take();
+    assert_eq!(turn.action, Action::Seek);
+    assert!(turn.pause, "a seek while paused");
+
+    c.play_pause(false);
+    c.seek(6);
+    let turn = c.take();
+    assert_eq!(turn.action, Action::Seek);
+    assert!(!turn.pause, "a seek while playing");
 }

@@ -24,7 +24,7 @@
 
 /* The layout of control.h's structs, for the test of the Rust mirrors: the
  * size, then the offset of each field in declaration order. */
-#define MP_CONTROL_LAYOUT_LEN 19
+#define MP_CONTROL_LAYOUT_LEN 20
 void oracle_mp_control_layout(size_t out[MP_CONTROL_LAYOUT_LEN]);
 void oracle_mp_control_layout(size_t out[MP_CONTROL_LAYOUT_LEN])
 {
@@ -45,6 +45,7 @@ void oracle_mp_control_layout(size_t out[MP_CONTROL_LAYOUT_LEN])
 	out[i++] = sizeof(struct mp_control_turn);
 	out[i++] = offsetof(struct mp_control_turn, action);
 	out[i++] = offsetof(struct mp_control_turn, preload_frame);
+	out[i++] = offsetof(struct mp_control_turn, pause);
 	out[i++] = offsetof(struct mp_control_turn, seek_pos);
 	out[i++] = sizeof(struct mp_control_reset);
 	out[i++] = offsetof(struct mp_control_reset, stopping);

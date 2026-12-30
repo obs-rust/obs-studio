@@ -64,6 +64,7 @@ fn turn(t: Turn) -> OracleTurn {
     OracleTurn {
         action: t.action as u32,
         preload_frame: t.preload_frame,
+        pause: t.pause,
         seek_pos: t.seek_pos,
     }
 }
@@ -112,6 +113,7 @@ fn the_structs_have_the_c_layout() {
         size_of::<Turn>(),
         offset_of!(Turn, action),
         offset_of!(Turn, preload_frame),
+        offset_of!(Turn, pause),
         offset_of!(Turn, seek_pos),
         size_of::<Reset>(),
         offset_of!(Reset, stopping),

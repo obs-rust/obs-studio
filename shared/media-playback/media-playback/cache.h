@@ -16,6 +16,8 @@
 
 #pragma once
 
+#include <stddef.h>
+
 #include <util/threading.h>
 #include <util/darray.h>
 #include <obs.h>
@@ -43,12 +45,26 @@ struct mp_cache {
 	os_sem_t *sem;
 	/* wakes the frame sleep early for a request (#6564) */
 	os_event_t *wake;
-	bool preload_frame;
-	bool stopping;
-	bool looping;
-	bool active;
-	bool reset;
-	bool kill;
+	/* the requests to the thread (control.h), guarded by mutex. The view
+	 * shares their storage under the names the cache had for them before
+	 * (#7691): test_media_cached_paused_seek reads c->seek, and the C tests
+	 * stay unchanged. Both start with the same members, so either reads
+	 * them (C11 6.5.2.3). */
+	union {
+		struct mp_media_control ctl;
+		struct {
+			bool active;
+			bool stopping;
+			bool looping;
+			bool reconnecting;
+			bool pause;
+			bool reset;
+			bool kill;
+			bool preload_frame;
+			bool reset_ts;
+			bool seek;
+		};
+	};
 
 	bool thread_valid;
 	pthread_t thread;
@@ -73,18 +89,17 @@ struct mp_cache {
 	int64_t start_ts;
 	int64_t base_ts;
 
-	bool pause;
-	bool reset_ts;
-	bool seek;
 	bool seek_next_ts;
 	bool eof;
-	int64_t seek_pos;
 	int64_t media_duration;
 
 	mp_media_t m;
 };
 
 typedef struct mp_cache mp_cache_t;
+
+_Static_assert(offsetof(struct mp_cache, seek) == offsetof(struct mp_cache, ctl.seek),
+	       "the view of the requests starts like struct mp_media_control");
 
 extern bool mp_cache_init(mp_cache_t *c, const struct mp_media_info *info);
 extern void mp_cache_free(mp_cache_t *c);

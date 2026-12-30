@@ -14,12 +14,13 @@
  * OR IN CONNECTION WITH THE USE OR PERFORMANCE OF THIS SOFTWARE.
  */
 
-/* The requests to the media thread (media.c): what mp_media_play(), _stop(),
+/* The requests to the media thread (media.c) and to the preload cache's
+ * thread (cache.c), which takes the same ones: what mp_media_play(), _stop(),
  * _play_pause(), _seek(), _preload_frame() and the thread's kill set, what
  * one turn of the thread takes from them and acts on, and what a reset and
- * the end of playback change. Plain values: m->mutex guards the struct and
- * stays in media.c with the thread, the wakeups, the decoders and the
- * callbacks. Each function is called with that mutex held.
+ * the end of playback change. Plain values: m->mutex (c->mutex in cache.c)
+ * guards the struct and stays with the thread, the wakeups, the decoders and
+ * the callbacks. Each function is called with that mutex held.
  * The hybrid build links the Rust port (rust/obs-media-playback, #7691); the
  * C backend compiles control.c. */
 
@@ -65,6 +66,8 @@ struct mp_control_turn {
 	enum mp_control_action action;
 	/* taken in every turn; the thread acts on it in MP_CONTROL_RUN */
 	bool preload_frame;
+	/* the pause request as this turn took it; the cache's seek uses it */
+	bool pause;
 	/* taken in every turn; the thread acts on it in MP_CONTROL_SEEK */
 	int64_t seek_pos;
 };
