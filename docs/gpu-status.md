@@ -17,6 +17,14 @@ the **median** of the last 15 samples with the frame interval and ignores
 frame timings until it has at least 5 samples, so one slow second (for
 example right after launch) does not turn it red (#929). Frames over budget are red.
 
+**Crash notice (#8331).** On Mesa's llvmpipe the dialog and the startup log also say
+that it can crash OBS in rare cases. That is a bug in Mesa (#8306), which OBS cannot
+see coming, so the notice follows the renderer. `GetStats.gpuAcceleration` has it as
+`notice` (`text`, `key`, `args`, or `null`). No Mesa version has the fix yet; once one
+has, `Report::notice()` should leave it out from that version on.
+
+![The GPU dialog on llvmpipe with the crash notice](images/gpu-status-llvmpipe-notice.png)
+
 **Adapter.** The adapter is the renderer OBS actually uses: `GL_VENDOR` and
 `GL_RENDERER` on OpenGL, and the active DXGI adapter on Direct3D 11. It is
 not `gs_get_device_name()`, which only names the API (`OpenGL`).

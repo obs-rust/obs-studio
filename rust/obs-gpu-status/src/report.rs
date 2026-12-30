@@ -177,6 +177,29 @@ impl Report {
             .is_some_and(TelemetryFrame::offload_saturation_advisory)
     }
 
+    /// What the user should know about the renderer itself, whatever the
+    /// state's causes are (#8331).
+    ///
+    /// Mesa's llvmpipe can use a fence after it is freed and abort the process
+    /// (#8306). OBS cannot see that coming, only that it draws with llvmpipe.
+    /// Every Mesa version has the bug so far. Once one has the fix
+    /// (<https://gitlab.freedesktop.org/mesa/mesa/-/merge_requests/46712>),
+    /// leave the notice out from that version on.
+    pub fn notice(&self) -> Option<Text> {
+        let adapter = self.adapter.as_deref()?;
+        adapter
+            .to_ascii_lowercase()
+            .contains("llvmpipe")
+            .then(|| Text {
+                key: "Basic.StatusBar.GpuStatus.Notice.Llvmpipe",
+                args: vec![],
+                english:
+                    "Mesa's CPU renderer (llvmpipe) has a known bug that can crash OBS in rare \
+                          cases. Rendering on a GPU avoids it."
+                        .to_owned(),
+            })
+    }
+
     /// Attach the render adapter's utilization ([`crate::usage::Sampler`]).
     pub fn with_usage(self, usage: Option<UsageSample>) -> Self {
         Self { usage, ..self }
@@ -257,7 +280,7 @@ impl Report {
 
     /// The `gpuAcceleration` JSON object:
     /// `{"state","adapter","detectedGpus":[{"vendor","deviceId","name","renderNode"}],"summary","causes",`
-    /// `"usage":{"percent","source"}|null,"readout":{"text","key","args","details":[…]},"logLines"}`.
+    /// `"notice":{"text","key","args"}|null,"usage":{"percent","source"}|null,"readout":{"text","key","args","details":[…]},"logLines"}`.
     pub fn to_json(&self) -> String {
         let mut j = String::from("{\"state\":");
         string(&mut j, Some(self.state.as_str()));
@@ -308,7 +331,16 @@ impl Report {
             }
             string(&mut j, Some(k));
         }
-        j.push_str("],\"usage\":");
+        j.push_str("],\"notice\":");
+        match self.notice() {
+            Some(notice) => {
+                j.push('{');
+                text_fields(&mut j, &notice);
+                j.push('}');
+            }
+            None => j.push_str("null"),
+        }
+        j.push_str(",\"usage\":");
         match self.usage {
             Some(u) => {
                 let _ = write!(j, "{{\"percent\":{},\"source\":", u.percent);

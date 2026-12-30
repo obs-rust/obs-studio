@@ -152,6 +152,20 @@ OBSGpuStatusDialog::OBSGpuStatusDialog(QWidget *parent, QueryFn queryFnIn)
 	contentLayout->setContentsMargins(0, 0, 0, 0);
 	contentLayout->setSpacing(10);
 
+	// What the user should know about the renderer (#8331), hidden without one
+	noticeBanner = new QFrame(scrollContent);
+	noticeBanner->setObjectName("rendererNoticeBanner");
+	noticeBanner->setFrameShape(QFrame::StyledPanel);
+	noticeBanner->setStyleSheet("QFrame#rendererNoticeBanner { border: 1px solid #d29922; border-radius: 4px; }");
+	auto *noticeLayout = new QVBoxLayout(noticeBanner);
+	noticeLayout->setContentsMargins(10, 8, 10, 8);
+	noticeLabel = new QLabel(noticeBanner);
+	noticeLabel->setWordWrap(true);
+	noticeLabel->setTextFormat(Qt::PlainText);
+	noticeLayout->addWidget(noticeLabel);
+	noticeBanner->setVisible(false);
+	contentLayout->addWidget(noticeBanner);
+
 	// Idle-dGPU advisory banner (only visible when idleDgpuAdvisory == true)
 	idleDgpuBanner = new QFrame(scrollContent);
 	idleDgpuBanner->setObjectName("idleDgpuAdvisoryBanner");
@@ -495,6 +509,8 @@ void OBSGpuStatusDialog::Refresh(const GpuStatus::Info &info)
 	const auto strings = GpuStatus::LocalizedStrings();
 	const auto plan = GpuStatusViewModel::ComputeDialogPlan(info.model, strings);
 
+	noticeLabel->setText(info.notice);
+	noticeBanner->setVisible(!info.notice.isEmpty());
 	idleDgpuBanner->setVisible(plan.showIdleDgpuBanner);
 	offloadSaturationBanner->setVisible(plan.showOffloadSaturationBanner);
 
