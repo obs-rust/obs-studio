@@ -145,6 +145,12 @@ struct ReportModel {
 		return gpus.empty() ? nullptr : &gpus.front();
 	}
 
+	/* Whether OBS uses one of the GPUs; ActiveGpu() falls back to the first one. */
+	bool HasActiveGpu() const
+	{
+		return std::any_of(gpus.begin(), gpus.end(), [](const AdapterSnapshot &g) { return g.roles.Any(); });
+	}
+
 	bool HasSplitPipelineRoles() const
 	{
 		int roleAdapters = 0;
@@ -595,7 +601,8 @@ inline void AppendMultiGpuMiniList(const ReportModel &model, const AdapterSnapsh
 inline std::vector<std::string> BuildTooltipLines(const ReportModel &model, const Strings &s = Strings())
 {
 	std::vector<std::string> lines;
-	const AdapterSnapshot *active = model.ActiveGpu();
+	/* Without a GPU in use, as when OBS renders on the CPU, the summary says what it does (#8332). */
+	const AdapterSnapshot *active = model.HasActiveGpu() ? model.ActiveGpu() : nullptr;
 	const bool splitRoles = model.HasSplitPipelineRoles();
 	const std::string scopeNote = ScopeNotice(model.capabilities.scope, s);
 
