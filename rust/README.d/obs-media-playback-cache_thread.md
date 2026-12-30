@@ -1,0 +1,5 @@
+# `obs-media-playback::cache_thread`
+
+| C source | Rust | Notes |
+|---|---|---|
+| `shared/media-playback/media-playback/cache-thread.c.h` | `obs-media-playback::cache_thread` | Linked into the hybrid `obs-ffmpeg` through `obs-media-playback-plugin` (#7691, step 5b). The loop of the preload cache's thread, moved out of `cache.c.h` into `cache-thread.h`: the decode, then each turn's wait or sleep, the request it takes (kill, restart, seek with the seek frame published only while paused, the clock's reset, pause, else the preload frame and the next video frame and audio segment), the hold of the last frame, the end of playback and the restart with its pending stop (superseded by a play on the same tick, #7000). `mp_cache_thread_run()` calls the cache only through `struct mp_cache_host`, a table of its steps that `cache.c.h` builds on the thread's stack: the reads and writes under the cache's mutex, `mp_control_take()`, the semaphore, the timed wake, the decode, the cursor (`cursor.h`), the frame copies and the callbacks stay in `cache.c.h`, which also names the thread and reports the stop when the loop returns false. No intended difference. |

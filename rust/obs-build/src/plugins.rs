@@ -627,14 +627,16 @@ const MUX_PROTOCOL_C_REFERENCE: &str =
 /// The unity groups of `shared/media-playback` that a build without the
 /// obs-media-playback-plugin archive compiles from the original C: the
 /// decoder, the playback clock, the frame description, the media thread
-/// requests, its open options and the preload cache's cursor (#7691).
-pub(crate) const MEDIA_PLAYBACK_C_GROUPS: [&str; 6] = [
+/// requests, its open options, the preload cache's cursor and its thread's
+/// loop (#7691).
+pub(crate) const MEDIA_PLAYBACK_C_GROUPS: [&str; 7] = [
     "decode",
     "clock",
     "frame-format",
     "control",
     "open-options",
     "cursor",
+    "cache-thread",
 ];
 
 pub fn build_ffmpeg(
