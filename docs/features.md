@@ -4286,6 +4286,10 @@ area.
   undo then, and held the same lock as in the size question above. *All*,
   pending merge.
   Issue [#7921](https://github.com/obs-rust/obs-studio/issues/7921).
+- A filter that you remove while OBS asks a source's filters for their color
+  space is no longer freed while it is still in use, which could crash OBS.
+  Upstream frees it. Issue
+  [#8352](https://github.com/obs-rust/obs-studio/issues/8352).
 - With a YouTube account connected, OBS no longer freezes (often seconds
   after launch, or while logging in) when the YouTube Live Control Panel
   dock navigates: the dock reacts to the new address after the browser has

@@ -1,14 +1,15 @@
 //! Tier 3: the original C `obs_source_get_color_space()` (with the original
 //! C routing) and the Rust export, on noise-filled real-header sources
 //! (oracle/source_get_color_space.c). Compares the answer, every callback
-//! call (which source, the count, whether it got the caller's list), the log
-//! lines and every byte of the sources.
+//! call (which source, the count, whether it got the caller's list, whether a
+//! walk keeps the chain), the log lines and every byte of the sources.
 //!
 //! Excluded inputs: a cycle of filter parents/targets (the C recurses
 //! without end), and a NULL list with a count above 0 on an async pick (the
 //! C reads through NULL; the Rust pick reads an empty list, the documented
 //! difference of `ffi::source_color_space`).
 use core::ffi::{CStr, c_char, c_int, c_void};
+use obs_source::ffi::source_filter_walk::obs_source_filter_walks_free;
 use obs_source::ffi::source_get_color_space::obs_source_get_color_space;
 use obs_util::ffi::base::{base_get_log_handler, base_set_log_handler};
 use proptest::prelude::*;
@@ -18,6 +19,7 @@ const LIST: usize = 4;
 const CALLS: usize = 8;
 
 type GetFn = unsafe extern "C" fn(*mut c_void, usize, *const c_int) -> c_int;
+type FreeWalks = unsafe extern "C" fn(*mut c_void);
 type GetLog = unsafe extern "C" fn(*mut *mut c_void, *mut *mut c_void);
 type SetLog = unsafe extern "C" fn(*mut c_void, *mut c_void);
 
@@ -49,6 +51,8 @@ struct Outcome {
     call_source: [i32; CALLS],
     call_count: [u64; CALLS],
     call_list: [bool; CALLS],
+    /// The references of the first source's parent, -1 without one.
+    call_parent_refs: [i64; CALLS],
     log_count: u32,
     log_level: i32,
     log: [c_char; 160],
@@ -63,6 +67,7 @@ impl Default for Outcome {
             call_source: [0; CALLS],
             call_count: [0; CALLS],
             call_list: [false; CALLS],
+            call_parent_refs: [0; CALLS],
             log_count: 0,
             log_level: 0,
             log: [0; 160],
@@ -84,6 +89,7 @@ unsafe extern "C" {
     fn oracle_source_get_color_space_original() -> GetFn;
     fn oracle_source_get_color_space_run(
         get_fn: GetFn,
+        free_walks: Option<FreeWalks>,
         get: GetLog,
         set: SetLog,
         case: *const Case,
@@ -91,13 +97,14 @@ unsafe extern "C" {
     ) -> bool;
 }
 
-fn run(get_fn: GetFn, case: &Case) -> Outcome {
+fn run(get_fn: GetFn, free_walks: Option<FreeWalks>, case: &Case) -> Outcome {
     let mut out = Outcome::default();
     // SAFETY: the isolated child owns the log handler; the case and the
     // outcome are valid for the call.
     let valid = unsafe {
         oracle_source_get_color_space_run(
             get_fn,
+            free_walks,
             base_get_log_handler,
             base_set_log_handler,
             case,
@@ -110,8 +117,16 @@ fn run(get_fn: GetFn, case: &Case) -> Outcome {
 
 fn check(case: &Case) -> Outcome {
     // SAFETY: returns a function pointer.
-    let original = run(unsafe { oracle_source_get_color_space_original() }, case);
-    let ported = run(obs_source_get_color_space, case);
+    let original = run(
+        unsafe { oracle_source_get_color_space_original() },
+        None,
+        case,
+    );
+    let ported = run(
+        obs_source_get_color_space,
+        Some(obs_source_filter_walks_free),
+        case,
+    );
     assert_eq!(ported, original, "{case:?}");
     assert!(original.untouched, "{case:?}");
     original
@@ -263,6 +278,17 @@ fn pinned() {
     c.target[0] = 2;
     let o = check(&c);
     assert_eq!((o.returned, o.call_source[0]), (102, 2));
+
+    // A filter's chain is kept while the callback runs (#8352): the walk
+    // holds the parent. An input with a parent keeps nothing.
+    let mut c = base();
+    c.source_type[0] = 1;
+    c.parent[0] = 3;
+    c.target[0] = 2;
+    let o = check(&c);
+    assert_eq!((o.call_source[0], o.call_parent_refs[0]), (0, 101));
+    c.source_type[0] = 0;
+    assert_eq!(check(&c).call_parent_refs[0], 100);
 
     // An audio-only input asks its filter parent.
     let mut c = base();

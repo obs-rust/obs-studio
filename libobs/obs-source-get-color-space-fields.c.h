@@ -17,8 +17,8 @@ struct obs_source_color_space_node obs_source_get_color_space_node(const obs_sou
 		.output_flags = source->info.output_flags,
 		.has_data = source->context.data != NULL,
 		.enabled = source->enabled,
-		.has_filter_parent = source->filter_parent != NULL,
-		.has_filter_target = source->filter_target != NULL,
+		.has_filter_parent = obs_filter_link_load(&source->filter_parent) != NULL,
+		.has_filter_target = obs_filter_link_load(&source->filter_target) != NULL,
 	};
 	return node;
 }
@@ -26,13 +26,13 @@ struct obs_source_color_space_node obs_source_get_color_space_node(const obs_sou
 obs_source_t *obs_source_get_color_space_filter_parent(const obs_source_t *source);
 obs_source_t *obs_source_get_color_space_filter_parent(const obs_source_t *source)
 {
-	return source->filter_parent;
+	return obs_filter_link_load(&source->filter_parent);
 }
 
 obs_source_t *obs_source_get_color_space_filter_target(const obs_source_t *source);
 obs_source_t *obs_source_get_color_space_filter_target(const obs_source_t *source)
 {
-	return source->filter_target;
+	return obs_filter_link_load(&source->filter_target);
 }
 
 int obs_source_get_color_space_async_space(const obs_source_t *source);

@@ -14,6 +14,10 @@
 //! - [`Route::Callback`] asks `info.video_get_color_space`, or answers
 //!   `GS_CS_SRGB` without one.
 //!
+//! A filter that another thread removes during the query stays alive until
+//! its end (#8352): [`get_alive`] keeps the chain of a filter's parent
+//! ([`Chain`]) around the whole question, plugin callbacks included.
+//!
 //! The preferred list is handed on untouched (an opaque `P`): only
 //! [`Libobs::pick`] and [`Libobs::callback`] read it, as in the C.
 
@@ -58,7 +62,29 @@ pub trait Libobs {
     fn callback(&mut self, source: Self::Source, preferred: Self::Preferred) -> Option<i32>;
 }
 
-/// `obs_source_get_color_space(source, count, preferred_spaces)`.
+/// Keeps the filters of a chain alive while a query uses them.
+pub trait Chain: Libobs {
+    /// What the end of the query needs.
+    type Walk;
+    /// Keeps every filter of the chain that `source` is part of alive;
+    /// `None` when it is not a filter on a source (or NULL).
+    fn begin_walk(&mut self, source: Self::Source) -> Option<Self::Walk>;
+    /// The query no longer needs them.
+    fn end_walk(&mut self, walk: Self::Walk);
+}
+
+/// `obs_source_get_color_space(source, count, preferred_spaces)`: [`get`]
+/// with the chain kept alive.
+pub fn get_alive<L: Chain>(lib: &mut L, source: L::Source, preferred: L::Preferred) -> i32 {
+    let walk = lib.begin_walk(source);
+    let space = get(lib, source, preferred);
+    if let Some(walk) = walk {
+        lib.end_walk(walk);
+    }
+    space
+}
+
+/// The question itself, along a chain that stays alive.
 pub fn get<L: Libobs>(lib: &mut L, mut source: L::Source, preferred: L::Preferred) -> i32 {
     loop {
         if !lib.data_valid(source) {
