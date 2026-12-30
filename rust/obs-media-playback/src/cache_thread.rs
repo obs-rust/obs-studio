@@ -9,7 +9,7 @@
 //! implements them for the hybrid build through a C table (see
 //! [`crate::ffi::cache_thread`]).
 
-use crate::control::{Reset, Turn};
+use crate::control::{Action, Reset, Turn};
 
 /// `struct mp_cache_facts`: what the loop's choices read of the cache, fixed
 /// once the decode is done.
@@ -90,9 +90,113 @@ pub trait CacheHost {
 
 /// `mp_cache_thread_run()`: the thread's loop until a kill. `false` when the
 /// decode or a wait failed; the cache then reports the stop.
-///
-/// Not ported yet (RED): it calls nothing and ends at once.
 pub fn run<H: CacheHost + ?Sized>(host: &mut H) -> bool {
-    let _ = host;
+    if !host.decode() {
+        return false;
+    }
+    let facts = host.facts();
+
+    loop {
+        let State { active, pause } = host.state();
+        let mut timeout = false;
+
+        if !active || pause {
+            if !host.wait() {
+                return false;
+            }
+            if pause {
+                host.reset_ts();
+            }
+        } else {
+            timeout = host.sleep();
+        }
+
+        let turn = host.take();
+        match turn.action {
+            Action::Kill => return true,
+            Action::Reset => {
+                reset(host, &facts);
+                continue;
+            }
+            Action::Seek => {
+                host.seek_next_ts();
+                host.seek_to(turn.seek_pos);
+                // The seek frame is due now, not at the old next frame (#6564).
+                host.due_now();
+                // As in media.c, the seek frame is published only while paused.
+                if turn.pause && facts.has_video && facts.has_seek_cb {
+                    host.next_video(true);
+                }
+                continue;
+            }
+            Action::ResetTime => {
+                host.reset_ts();
+                continue;
+            }
+            Action::Pause => continue,
+            Action::Run => {}
+        }
+
+        if turn.preload_frame && facts.has_video_frames {
+            host.send_preload_frame();
+        }
+
+        // The frames are ready.
+        if active && !timeout {
+            if facts.has_video {
+                host.next_video(false);
+            }
+            if facts.has_audio {
+                host.next_audio();
+            }
+            if hold_last_frame(host, &facts) || eof(host, &facts) {
+                continue;
+            }
+            host.advance();
+        }
+    }
+}
+
+/// `mp_cache_reset()`: restarts at frame 0 and reports a pending stop.
+fn reset<H: CacheHost + ?Sized>(host: &mut H, facts: &Facts) {
+    let offset = host.begin_restart();
+    host.seek_to(0);
+    let Reset { stopping, active } = host.restart(offset);
+    host.clear_pause();
+
+    if !active && facts.has_preload_cb {
+        host.next_video(true);
+    }
+
+    // A Play after the stop was taken (Stop and Play on the same tick)
+    // starts playback again: the stop is superseded and must not be
+    // reported, or the source reports a playing media as ended (#7000).
+    let stopping = stopping && !host.stop_superseded();
+    if stopping && facts.has_stop_cb {
+        host.report_stop();
+    }
+}
+
+/// `mp_cache_eof()`: at the end of playback, ends it and restarts.
+fn eof<H: CacheHost + ?Sized>(host: &mut H, facts: &Facts) -> bool {
+    if !host.ended() {
+        return false;
+    }
+    host.end();
+    reset(host, facts);
+    true
+}
+
+/// As in media.c: playback that ends without looping keeps its last frame up
+/// until libobs has shown it, one frame interval of libobs after the cache
+/// waited for that frame's own duration (see `cache-thread.c.h`).
+fn hold_last_frame<H: CacheHost + ?Sized>(host: &mut H, facts: &Facts) -> bool {
+    if !host.reach_end() {
+        return false;
+    }
+    if host.looping() || !facts.has_video {
+        return false;
+    }
+    host.hold();
     true
 }
