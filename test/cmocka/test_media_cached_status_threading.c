@@ -18,6 +18,13 @@
  *
  * The test thread waits on relaxed atomic counters only, so nothing but the
  * cache's own locking orders its reads after the cache thread's writes.
+ *
+ * Each pass around the loop plays like the first (#8337): when frame k is
+ * sent the time is k frames in, and the frame's timestamp is one frame after
+ * the one before, also across the loop. mp_cache_reset() used to set the next
+ * timestamps to frame 1's while frame 0 played next, so every later pass ran
+ * one frame ahead (1100 ms on a 1 s file) and its first frame had the
+ * timestamp of the last frame before it.
  */
 
 #include <stdarg.h>
@@ -56,11 +63,21 @@ static const char *fixture_path;
 static mp_cache_t cache;
 static bool cache_ready;
 static unsigned video_callbacks;
+/* Written by the cache thread for the first PLAYED_FRAMES frames, read by
+ * the test thread after mp_cache_free() has joined it. */
+static int64_t sent_time_ms[PLAYED_FRAMES];
+static uint64_t sent_ts[PLAYED_FRAMES];
 
 static void video_callback(void *opaque, struct obs_source_frame *frame)
 {
 	UNUSED_PARAMETER(opaque);
-	UNUSED_PARAMETER(frame);
+	unsigned n = __atomic_load_n(&video_callbacks, __ATOMIC_RELAXED);
+	if (n < PLAYED_FRAMES) {
+		/* The cache thread is the only writer of the time, so this
+		 * reads the time this frame is sent at. */
+		sent_time_ms[n] = mp_cache_get_current_time(&cache);
+		sent_ts[n] = frame->timestamp;
+	}
 	__atomic_fetch_add(&video_callbacks, 1, __ATOMIC_RELAXED);
 }
 
@@ -129,14 +146,13 @@ static void status_while_decoding_and_looping(void **state)
 	}
 	assert_int_equal(frames, FIXTURE_FRAMES);
 
-	/* While it plays and loops: the time stays inside the file. After a loop it
-	 * runs one frame ahead (#8337), so allow that frame. */
+	/* While it plays and loops: the time stays inside the file (#8337). */
 	mp_cache_play(&cache, true);
 	unsigned play_queries = 0;
 	while (__atomic_load_n(&video_callbacks, __ATOMIC_RELAXED) < PLAYED_FRAMES && before(&deadline)) {
 		int64_t ms = mp_cache_get_current_time(&cache);
 		assert_true(ms >= 0);
-		assert_true(ms <= FIXTURE_MS + FRAME_MS);
+		assert_true(ms <= FIXTURE_MS);
 		assert_int_equal(mp_cache_get_frames(&cache), FIXTURE_FRAMES);
 		play_queries++;
 		pause_briefly();
@@ -149,6 +165,33 @@ static void status_while_decoding_and_looping(void **state)
 	assert_true(play_queries > 0);
 
 	mp_cache_stop(&cache);
+	/* Joins the cache thread: the callbacks' records are complete. */
+	mp_cache_free(&cache);
+	cache_ready = false;
+
+	/* Every pass sends frame k at k frames in, and each frame one frame
+	 * after the one before it, also from the last frame of a pass to the
+	 * first of the next. */
+	unsigned wrong = 0;
+	for (unsigned i = 0; i < PLAYED_FRAMES; i++) {
+		int64_t want = (int64_t)(i % FIXTURE_FRAMES) * FRAME_MS;
+		if (sent_time_ms[i] != want) {
+			fprintf(stderr, "status threading: frame %u (pass %u) sent at %lld ms, want %lld\n", i,
+				i / FIXTURE_FRAMES + 1, (long long)sent_time_ms[i], (long long)want);
+			wrong++;
+		}
+		/* The first play has no system-time anchor yet (play_sys_ts 0),
+		 * so the first loop sets one: a jump libobs takes as a restart.
+		 * Every later loop must be seamless. */
+		bool anchored = i != 0 && i != FIXTURE_FRAMES;
+		int64_t step = anchored ? (int64_t)(sent_ts[i] - sent_ts[i - 1]) : FRAME_MS * 1000000LL;
+		if (step != FRAME_MS * 1000000LL) {
+			fprintf(stderr, "status threading: frame %u (pass %u) is %lld ns after the one before\n", i,
+				i / FIXTURE_FRAMES + 1, (long long)step);
+			wrong++;
+		}
+	}
+	assert_int_equal(wrong, 0);
 }
 
 int main(int argc, char **argv)
