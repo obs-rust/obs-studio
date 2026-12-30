@@ -35,13 +35,13 @@ unsafe extern "C" {
         message_size: usize,
     ) -> bool;
     fn oracle_sfo_layout(which: usize) -> usize;
-    fn obs_source_filter_set_order_lock(source: *mut c_void);
-    fn obs_source_filter_set_order_count(source: *const c_void) -> usize;
-    fn obs_source_filter_set_order_at(source: *const c_void, index: usize) -> *mut c_void;
+    fn obs_source_filters_lock(source: *mut c_void);
+    fn obs_source_filters_count(source: *const c_void) -> usize;
+    fn obs_source_filters_at(source: *const c_void, index: usize) -> *mut c_void;
     fn obs_source_filter_set_order_flags(filter: *const c_void) -> u32;
     fn obs_source_filter_set_order_move(source: *mut c_void, from: usize, to: usize);
     fn obs_source_filter_set_order_target(filter: *mut c_void, target: *mut c_void);
-    fn obs_source_filter_set_order_unlock(source: *mut c_void);
+    fn obs_source_filters_unlock(source: *mut c_void);
     fn obs_source_filter_set_order_signal(source: *mut c_void);
 }
 
@@ -149,15 +149,15 @@ impl FilterChain for Mutant {
     type Filter = *mut c_void;
     fn lock(&self) {
         // SAFETY: a live fixture source.
-        unsafe { obs_source_filter_set_order_lock(self.source.as_ptr()) }
+        unsafe { obs_source_filters_lock(self.source.as_ptr()) }
     }
     fn count(&self) -> usize {
         // SAFETY: as the export's.
-        unsafe { obs_source_filter_set_order_count(self.source.as_ptr()) }
+        unsafe { obs_source_filters_count(self.source.as_ptr()) }
     }
     fn filter(&self, index: usize) -> *mut c_void {
         // SAFETY: as the export's.
-        unsafe { obs_source_filter_set_order_at(self.source.as_ptr(), index) }
+        unsafe { obs_source_filters_at(self.source.as_ptr(), index) }
     }
     fn move_filter(&self, from: usize, to: usize) {
         if self.broken != Break::NoMove {
@@ -179,7 +179,7 @@ impl FilterChain for Mutant {
             unsafe { obs_source_filter_set_order_signal(self.source.as_ptr()) }
         }
         // SAFETY: as the export's.
-        unsafe { obs_source_filter_set_order_unlock(self.source.as_ptr()) }
+        unsafe { obs_source_filters_unlock(self.source.as_ptr()) }
     }
     fn signal(&self) {
         if self.broken != Break::SignalLocked {

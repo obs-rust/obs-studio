@@ -1954,6 +1954,13 @@ extern size_t obs_source_filter_count_read(const obs_source_t *source);
 /* Caller rejects NULL before taking the writable rotation address. */
 extern long *obs_source_async_rotation_fields(obs_source_t *source);
 
+/* The filter list for the obs-source shims (obs-source-filter-list-fields.c.h):
+ * count and at only between lock and unlock. */
+extern void obs_source_filters_lock(obs_source_t *source);
+extern void obs_source_filters_unlock(obs_source_t *source);
+extern size_t obs_source_filters_count(const obs_source_t *source);
+extern obs_source_t *obs_source_filters_at(const obs_source_t *source, size_t index);
+
 /* Borrowed array under filter_mutex; callers reject NULL before locking. */
 extern obs_source_t *const *obs_source_filter_index_lock(obs_source_t *source, size_t *count);
 extern void obs_source_filter_index_unlock(obs_source_t *source);
@@ -2267,8 +2274,6 @@ extern obs_source_t *obs_source_create_set_last_ver(obs_canvas_t *canvas, const 
 extern void *obs_source_save_load_data(obs_source_t *source);
 extern void obs_source_save_load_callback(obs_source_t *source, bool save);
 extern void obs_source_save_load_signal(obs_source_t *source, bool save);
-extern size_t obs_source_save_load_filter_count(obs_source_t *source);
-extern obs_source_t *obs_source_save_load_filter(obs_source_t *source, size_t index);
 
 extern void obs_source_destroy(struct obs_source *source);
 extern void obs_source_addref(obs_source_t *source);

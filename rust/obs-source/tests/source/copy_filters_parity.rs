@@ -38,11 +38,11 @@ unsafe extern "C" {
         message_size: usize,
     ) -> bool;
     fn oracle_scf_layout(which: usize) -> usize;
-    fn obs_source_copy_filters_lock(src: *mut c_void);
-    fn obs_source_copy_filters_count(src: *const c_void) -> usize;
-    fn obs_source_copy_filters_at(src: *const c_void, index: usize) -> *mut c_void;
+    fn obs_source_filters_lock(src: *mut c_void);
+    fn obs_source_filters_count(src: *const c_void) -> usize;
+    fn obs_source_filters_at(src: *const c_void, index: usize) -> *mut c_void;
     fn obs_source_copy_filters_get_ref(filter: *mut c_void) -> *mut c_void;
-    fn obs_source_copy_filters_unlock(src: *mut c_void);
+    fn obs_source_filters_unlock(src: *mut c_void);
     fn obs_source_copy_filters_new_name(dst: *mut c_void, filter: *mut c_void) -> *mut c_char;
     fn obs_source_copy_filters_enabled(filter: *const c_void) -> bool;
     fn obs_source_copy_filters_duplicate(
@@ -353,17 +353,17 @@ fn copy_filters_trace_is_pinned() {
 unsafe extern "C" fn forward_mutant(dst: *mut c_void, src: *mut c_void) {
     // SAFETY: the oracle's live fixture, through its adapters.
     unsafe {
-        obs_source_copy_filters_lock(src);
+        obs_source_filters_lock(src);
         let mut filters = Vec::new();
         let mut i = 0;
-        while i < obs_source_copy_filters_count(src) {
-            let filter = obs_source_copy_filters_get_ref(obs_source_copy_filters_at(src, i));
+        while i < obs_source_filters_count(src) {
+            let filter = obs_source_copy_filters_get_ref(obs_source_filters_at(src, i));
             if !filter.is_null() {
                 filters.push(filter);
             }
             i += 1;
         }
-        obs_source_copy_filters_unlock(src);
+        obs_source_filters_unlock(src);
         for filter in filters {
             copy_mutant_one(dst, filter, false);
             obs_source_copy_filters_release(filter);

@@ -21,8 +21,8 @@ unsafe extern "C" {
         out: *mut c_long,
     ) -> bool;
     fn oracle_rft_filters() -> usize;
-    fn obs_source_filter_set_order_count(source: *const c_void) -> usize;
-    fn obs_source_filter_set_order_at(source: *const c_void, index: usize) -> *mut c_void;
+    fn obs_source_filters_count(source: *const c_void) -> usize;
+    fn obs_source_filters_at(source: *const c_void, index: usize) -> *mut c_void;
     fn obs_source_filter_set_order_target(filter: *mut c_void, target: *mut c_void);
 }
 
@@ -170,7 +170,7 @@ impl FilterTargets for Mutant {
     type Filter = *mut c_void;
     fn count(&self) -> usize {
         // SAFETY: a live fixture source.
-        let count = unsafe { obs_source_filter_set_order_count(self.source) };
+        let count = unsafe { obs_source_filters_count(self.source) };
         if self.broken == Break::SkipLast {
             count.saturating_sub(1)
         } else {
@@ -179,7 +179,7 @@ impl FilterTargets for Mutant {
     }
     fn filter(&self, index: usize) -> *mut c_void {
         // SAFETY: as the export's.
-        unsafe { obs_source_filter_set_order_at(self.source, index) }
+        unsafe { obs_source_filters_at(self.source, index) }
     }
     fn set_target(&self, filter: *mut c_void, target: Option<*mut c_void>) {
         let target = target.unwrap_or(self.source);

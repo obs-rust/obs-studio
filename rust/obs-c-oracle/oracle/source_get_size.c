@@ -225,12 +225,12 @@ bool oracle_source_get_size_run(get_size_fn width, get_size_fn height, get_size_
 		obs_source_t *n = &f->nodes[i];
 		valid = obs_source_get_size_has_data(n) == c->data[i] &&
 			obs_source_get_size_type(n) == (int)n->info.type &&
-			obs_source_get_size_filter_count(n) == n->filters.num;
+			obs_source_filters_count(n) == n->filters.num;
 		for (size_t k = 0; valid && k < n->filters.num; k++)
-			valid = obs_source_get_size_filter(n, k) == n->filters.array[k];
-		obs_source_get_size_lock(n);
+			valid = obs_source_filters_at(n, k) == n->filters.array[k];
+		obs_source_filters_lock(n);
 		valid = valid && get_size_held() == (uint64_t)1 << i;
-		obs_source_get_size_unlock(n);
+		obs_source_filters_unlock(n);
 		valid = valid && get_size_held() == 0;
 	}
 

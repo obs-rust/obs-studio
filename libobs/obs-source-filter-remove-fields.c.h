@@ -6,24 +6,6 @@
  * between lock and unlock, at indexes below a count read under the lock,
  * and follows the filter only once it was found on the list; each call is
  * one read, one write or one libobs call. */
-void obs_source_filter_remove_lock(obs_source_t *source);
-void obs_source_filter_remove_lock(obs_source_t *source)
-{
-	pthread_mutex_lock(&source->filter_mutex);
-}
-
-size_t obs_source_filter_remove_count(const obs_source_t *source);
-size_t obs_source_filter_remove_count(const obs_source_t *source)
-{
-	return source->filters.num;
-}
-
-obs_source_t *obs_source_filter_remove_at(const obs_source_t *source, size_t index);
-obs_source_t *obs_source_filter_remove_at(const obs_source_t *source, size_t index)
-{
-	return source->filters.array[index];
-}
-
 obs_source_t *obs_source_filter_remove_target(const obs_source_t *filter);
 obs_source_t *obs_source_filter_remove_target(const obs_source_t *filter)
 {
@@ -42,12 +24,6 @@ void obs_source_filter_remove_erase(obs_source_t *source, size_t index)
 	da_erase(source->filters, index);
 	obs_source_filters_publish(source);
 	obs_source_filter_left(source);
-}
-
-void obs_source_filter_remove_unlock(obs_source_t *source);
-void obs_source_filter_remove_unlock(obs_source_t *source)
-{
-	pthread_mutex_unlock(&source->filter_mutex);
 }
 
 void obs_source_filter_remove_signal(obs_source_t *source, obs_source_t *filter);

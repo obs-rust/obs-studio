@@ -160,9 +160,9 @@ bool oracle_filter_by_name_run(bn_query query, bn_get_log get, bn_set_log set, c
 	for (size_t i = 0; i < BN_FILTERS; i++) {
 		valid = valid && obs_source_filter_by_name_name(&f->filters[i]) == stored[i];
 	}
-	valid = valid && obs_source_filter_by_name_count(&f->parent) == (size_t)c->count;
+	valid = valid && obs_source_filters_count(&f->parent) == (size_t)c->count;
 	for (size_t i = 0; i < (size_t)c->count; i++) {
-		valid = valid && obs_source_filter_by_name_at(&f->parent, i) == &f->filters[i];
+		valid = valid && obs_source_filters_at(&f->parent, i) == &f->filters[i];
 	}
 	memcpy(&f->parent_before, &f->parent, sizeof(f->parent));
 	memcpy(f->filters_before, f->filters, sizeof(f->filters));

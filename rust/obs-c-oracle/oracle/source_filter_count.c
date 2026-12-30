@@ -7,6 +7,8 @@
 #include "obs-source-filter-count.c.h"
 #undef obs_source_filter_count
 #include "source_filter_count_fields.inc"
+/* The one definition, for the test binaries, of the shared list adapters. */
+#include "source_filter_list_fields.inc"
 
 struct filter_count_fixture {
 	struct obs_source source;

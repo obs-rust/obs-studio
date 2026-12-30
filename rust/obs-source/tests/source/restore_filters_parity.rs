@@ -33,13 +33,13 @@ unsafe extern "C" {
         message_size: usize,
     ) -> bool;
     fn oracle_srf_layout(which: usize) -> usize;
-    fn obs_source_restore_filters_lock(source: *mut c_void);
-    fn obs_source_restore_filters_count(source: *const c_void) -> usize;
-    fn obs_source_restore_filters_at(source: *const c_void, index: usize) -> *mut c_void;
+    fn obs_source_filters_lock(source: *mut c_void);
+    fn obs_source_filters_count(source: *const c_void) -> usize;
+    fn obs_source_filters_at(source: *const c_void, index: usize) -> *mut c_void;
     fn obs_source_restore_filters_set_parent(filter: *mut c_void, parent: *mut c_void);
     fn obs_source_restore_filters_set_target(filter: *mut c_void, target: *mut c_void);
     fn obs_source_restore_filters_free_list(source: *mut c_void);
-    fn obs_source_restore_filters_unlock(source: *mut c_void);
+    fn obs_source_filters_unlock(source: *mut c_void);
     fn obs_source_restore_filters_item_count(array: *mut c_void) -> usize;
     fn obs_source_restore_filters_item(array: *mut c_void, index: usize) -> *mut c_void;
     fn obs_source_restore_filters_item_name(item: *mut c_void) -> *const c_char;
@@ -307,15 +307,15 @@ impl RestoreList for Mutant {
     }
     fn lock(&self) {
         // SAFETY: a live fixture source.
-        unsafe { obs_source_restore_filters_lock(self.source.as_ptr()) }
+        unsafe { obs_source_filters_lock(self.source.as_ptr()) }
     }
     fn count(&self) -> usize {
         // SAFETY: as the export's.
-        unsafe { obs_source_restore_filters_count(self.source.as_ptr()) }
+        unsafe { obs_source_filters_count(self.source.as_ptr()) }
     }
     fn filter(&self, index: usize) -> *mut c_void {
         // SAFETY: as the export's.
-        unsafe { obs_source_restore_filters_at(self.source.as_ptr(), index) }
+        unsafe { obs_source_filters_at(self.source.as_ptr(), index) }
     }
     fn unlink(&self, filter: *mut c_void) {
         if self.broken != Break::NoUnlink {
@@ -332,7 +332,7 @@ impl RestoreList for Mutant {
     }
     fn unlock(&self) {
         // SAFETY: as the export's.
-        unsafe { obs_source_restore_filters_unlock(self.source.as_ptr()) }
+        unsafe { obs_source_filters_unlock(self.source.as_ptr()) }
     }
     fn item_count(&self) -> usize {
         // SAFETY: as the export's.
@@ -398,9 +398,9 @@ impl RestoreList for Mutant {
             Break::NoRelease => {}
             // SAFETY: as the export's, but under the lock.
             Break::ReleaseLocked => unsafe {
-                obs_source_restore_filters_lock(self.source.as_ptr());
+                obs_source_filters_lock(self.source.as_ptr());
                 obs_source_restore_filters_release(filter);
-                obs_source_restore_filters_unlock(self.source.as_ptr());
+                obs_source_filters_unlock(self.source.as_ptr());
             },
             // SAFETY: as the export's.
             _ => unsafe { obs_source_restore_filters_release(filter) },
