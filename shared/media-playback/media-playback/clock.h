@@ -124,6 +124,36 @@ int64_t mp_clock_next_ts(int64_t next_ts, bool has_next, uint64_t next_frame_ts,
  * decoded timestamps' units), 0 at the least. */
 uint64_t mp_clock_cache_ts(uint64_t decoded, int64_t start_ns);
 
+/* Which frames the media thread (media.c) and the preload cache's thread
+ * (cache.c) send, and when the media has ended. */
+
+/* Every stream the media has has a frame ready or has reached its end of
+ * file: the thread can start, or go on, with the frames it has. */
+bool mp_clock_ready(bool has_video, bool video_eof, bool video_ready, bool has_audio, bool audio_eof, bool audio_ready);
+
+/* Every stream the media has has ended: none has a frame left (video_left,
+ * audio_left). */
+bool mp_clock_ended(bool has_video, bool video_left, bool has_audio, bool audio_left);
+
+/* An exact seek decodes from the keyframe before its target but drops each
+ * ready frame that ends (next_pts) at or before it. */
+bool mp_clock_before_seek_target(bool frame_ready, int64_t next_pts, int64_t seek_target_ns);
+
+/* Where a preloaded video frame goes. */
+enum mp_clock_preload {
+	MP_CLOCK_PRELOAD_NONE,
+	/* the seek callback: the frame a seek stopped at */
+	MP_CLOCK_PRELOAD_SEEK,
+	/* the preload callback */
+	MP_CLOCK_PRELOAD_FRAME,
+};
+
+/* The frame after a seek (seek_next_ts) goes to the seek callback where
+ * there is one (has_seek_cb). Otherwise the frame goes to the preload
+ * callback, unless the source asks for its preload frames itself
+ * (request_preload). */
+enum mp_clock_preload mp_clock_preload_target(bool seek_next_ts, bool has_seek_cb, bool request_preload);
+
 #ifdef __cplusplus
 }
 #endif

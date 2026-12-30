@@ -17,11 +17,13 @@
 //! and a duration whose estimate fits (Tier 1 covers the rest).
 
 use obs_c_oracle::media_clock::{
-    OracleClockWait, oracle_mp_clock_advance, oracle_mp_clock_base_pts, oracle_mp_clock_cache_ts,
-    oracle_mp_clock_can_play, oracle_mp_clock_duration, oracle_mp_clock_frame_ts,
+    OracleClockWait, oracle_mp_clock_advance, oracle_mp_clock_base_pts,
+    oracle_mp_clock_before_seek_target, oracle_mp_clock_cache_ts, oracle_mp_clock_can_play,
+    oracle_mp_clock_duration, oracle_mp_clock_ended, oracle_mp_clock_frame_ts,
     oracle_mp_clock_frames, oracle_mp_clock_hold, oracle_mp_clock_loop_base,
     oracle_mp_clock_min_pts, oracle_mp_clock_next_ts, oracle_mp_clock_position_ms,
-    oracle_mp_clock_seek, oracle_mp_clock_seek_ns, oracle_mp_clock_shift, oracle_mp_clock_wait,
+    oracle_mp_clock_preload_target, oracle_mp_clock_ready, oracle_mp_clock_seek,
+    oracle_mp_clock_seek_ns, oracle_mp_clock_shift, oracle_mp_clock_wait,
 };
 use obs_media_playback::clock::{MAX_ADVANCE_NS, MAX_HOLD_NS, MAX_LAG_NS, MAX_TS_VAR, NO_FRAME};
 use obs_media_playback::ffi::clock as rust;
@@ -350,5 +352,52 @@ fn frames_match_the_c_at_common_rates() {
                 );
             }
         }
+    }
+}
+
+#[test]
+fn the_end_of_the_media_matches_the_c() {
+    for bits in 0u8..64 {
+        let b = |i: u8| bits & (1 << i) != 0;
+        let (hv, ve, vr, ha, ae, ar) = (b(0), b(1), b(2), b(3), b(4), b(5));
+        // SAFETY: a pure C function.
+        let c = unsafe { oracle_mp_clock_ready(hv, ve, vr, ha, ae, ar) };
+        assert_eq!(
+            rust::mp_clock_ready(hv, ve, vr, ha, ae, ar),
+            c,
+            "ready {bits:06b}"
+        );
+        if bits < 16 {
+            // SAFETY: a pure C function.
+            let c = unsafe { oracle_mp_clock_ended(b(0), b(1), b(2), b(3)) };
+            assert_eq!(
+                rust::mp_clock_ended(b(0), b(1), b(2), b(3)),
+                c,
+                "ended {bits:04b}"
+            );
+        }
+        if bits < 8 {
+            // SAFETY: a pure C function.
+            let c = unsafe { oracle_mp_clock_preload_target(b(0), b(1), b(2)) };
+            assert_eq!(
+                rust::mp_clock_preload_target(b(0), b(1), b(2)) as core::ffi::c_int,
+                c,
+                "preload {bits:03b}"
+            );
+        }
+    }
+}
+
+proptest! {
+    #[test]
+    fn before_seek_target_matches_the_c(
+        ready in any::<bool>(),
+        target in time(),
+        d in prop_oneof![3 => -2i64..=2, 1 => -SPAN..SPAN],
+    ) {
+        let next = target.wrapping_add(d);
+        // SAFETY: a pure C function.
+        let c = unsafe { oracle_mp_clock_before_seek_target(ready, next, target) };
+        prop_assert_eq!(rust::mp_clock_before_seek_target(ready, next, target), c);
     }
 }

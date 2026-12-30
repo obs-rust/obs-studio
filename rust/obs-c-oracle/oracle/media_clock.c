@@ -17,6 +17,10 @@
 #define mp_clock_cache_ts oracle_mp_clock_cache_ts
 #define mp_clock_duration oracle_mp_clock_duration
 #define mp_clock_frames oracle_mp_clock_frames
+#define mp_clock_ready oracle_mp_clock_ready
+#define mp_clock_ended oracle_mp_clock_ended
+#define mp_clock_before_seek_target oracle_mp_clock_before_seek_target
+#define mp_clock_preload_target oracle_mp_clock_preload_target
 
 /* Its precompiled header (build/media-playback-clock.pch.h), with the
  * declarations renamed by the macros above. */

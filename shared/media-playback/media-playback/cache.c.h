@@ -96,9 +96,7 @@ static inline bool mp_cache_sleep(mp_cache_t *c)
 
 static bool mp_cache_eof(mp_cache_t *c)
 {
-	bool v_ended = !c->has_video || v_eof(c);
-	bool a_ended = !c->has_audio || a_eof(c);
-	bool eof = v_ended && a_ended;
+	bool eof = mp_clock_ended(c->has_video, !v_eof(c), c->has_audio, !a_eof(c));
 
 	if (!eof)
 		return false;
@@ -247,10 +245,15 @@ static void mp_cache_next_video(mp_cache_t *c, bool preload)
 		++c->next_v_idx;
 		calc_next_v_ts(c, frame);
 	} else {
-		if (c->seek_next_ts && c->v_seek_cb) {
+		switch (mp_clock_preload_target(c->seek_next_ts, c->v_seek_cb != NULL, c->request_preload)) {
+		case MP_CLOCK_PRELOAD_SEEK:
 			c->v_seek_cb(c->opaque, &dup);
-		} else if (!c->request_preload) {
+			break;
+		case MP_CLOCK_PRELOAD_FRAME:
 			c->v_preload_cb(c->opaque, &dup);
+			break;
+		case MP_CLOCK_PRELOAD_NONE:
+			break;
 		}
 	}
 }
@@ -289,10 +292,7 @@ static void mp_cache_next_audio(mp_cache_t *c)
  * output frame for jitter. */
 static bool mp_cache_hold_last_frame(mp_cache_t *c)
 {
-	bool v_ended = !c->has_video || v_eof(c);
-	bool a_ended = !c->has_audio || a_eof(c);
-
-	if (!v_ended || !a_ended) {
+	if (!mp_clock_ended(c->has_video, !v_eof(c), c->has_audio, !a_eof(c))) {
 		c->last_frame_held = false;
 		return false;
 	}
