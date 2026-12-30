@@ -5,6 +5,8 @@ mod clock;
 mod clock_parity;
 mod control;
 mod control_parity;
+mod cursor;
+mod cursor_parity;
 mod decode;
 mod decode_layout;
 mod decode_parity;

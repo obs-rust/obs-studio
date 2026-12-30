@@ -624,6 +624,19 @@ pub fn build_outputs(
 const MUX_PROTOCOL_C_REFERENCE: &str =
     "plugins/obs-ffmpeg/ffmpeg-mux/build/ffmpeg-mux.protocol-c-reference+.h.c";
 
+/// The unity groups of `shared/media-playback` that a build without the
+/// obs-media-playback-plugin archive compiles from the original C: the
+/// decoder, the playback clock, the frame description, the media thread
+/// requests, its open options and the preload cache's cursor (#7691).
+pub(crate) const MEDIA_PLAYBACK_C_GROUPS: [&str; 6] = [
+    "decode",
+    "clock",
+    "frame-format",
+    "control",
+    "open-options",
+    "cursor",
+];
+
 pub fn build_ffmpeg(
     build: &NativeBuild,
     root: &Path,
@@ -661,9 +674,7 @@ pub fn build_ffmpeg(
             crate::platform::configure_rust_module_archive(&build.target, &mut library)?;
             &["decode-ffmpeg"][..]
         }
-        // The original C decoder, playback clock, frame description, media
-        // thread requests and open options.
-        None => &["decode", "clock", "frame-format", "control", "open-options"][..],
+        None => &MEDIA_PLAYBACK_C_GROUPS[..],
     };
     for group in ["cache", "core"].iter().chain(decoder) {
         library.sources.push(root.join(format!(
