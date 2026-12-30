@@ -1,21 +1,21 @@
 {
   "repo": "obs-rust/obs-studio",
-  "generated_at": "2026-12-30T06:43:29Z",
-  "generated_pacific": "Dec 29, 2026 10:43 PM PST",
-  "since": "2026-12-29T08:00:00Z",
+  "generated_at": "2026-12-30T16:14:22Z",
+  "generated_pacific": "Dec 30, 2026 08:14 AM PST",
+  "since": "2026-12-30T08:00:00Z",
   "since_caption": "new since 12:00 AM Pacific (America/Los_Angeles)",
-  "today_total": 40,
+  "today_total": 4,
   "ranked_by": "merged_prs",
-  "merged_pr_total": 4482,
+  "merged_pr_total": 4486,
   "unattributed_prs": [],
   "contributors": [
     {
       "login": "zackees",
       "avatar_url": "https://github.com/zackees.png?size=200",
       "merged_prs": 2512,
-      "issues_filed": 2046,
-      "today_prs": 1,
-      "today_badge": "<span class=\"delta delta-up\" title=\"+1 new since 12:00 AM Pacific (America/Los_Angeles)\"><svg viewBox=\"0 0 10 9\" width=\"14\" height=\"12\" aria-label=\"up\"><polygon points=\"5,0 10,9 0,9\"/></svg>+1</span>",
+      "issues_filed": 2048,
+      "today_prs": 0,
+      "today_badge": "<span class=\"delta delta-none\" title=\"none since midnight Pacific\">&ndash;</span>",
       "score": 2512,
       "first_contribution": "2026-10-08T20:57:49Z",
       "last_contribution": "2026-12-29T09:40:26Z",
@@ -2534,6 +2534,8 @@
         8274
       ],
       "issue_numbers": [
+        8344,
+        8343,
         8269,
         8268,
         8233,
@@ -4586,13 +4588,13 @@
     {
       "login": "rdoupe",
       "avatar_url": "https://github.com/rdoupe.png?size=200",
-      "merged_prs": 1205,
+      "merged_prs": 1209,
       "issues_filed": 940,
-      "today_prs": 11,
-      "today_badge": "<span class=\"delta delta-up\" title=\"+11 new since 12:00 AM Pacific (America/Los_Angeles)\"><svg viewBox=\"0 0 10 9\" width=\"14\" height=\"12\" aria-label=\"up\"><polygon points=\"5,0 10,9 0,9\"/></svg>+11</span>",
-      "score": 1205,
+      "today_prs": 4,
+      "today_badge": "<span class=\"delta delta-up\" title=\"+4 new since 12:00 AM Pacific (America/Los_Angeles)\"><svg viewBox=\"0 0 10 9\" width=\"14\" height=\"12\" aria-label=\"up\"><polygon points=\"5,0 10,9 0,9\"/></svg>+4</span>",
+      "score": 1209,
       "first_contribution": "2026-10-10T22:17:15Z",
-      "last_contribution": "2026-12-30T06:28:50Z",
+      "last_contribution": "2026-12-30T14:40:09Z",
       "pr_numbers": [
         109,
         193,
@@ -5798,7 +5800,11 @@
         8323,
         8335,
         8338,
-        8339
+        8339,
+        8340,
+        8341,
+        8342,
+        8345
       ],
       "issue_numbers": [
         8337,
@@ -7283,8 +7289,8 @@
       "avatar_url": "https://github.com/diamondjirapat.png?size=200",
       "merged_prs": 160,
       "issues_filed": 69,
-      "today_prs": 28,
-      "today_badge": "<span class=\"delta delta-up\" title=\"+28 new since 12:00 AM Pacific (America/Los_Angeles)\"><svg viewBox=\"0 0 10 9\" width=\"14\" height=\"12\" aria-label=\"up\"><polygon points=\"5,0 10,9 0,9\"/></svg>+28</span>",
+      "today_prs": 0,
+      "today_badge": "<span class=\"delta delta-none\" title=\"none since midnight Pacific\">&ndash;</span>",
       "score": 160,
       "first_contribution": "2026-12-13T05:57:19Z",
       "last_contribution": "2026-12-30T00:50:08Z",
@@ -8515,14 +8521,8 @@
     {
       "login": "diamondjirapat",
       "avatar_url": "https://github.com/diamondjirapat.png?size=200",
-      "recent_prs": 69,
+      "recent_prs": 49,
       "rank": 1
-    },
-    {
-      "login": "KelboLive",
-      "avatar_url": "https://github.com/KelboLive.png?size=200",
-      "recent_prs": 4,
-      "rank": 2
     }
   ],
   "welcome_aboard": [
@@ -8537,12 +8537,6 @@
       "avatar_url": "https://github.com/IchiPemis.png?size=200",
       "first_pr": 7728,
       "first_merge": "2026-12-25T02:01:45+00:00"
-    },
-    {
-      "login": "deanxbox",
-      "avatar_url": "https://github.com/deanxbox.png?size=200",
-      "first_pr": 7560,
-      "first_merge": "2026-12-23T10:39:26+00:00"
     }
   ]
 }

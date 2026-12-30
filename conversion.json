@@ -4,13 +4,13 @@
       "frontend": 93639,
       "libobs": 140918,
       "plugins": 162583,
-      "shared": 17846
+      "shared": 17971
     },
-    "percent": 22.58,
+    "percent": 22.57,
     "ported_lines": 93699,
-    "total_lines": 414986
+    "total_lines": 415111
   },
-  "commit": "f617cec9",
+  "commit": "e6828adf",
   "date": "2026-12-30",
   "excluded": [
     "rust/obs-c-oracle/legacy/ (Tier 3 oracle copy of the original C)",
@@ -3159,6 +3159,6 @@
     }
   },
   "rust": {
-    "lines": 427316
+    "lines": 428192
   }
 }
