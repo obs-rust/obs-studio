@@ -25,6 +25,7 @@
 #include "media-playback/clock.h"
 #include "media-playback/frame-format.h"
 #include "media-playback/control.h"
+#include "media-playback/open-options.h"
 
 #include <libavdevice/avdevice.h>
 #include <libavutil/imgutils.h>

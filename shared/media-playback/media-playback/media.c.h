@@ -492,17 +492,9 @@ static void mp_media_calc_next_ns(mp_media_t *m)
 static void seek_to(mp_media_t *m, int64_t pos, bool exact)
 {
 	AVStream *stream = m->fmt->streams[0];
-	int64_t seek_pos = pos;
-	int seek_flags;
-
-	if (m->fmt->duration == AV_NOPTS_VALUE)
-		seek_flags = AVSEEK_FLAG_FRAME;
-	else
-		seek_flags = AVSEEK_FLAG_BACKWARD;
-
-	int64_t seek_target = seek_flags == AVSEEK_FLAG_BACKWARD
-				      ? av_rescale_q(seek_pos, AV_TIME_BASE_Q, stream->time_base)
-				      : seek_pos;
+	struct mp_seek_plan plan = mp_seek_plan(m->fmt->duration != AV_NOPTS_VALUE, exact);
+	int seek_flags = plan.backward ? AVSEEK_FLAG_BACKWARD : AVSEEK_FLAG_FRAME;
+	int64_t seek_target = plan.backward ? av_rescale_q(pos, AV_TIME_BASE_Q, stream->time_base) : pos;
 
 	if (m->is_local_file) {
 		int ret = av_seek_frame(m->fmt, 0, seek_target, seek_flags);
@@ -522,7 +514,7 @@ static void seek_to(mp_media_t *m, int64_t pos, bool exact)
 		/* A backward seek lands on the keyframe at or before pos:
 		 * decode from there and drop the frames before pos. Decoded
 		 * pts are in nanoseconds and scaled by the speed. */
-		m->seek_exact = exact && seek_flags == AVSEEK_FLAG_BACKWARD && ret >= 0;
+		m->seek_exact = plan.exact && ret >= 0;
 		m->seek_target_ns = av_rescale_q(pos * 1000, (AVRational){1, m->speed}, (AVRational){1, 100});
 	}
 
@@ -680,7 +672,6 @@ static int interrupt_callback(void *data)
 	return stop;
 }
 
-#define RIST_PROTO "rist"
 #define MP_LIVE_PROBESIZE (512 * 1024)
 #define MP_LIVE_ANALYZE_DURATION_US 500000
 
@@ -697,9 +688,9 @@ static bool init_avformat(mp_media_t *m)
 			     m->path);
 	}
 
+	struct mp_open_options options = mp_open_options(m->path, m->is_local_file, m->buffering);
 	AVDictionary *opts = NULL;
-	bool is_rist = strncmp(m->path, RIST_PROTO, strlen(RIST_PROTO)) == 0;
-	if (m->buffering && !m->is_local_file && !is_rist)
+	if (options.buffer_size)
 		av_dict_set_int(&opts, "buffer_size", m->buffering, 0);
 
 	if (m->ffmpeg_options) {
@@ -714,11 +705,11 @@ static bool init_avformat(mp_media_t *m)
 	 * the caller's thread. It goes to m->fmt, under the mutex, once the
 	 * stream info is in (#6496). */
 	AVFormatContext *fmt = avformat_alloc_context();
-	if (m->buffering == 0) {
+	if (options.no_buffer) {
 		fmt->flags |= AVFMT_FLAG_NOBUFFER;
 	}
-	if (!m->is_local_file) {
-		if (m->buffering == 0) {
+	if (options.network) {
+		if (options.live_probe) {
 			/* Cap FFmpeg's default 5 MB / 5 s probe window on unbuffered live
 			 * streams while keeping any explicit overrides from ffmpeg_options (#6564). */
 			av_dict_set_int(&opts, "probesize", MP_LIVE_PROBESIZE, AV_DICT_DONT_OVERWRITE);
@@ -1176,7 +1167,6 @@ void mp_media_seek(mp_media_t *m, int64_t pos)
 
 /* File-local macros (BUILD.md): out of the next file in the unity group. */
 #undef FIXED_1_0
-#undef RIST_PROTO
 #undef MP_LIVE_PROBESIZE
 #undef MP_LIVE_ANALYZE_DURATION_US
 #undef MAX_MEASURE_BYTES

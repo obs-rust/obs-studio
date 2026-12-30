@@ -11,3 +11,5 @@ mod decode_parity;
 mod fake_host;
 mod frame_format;
 mod frame_format_parity;
+mod open_options;
+mod open_options_parity;
