@@ -2,11 +2,10 @@
 
 /* Thin live adapters for the Rust port of the context rename pair (#6402):
  * the private struct obs_context_data mutex, name and rename cache fields,
- * the uthash table operations on hh, the mutex calls and the duplicate
- * warning stay in C while Rust decides which calls are made, and in which
- * order. dup_name() and obs_context_deduplicate_name() moved to
- * obs-context-runtime-fields.c.h. A table is passed as the address of its
- * head. */
+ * the mutex calls and the duplicate warning stay in C while Rust decides which
+ * calls are made, and in which order. dup_name() and
+ * obs_context_deduplicate_name() moved to obs-context-runtime-fields.c.h. The
+ * tables are registries of obs-core (#7702). */
 
 /* The context runtime entry points (#7091) this file calls, defined by the
  * hidden Rust shims in the hybrid or obs-context-runtime-support.c.h in the C
@@ -40,18 +39,6 @@ void obs_context_setname_unlock(pthread_mutex_t *mutex)
 	pthread_mutex_unlock(mutex);
 }
 
-/* HASH_DEL of context from the table whose head is *ptable. A name leaves
- * the table, so its unique-name hints are dropped (#6515, #7778). */
-void obs_context_setname_delete(void *ptable, struct obs_context_data *context);
-void obs_context_setname_delete(void *ptable, struct obs_context_data *context)
-{
-	struct obs_context_data **table = ptable;
-	struct obs_context_data *head = *table;
-
-	HASH_DEL(*table, context);
-	obs_context_name_hints_forget(head);
-}
-
 /* context->name. */
 char *obs_context_setname_name(const struct obs_context_data *context);
 char *obs_context_setname_name(const struct obs_context_data *context)
@@ -65,16 +52,6 @@ void obs_context_setname_cache_name(struct obs_context_data *context);
 void obs_context_setname_cache_name(struct obs_context_data *context)
 {
 	da_push_back(context->rename_cache, &context->name);
-}
-
-/* NULL when name is free in the table whose head is *ptable, else a new
- * bmalloc'd unique name. */
-char *obs_context_setname_deduplicate(void *ptable, const char *name);
-char *obs_context_setname_deduplicate(void *ptable, const char *name)
-{
-	struct obs_context_data **table = ptable;
-
-	return obs_context_runtime_deduplicate_name(*table, name);
 }
 
 void obs_context_setname_warn_duplicate(const char *name, const char *new_name);
@@ -98,15 +75,6 @@ void obs_context_setname_assign_dup(struct obs_context_data *context, const char
 void obs_context_setname_assign_dup(struct obs_context_data *context, const char *name)
 {
 	obs_context_name_store(context, obs_context_runtime_dup_name(name, context->private));
-}
-
-/* HASH_ADD_STR of context to the table whose head is *ptable. */
-void obs_context_setname_add(void *ptable, struct obs_context_data *context);
-void obs_context_setname_add(void *ptable, struct obs_context_data *context)
-{
-	struct obs_context_data **table = ptable;
-
-	HASH_ADD_STR(*table, name, context);
 }
 
 /* dup_name() and obs_context_deduplicate_name() of obs-context-runtime.c.h

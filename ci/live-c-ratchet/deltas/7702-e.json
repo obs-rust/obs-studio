@@ -1,0 +1,11 @@
+{
+  "reason": "every table of names and UUIDs is a registry of obs-core: the C adapters of the hash tables go",
+  "areas": {
+    "core": {
+      "accessor": {
+        "files": 0,
+        "lines": -65
+      }
+    }
+  }
+}

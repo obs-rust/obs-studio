@@ -3,11 +3,11 @@
 //! The two functions are private (`obs-internal.h`): source init and
 //! destroy, canvas create and destroy and a canvas's own source list call
 //! them inside libobs, so the shims stay hidden (`libobs/cmake/rust-hidden.d`).
-//! The private `struct obs_context_data` fields, the uthash table operations,
+//! The private `struct obs_context_data` fields,
 //! the mutex calls, the unique-name rule, the warning and the name's
 //! replacement stay behind the thin C adapters in
 //! `libobs/obs-context-table-names-fields.c.h`; Rust mirrors no C struct
-//! layout. A table is the address of its head, passed through as given.
+//! layout. The address of a table's head names its registry (#7702).
 
 use core::ffi::{CStr, c_char, c_void};
 use core::marker::PhantomData;
@@ -40,24 +40,17 @@ unsafe extern "C" {
     fn obs_context_table_name_set_mutex(context: Context, mutex: Mutex);
     fn obs_context_table_name_lock(mutex: Mutex);
     fn obs_context_table_name_unlock(mutex: Mutex);
-    fn obs_context_table_name_deduplicate(
-        table: *mut c_void,
-        context: *const obs_context_data,
-    ) -> *mut c_char;
     fn obs_context_table_name_warn_duplicate(
         context: *const obs_context_data,
         new_name: *const c_char,
     );
     fn obs_context_table_name_replace(context: Context, new_name: *mut c_char);
     fn obs_context_table_name_get(context: *const obs_context_data) -> *const c_char;
-    fn obs_context_table_name_add(table: *mut c_void, context: Context);
-    fn obs_context_table_name_listed(context: *const obs_context_data) -> bool;
-    fn obs_context_table_name_delete(table: *mut c_void, context: Context);
 }
 
 /// The live C tables. Every handle is non-null: the caller's own context,
 /// the mutex that guards its table, the address of that table's head, or a
-/// name `obs_context_table_name_deduplicate` just allocated.
+/// name the deduplication just allocated.
 struct Live<'a> {
     tables: PhantomData<&'a mut c_void>,
     /// The registry that the table of this call is now (#7702). It is only
@@ -65,6 +58,14 @@ struct Live<'a> {
     registry: Option<Held>,
     /// Which one, for a table of the core.
     kind: Option<Kind>,
+}
+
+impl Live<'_> {
+    /// The registry of the table that the caller named. Every table of the core
+    /// has one.
+    fn registry(&self) -> &Held {
+        self.registry.as_ref().expect("a table without a registry")
+    }
 }
 
 // SAFETY (every call below): the shims' callers pass a live context, an
@@ -87,13 +88,11 @@ impl NameHost for Live<'_> {
     fn unlock(&mut self, mutex: Self::Mutex) {
         unsafe { obs_context_table_name_unlock(mutex.as_ptr()) }
     }
-    fn deduplicate(&mut self, table: Self::Table, context: Self::Context) -> Option<Self::Name> {
-        NonNull::new(match &self.registry {
-            Some(sources) => unsafe {
-                let name = obs_context_table_name_get(context.as_ptr());
-                obs_context_name_deduplicate_table(name, Some(name_is_taken), sources.as_table())
-            },
-            None => unsafe { obs_context_table_name_deduplicate(table.as_ptr(), context.as_ptr()) },
+    fn deduplicate(&mut self, _table: Self::Table, context: Self::Context) -> Option<Self::Name> {
+        let table = self.registry().as_table();
+        NonNull::new(unsafe {
+            let name = obs_context_table_name_get(context.as_ptr());
+            obs_context_name_deduplicate_table(name, Some(name_is_taken), table)
         })
     }
     fn warn_duplicate(&mut self, context: Self::Context, new_name: Self::Name) {
@@ -102,29 +101,18 @@ impl NameHost for Live<'_> {
     fn replace(&mut self, context: Self::Context, new_name: Self::Name) {
         unsafe { obs_context_table_name_replace(context.as_ptr(), new_name.as_ptr()) }
     }
-    fn add(&mut self, table: Self::Table, context: Self::Context) {
-        match &self.registry {
-            Some(sources) => sources.insert(context.cast(), unsafe { name(context) }),
-            None => unsafe { obs_context_table_name_add(table.as_ptr(), context.as_ptr()) },
-        }
+    fn add(&mut self, _table: Self::Table, context: Self::Context) {
+        self.registry()
+            .insert(context.cast(), unsafe { name(context) });
     }
     fn listed(&mut self, context: Self::Context) -> bool {
-        match &self.registry {
-            // The C reads this without the lock; a registry needs it.
-            Some(_) => self
-                .kind
-                .is_some_and(|kind| unsafe { context_registry::contains(kind, context.cast()) }),
-            None => unsafe { obs_context_table_name_listed(context.as_ptr()) },
-        }
+        // The C reads this without the lock; a registry needs it.
+        self.kind
+            .is_some_and(|kind| unsafe { context_registry::contains(kind, context.cast()) })
     }
-    fn delete(&mut self, table: Self::Table, context: Self::Context) {
-        match &self.registry {
-            Some(sources) => {
-                sources.remove(context.cast());
-                obs_context_name_hints_forget(sources.as_table());
-            }
-            None => unsafe { obs_context_table_name_delete(table.as_ptr(), context.as_ptr()) },
-        }
+    fn delete(&mut self, _table: Self::Table, context: Self::Context) {
+        self.registry().remove(context.cast());
+        obs_context_name_hints_forget(self.registry().as_table());
     }
 }
 
