@@ -205,3 +205,52 @@ pub extern "C" fn mp_clock_frames(
 ) -> i64 {
     clock::frames(nb_frames, duration, rate_num, rate_den, measured_frames)
 }
+
+#[unsafe(no_mangle)]
+pub extern "C" fn mp_clock_ready(
+    has_video: bool,
+    video_eof: bool,
+    video_ready: bool,
+    has_audio: bool,
+    audio_eof: bool,
+    audio_ready: bool,
+) -> bool {
+    let stream = |has: bool, eof: bool, frame_ready: bool| {
+        has.then_some(clock::Decoder { eof, frame_ready })
+    };
+    clock::ready(
+        stream(has_video, video_eof, video_ready),
+        stream(has_audio, audio_eof, audio_ready),
+    )
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn mp_clock_ended(
+    has_video: bool,
+    video_left: bool,
+    has_audio: bool,
+    audio_left: bool,
+) -> bool {
+    clock::ended(
+        has_video.then_some(video_left),
+        has_audio.then_some(audio_left),
+    )
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn mp_clock_before_seek_target(
+    frame_ready: bool,
+    next_pts: i64,
+    seek_target_ns: i64,
+) -> bool {
+    clock::before_seek_target(frame_ready, next_pts, seek_target_ns)
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn mp_clock_preload_target(
+    seek_next_ts: bool,
+    has_seek_cb: bool,
+    request_preload: bool,
+) -> clock::Preload {
+    clock::preload_target(seek_next_ts, has_seek_cb, request_preload)
+}

@@ -90,4 +90,29 @@ unsafe extern "C" {
         rate_den: c_int,
         measured_frames: i64,
     ) -> i64;
+    pub fn oracle_mp_clock_ready(
+        has_video: bool,
+        video_eof: bool,
+        video_ready: bool,
+        has_audio: bool,
+        audio_eof: bool,
+        audio_ready: bool,
+    ) -> bool;
+    pub fn oracle_mp_clock_ended(
+        has_video: bool,
+        video_left: bool,
+        has_audio: bool,
+        audio_left: bool,
+    ) -> bool;
+    pub fn oracle_mp_clock_before_seek_target(
+        frame_ready: bool,
+        next_pts: i64,
+        seek_target_ns: i64,
+    ) -> bool;
+    /// `enum mp_clock_preload` as its `int` value: 0 none, 1 seek, 2 frame.
+    pub fn oracle_mp_clock_preload_target(
+        seek_next_ts: bool,
+        has_seek_cb: bool,
+        request_preload: bool,
+    ) -> c_int;
 }

@@ -251,6 +251,40 @@ uint64_t mp_clock_cache_ts(uint64_t decoded, int64_t start_ns)
 	return (int64_t)decoded > start_ns ? decoded - (uint64_t)start_ns : 0;
 }
 
+bool mp_clock_ready(bool has_video, bool video_eof, bool video_ready, bool has_audio, bool audio_eof, bool audio_ready)
+{
+	if (has_audio && !audio_eof && !audio_ready)
+		return false;
+	if (has_video && !video_eof && !video_ready)
+		return false;
+	return true;
+}
+
+bool mp_clock_ended(bool has_video, bool video_left, bool has_audio, bool audio_left)
+{
+	bool v_ended = !has_video || !video_left;
+	bool a_ended = !has_audio || !audio_left;
+
+	return v_ended && a_ended;
+}
+
+/* A seek starts decoding at the keyframe before the seek position; the
+ * frames before the position are decoded (later frames need them) but not
+ * shown or played. */
+bool mp_clock_before_seek_target(bool frame_ready, int64_t next_pts, int64_t seek_target_ns)
+{
+	return frame_ready && next_pts <= seek_target_ns;
+}
+
+enum mp_clock_preload mp_clock_preload_target(bool seek_next_ts, bool has_seek_cb, bool request_preload)
+{
+	if (seek_next_ts && has_seek_cb)
+		return MP_CLOCK_PRELOAD_SEEK;
+	if (!request_preload)
+		return MP_CLOCK_PRELOAD_FRAME;
+	return MP_CLOCK_PRELOAD_NONE;
+}
+
 /* File-local macros (BUILD.md): out of the next file in the unity group. */
 #undef MAX_TS_VAR
 #undef MAX_HOLD_NS

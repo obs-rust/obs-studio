@@ -486,3 +486,93 @@ fn a_negative_estimate_is_kept() {
     assert_eq!(clock::frames(0, -10_000_000, 30, 1, i64::MIN), -300);
     assert_eq!(clock::frames(0, -10_000_000, 30, 1, 0), 0);
 }
+
+const READY: clock::Decoder = clock::Decoder {
+    eof: false,
+    frame_ready: true,
+};
+const AT_EOF: clock::Decoder = clock::Decoder {
+    eof: true,
+    frame_ready: false,
+};
+const WAITING: clock::Decoder = clock::Decoder {
+    eof: false,
+    frame_ready: false,
+};
+
+#[test]
+fn the_thread_starts_once_every_stream_has_a_frame_or_its_end() {
+    assert!(clock::ready(Some(READY), Some(READY)));
+    assert!(
+        clock::ready(Some(AT_EOF), Some(READY)),
+        "an ended stream does not hold the other back"
+    );
+    assert!(clock::ready(Some(READY), Some(AT_EOF)));
+    assert!(clock::ready(Some(AT_EOF), Some(AT_EOF)));
+    assert!(
+        !clock::ready(Some(WAITING), Some(READY)),
+        "video still decoding"
+    );
+    assert!(
+        !clock::ready(Some(READY), Some(WAITING)),
+        "audio still decoding"
+    );
+    assert!(clock::ready(None, Some(READY)), "audio only");
+    assert!(clock::ready(Some(READY), None), "video only");
+    assert!(!clock::ready(None, Some(WAITING)));
+    assert!(clock::ready(None, None), "no stream waits for nothing");
+}
+
+#[test]
+fn the_media_ends_once_no_stream_has_a_frame_left() {
+    assert!(clock::ended(Some(false), Some(false)));
+    assert!(!clock::ended(Some(true), Some(false)), "video left");
+    assert!(!clock::ended(Some(false), Some(true)), "audio left");
+    assert!(clock::ended(None, Some(false)), "audio only, ended");
+    assert!(!clock::ended(None, Some(true)), "audio only, playing");
+    assert!(clock::ended(Some(false), None), "video only, ended");
+    assert!(!clock::ended(Some(true), None), "video only, playing");
+    assert!(clock::ended(None, None));
+}
+
+#[test]
+fn an_exact_seek_drops_the_frames_that_end_before_its_target() {
+    assert!(clock::before_seek_target(true, 10 * MS, 20 * MS));
+    assert!(
+        clock::before_seek_target(true, 20 * MS, 20 * MS),
+        "a frame that ends at the target is before it"
+    );
+    assert!(
+        !clock::before_seek_target(true, 20 * MS + 1, 20 * MS),
+        "the frame the target falls in plays"
+    );
+    assert!(
+        !clock::before_seek_target(false, 10 * MS, 20 * MS),
+        "no frame, nothing to drop"
+    );
+}
+
+#[test]
+fn a_preloaded_frame_after_a_seek_goes_to_the_seek_callback() {
+    use clock::Preload;
+    assert_eq!(clock::preload_target(true, true, false), Preload::Seek);
+    assert_eq!(
+        clock::preload_target(true, true, true),
+        Preload::Seek,
+        "also when the source asks for its preload frames"
+    );
+    assert_eq!(
+        clock::preload_target(true, false, false),
+        Preload::Frame,
+        "no seek callback: the preload callback"
+    );
+    assert_eq!(clock::preload_target(false, true, false), Preload::Frame);
+    assert_eq!(clock::preload_target(false, false, false), Preload::Frame);
+    assert_eq!(
+        clock::preload_target(false, true, true),
+        Preload::None,
+        "the source asks for its preload frames itself"
+    );
+    assert_eq!(clock::preload_target(true, false, true), Preload::None);
+    assert_eq!(clock::preload_target(false, false, true), Preload::None);
+}

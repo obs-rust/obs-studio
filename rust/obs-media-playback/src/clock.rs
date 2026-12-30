@@ -4,7 +4,9 @@
 //! loop, a stall or the end of the file. The preload cache's thread uses it
 //! too (step 4), with [`seek`], [`next_ts`] and [`cache_ts`] for its cached
 //! frames. [`duration`] and [`frames`] answer `mp_media_get_duration()` and
-//! `mp_media_get_frames()` (step 3b).
+//! `mp_media_get_frames()` (step 3b). [`ready`], [`ended`],
+//! [`before_seek_target`] and [`preload_target`] decide which frames both
+//! threads send and when the media ends (step 3e).
 //!
 //! Pure arithmetic on plain values. The thread, its lock, the system clock
 //! and FFmpeg stay in `media.c.h`, which passes the fields in and stores what
@@ -348,4 +350,70 @@ pub const fn cache_ts(decoded: u64, start_ns: i64) -> u64 {
     } else {
         0
     }
+}
+
+/// What one stream's decoder has at a turn of the thread, for [`ready`].
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Decoder {
+    /// It read the end of the file.
+    pub eof: bool,
+    /// It has a decoded frame that was not sent yet.
+    pub frame_ready: bool,
+}
+
+/// Every stream the media has (`Some`) has a frame ready or has reached its
+/// end of file: the thread can start, or go on, with the frames it has
+/// (`mp_media_ready_to_start()`).
+#[must_use]
+pub const fn ready(video: Option<Decoder>, audio: Option<Decoder>) -> bool {
+    // RED stub (#7691 step 3e).
+    let _ = (video, audio);
+    false
+}
+
+/// Every stream the media has (`Some`) has ended: none has a frame left
+/// (`Some(true)`). The media thread asks whether a decoded frame is ready,
+/// the preload cache whether a cached frame is left.
+#[must_use]
+pub const fn ended(video_left: Option<bool>, audio_left: Option<bool>) -> bool {
+    // RED stub (#7691 step 3e).
+    let _ = (video_left, audio_left);
+    false
+}
+
+/// An exact seek decodes from the keyframe before its target, for the later
+/// frames need it, but drops each ready frame that ends (`next_pts`) at or
+/// before the target.
+#[must_use]
+pub const fn before_seek_target(frame_ready: bool, next_pts: i64, seek_target_ns: i64) -> bool {
+    // RED stub (#7691 step 3e).
+    let _ = (frame_ready, next_pts, seek_target_ns);
+    false
+}
+
+/// `enum mp_clock_preload`: where a preloaded video frame goes.
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Preload {
+    /// Nowhere: the source asks for its preload frames itself.
+    #[default]
+    None,
+    /// The seek callback: the frame a seek stopped at.
+    Seek,
+    /// The preload callback.
+    Frame,
+}
+
+/// The frame after a seek (`seek_next_ts`) goes to the seek callback where
+/// there is one. Otherwise the frame goes to the preload callback, unless the
+/// source asks for its preload frames itself (`request_preload`).
+#[must_use]
+pub const fn preload_target(
+    seek_next_ts: bool,
+    has_seek_cb: bool,
+    request_preload: bool,
+) -> Preload {
+    // RED stub (#7691 step 3e).
+    let _ = (seek_next_ts, has_seek_cb, request_preload);
+    Preload::None
 }

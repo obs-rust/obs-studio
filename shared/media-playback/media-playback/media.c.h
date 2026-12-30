@@ -121,11 +121,7 @@ static int mp_media_next_packet(mp_media_t *media)
 
 static inline bool mp_media_ready_to_start(mp_media_t *m)
 {
-	if (m->has_audio && !m->a.eof && !m->a.frame_ready)
-		return false;
-	if (m->has_video && !m->v.eof && !m->v.frame_ready)
-		return false;
-	return true;
+	return mp_clock_ready(m->has_video, m->v.eof, m->v.frame_ready, m->has_audio, m->a.eof, m->a.frame_ready);
 }
 
 static inline bool mp_decode_frame(struct mp_decode *d)
@@ -174,12 +170,10 @@ static bool mp_media_init_scaling(mp_media_t *m, const AVFrame *f)
 	return true;
 }
 
-/* A seek starts decoding at the keyframe before the seek position; the
- * frames before the position are decoded (later frames need them) but not
- * shown or played. */
+/* An exact seek drops the frames before its target (clock.c). */
 static inline void mp_media_drop_before_seek_target(mp_media_t *m, struct mp_decode *d)
 {
-	if (d->frame_ready && d->next_pts <= m->seek_target_ns)
+	if (mp_clock_before_seek_target(d->frame_ready, d->next_pts, m->seek_target_ns))
 		d->frame_ready = false;
 }
 
@@ -468,10 +462,15 @@ void mp_media_next_video(mp_media_t *m, bool preload)
 	}
 
 	if (preload) {
-		if (m->seek_next_ts && m->v_seek_cb) {
+		switch (mp_clock_preload_target(m->seek_next_ts, m->v_seek_cb != NULL, m->request_preload)) {
+		case MP_CLOCK_PRELOAD_SEEK:
 			m->v_seek_cb(m->opaque, frame);
-		} else if (!m->request_preload) {
+			break;
+		case MP_CLOCK_PRELOAD_FRAME:
 			m->v_preload_cb(m->opaque, frame);
+			break;
+		case MP_CLOCK_PRELOAD_NONE:
+			break;
 		}
 	} else {
 		m->v_cb(m->opaque, frame);
@@ -604,9 +603,7 @@ static inline bool mp_media_sleep(mp_media_t *m)
 bool mp_media_eof(mp_media_t *m);
 bool mp_media_eof(mp_media_t *m)
 {
-	bool v_ended = !m->has_video || !m->v.frame_ready;
-	bool a_ended = !m->has_audio || !m->a.frame_ready;
-	bool eof = v_ended && a_ended;
+	bool eof = mp_clock_ended(m->has_video, m->v.frame_ready, m->has_audio, m->a.frame_ready);
 
 	if (eof) {
 		pthread_mutex_lock(&m->mutex);
@@ -627,10 +624,7 @@ bool mp_media_eof(mp_media_t *m)
  * output, so wait for that as well, and one more output frame for jitter. */
 static bool mp_media_hold_last_frame(mp_media_t *m)
 {
-	bool v_ended = !m->has_video || !m->v.frame_ready;
-	bool a_ended = !m->has_audio || !m->a.frame_ready;
-
-	if (!v_ended || !a_ended) {
+	if (!mp_clock_ended(m->has_video, m->v.frame_ready, m->has_audio, m->a.frame_ready)) {
 		m->last_frame_held = false;
 		return false;
 	}
