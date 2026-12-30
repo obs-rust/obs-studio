@@ -42,7 +42,7 @@ void obs_source_restore_filters_free_list(obs_source_t *source)
 {
 	da_free(source->filters);
 	obs_source_filters_publish(source);
-	source->filter_changes++;
+	obs_source_filter_left(source);
 }
 
 void obs_source_restore_filters_unlock(obs_source_t *source);

@@ -219,7 +219,7 @@ fn check(case: &Case) -> Outcome {
 const HEAD: &str = "W(source);S(source,source_destroy,destroy);";
 const HOTKEYS: &str = "M(monitor);K(11);K(12);KP(13);KP(14);";
 const LISTS: &str = "F(audio_actions);F(audio_cb_list);F(caption_cb_list);F(async_cache);\
-    F(async_frames);F(filters);F(media_actions);X(filter_mutex);X(audio_actions_mutex);\
+    F(async_frames);F(filters);WF(source);F(media_actions);X(filter_mutex);X(audio_actions_mutex);\
     X(audio_buf_mutex);X(audio_cb_mutex);X(audio_mutex);X(caption_cb_mutex);X(async_mutex);\
     X(media_actions_mutex);X(settings_mutex);DR(settings);CF(source);";
 

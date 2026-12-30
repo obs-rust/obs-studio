@@ -63,14 +63,17 @@ impl<F> Walks<F> {
 
     /// A filter left the list, or the whole list was replaced.
     pub fn left(&mut self) {
-        // Stub: not counted yet.
+        self.changes = self.changes.wrapping_add(1);
     }
 
     /// The reference of a filter that has left the list: given back when no
     /// walk is in progress, else kept until the last one ends.
     pub fn release(&mut self, filter: F) -> Option<F> {
-        // Stub: nothing is kept for a walk yet.
-        Some(filter)
+        if self.active == 0 {
+            return Some(filter);
+        }
+        self.parked.push(filter);
+        None
     }
 
     /// The walk that `begun` came from ends.

@@ -1779,13 +1779,10 @@ struct obs_source {
 	struct obs_source *filter_target;
 	DARRAY(struct obs_source *) filters;
 	pthread_mutex_t filter_mutex;
-	/* A size query calls the plugin without filter_mutex (#7921). Under it:
-	 * the queries in progress, a count that goes up when a filter leaves
-	 * the list, and the filters that left the list during a query, each
-	 * with the reference the list held. */
-	long filter_walks;
-	unsigned long filter_changes;
-	DARRAY(struct obs_source *) parked_filters;
+	/* The calls into the filters without filter_mutex (#7921), guarded by
+	 * it: NULL until the first one, then owned by Rust, or by
+	 * obs-source-filter-walk.c.h in the C reference. */
+	void *filter_walk_state;
 	/* filters.num, for the render, which reads it without filter_mutex.
 	 * Every change of the list stores it under the lock:
 	 * obs_source_filters_publish() and obs_source_has_filters() only
@@ -2037,7 +2034,7 @@ static inline size_t obs_source_filter_num(const struct obs_source *source)
 }
 
 /* A call into the filters of a source without its filter_mutex
- * (obs-source-filter-walk-fields.c.h). Every filter that is in the list at any
+ * (obs-source-filter-walk.c.h). Every filter that is in the list at any
  * time between begin and end stays alive until end: the list owns a reference
  * on it. The one exception is a filter that a plugin released once too often:
  * obs_source_destroy() takes it out of the list and no walk keeps it alive.
@@ -2059,9 +2056,17 @@ struct obs_source_filter_walk {
 };
 extern struct obs_source_filter_walk obs_source_filter_walk_begin(obs_source_t *source);
 extern bool obs_source_filter_walk_end(obs_source_t *source, struct obs_source_filter_walk walk);
+/* A filter left the list, or the list was replaced. With filter_mutex held. */
+extern void obs_source_filter_left(obs_source_t *source);
 /* Gives up the list's reference on a filter that has left the list, once no
  * walk can still use it. Without filter_mutex. */
 extern void obs_source_filter_release(obs_source_t *source, obs_source_t *filter);
+/* Frees the state of the walks, with the source. */
+extern void obs_source_filter_walks_free(obs_source_t *source);
+/* obs-source-filter-walk-fields.c.h: the slot of that state, and a release on
+ * the destruction thread, without the caller's locks. */
+extern void **obs_source_filter_walk_state(obs_source_t *source);
+extern void obs_source_filter_walk_release_later(obs_source_t *filter);
 
 /* A filter's target with a strong reference, read under its parent's
  * filter_mutex, which obs_source_filter_remove() and the reorders hold while
