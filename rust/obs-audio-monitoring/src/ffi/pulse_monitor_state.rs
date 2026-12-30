@@ -78,6 +78,9 @@ pub struct SinkEvents {
     /// The monitors `audio_monitor_reset()` noted for
     /// `audio_monitor_reset_finish()` (#7981).
     pub(super) resets: Mutex<Vec<NotedReset>>,
+    /// The queues being destroyed, by address: their tasks give up waiting
+    /// for the server (#7981).
+    pub(super) retiring: Mutex<Vec<usize>>,
 }
 
 /// One noted reset: the monitor, its opening and a source reference.
@@ -101,6 +104,7 @@ impl SinkEvents {
             server_lost_delay_ms: AtomicU32::new(SERVER_LOST_FIRST_DELAY_MS),
             stream_lost_retry_ns: AtomicU64::new(0),
             resets: Mutex::new(Vec::new()),
+            retiring: Mutex::new(Vec::new()),
         }
     }
 }

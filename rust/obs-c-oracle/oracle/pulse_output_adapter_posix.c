@@ -33,6 +33,7 @@
 #define os_task_queue_create oracle_pulse_output_os_task_queue_create
 #define os_task_queue_destroy oracle_pulse_output_os_task_queue_destroy
 #define os_task_queue_queue_task oracle_pulse_output_os_task_queue_queue_task
+#define os_task_queue_inside oracle_pulse_output_os_task_queue_inside
 
 #define get_default_id oracle_get_default_id
 #define devices_match oracle_devices_match
@@ -41,6 +42,8 @@
 #define pulseaudio_unref oracle_pulseaudio_unref
 #define pulseaudio_context_good oracle_pulseaudio_context_good
 #define pulseaudio_set_context_failed_callback oracle_pulseaudio_set_context_failed_callback
+#define pulseaudio_set_abandoned_callback oracle_pulseaudio_set_abandoned_callback
+#define pulseaudio_wake_waiters oracle_pulseaudio_wake_waiters
 #define pulseaudio_lock oracle_pulseaudio_lock
 #define pulseaudio_unlock oracle_pulseaudio_unlock
 #define pulseaudio_signal oracle_pulseaudio_signal
@@ -429,6 +432,13 @@ void oracle_pulse_output_os_task_queue_destroy(os_task_queue_t *queue)
 	if (active_queue == (struct fake_queue *)queue)
 		active_queue = NULL;
 	free(queue);
+}
+
+/* The fake queue has no thread of its own: its tasks run on the test's. */
+bool oracle_pulse_output_os_task_queue_inside(os_task_queue_t *queue)
+{
+	(void)queue;
+	return false;
 }
 
 bool oracle_pulse_output_os_task_queue_queue_task(os_task_queue_t *queue, os_task_t task, void *param)

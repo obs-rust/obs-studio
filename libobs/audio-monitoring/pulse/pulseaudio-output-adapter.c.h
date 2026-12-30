@@ -10,6 +10,14 @@ static bool server_lost_queued = false;
 static uint32_t server_lost_delay_ms = 250;
 static uint64_t stream_lost_retry_ns = 0;
 
+/* A queue pulse_out_destroy_queue() waits for, on its caller's stack. */
+struct retiring_queue {
+	os_task_queue_t *queue;
+	struct retiring_queue *next;
+};
+/* Under sink_event_mutex. */
+static struct retiring_queue *retiring_queues = NULL;
+
 /* ---- Monitor fields ---- */
 
 obs_source_t *pulse_out_source(const struct audio_monitor *monitor)
@@ -807,8 +815,21 @@ bool pulse_out_has_queue(void)
 	return sink_event_queue != NULL;
 }
 
+/* With the mainloop locked: whether this thread is the task of a queue that is
+ * being destroyed, whose requests then give up waiting for the server. */
+static bool pulse_out_on_retiring_queue(void)
+{
+	bool retiring = false;
+	pthread_mutex_lock(&sink_event_mutex);
+	for (struct retiring_queue *r = retiring_queues; r && !retiring; r = r->next)
+		retiring = os_task_queue_inside(r->queue);
+	pthread_mutex_unlock(&sink_event_mutex);
+	return retiring;
+}
+
 void pulse_out_create_queue(void)
 {
+	pulseaudio_set_abandoned_callback(pulse_out_on_retiring_queue);
 	sink_event_queue = os_task_queue_create();
 }
 
@@ -819,9 +840,32 @@ os_task_queue_t *pulse_out_take_queue(void)
 	return queue;
 }
 
+/* Destroying the queue joins its task. A task that waits for a server that
+ * does not answer (a reopen's sink lookup) gives its request up, so that the
+ * last monitor's stop does not wait for the server (obs-rust/obs-studio#7981).
+ * The monitor is gone already: what the task opens it closes again. */
 void pulse_out_destroy_queue(os_task_queue_t *queue)
 {
+	if (!queue) {
+		os_task_queue_destroy(queue);
+		return;
+	}
+
+	struct retiring_queue retiring = {queue, NULL};
+	pthread_mutex_lock(&sink_event_mutex);
+	retiring.next = retiring_queues;
+	retiring_queues = &retiring;
+	pthread_mutex_unlock(&sink_event_mutex);
+
+	pulseaudio_wake_waiters();
 	os_task_queue_destroy(queue);
+
+	pthread_mutex_lock(&sink_event_mutex);
+	struct retiring_queue **link = &retiring_queues;
+	while (*link != &retiring)
+		link = &(*link)->next;
+	*link = retiring.next;
+	pthread_mutex_unlock(&sink_event_mutex);
 }
 
 struct sink_event *pulse_out_event_new(uint32_t event, uint32_t idx)

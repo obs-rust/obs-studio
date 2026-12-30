@@ -201,6 +201,11 @@ pub trait Host {
     fn operation_state(&mut self, operation: Self::Operation) -> u32;
     /// `pa_operation_unref()`.
     fn operation_unref(&mut self, operation: Self::Operation);
+    /// `pa_operation_cancel()`.
+    fn operation_cancel(&mut self, operation: Self::Operation);
+    /// `pulseaudio_abandoned`'s answer, false while none is set: whether the
+    /// waiting request gives up (obs-rust/obs-studio#7981).
+    fn abandoned(&mut self) -> bool;
 
     /// `pa_stream_new_with_proplist()`.
     fn stream_new(
@@ -456,14 +461,39 @@ fn request<H: Host>(
         unlock(host);
         return -1;
     };
-    while host.operation_state(operation) == OPERATION_RUNNING {
-        wait(host);
-    }
-    host.operation_unref(operation);
+    let answered = wait_for(host, operation);
 
     unlock(host);
 
-    0
+    if answered { 0 } else { -1 }
+}
+
+/// `pulseaudio_wait_for()`: waits, with the mainloop locked, until the server
+/// answers, or until the caller gives the request up: then it is cancelled,
+/// so that no late answer reaches the caller's data (obs-rust/obs-studio#7981).
+fn wait_for<H: Host>(host: &mut H, operation: H::Operation) -> bool {
+    while host.operation_state(operation) == OPERATION_RUNNING {
+        if host.abandoned() {
+            host.operation_cancel(operation);
+            host.operation_unref(operation);
+            return false;
+        }
+        wait(host);
+    }
+    host.operation_unref(operation);
+    true
+}
+
+/// `pulseaudio_wake_waiters()`: wakes every waiting request, so that it asks
+/// the abandoned callback again. Nothing while there is no mainloop.
+pub fn wake_waiters<H: Host>(host: &mut H) {
+    host.mutex_lock();
+    if let Some(mainloop) = host.mainloop() {
+        host.mainloop_lock(mainloop);
+        host.mainloop_signal(mainloop, false);
+        host.mainloop_unlock(mainloop);
+    }
+    host.mutex_unlock();
 }
 
 /// `pulseaudio_get_source_info_list()`.

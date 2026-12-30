@@ -37,13 +37,13 @@ use crate::ffi::libpulse::{
     pa_context_get_sink_info_list, pa_context_get_source_info_by_name,
     pa_context_get_source_info_list, pa_context_get_state, pa_context_new_with_proplist,
     pa_context_set_state_callback, pa_context_set_subscribe_callback, pa_context_subscribe,
-    pa_context_unref, pa_operation_get_state, pa_operation_unref, pa_proplist_free,
-    pa_proplist_new, pa_proplist_sets, pa_server_info, pa_stream_connect_playback,
-    pa_stream_new_with_proplist, pa_stream_set_underflow_callback, pa_stream_set_write_callback,
-    pa_threaded_mainloop_accept, pa_threaded_mainloop_free, pa_threaded_mainloop_get_api,
-    pa_threaded_mainloop_lock, pa_threaded_mainloop_new, pa_threaded_mainloop_signal,
-    pa_threaded_mainloop_start, pa_threaded_mainloop_stop, pa_threaded_mainloop_unlock,
-    pa_threaded_mainloop_wait,
+    pa_context_unref, pa_operation_cancel, pa_operation_get_state, pa_operation_unref,
+    pa_proplist_free, pa_proplist_new, pa_proplist_sets, pa_server_info,
+    pa_stream_connect_playback, pa_stream_new_with_proplist, pa_stream_set_underflow_callback,
+    pa_stream_set_write_callback, pa_threaded_mainloop_accept, pa_threaded_mainloop_free,
+    pa_threaded_mainloop_get_api, pa_threaded_mainloop_lock, pa_threaded_mainloop_new,
+    pa_threaded_mainloop_signal, pa_threaded_mainloop_start, pa_threaded_mainloop_stop,
+    pa_threaded_mainloop_unlock, pa_threaded_mainloop_wait,
 };
 use crate::ffi::pulse_monitor_state::RawLock;
 use crate::pulse_context::{self as core, Host, Request};
@@ -82,6 +82,11 @@ static REFS: AtomicU64 = AtomicU64::new(0);
 static MAINLOOP: AtomicPtr<c_void> = AtomicPtr::new(ptr::null_mut());
 static CONTEXT: AtomicPtr<c_void> = AtomicPtr::new(ptr::null_mut());
 static FAILED_CALLBACK: AtomicPtr<c_void> = AtomicPtr::new(ptr::null_mut());
+/// `pulseaudio_abandoned`: a `pulseaudio_abandoned_cb`, or NULL.
+static ABANDONED: AtomicPtr<c_void> = AtomicPtr::new(ptr::null_mut());
+
+/// `pulseaudio_abandoned_cb`.
+pub type AbandonedCallback = Option<unsafe extern "C" fn() -> bool>;
 
 /// `pulseaudio_context_state_changed()`, on the mainloop thread.
 unsafe extern "C" fn context_state_changed(context: *mut pa_context, _userdata: *mut c_void) {
@@ -384,6 +389,22 @@ impl Host for Core {
         unsafe { pa_operation_unref(operation.cast()) };
     }
 
+    fn operation_cancel(&mut self, operation: *mut c_void) {
+        // SAFETY: a started operation, not unreferenced yet, with the
+        // mainloop locked.
+        unsafe { pa_operation_cancel(operation.cast()) };
+    }
+
+    fn abandoned(&mut self) -> bool {
+        let callback = ABANDONED.load(Ordering::Acquire);
+        if callback.is_null() {
+            return false;
+        }
+        // SAFETY: only `pulseaudio_set_abandoned_callback` stores here, and
+        // only a `pulseaudio_abandoned_cb`.
+        unsafe { mem::transmute::<*mut c_void, unsafe extern "C" fn() -> bool>(callback)() }
+    }
+
     fn stream_new(
         &mut self,
         context: *mut c_void,
@@ -571,6 +592,19 @@ pub extern "C" fn pulseaudio_signal(wait_for_accept: c_int) {
 #[unsafe(no_mangle)]
 pub extern "C" fn pulseaudio_accept() {
     core::accept(&mut Core);
+}
+
+/// Same contract as C `pulseaudio_set_abandoned_callback`.
+#[unsafe(no_mangle)]
+pub extern "C" fn pulseaudio_set_abandoned_callback(cb: AbandonedCallback) {
+    let callback = cb.map_or(ptr::null_mut(), |callback| callback as *mut c_void);
+    ABANDONED.store(callback, Ordering::Release);
+}
+
+/// Same contract as C `pulseaudio_wake_waiters`.
+#[unsafe(no_mangle)]
+pub extern "C" fn pulseaudio_wake_waiters() {
+    core::wake_waiters(&mut Core);
 }
 
 /// Same contract as C `pulseaudio_get_source_info_list`.
