@@ -27,46 +27,42 @@ static bool mp_cache_reset(mp_cache_t *c);
 
 static int64_t base_sys_ts = 0;
 
-#define v_eof(c) (c->cur_v_idx == c->video_frames.num)
-#define a_eof(c) (c->cur_a_idx == c->audio_segments.num)
+/* Every timing decision of the cache thread is in clock.h and cursor.h
+ * (#7691): the same clock as media.c's, and the cursor over the cached
+ * frames. */
 
-/* Every timing decision of the cache thread is in clock.h (#7691): the same
- * clock as media.c's, and mp_clock_seek* and mp_clock_next_ts/cache_ts for
- * the cached frames. */
-
-static inline int64_t mp_cache_get_next_min_pts(mp_cache_t *c)
+/* The cached frames as the cursor reads them (cursor.h). The thread reads
+ * the arrays without the mutex: its own decode filled them before playback
+ * started. */
+static inline struct mp_cache_frames mp_cache_frames(mp_cache_t *c)
 {
-	return mp_clock_min_pts(c->has_video && !v_eof(c), c->next_v_ts, c->has_audio && !a_eof(c), c->next_a_ts);
+	struct mp_cache_frames f = {
+		.has_video = c->has_video,
+		.v_timestamps = c->video_frames.num ? &c->video_frames.array[0].timestamp : NULL,
+		.v_stride = sizeof(struct obs_source_frame),
+		.v_count = c->video_frames.num,
+		.has_audio = c->has_audio,
+		.a_timestamps = c->audio_segments.num ? &c->audio_segments.array[0].timestamp : NULL,
+		.a_stride = sizeof(struct obs_source_audio),
+		.a_count = c->audio_segments.num,
+	};
+	return f;
 }
 
+/* mp_cache_get_current_time() reads the next timestamps on the caller's
+ * thread, under the mutex, as media.c does for its own (#3643, #8336). The
+ * cache thread is their only writer, so its own reads need no lock; it
+ * holds the mutex for each cursor call that writes them (cursor.h). */
 static inline int64_t mp_cache_get_base_pts(mp_cache_t *c)
 {
 	return mp_clock_base_pts(c->has_video, c->next_v_ts, c->has_audio, c->next_a_ts);
 }
 
-/* The status getters read the next timestamps on the caller's thread, under
- * the mutex, as media.c does for its own (#3643, #8336). The cache thread is
- * their only writer, so its own reads need no lock. */
-static inline void set_next_v_ts(mp_cache_t *c, int64_t ts)
-{
-	pthread_mutex_lock(&c->mutex);
-	c->next_v_ts = ts;
-	pthread_mutex_unlock(&c->mutex);
-}
-
-static inline void set_next_a_ts(mp_cache_t *c, int64_t ts)
-{
-	pthread_mutex_lock(&c->mutex);
-	c->next_a_ts = ts;
-	pthread_mutex_unlock(&c->mutex);
-}
-
 static void reset_ts(mp_cache_t *c)
 {
-	c->base_ts += mp_cache_get_base_pts(c);
-	c->play_sys_ts = (int64_t)os_gettime_ns();
-	c->start_ts = c->next_pts_ns = mp_cache_get_next_min_pts(c);
-	c->next_ns = 0;
+	struct mp_cache_frames f = mp_cache_frames(c);
+
+	mp_cache_cursor_reset_ts(&c->cur, &f, os_gettime_ns());
 }
 
 /* A request (play, stop, seek, ...) wakes the thread at once, also out of
@@ -96,9 +92,9 @@ static inline bool mp_cache_sleep(mp_cache_t *c)
 
 static bool mp_cache_eof(mp_cache_t *c)
 {
-	bool eof = mp_clock_ended(c->has_video, !v_eof(c), c->has_audio, !a_eof(c));
+	struct mp_cache_frames f = mp_cache_frames(c);
 
-	if (!eof)
+	if (!mp_cache_cursor_ended(&c->cur, &f))
 		return false;
 
 	pthread_mutex_lock(&c->mutex);
@@ -159,128 +155,64 @@ fail:
 
 static void seek_to(mp_cache_t *c, int64_t pos)
 {
-	size_t new_v_idx = 0;
-	size_t new_a_idx = 0;
+	struct mp_cache_frames f = mp_cache_frames(c);
 
-	if (pos > c->media_duration) {
+	pthread_mutex_lock(&c->mutex);
+	bool valid = mp_cache_cursor_seek(&c->cur, &f, pos, c->media_duration, c->speed);
+	pthread_mutex_unlock(&c->mutex);
+
+	if (!valid)
 		blog(LOG_WARNING, "MP: Invalid seek position");
-		return;
-	}
-
-	int64_t pos_ns = mp_clock_seek_ns(pos, c->speed);
-
-	if (c->has_video && c->video_frames.num) {
-		struct mp_clock_seek seek = mp_clock_seek(&c->video_frames.array[0].timestamp,
-							  sizeof(struct obs_source_frame), c->video_frames.num, pos_ns,
-							  c->final_v_duration);
-		new_v_idx = seek.index;
-		set_next_v_ts(c, seek.next_ts);
-	}
-	if (c->has_audio && c->audio_segments.num) {
-		struct mp_clock_seek seek = mp_clock_seek(&c->audio_segments.array[0].timestamp,
-							  sizeof(struct obs_source_audio), c->audio_segments.num,
-							  pos_ns, c->final_a_duration);
-		new_a_idx = seek.index;
-		set_next_a_ts(c, seek.next_ts);
-	}
-
-	c->cur_v_idx = c->next_v_idx = new_v_idx;
-	c->cur_a_idx = c->next_a_idx = new_a_idx;
-}
-
-static inline bool mp_media_can_play_video(mp_cache_t *c)
-{
-	return mp_clock_can_play(false, !v_eof(c), c->next_v_ts, c->next_pts_ns);
-}
-
-static inline bool mp_media_can_play_audio(mp_cache_t *c)
-{
-	return mp_clock_can_play(false, !a_eof(c), c->next_a_ts, c->next_pts_ns);
-}
-
-static inline void calc_next_v_ts(mp_cache_t *c, struct obs_source_frame *frame)
-{
-	bool has_next = c->next_v_idx < c->video_frames.num;
-	uint64_t next_ts = has_next ? c->video_frames.array[c->next_v_idx].timestamp : 0;
-
-	set_next_v_ts(c, mp_clock_next_ts(c->next_v_ts, has_next, next_ts, frame->timestamp, c->final_v_duration));
-}
-
-static inline void calc_next_a_ts(mp_cache_t *c, struct obs_source_audio *audio)
-{
-	bool has_next = c->next_a_idx < c->audio_segments.num;
-	uint64_t next_ts = has_next ? c->audio_segments.array[c->next_a_idx].timestamp : 0;
-
-	set_next_a_ts(c, mp_clock_next_ts(c->next_a_ts, has_next, next_ts, audio->timestamp, c->final_a_duration));
-}
-
-static inline uint64_t mp_cache_frame_ts(mp_cache_t *c, uint64_t timestamp)
-{
-	return mp_clock_frame_ts(false, (int64_t)timestamp, c->base_ts, c->start_ts, c->play_sys_ts, base_sys_ts);
 }
 
 static void mp_cache_next_video(mp_cache_t *c, bool preload)
 {
-	/* eof check */
-	if (c->next_v_idx == c->video_frames.num) {
-		if (mp_media_can_play_video(c))
-			c->cur_v_idx = c->next_v_idx;
+	struct mp_cache_frames f = mp_cache_frames(c);
+	struct mp_cache_next next =
+		mp_cache_cursor_next_video(&c->cur, &f, preload, c->v_seek_cb != NULL, c->request_preload, base_sys_ts);
+
+	if (next.send == MP_CACHE_SEND_NONE)
 		return;
-	}
 
-	struct obs_source_frame *frame = &c->video_frames.array[c->next_v_idx];
-	struct obs_source_frame dup = *frame;
+	struct obs_source_frame dup = c->video_frames.array[next.index];
+	dup.timestamp = next.timestamp;
 
-	dup.timestamp = mp_cache_frame_ts(c, dup.timestamp);
-
-	if (!preload) {
-		if (!mp_media_can_play_video(c))
-			return;
-
+	switch (next.send) {
+	case MP_CACHE_SEND_FRAME:
 		if (c->v_cb)
 			c->v_cb(c->opaque, &dup);
 
-		if (c->cur_v_idx < c->next_v_idx)
-			++c->cur_v_idx;
-		++c->next_v_idx;
-		calc_next_v_ts(c, frame);
-	} else {
-		switch (mp_clock_preload_target(c->seek_next_ts, c->v_seek_cb != NULL, c->request_preload)) {
-		case MP_CLOCK_PRELOAD_SEEK:
-			c->v_seek_cb(c->opaque, &dup);
-			break;
-		case MP_CLOCK_PRELOAD_FRAME:
-			c->v_preload_cb(c->opaque, &dup);
-			break;
-		case MP_CLOCK_PRELOAD_NONE:
-			break;
-		}
+		pthread_mutex_lock(&c->mutex);
+		mp_cache_cursor_video_sent(&c->cur, &f);
+		pthread_mutex_unlock(&c->mutex);
+		break;
+	case MP_CACHE_SEND_SEEK:
+		c->v_seek_cb(c->opaque, &dup);
+		break;
+	case MP_CACHE_SEND_PRELOAD:
+		c->v_preload_cb(c->opaque, &dup);
+		break;
+	case MP_CACHE_SEND_NONE:
+		break;
 	}
 }
 
 static void mp_cache_next_audio(mp_cache_t *c)
 {
-	/* eof check */
-	if (c->next_a_idx == c->audio_segments.num) {
-		if (mp_media_can_play_audio(c))
-			c->cur_a_idx = c->next_a_idx;
-		return;
-	}
+	struct mp_cache_frames f = mp_cache_frames(c);
+	struct mp_cache_next next = mp_cache_cursor_next_audio(&c->cur, &f, base_sys_ts);
 
-	if (!mp_media_can_play_audio(c))
+	if (next.send != MP_CACHE_SEND_FRAME)
 		return;
 
-	struct obs_source_audio *audio = &c->audio_segments.array[c->next_a_idx];
-	struct obs_source_audio dup = *audio;
-
-	dup.timestamp = mp_cache_frame_ts(c, dup.timestamp);
+	struct obs_source_audio dup = c->audio_segments.array[next.index];
+	dup.timestamp = next.timestamp;
 	if (c->a_cb)
 		c->a_cb(c->opaque, &dup);
 
-	if (c->cur_a_idx < c->next_a_idx)
-		++c->cur_a_idx;
-	++c->next_a_idx;
-	calc_next_a_ts(c, audio);
+	pthread_mutex_lock(&c->mutex);
+	mp_cache_cursor_audio_sent(&c->cur, &f);
+	pthread_mutex_unlock(&c->mutex);
 }
 
 /* As in media.c: playback that ends without looping keeps its last frame up
@@ -292,13 +224,10 @@ static void mp_cache_next_audio(mp_cache_t *c)
  * output frame for jitter. */
 static bool mp_cache_hold_last_frame(mp_cache_t *c)
 {
-	if (!mp_clock_ended(c->has_video, !v_eof(c), c->has_audio, !a_eof(c))) {
-		c->last_frame_held = false;
+	struct mp_cache_frames f = mp_cache_frames(c);
+
+	if (!mp_cache_cursor_reach_end(&c->cur, &f))
 		return false;
-	}
-	if (c->last_frame_held)
-		return false;
-	c->last_frame_held = true;
 
 	pthread_mutex_lock(&c->mutex);
 	bool looping = c->ctl.looping;
@@ -306,57 +235,24 @@ static bool mp_cache_hold_last_frame(mp_cache_t *c)
 	if (looping || !c->has_video)
 		return false;
 
-	/* The cache has already waited for the last frame's own duration, so no
-	 * span is left before it: only the video interval and the output frames
-	 * count. */
-	c->next_ns += (uint64_t)mp_clock_hold(0, 0, true, c->final_v_duration, obs_get_frame_interval_ns());
+	mp_cache_cursor_hold(&c->cur, obs_get_frame_interval_ns());
 	return true;
 }
 
 static bool mp_cache_reset(mp_cache_t *c)
 {
-	int64_t next_ts = mp_cache_get_base_pts(c);
-	int64_t offset = next_ts - c->next_pts_ns;
-
-	c->eof = false;
-	c->base_ts += next_ts;
-	c->seek_next_ts = false;
+	struct mp_cache_frames f = mp_cache_frames(c);
+	int64_t offset = mp_cache_cursor_begin_restart(&c->cur, &f);
 
 	seek_to(c, 0);
 
+	/* The restart writes the next timestamps (cursor.h). */
 	pthread_mutex_lock(&c->mutex);
 	struct mp_control_reset pending = mp_control_begin_reset(&c->ctl);
+	mp_cache_cursor_restart(&c->cur, &f, pending.active, offset, os_gettime_ns());
 	pthread_mutex_unlock(&c->mutex);
 	bool stopping = pending.stopping;
 	bool active = pending.active;
-
-	/* A stream whose decoder opened can still decode to no frames (an
-	 * audio track with no packets): it stays at its end.
-	 *
-	 * The next timestamps are those of frame 0, the frame that plays next,
-	 * as before the first play: sending it moves them on to frame 1. Frame
-	 * 1's here put every later pass one frame ahead, in the time reported
-	 * and in the next loop's base, which left a frame-long gap in the
-	 * timestamps at each loop (#8337). */
-	if (c->has_video && c->video_frames.num) {
-		c->cur_v_idx = c->next_v_idx = 0;
-		set_next_v_ts(c, (int64_t)c->video_frames.array[0].timestamp);
-	}
-	if (c->has_audio && c->audio_segments.num) {
-		c->cur_a_idx = c->next_a_idx = 0;
-		set_next_a_ts(c, (int64_t)c->audio_segments.array[0].timestamp);
-	}
-
-	if (active) {
-		if (!c->play_sys_ts)
-			c->play_sys_ts = (int64_t)os_gettime_ns();
-		c->start_ts = c->next_pts_ns = mp_cache_get_next_min_pts(c);
-		c->next_ns = mp_clock_shift(c->next_ns, offset);
-	} else {
-		c->start_ts = c->next_pts_ns = mp_cache_get_next_min_pts(c);
-		c->play_sys_ts = (int64_t)os_gettime_ns();
-		c->next_ns = 0;
-	}
 
 	c->ctl.pause = false;
 
@@ -379,11 +275,9 @@ static bool mp_cache_reset(mp_cache_t *c)
 
 static void mp_cache_calc_next_ns(mp_cache_t *c)
 {
-	int64_t min_next_ns = mp_cache_get_next_min_pts(c);
+	struct mp_cache_frames f = mp_cache_frames(c);
 
-	c->next_ns += mp_clock_advance(min_next_ns, c->next_pts_ns, c->seek_next_ts);
-	c->seek_next_ts = false;
-	c->next_pts_ns = min_next_ns;
+	mp_cache_cursor_advance(&c->cur, &f);
 }
 
 static inline bool mp_cache_thread(mp_cache_t *c)
@@ -726,7 +620,3 @@ int64_t mp_cache_get_duration(mp_cache_t *c)
 	pthread_mutex_unlock(&c->mutex);
 	return duration;
 }
-
-/* File-local macros (BUILD.md): out of the next file in the unity group. */
-#undef v_eof
-#undef a_eof
