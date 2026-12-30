@@ -242,7 +242,8 @@ the main live C user.
 | Audio buffering | `audio`, `buffered_ts`, `buffering_wait_ticks`, `total_buffering_ticks`, `max_buffering_ticks`, `fixed_buffer`, `monitoring_duplicating_source` | M | `audio_info_queries`, `audio_seam` |
 | Audio monitoring | `monitors`, `monitoring_device_name`, `monitoring_device_id`, `monitoring_mix`, `mutexes_initialised` | R | none. Live C: `audio-monitoring/` |
 | Registries of outputs, encoders, services | `first_output`, `first_encoder`, `first_service` | R, done (#7702): NULL in the hybrid | none |
-| Registries of sources, canvases | `sources`, `public_sources`, `canvases`, `named_canvases`, `unnamed_index` | R | none |
+| Registries of sources, canvases | `sources`, `public_sources`, `canvases`, `named_canvases` | R, done (#7702): NULL in the hybrid | none |
+| Unnamed objects | `unnamed_index` | R | none |
 | Audio source and display lists | `first_audio_source`, `first_display`, `main_canvas`, `valid` | M | `audio_seam`, `display_seam` |
 | Render callbacks | `draw_callbacks`, `rendered_callbacks` | C | `main_render_callbacks_api` |
 | Other lists | `tick_callbacks`, `sources_to_tick`, `protocols`, `private_data` | R | none |

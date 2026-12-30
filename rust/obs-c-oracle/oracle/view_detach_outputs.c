@@ -166,11 +166,14 @@ void oracle_obs_view_detach_outputs(struct obs_view *view);
 struct obs_context_data *vd_registry_first(int type);
 struct obs_context_data *vd_registry_next(struct obs_context_data *context);
 struct obs_context_data *vd_source_registry_walk(bool public_only, uint64_t *place);
+struct obs_context_data *vd_canvas_list_walk(bool named_only, uint64_t *place);
 #define obs_context_registry_first vd_registry_first
 #define obs_context_registry_next vd_registry_next
 #define obs_source_registry_walk vd_source_registry_walk
+#define obs_canvas_list_walk vd_canvas_list_walk
 #include "libobs/obs-context-registry-reference.c.h"
 #include "view_detach_outputs_fields.inc"
+#undef obs_canvas_list_walk
 #undef obs_source_registry_walk
 #undef obs_context_registry_next
 #undef obs_context_registry_first

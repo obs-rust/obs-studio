@@ -1,10 +1,9 @@
 #include "libobs/build/libobs.pch.h"
 
 /* Private adapters for the Rust obs_enum_sources(), obs_enum_all_sources(),
- * obs_enum_canvases() and obs_canvas_enum_scenes() (#5495): the mutexes,
- * the canvases' table heads and links, the source reference calls and the
- * source fields they read. The core's sources are in a registry of obs-core
- * (#7702). Rust decides which reads and calls are made, and in which order. */
+ * obs_enum_canvases() and obs_canvas_enum_scenes() (#5495): the mutexes, the
+ * source reference calls and the source fields they read. The core's sources
+ * and canvases are in registries of obs-core (#7702). Rust decides which reads and calls are made, and in which order. */
 
 extern const struct obs_source_info group_info;
 
@@ -76,7 +75,7 @@ void **obs_enum_sources_canvas_registry(obs_canvas_t *canvas)
 	return &canvas->sources_registry;
 }
 
-/* The core's named canvases (name order). */
+/* The mutex of the core's canvases. */
 void obs_enum_sources_canvases_lock(void);
 void obs_enum_sources_canvases_lock(void)
 {
@@ -87,16 +86,4 @@ void obs_enum_sources_canvases_unlock(void);
 void obs_enum_sources_canvases_unlock(void)
 {
 	pthread_mutex_unlock(&obs->data.canvases_mutex);
-}
-
-obs_canvas_t *obs_enum_sources_canvases_first(void);
-obs_canvas_t *obs_enum_sources_canvases_first(void)
-{
-	return obs->data.named_canvases;
-}
-
-obs_canvas_t *obs_enum_sources_canvases_next(const obs_canvas_t *canvas);
-obs_canvas_t *obs_enum_sources_canvases_next(const obs_canvas_t *canvas)
-{
-	return (obs_canvas_t *)canvas->context.hh.next;
 }

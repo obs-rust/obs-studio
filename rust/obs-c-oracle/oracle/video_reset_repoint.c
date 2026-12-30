@@ -36,11 +36,14 @@ struct obs_core *obs;
 struct obs_context_data *rp_registry_first(int type);
 struct obs_context_data *rp_registry_next(struct obs_context_data *context);
 struct obs_context_data *rp_source_registry_walk(bool public_only, uint64_t *place);
+struct obs_context_data *rp_canvas_list_walk(bool named_only, uint64_t *place);
 #define obs_context_registry_first rp_registry_first
 #define obs_context_registry_next rp_registry_next
 #define obs_source_registry_walk rp_source_registry_walk
+#define obs_canvas_list_walk rp_canvas_list_walk
 #include "libobs/obs-context-registry-reference.c.h"
 #include "libobs/obs-video-reset-repoint-fields.c.h"
+#undef obs_canvas_list_walk
 #undef obs_source_registry_walk
 #undef obs_context_registry_next
 #undef obs_context_registry_first
@@ -729,13 +732,13 @@ void *oracle_rp_mix_video(size_t index)
 void *oracle_rp_canvas_first(void);
 void *oracle_rp_canvas_first(void)
 {
-	return obs_video_reset_repoint_canvas_first();
+	return obs->data.canvases;
 }
 
 void *oracle_rp_canvas_next(void *canvas);
 void *oracle_rp_canvas_next(void *canvas)
 {
-	return obs_video_reset_repoint_canvas_next(canvas);
+	return ((struct obs_context_data *)canvas)->hh_uuid.next;
 }
 
 void *oracle_rp_canvas_mix_video(void *canvas);

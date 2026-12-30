@@ -63,6 +63,8 @@ struct Live<'a> {
     /// The registry that the table of this call is now (#7702). It is only
     /// used where the hash table is: under the table's mutex.
     registry: Option<Held>,
+    /// Which one, for a table of the core.
+    kind: Option<Kind>,
 }
 
 // SAFETY (every call below): the shims' callers pass a live context, an
@@ -109,7 +111,9 @@ impl NameHost for Live<'_> {
     fn listed(&mut self, context: Self::Context) -> bool {
         match &self.registry {
             // The C reads this without the lock; a registry needs it.
-            Some(_) => unsafe { context_registry::contains(Kind::PublicSource, context.cast()) },
+            Some(_) => self
+                .kind
+                .is_some_and(|kind| unsafe { context_registry::contains(kind, context.cast()) }),
             None => unsafe { obs_context_table_name_listed(context.as_ptr()) },
         }
     }
@@ -144,10 +148,13 @@ unsafe fn name<'a>(context: NonNull<obs_context_data>) -> &'a [u8] {
 /// `table` is NULL or the address of a table head; its mutex is held wherever
 /// the C uses the table.
 unsafe fn live(table: Option<NonNull<c_void>>) -> Live<'static> {
+    // SAFETY: by contract.
+    let kind = table.and_then(|table| unsafe { Kind::of_table(table) });
     Live {
         tables: PhantomData,
         // SAFETY: by contract.
-        registry: table.and_then(|table| unsafe { Held::of_table(table) }),
+        registry: kind.map(|kind| unsafe { Held::new(kind) }),
+        kind,
     }
 }
 
@@ -165,6 +172,7 @@ pub(crate) unsafe fn insert_in(
     let mut host = Live {
         tables: PhantomData,
         registry: Some(registry),
+        kind: None,
     };
     // With a registry, the host does not use the table's address.
     context_table_names::insert(&mut host, context, mutex, NonNull::dangling());

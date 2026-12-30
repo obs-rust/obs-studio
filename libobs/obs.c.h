@@ -41,8 +41,9 @@ bool restore_canvases(void)
 	da_init(canvases);
 
 	pthread_mutex_lock(&obs->data.canvases_mutex);
-	struct obs_context_data *ctx, *tmp;
-	HASH_ITER (hh_uuid, (struct obs_context_data *)obs->data.canvases, ctx, tmp) {
+	struct obs_context_data *ctx;
+	uint64_t place = 0;
+	while ((ctx = obs_canvas_list_walk(false, &place)) != NULL) {
 		obs_canvas_t *canvas = (obs_canvas_t *)ctx;
 		if (obs_canvas_get_flags(canvas) & MAIN)
 			continue;
@@ -142,18 +143,6 @@ void obs_main_view_free(struct obs_view *view)
 	obs_view_state_free(view);
 }
 
-#define FREE_OBS_HASH_TABLE(handle, table, type)                                     \
-	do {                                                                         \
-		struct obs_context_data *ctx, *tmp;                                  \
-		int unfreed = 0;                                                     \
-		HASH_ITER (handle, *(struct obs_context_data **)table, ctx, tmp) {   \
-			obs_##type##_destroy((obs_##type##_t *)ctx);                 \
-			unfreed++;                                                   \
-		}                                                                    \
-		if (unfreed)                                                         \
-			blog(LOG_INFO, "\t%d " #type "(s) were remaining", unfreed); \
-	} while (false)
-
 /* Destroy the objects that are left: first() is the next one, and a destroy
  * takes its object out of the list or registry that first() reads. */
 #define FREE_OBS_REMAINING(type, first)                                              \
@@ -206,6 +195,19 @@ static void obs_free_sources(bool public_only)
 		blog(LOG_INFO, "\t%d source(s) were remaining", unfreed);
 }
 
+/* The same for the named canvases, then for the private ones that are left. */
+static void obs_free_canvases(bool named_only)
+{
+	struct obs_context_data *left;
+	uint64_t place = 0;
+	int unfreed = 0;
+
+	for (; (left = obs_canvas_list_walk(named_only, &place)) != NULL; unfreed++)
+		obs_canvas_destroy((obs_canvas_t *)left);
+	if (unfreed)
+		blog(LOG_INFO, "\t%d canvas(s) were remaining", unfreed);
+}
+
 static void obs_free_data(void)
 {
 	struct obs_core_data *data = &obs->data;
@@ -245,8 +247,8 @@ static void obs_free_data(void)
 
 	obs_free_sources(true);
 	obs_free_sources(false);
-	FREE_OBS_HASH_TABLE(hh, &data->named_canvases, canvas);
-	FREE_OBS_HASH_TABLE(hh_uuid, &data->canvases, canvas);
+	obs_free_canvases(true);
+	obs_free_canvases(false);
 
 	while (os_task_queue_wait(obs->destruction_task_thread))
 		;
@@ -749,7 +751,6 @@ void set_audio_thread(void *unused)
 }
 
 /* File-local macros (BUILD.md): out of the next file in the unity group. */
-#undef FREE_OBS_HASH_TABLE
 #undef FREE_OBS_REMAINING
 #undef FREE_OBS_REMAINING_CONTROLLED
 #undef OBS_SIZE_MIN

@@ -1,7 +1,8 @@
-/* The registries of sources (#7702) for the fixtures of the source oracles.
+/* The registries of sources and canvases (#7702) for the fixtures of the source
+ * oracles.
  *
- * The hybrid keeps the sources in obs-core and not in obs->data.sources and
- * public_sources. A fixture still fills the hash tables of its core for the
+ * The hybrid keeps them in obs-core and not in obs->data.sources, public_sources,
+ * canvases and named_canvases. A fixture still fills the hash tables of its core for the
  * original C. For the Rust run it calls oracle_source_registry_use(), and
  * oracle_source_registry_sync() after each change of its tables. The adapters
  * of the registry (obs_context_registry_slot() and the others) then use that
@@ -12,12 +13,21 @@
 
 #include "obs-internal.h"
 
+/* The tables. The first two are also `public_only`, false and true. */
+enum oracle_registry {
+	ORACLE_SOURCES,
+	ORACLE_PUBLIC_SOURCES,
+	ORACLE_CANVASES,
+	ORACLE_NAMED_CANVASES,
+	ORACLE_REGISTRIES,
+};
+
 struct oracle_source_registry_ops {
-	void (*insert)(bool public_only, struct obs_context_data *context, const char *key);
-	void (*remove)(bool public_only, struct obs_context_data *context);
-	bool (*contains)(bool public_only, const struct obs_context_data *context);
-	struct obs_context_data *(*find)(bool public_only, const char *key);
-	struct obs_context_data *(*walk)(bool public_only, uint64_t *place);
+	void (*insert)(int registry, struct obs_context_data *context, const char *key);
+	void (*remove)(int registry, struct obs_context_data *context);
+	bool (*contains)(int registry, const struct obs_context_data *context);
+	struct obs_context_data *(*find)(int registry, const char *key);
+	struct obs_context_data *(*walk)(int registry, uint64_t *place);
 	/* `registry` is the address of canvas->sources_registry. */
 	void (*canvas_insert)(void **registry, struct obs_context_data *context, const char *key);
 	void (*canvas_remove)(void **registry, struct obs_context_data *context);
@@ -41,3 +51,5 @@ void oracle_canvas_registry_end(struct obs_canvas *canvas);
 /* obs_source_registry_walk() of the C reference, over the hash tables of the
  * core in use. */
 struct obs_context_data *oracle_source_registry_original_walk(bool public_only, uint64_t *place);
+/* obs_canvas_list_walk() of the C reference, likewise. */
+struct obs_context_data *oracle_canvas_list_original_walk(bool named_only, uint64_t *place);

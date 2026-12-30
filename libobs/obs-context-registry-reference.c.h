@@ -22,9 +22,9 @@ struct obs_context_data *obs_context_registry_next(struct obs_context_data *cont
 	return context->next;
 }
 
-/* HASH_ITER over a table of sources: *place is 0 at the start, then the next
- * source, which is read before the caller uses this one, or 1 at the end. */
-struct obs_context_data *obs_source_registry_walk(bool public_only, uint64_t *place)
+/* HASH_ITER over a table: *place is 0 at the start, then the next object,
+ * which is read before the caller uses this one, or 1 at the end. */
+static struct obs_context_data *hash_table_walk(struct obs_context_data *first, bool by_name, uint64_t *place)
 {
 	struct obs_context_data *context = (struct obs_context_data *)(uintptr_t)*place;
 	struct obs_context_data *next;
@@ -32,11 +32,23 @@ struct obs_context_data *obs_source_registry_walk(bool public_only, uint64_t *pl
 	if (*place == 1)
 		return NULL;
 	if (!context)
-		context = (struct obs_context_data *)(public_only ? obs->data.public_sources : obs->data.sources);
+		context = first;
 	if (!context)
 		return NULL;
 
-	next = public_only ? context->hh.next : context->hh_uuid.next;
+	next = by_name ? context->hh.next : context->hh_uuid.next;
 	*place = next ? (uint64_t)(uintptr_t)next : 1;
 	return context;
+}
+
+struct obs_context_data *obs_source_registry_walk(bool public_only, uint64_t *place)
+{
+	struct obs_source *first = public_only ? obs->data.public_sources : obs->data.sources;
+	return hash_table_walk((struct obs_context_data *)first, public_only, place);
+}
+
+struct obs_context_data *obs_canvas_list_walk(bool named_only, uint64_t *place)
+{
+	struct obs_canvas *first = named_only ? obs->data.named_canvases : obs->data.canvases;
+	return hash_table_walk((struct obs_context_data *)first, named_only, place);
 }

@@ -43,18 +43,6 @@ void obs_video_reset_repoint_canvases_unlock(void)
 	pthread_mutex_unlock(&obs->data.canvases_mutex);
 }
 
-void *obs_video_reset_repoint_canvas_first(void);
-void *obs_video_reset_repoint_canvas_first(void)
-{
-	return obs->data.canvases;
-}
-
-void *obs_video_reset_repoint_canvas_next(void *canvas);
-void *obs_video_reset_repoint_canvas_next(void *canvas)
-{
-	return ((struct obs_context_data *)canvas)->hh_uuid.next;
-}
-
 /* A canvas without a mix answers NULL: the original skips it. */
 video_t *obs_video_reset_repoint_canvas_mix_video(void *canvas);
 video_t *obs_video_reset_repoint_canvas_mix_video(void *canvas)

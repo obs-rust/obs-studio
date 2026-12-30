@@ -109,17 +109,35 @@ void obs_enum_all_sources(bool (*enum_proc)(void *, obs_source_t *), void *param
 	obs_enum_uuid(&obs->data.sources, &obs->data.sources_mutex, (bool (*)(void *, void *))enum_proc, param);
 }
 
-void obs_enum_canvases(bool (*enum_proc)(void *, obs_canvas_t *), void *param)
+/* The first named canvas of this order or a later one. A rename moves a canvas
+ * to the end of the table, so its order is not that of the list. */
+static obs_canvas_t *named_canvas_from(long order)
 {
 	struct obs_context_data *start = (struct obs_context_data *)obs->data.named_canvases;
 	struct obs_context_data *context, *tmp;
-
-	pthread_mutex_lock(&obs->data.canvases_mutex);
+	obs_canvas_t *first = NULL;
 
 	HASH_ITER (hh, start, context, tmp) {
 		obs_canvas_t *canvas = (obs_canvas_t *)context;
-		if (!enum_proc(param, canvas))
+		if (canvas->list_order >= order && (!first || canvas->list_order < first->list_order))
+			first = canvas;
+	}
+	return first;
+}
+
+/* The callback can destroy and rename canvases, so the walk goes on from the
+ * next one's order, not to that canvas (#7702). */
+void obs_enum_canvases(bool (*enum_proc)(void *, obs_canvas_t *), void *param)
+{
+	pthread_mutex_lock(&obs->data.canvases_mutex);
+
+	obs_canvas_t *canvas = named_canvas_from(0);
+	while (canvas) {
+		obs_canvas_t *next = named_canvas_from(canvas->list_order + 1);
+		long order = next ? next->list_order : 0;
+		if (!enum_proc(param, canvas) || !next)
 			break;
+		canvas = named_canvas_from(order);
 	}
 
 	pthread_mutex_unlock(&obs->data.canvases_mutex);

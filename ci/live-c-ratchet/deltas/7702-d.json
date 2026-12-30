@@ -1,0 +1,15 @@
+{
+  "reason": "the canvases' two hash tables move into registries of obs-core: the reads of their heads and links go",
+  "areas": {
+    "core": {
+      "accessor": {
+        "files": 0,
+        "lines": -46
+      },
+      "other": {
+        "files": 0,
+        "lines": -2
+      }
+    }
+  }
+}

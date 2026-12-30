@@ -180,11 +180,12 @@ fn probe_with(
     query: Option<&str>,
 ) -> u32 {
     source_registry_ops::install();
-    // The public sources and a canvas's are never a linear list in a real core,
-    // and their registries (#7702) answer as a hash table does.
+    // The public sources, the named canvases and a canvas's sources are never a
+    // linear list in a real core, and their registries (#7702) answer as a hash table does.
     let hash_tables = match kind {
         SOURCE_NAME => hash_tables | 0b011,
         CANVAS_SOURCE_NAME => hash_tables | 0b010,
+        CANVAS_NAME => hash_tables | 0b100,
         _ => hash_tables,
     };
     with_case(kind, hash_tables, omit_public, empty, query, |case| {

@@ -18,7 +18,7 @@ use crate::context_setname::{self, Names, RenameHost, Renamed};
 use crate::ffi::context_names::{
     obs_context_name_deduplicate_table, obs_context_name_hints_forget,
 };
-use crate::ffi::context_registry::{self, Held, name_is_taken};
+use crate::ffi::context_registry::{self, Held, Kind, name_is_taken};
 
 /// Opaque `struct obs_context_data`.
 #[repr(C)]
@@ -79,8 +79,8 @@ struct Live<'a> {
     /// The registry that the table of this call is now (#7702). It is only
     /// used where the hash table is: under the table's mutex.
     registry: Option<Held>,
-    /// A rename keeps the place in the registry: a canvas's sources, whose
-    /// walk goes on from places (#8020).
+    /// A rename keeps the place in the registry: the canvases and a canvas's
+    /// sources, whose walks go on from places (#7702, #8020).
     keeps_place: bool,
 }
 
@@ -159,7 +159,7 @@ impl RenameHost for Live<'_> {
         });
         match &self.registry {
             Some(sources) if self.keeps_place => sources.rename(context.cast(), Some(name)),
-            // A renamed source becomes the newest one, as in the C.
+            // A renamed public source becomes the newest one, as in the C.
             Some(sources) => sources.insert(context.cast(), name),
             None => unsafe { obs_context_setname_add(table.as_ptr(), context.as_ptr()) },
         }
@@ -170,11 +170,13 @@ impl RenameHost for Live<'_> {
 /// `table` is NULL or the address of a table head; its mutex is held wherever
 /// the C uses the table.
 unsafe fn live(table: Option<NonNull<c_void>>) -> Live<'static> {
+    // SAFETY: by contract.
+    let kind = table.and_then(|table| unsafe { Kind::of_table(table) });
     Live {
         tables: PhantomData,
         // SAFETY: by contract.
-        registry: table.and_then(|table| unsafe { Held::of_table(table) }),
-        keeps_place: false,
+        registry: kind.map(|kind| unsafe { Held::new(kind) }),
+        keeps_place: kind == Some(Kind::NamedCanvas),
     }
 }
 

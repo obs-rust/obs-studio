@@ -2292,6 +2292,10 @@ area.
   visited, and a renamed scene keeps its place in the list. *All*, pending
   merge. Issues [#8020](https://github.com/obs-rust/obs-studio/issues/8020) and
   [#7702](https://github.com/obs-rust/obs-studio/issues/7702).
+- A plugin that goes through all canvases can now delete or rename them on the
+  way. Deleting the next one could crash OBS, and renaming each one made OBS
+  hang. *All*, pending merge. Issue
+  [#7702](https://github.com/obs-rust/obs-studio/issues/7702).
 - In Advanced output mode, "Ignore streaming service setting
   recommendations" keeps your encoder settings, such as CQP or CRF. *All*,
   2026-10-12. Issue

@@ -41,6 +41,9 @@ static const char *canvas_signals[] = {
 	NULL,
 };
 
+/* The next canvas's list_order. */
+static volatile long next_list_order;
+
 static obs_canvas_t *obs_canvas_create_internal(const char *name, const char *uuid, struct obs_video_info *ovi,
 						uint32_t flags, bool private)
 {
@@ -82,6 +85,7 @@ static obs_canvas_t *obs_canvas_create_internal(const char *name, const char *uu
 		}
 	}
 
+	canvas->list_order = os_atomic_inc_long(&next_list_order);
 	obs_context_data_insert_uuid(&canvas->context, &obs->data.canvases_mutex, &obs->data.canvases);
 	if (obs_canvas_rules_public(private)) {
 		obs_context_data_insert_name(&canvas->context, &obs->data.canvases_mutex, &obs->data.named_canvases);
