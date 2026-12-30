@@ -366,9 +366,13 @@ pub struct Decoder {
 /// (`mp_media_ready_to_start()`).
 #[must_use]
 pub const fn ready(video: Option<Decoder>, audio: Option<Decoder>) -> bool {
-    // RED stub (#7691 step 3e).
-    let _ = (video, audio);
-    false
+    const fn settled(stream: Option<Decoder>) -> bool {
+        match stream {
+            Some(d) => d.eof || d.frame_ready,
+            None => true,
+        }
+    }
+    settled(video) && settled(audio)
 }
 
 /// Every stream the media has (`Some`) has ended: none has a frame left
@@ -376,9 +380,7 @@ pub const fn ready(video: Option<Decoder>, audio: Option<Decoder>) -> bool {
 /// the preload cache whether a cached frame is left.
 #[must_use]
 pub const fn ended(video_left: Option<bool>, audio_left: Option<bool>) -> bool {
-    // RED stub (#7691 step 3e).
-    let _ = (video_left, audio_left);
-    false
+    !matches!(video_left, Some(true)) && !matches!(audio_left, Some(true))
 }
 
 /// An exact seek decodes from the keyframe before its target, for the later
@@ -386,9 +388,7 @@ pub const fn ended(video_left: Option<bool>, audio_left: Option<bool>) -> bool {
 /// before the target.
 #[must_use]
 pub const fn before_seek_target(frame_ready: bool, next_pts: i64, seek_target_ns: i64) -> bool {
-    // RED stub (#7691 step 3e).
-    let _ = (frame_ready, next_pts, seek_target_ns);
-    false
+    frame_ready && next_pts <= seek_target_ns
 }
 
 /// `enum mp_clock_preload`: where a preloaded video frame goes.
@@ -413,7 +413,11 @@ pub const fn preload_target(
     has_seek_cb: bool,
     request_preload: bool,
 ) -> Preload {
-    // RED stub (#7691 step 3e).
-    let _ = (seek_next_ts, has_seek_cb, request_preload);
-    Preload::None
+    if seek_next_ts && has_seek_cb {
+        Preload::Seek
+    } else if !request_preload {
+        Preload::Frame
+    } else {
+        Preload::None
+    }
 }
