@@ -61,7 +61,7 @@ static inline enum obs_source_render_route_draw source_draw_route(obs_source_t *
 	return route;
 }
 
-static inline void source_render_video(obs_source_t *source)
+static void source_render_video(obs_source_t *source)
 {
 	int type = (int)source->info.type;
 	uint32_t flags = obs_source_render_route_video_reads_flags(type) ? source->info.output_flags : 0;
@@ -101,9 +101,15 @@ static inline void source_render_video(obs_source_t *source)
 	case OBS_SOURCE_RENDER_ROUTE_DRAW_MAIN:
 		obs_source_main_render(source);
 		break;
-	case OBS_SOURCE_RENDER_ROUTE_DRAW_TARGET:
-		obs_source_video_render(obs_filter_link_load(&source->filter_target));
+	case OBS_SOURCE_RENDER_ROUTE_DRAW_TARGET: {
+		/* another thread may remove the target while it is drawn */
+		obs_source_t *target = obs_filter_get_target_ref(source);
+		if (target) {
+			source_render_video(target);
+			obs_source_release(target);
+		}
 		break;
+	}
 	case OBS_SOURCE_RENDER_ROUTE_DRAW_DEINTERLACE:
 		deinterlace_render(source);
 		break;

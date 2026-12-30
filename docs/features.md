@@ -4290,6 +4290,10 @@ area.
   space is no longer freed while it is still in use, which could crash OBS.
   Upstream frees it. Issue
   [#8352](https://github.com/obs-rust/obs-studio/issues/8352).
+- A filter that you remove is no longer freed at the moment OBS starts to draw
+  it for an async filter such as Video Delay (Async), which could crash OBS.
+  Upstream has the same gap. Issue
+  [#7703](https://github.com/obs-rust/obs-studio/issues/7703).
 - With a YouTube account connected, OBS no longer freezes (often seconds
   after launch, or while logging in) when the YouTube Live Control Panel
   dock navigates: the dock reacts to the new address after the browser has

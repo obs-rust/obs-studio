@@ -193,9 +193,10 @@ pub fn render_video<H: Host>(host: &H, source: H::Source) {
         Draw::Filters => host.render_filters(source),
         Draw::Main => host.main_render(source),
         Draw::Target => {
-            // Stub: without a reference.
-            if let Some(target) = host.filter_target(source) {
+            // Another thread may remove the target while it is drawn.
+            if let Some(target) = host.filter_target_ref(source) {
                 render_video(host, target);
+                host.release(target);
             }
         }
         Draw::Deinterlace => host.deinterlace_render(source),
