@@ -3,10 +3,10 @@
 //! The two functions are private (`obs-internal.h`): source init and
 //! destroy and canvas create and destroy call them inside libobs, so the
 //! shims stay hidden (`libobs/cmake/rust-hidden.d`). The private
-//! `struct obs_context_data` fields, the uthash table operations, the mutex
+//! `struct obs_context_data` fields, the mutex
 //! calls, the warning and the UUID's replacement stay behind the thin C
 //! adapters in `libobs/obs-context-uuid-fields.c.h`; Rust mirrors no C struct
-//! layout. A table is the address of its head, passed through as given.
+//! layout. The address of a table's head names its registry (#7702).
 
 use core::ffi::{CStr, c_char, c_void};
 use core::marker::PhantomData;
@@ -37,11 +37,8 @@ unsafe extern "C" {
     fn obs_context_uuid_lock(mutex: Mutex);
     fn obs_context_uuid_unlock(mutex: Mutex);
     fn obs_context_uuid_get(context: *const obs_context_data) -> *const c_char;
-    fn obs_context_uuid_taken(table: *mut c_void, context: *const obs_context_data) -> bool;
     fn obs_context_uuid_warn_duplicate(context: *const obs_context_data);
     fn obs_context_uuid_regenerate(context: Context);
-    fn obs_context_uuid_add(table: *mut c_void, context: Context);
-    fn obs_context_uuid_delete(table: *mut c_void, context: Context);
 }
 
 /// The live C tables. Every handle is non-null: the caller's own context,
@@ -69,6 +66,14 @@ unsafe fn uuid<'a>(context: NonNull<obs_context_data>) -> &'a [u8] {
     }
 }
 
+impl Live<'_> {
+    /// The registry of the table that the caller named. Every table of the core
+    /// has one.
+    fn registry(&self) -> &Held {
+        self.registry.as_ref().expect("a table without a registry")
+    }
+}
+
 // SAFETY (every call below): the shims' callers pass a live context, an
 // initialized mutex and the address of the head of the table that mutex
 // guards (the C's own contract); the table is only touched under it.
@@ -89,11 +94,8 @@ impl UuidHost for Live<'_> {
     fn has_uuid(&mut self, context: Self::Context) -> bool {
         !unsafe { obs_context_uuid_get(context.as_ptr()) }.is_null()
     }
-    fn taken(&mut self, table: Self::Table, context: Self::Context) -> bool {
-        match &self.registry {
-            Some(sources) => sources.find(unsafe { uuid(context) }).is_some(),
-            None => unsafe { obs_context_uuid_taken(table.as_ptr(), context.as_ptr()) },
-        }
+    fn taken(&mut self, _table: Self::Table, context: Self::Context) -> bool {
+        self.registry().find(unsafe { uuid(context) }).is_some()
     }
     fn warn_duplicate(&mut self, context: Self::Context) {
         unsafe { obs_context_uuid_warn_duplicate(context.as_ptr()) }
@@ -101,17 +103,12 @@ impl UuidHost for Live<'_> {
     fn regenerate(&mut self, context: Self::Context) {
         unsafe { obs_context_uuid_regenerate(context.as_ptr()) }
     }
-    fn add(&mut self, table: Self::Table, context: Self::Context) {
-        match &self.registry {
-            Some(sources) => sources.insert(context.cast(), unsafe { uuid(context) }),
-            None => unsafe { obs_context_uuid_add(table.as_ptr(), context.as_ptr()) },
-        }
+    fn add(&mut self, _table: Self::Table, context: Self::Context) {
+        self.registry()
+            .insert(context.cast(), unsafe { uuid(context) });
     }
-    fn delete(&mut self, table: Self::Table, context: Self::Context) {
-        match &self.registry {
-            Some(sources) => sources.remove(context.cast()),
-            None => unsafe { obs_context_uuid_delete(table.as_ptr(), context.as_ptr()) },
-        }
+    fn delete(&mut self, _table: Self::Table, context: Self::Context) {
+        self.registry().remove(context.cast());
     }
 }
 
