@@ -37,24 +37,32 @@ pub struct SeekPlan {
 /// NULL path).
 #[must_use]
 pub fn open_options(path: Option<&[u8]>, is_local_file: bool, buffering: i32) -> OpenOptions {
-    let _ = (path, is_local_file, buffering);
-    OpenOptions::default()
+    // The C compares the prefix case-sensitively.
+    let is_rist = path.is_some_and(|p| p.starts_with(b"rist"));
+    OpenOptions {
+        buffer_size: buffering != 0 && !is_local_file && !is_rist,
+        no_buffer: buffering == 0,
+        live_probe: !is_local_file && buffering == 0,
+        network: !is_local_file,
+    }
 }
 
 /// `mp_open_is_rtsp()`: `rtsp://` or `rtsps://`, in any case.
 #[must_use]
 pub fn is_rtsp(path: Option<&[u8]>) -> bool {
-    let _ = path;
-    false
+    let prefixed = |p: &[u8], prefix: &[u8]| {
+        p.get(..prefix.len())
+            .is_some_and(|head| head.eq_ignore_ascii_case(prefix))
+    };
+    path.is_some_and(|p| prefixed(p, b"rtsp://") || prefixed(p, b"rtsps://"))
 }
 
 /// `mp_seek_plan()`: `has_duration` is the file's duration being known,
 /// `exact` a seek the user asked for, not a restart.
 #[must_use]
 pub const fn seek_plan(has_duration: bool, exact: bool) -> SeekPlan {
-    let _ = (has_duration, exact);
     SeekPlan {
-        backward: false,
-        exact: false,
+        backward: has_duration,
+        exact: exact && has_duration,
     }
 }

@@ -35,7 +35,9 @@ fn playlist(side: &Side) -> u32 {
         for flag in (side.options)(path, local, buffering) {
             sum = sum.wrapping_mul(3).wrapping_add(u32::from(flag));
         }
-        sum = sum.wrapping_mul(3).wrapping_add(u32::from((side.is_rtsp)(path)));
+        sum = sum
+            .wrapping_mul(3)
+            .wrapping_add(u32::from((side.is_rtsp)(path)));
         for has_duration in [false, true] {
             for flag in (side.seek)(black_box(has_duration), true) {
                 sum = sum.wrapping_mul(3).wrapping_add(u32::from(flag));
