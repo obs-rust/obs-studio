@@ -18,8 +18,9 @@
 
 static int64_t base_sys_ts = 0;
 
-/* frame-format.h names the FFmpeg and libswscale values it maps (#7691):
+/* frame-format.h and clock.h name the FFmpeg and libswscale values they map (#7691):
  * they must be theirs. */
+_Static_assert(MP_CLOCK_NO_PTS == AV_NOPTS_VALUE, "AV_NOPTS_VALUE");
 _Static_assert(MP_AV_PIX_FMT_NONE == AV_PIX_FMT_NONE, "AV_PIX_FMT_NONE");
 _Static_assert(MP_AV_PIX_FMT_YUV420P == AV_PIX_FMT_YUV420P, "AV_PIX_FMT_YUV420P");
 _Static_assert(MP_AV_PIX_FMT_YUYV422 == AV_PIX_FMT_YUYV422, "AV_PIX_FMT_YUYV422");
@@ -798,23 +799,21 @@ static void mp_media_measure_duration(mp_media_t *m)
 	AVPacket *pkt = av_packet_alloc();
 	while (pkt && av_read_frame(fmt, pkt) >= 0) {
 		int idx = pkt->stream_index;
-		int64_t ts = pkt->pts != AV_NOPTS_VALUE ? pkt->pts : pkt->dts;
+		int64_t ts = mp_clock_packet_ts(pkt->pts, pkt->dts);
 
 		if ((idx == v_idx || idx == a_idx) && idx < (int)fmt->nb_streams && ts != AV_NOPTS_VALUE) {
 			AVStream *st = fmt->streams[idx];
-			int64_t duration = pkt->duration;
+			bool is_video = idx == v_idx;
+			int64_t frame_ticks = 0;
 
-			if (idx == v_idx) {
+			if (is_video) {
 				frames++;
-				if (duration <= 0 && v_rate.num > 0 && v_rate.den > 0)
-					duration = av_rescale_q(1, av_inv_q(v_rate), st->time_base);
+				if (v_rate.num > 0 && v_rate.den > 0)
+					frame_ticks = av_rescale_q(1, av_inv_q(v_rate), st->time_base);
 			}
-			if (duration < 0)
-				duration = 0;
 
-			int64_t pkt_end = av_rescale_q(ts + duration, st->time_base, AV_TIME_BASE_Q);
-			if (end == AV_NOPTS_VALUE || pkt_end > end)
-				end = pkt_end;
+			int64_t pkt_end = mp_clock_packet_end(ts, pkt->duration, is_video, frame_ticks);
+			end = mp_clock_measured_end(end, av_rescale_q(pkt_end, st->time_base, AV_TIME_BASE_Q));
 		}
 
 		av_packet_unref(pkt);
@@ -826,8 +825,7 @@ static void mp_media_measure_duration(mp_media_t *m)
 
 	int64_t start = m->start_time;
 	pthread_mutex_lock(&m->mutex);
-	if (end != AV_NOPTS_VALUE && end > start)
-		m->measured_duration = end - start;
+	m->measured_duration = mp_clock_measured_duration(m->measured_duration, end, start);
 	m->measured_frames = frames;
 	pthread_mutex_unlock(&m->mutex);
 }

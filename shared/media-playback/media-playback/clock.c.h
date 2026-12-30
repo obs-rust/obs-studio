@@ -243,6 +243,35 @@ int64_t mp_clock_next_ts(int64_t next_ts, bool has_next, uint64_t next_frame_ts,
 	return next_ts + offset;
 }
 
+int64_t mp_clock_packet_ts(int64_t pts, int64_t dts)
+{
+	return pts != MP_CLOCK_NO_PTS ? pts : dts;
+}
+
+int64_t mp_clock_packet_end(int64_t ts, int64_t duration, bool is_video, int64_t frame_ticks)
+{
+	if (is_video && duration <= 0)
+		duration = frame_ticks;
+	if (duration < 0)
+		duration = 0;
+
+	return ts + duration;
+}
+
+int64_t mp_clock_measured_end(int64_t end, int64_t packet_end)
+{
+	if (end == MP_CLOCK_NO_PTS || packet_end > end)
+		return packet_end;
+	return end;
+}
+
+int64_t mp_clock_measured_duration(int64_t measured_duration, int64_t end, int64_t start)
+{
+	if (end != MP_CLOCK_NO_PTS && end > start)
+		return end - start;
+	return measured_duration;
+}
+
 /* The decoded timestamps count from the file's start time, which can be
  * anywhere (MPEG-TS); the cached frames count from 0 like the media time and
  * seek positions. */

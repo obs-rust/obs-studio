@@ -576,3 +576,74 @@ fn a_preloaded_frame_after_a_seek_goes_to_the_seek_callback() {
     assert_eq!(clock::preload_target(true, false, true), Preload::None);
     assert_eq!(clock::preload_target(false, false, true), Preload::None);
 }
+
+#[test]
+fn a_packet_without_a_pts_is_measured_at_its_dts() {
+    assert_eq!(clock::packet_ts(Some(40), Some(30)), Some(40));
+    assert_eq!(clock::packet_ts(None, Some(30)), Some(30));
+    assert_eq!(clock::packet_ts(Some(40), None), Some(40));
+    assert_eq!(
+        clock::packet_ts(None, None),
+        None,
+        "a packet with neither is not measured"
+    );
+}
+
+#[test]
+fn a_video_packet_without_a_duration_lasts_one_frame() {
+    // A 25 fps stream in a 1/90000 time base: 3600 ticks a frame.
+    assert_eq!(clock::packet_end(9000, 3600, true, 3600), 12_600);
+    assert_eq!(
+        clock::packet_end(9000, 1800, true, 3600),
+        10_800,
+        "a duration of its own stands"
+    );
+    assert_eq!(clock::packet_end(9000, 0, true, 3600), 12_600);
+    assert_eq!(clock::packet_end(9000, -5, true, 3600), 12_600);
+    assert_eq!(
+        clock::packet_end(9000, 0, true, 0),
+        9000,
+        "a stream without a frame rate: the packet ends where it starts"
+    );
+    assert_eq!(
+        clock::packet_end(9000, 0, false, 3600),
+        9000,
+        "an audio packet does not get the frame's duration"
+    );
+    assert_eq!(
+        clock::packet_end(9000, -5, false, 3600),
+        9000,
+        "no packet lasts less than 0"
+    );
+    assert_eq!(
+        clock::packet_end(i64::MAX, 1, false, 0),
+        i64::MIN,
+        "wraps where the C's sum is undefined"
+    );
+}
+
+#[test]
+fn the_measured_duration_runs_to_the_latest_packet_end() {
+    assert_eq!(clock::measured_end(None, 5), 5, "the first packet");
+    assert_eq!(clock::measured_end(Some(10), 5), 10, "an earlier packet");
+    assert_eq!(clock::measured_end(Some(10), 12), 12);
+    assert_eq!(
+        clock::measured_end(None, i64::MIN + 1),
+        i64::MIN + 1,
+        "any end counts for the first packet"
+    );
+
+    // The file starts at 1.4 s (an MPEG-TS start time).
+    assert_eq!(clock::measured_duration(0, Some(11_400_000), 1_400_000), 10_000_000);
+    assert_eq!(
+        clock::measured_duration(7, None, 1_400_000),
+        7,
+        "no packet: the earlier value stays"
+    );
+    assert_eq!(
+        clock::measured_duration(7, Some(1_400_000), 1_400_000),
+        7,
+        "nothing after the start"
+    );
+    assert_eq!(clock::measured_duration(7, Some(900_000), 1_400_000), 7);
+}

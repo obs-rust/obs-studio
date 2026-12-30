@@ -21,7 +21,9 @@ use obs_c_oracle::media_clock::{
     oracle_mp_clock_before_seek_target, oracle_mp_clock_cache_ts, oracle_mp_clock_can_play,
     oracle_mp_clock_duration, oracle_mp_clock_ended, oracle_mp_clock_frame_ts,
     oracle_mp_clock_frames, oracle_mp_clock_hold, oracle_mp_clock_loop_base,
-    oracle_mp_clock_min_pts, oracle_mp_clock_next_ts, oracle_mp_clock_position_ms,
+    oracle_mp_clock_measured_duration, oracle_mp_clock_measured_end, oracle_mp_clock_min_pts,
+    oracle_mp_clock_next_ts, oracle_mp_clock_packet_end, oracle_mp_clock_packet_ts,
+    oracle_mp_clock_position_ms,
     oracle_mp_clock_preload_target, oracle_mp_clock_ready, oracle_mp_clock_seek,
     oracle_mp_clock_seek_ns, oracle_mp_clock_shift, oracle_mp_clock_wait,
 };
@@ -399,5 +401,45 @@ proptest! {
         // SAFETY: a pure C function.
         let c = unsafe { oracle_mp_clock_before_seek_target(ready, next, target) };
         prop_assert_eq!(rust::mp_clock_before_seek_target(ready, next, target), c);
+    }
+}
+
+/// `AV_NOPTS_VALUE`, which the C compares against.
+const NO_PTS: i64 = i64::MIN;
+
+/// A packet timestamp or end in a stream's time base, or none, with both
+/// sides of 0.
+fn packet_time() -> impl Strategy<Value = i64> {
+    prop_oneof![1 => Just(NO_PTS), 1 => -2i64..=2, 4 => -SPAN..SPAN]
+}
+
+proptest! {
+    #![proptest_config(ProptestConfig::with_cases(1024))]
+
+    #[test]
+    fn the_duration_measurement_matches_the_c(
+        pts in packet_time(),
+        dts in packet_time(),
+        ts in -SPAN..SPAN,
+        duration in prop_oneof![1 => -2i64..=2, 1 => -SPAN..SPAN],
+        is_video in any::<bool>(),
+        frame_ticks in prop_oneof![1 => Just(0i64), 1 => 0..SPAN],
+        end in packet_time(),
+        other in prop_oneof![1 => -2i64..=2, 3 => -SPAN..SPAN],
+        measured in -SPAN..SPAN,
+    ) {
+        // SAFETY: pure C functions.
+        let c = unsafe {
+            (
+                oracle_mp_clock_packet_ts(pts, dts),
+                oracle_mp_clock_packet_end(ts, duration, is_video, frame_ticks),
+                oracle_mp_clock_measured_end(end, other),
+                oracle_mp_clock_measured_duration(measured, end, other),
+            )
+        };
+        prop_assert_eq!(rust::mp_clock_packet_ts(pts, dts), c.0);
+        prop_assert_eq!(rust::mp_clock_packet_end(ts, duration, is_video, frame_ticks), c.1);
+        prop_assert_eq!(rust::mp_clock_measured_end(end, other), c.2);
+        prop_assert_eq!(rust::mp_clock_measured_duration(measured, end, other), c.3);
     }
 }

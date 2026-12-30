@@ -93,6 +93,30 @@ int64_t mp_clock_duration(int64_t header_duration, int64_t measured_duration);
  * frame rate rate_num / rate_den; the measured count where that is larger. */
 int64_t mp_clock_frames(int64_t nb_frames, int64_t duration, int rate_num, int rate_den, int64_t measured_frames);
 
+/* The duration measurement of a Stinger's file (mp_media_measure_duration()
+ * in media.c), packet by packet. No value is MP_CLOCK_NO_PTS
+ * (AV_NOPTS_VALUE). */
+#define MP_CLOCK_NO_PTS INT64_MIN
+
+/* The timestamp of a packet: its pts, or its dts where it has no pts. */
+int64_t mp_clock_packet_ts(int64_t pts, int64_t dts);
+
+/* Where a packet at ts with the given duration ends, in its stream's time
+ * base. A video packet without a duration (0 or less) lasts one frame,
+ * frame_ticks (0 where the stream has no frame rate); no packet lasts less
+ * than 0. */
+int64_t mp_clock_packet_end(int64_t ts, int64_t duration, bool is_video, int64_t frame_ticks);
+
+/* The end of the media so far (MP_CLOCK_NO_PTS before the first packet)
+ * after a packet that ends at packet_end, both in microseconds: the later
+ * of the two. */
+int64_t mp_clock_measured_end(int64_t end, int64_t packet_end);
+
+/* The measured duration once every packet is read: from the file's start
+ * time to the end, both in microseconds. measured_duration where nothing
+ * ended after the start. */
+int64_t mp_clock_measured_duration(int64_t measured_duration, int64_t end, int64_t start);
+
 /* The preload cache (cache.c). Its cached frames count from 0, like the
  * media time and seek positions. */
 
