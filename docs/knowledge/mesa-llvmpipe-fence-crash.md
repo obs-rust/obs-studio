@@ -2,7 +2,7 @@
 type: concept
 title: "A test aborts with tpp.c:86 in Mesa's software renderer"
 description: "`Fatal glibc error: tpp.c:86` in a test that draws with llvmpipe, with no libobs function in the crashing thread, is a use after free in Mesa, not in your change. Run the job again."
-sources: ["#8306", "https://gitlab.freedesktop.org/mesa/mesa/-/merge_requests/46712"]
+sources: ["#8306", "#8331", "https://gitlab.freedesktop.org/mesa/mesa/-/merge_requests/46712"]
 status: active
 stale_after: "CI runs a Mesa version with the fix of merge request 46712"
 ---
@@ -43,3 +43,7 @@ can see the fence as finished and free it before the unlock is done.
 
 Mesa has an open merge request for this, 46712. Users can only meet the bug when
 OBS draws without a graphics card.
+
+OBS warns these users in the GPU dialog and in the startup log (#8331). Once a
+Mesa version has the fix, `Report::notice()` in `rust/obs-gpu-status` should
+leave the warning out from that version on.
