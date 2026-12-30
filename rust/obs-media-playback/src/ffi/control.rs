@@ -1,11 +1,13 @@
-//! The functions of `media-playback/control.h`, which `media.c.h` calls in
-//! the hybrid build with the media's mutex held; see [`crate::control`].
+//! The functions of `media-playback/control.h`, which `media.c.h` and
+//! `cache.c.h` call in the hybrid build with the media's or the cache's mutex
+//! held; see [`crate::control`].
 //!
 //! # Safety
 //!
 //! Every function takes a pointer to the `struct mp_media_control` of a live
-//! `struct mp_media`, valid for the call and not used by another thread
-//! during it: `media.c.h` holds the media's mutex around each call.
+//! `struct mp_media` or `struct mp_cache`, valid for the call and not used by
+//! another thread during it: `media.c.h` and `cache.c.h` hold their mutex
+//! around each call.
 
 use crate::control::{Control, Reset, Turn};
 

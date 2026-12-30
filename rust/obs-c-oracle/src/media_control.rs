@@ -27,6 +27,7 @@ pub struct OracleControl {
 pub struct OracleTurn {
     pub action: u32,
     pub preload_frame: bool,
+    pub pause: bool,
     pub seek_pos: i64,
 }
 
@@ -56,4 +57,4 @@ unsafe extern "C" {
 }
 
 /// The length of [`oracle_mp_control_layout`]'s array.
-pub const CONTROL_LAYOUT_LEN: usize = 19;
+pub const CONTROL_LAYOUT_LEN: usize = 20;

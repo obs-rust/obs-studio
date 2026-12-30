@@ -15,7 +15,8 @@
  */
 
 /* The requests to the media thread of media.c, moved out of it (#7691): the
- * same code, on the struct that media.c guards with m->mutex. The C backend
+ * same code, on the struct that media.c guards with m->mutex. The preload
+ * cache (cache.c) takes the same requests, under c->mutex. The C backend
  * and the reference build it; the hybrid build links rust/obs-media-playback
  * in its place. */
 
@@ -88,7 +89,10 @@ struct mp_control_turn mp_control_take(struct mp_media_control *c)
 	c->seek = false;
 	c->reset_ts = false;
 
-	struct mp_control_turn turn = {.action = MP_CONTROL_RUN, .preload_frame = preload_frame, .seek_pos = seek_pos};
+	struct mp_control_turn turn = {.action = MP_CONTROL_RUN,
+				       .preload_frame = preload_frame,
+				       .pause = pause,
+				       .seek_pos = seek_pos};
 
 	if (kill)
 		turn.action = MP_CONTROL_KILL;

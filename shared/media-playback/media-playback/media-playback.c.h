@@ -86,7 +86,7 @@ void media_playback_stop(media_playback_t *mp)
 void media_playback_set_looping(media_playback_t *mp, bool looping)
 {
 	if (mp->is_cached)
-		mp->cache.looping = looping;
+		mp->cache.ctl.looping = looping;
 	else
 		mp->media.ctl.looping = looping;
 }
