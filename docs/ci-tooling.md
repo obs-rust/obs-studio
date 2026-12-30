@@ -1237,6 +1237,9 @@ another generator) the precompiled-header rule applies.
 - Re-run a single job only for a clear infrastructure flake (a network
   timeout, a runner image download): `gh run rerun --job <id>`. Never re-run a
   whole workflow to "see if it passes this time".
+- `Fatal glibc error: tpp.c:86` in a Linux test is a known bug in Mesa's software
+  renderer, not in your PR: [what to check before you run the job
+  again](knowledge/mesa-llvmpipe-fence-crash.md).
 - Platform-only failures (macOS, Windows) can't be reproduced on Linux. The
   Tier 2 harnesses print crash stacks (`cdb` on Windows, `lldb` on macOS) to
   read in the log; use those before pushing guesses.
