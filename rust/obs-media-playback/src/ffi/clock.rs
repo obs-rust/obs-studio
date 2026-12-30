@@ -254,3 +254,40 @@ pub extern "C" fn mp_clock_preload_target(
 ) -> clock::Preload {
     clock::preload_target(seek_next_ts, has_seek_cb, request_preload)
 }
+
+/// `MP_CLOCK_NO_PTS` (`AV_NOPTS_VALUE`) as `None`.
+const fn pts(value: i64) -> Option<i64> {
+    if value == crate::decode::NO_PTS {
+        None
+    } else {
+        Some(value)
+    }
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn mp_clock_packet_ts(pts_: i64, dts: i64) -> i64 {
+    match clock::packet_ts(pts(pts_), pts(dts)) {
+        Some(ts) => ts,
+        None => crate::decode::NO_PTS,
+    }
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn mp_clock_packet_end(
+    ts: i64,
+    duration: i64,
+    is_video: bool,
+    frame_ticks: i64,
+) -> i64 {
+    clock::packet_end(ts, duration, is_video, frame_ticks)
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn mp_clock_measured_end(end: i64, packet_end: i64) -> i64 {
+    clock::measured_end(pts(end), packet_end)
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn mp_clock_measured_duration(measured_duration: i64, end: i64, start: i64) -> i64 {
+    clock::measured_duration(measured_duration, pts(end), start)
+}

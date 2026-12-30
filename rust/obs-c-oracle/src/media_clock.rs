@@ -115,4 +115,13 @@ unsafe extern "C" {
         has_seek_cb: bool,
         request_preload: bool,
     ) -> c_int;
+    pub fn oracle_mp_clock_packet_ts(pts: i64, dts: i64) -> i64;
+    pub fn oracle_mp_clock_packet_end(
+        ts: i64,
+        duration: i64,
+        is_video: bool,
+        frame_ticks: i64,
+    ) -> i64;
+    pub fn oracle_mp_clock_measured_end(end: i64, packet_end: i64) -> i64;
+    pub fn oracle_mp_clock_measured_duration(measured_duration: i64, end: i64, start: i64) -> i64;
 }

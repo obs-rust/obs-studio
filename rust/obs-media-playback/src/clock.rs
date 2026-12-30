@@ -4,7 +4,9 @@
 //! loop, a stall or the end of the file. The preload cache's thread uses it
 //! too (step 4), with [`seek`], [`next_ts`] and [`cache_ts`] for its cached
 //! frames. [`duration`] and [`frames`] answer `mp_media_get_duration()` and
-//! `mp_media_get_frames()` (step 3b). [`ready`], [`ended`],
+//! `mp_media_get_frames()` (step 3b), and [`packet_ts`], [`packet_end`],
+//! [`measured_end`] and [`measured_duration`] measure the duration that
+//! `duration` and `frames` take where it is longer (step 3f). [`ready`], [`ended`],
 //! [`before_seek_target`] and [`preload_target`] decide which frames both
 //! threads send and when the media ends (step 3e).
 //!
@@ -269,6 +271,55 @@ pub fn frames(
         frames
     } else {
         measured_frames
+    }
+}
+
+// The duration measurement of a Stinger's file
+// (`mp_media_measure_duration()` in `media.c.h`), packet by packet. The
+// demuxing and the rescales between time bases stay in C.
+
+/// The timestamp of a packet: its pts, or its dts where it has no pts.
+#[must_use]
+pub const fn packet_ts(pts: Option<i64>, dts: Option<i64>) -> Option<i64> {
+    match pts {
+        Some(pts) => Some(pts),
+        None => dts,
+    }
+}
+
+/// Where a packet at `ts` lasting `duration` ends, in its stream's time base.
+/// A video packet without a duration (0 or less) lasts one frame,
+/// `frame_ticks` (0 where the stream has no frame rate). No packet lasts less
+/// than 0.
+#[must_use]
+pub const fn packet_end(ts: i64, duration: i64, is_video: bool, frame_ticks: i64) -> i64 {
+    let duration = if is_video && duration <= 0 {
+        frame_ticks
+    } else {
+        duration
+    };
+    ts.wrapping_add(if duration < 0 { 0 } else { duration })
+}
+
+/// The end of the media so far (`None` before the first packet) after a
+/// packet that ends at `packet_end`, both in microseconds: the later of the
+/// two.
+#[must_use]
+pub const fn measured_end(end: Option<i64>, packet_end: i64) -> i64 {
+    match end {
+        Some(end) if end >= packet_end => end,
+        _ => packet_end,
+    }
+}
+
+/// The measured duration once every packet is read: from the file's `start`
+/// time to `end`, both in microseconds. `measured_duration` where nothing
+/// ended after the start.
+#[must_use]
+pub const fn measured_duration(measured_duration: i64, end: Option<i64>, start: i64) -> i64 {
+    match end {
+        Some(end) if end > start => end.wrapping_sub(start),
+        _ => measured_duration,
     }
 }
 
