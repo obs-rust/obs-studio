@@ -219,6 +219,7 @@ void obs_source_destroy_defer_free_filters(obs_source_t *source);
 void obs_source_destroy_defer_free_filters(obs_source_t *source)
 {
 	da_free(source->filters);
+	obs_source_filter_walks_free(source);
 }
 
 void obs_source_destroy_defer_free_media_actions(obs_source_t *source);

@@ -336,6 +336,12 @@ static void sdd_transition_free(obs_source_t *transition)
 	sdd_call("TF", transition);
 }
 
+/* The slot of the walks holds noise, which nothing here follows. */
+static void sdd_filter_walks_free(obs_source_t *source)
+{
+	sdd_call("WF", source);
+}
+
 /* darray_free() without the bfree() of the fixture's noise. */
 static void sdd_darray_free(struct darray *da)
 {
@@ -385,6 +391,7 @@ static void sdd_context_data_free(struct obs_context_data *context)
 #define audio_resampler_destroy sdd_resampler_destroy
 #define obs_transition_free sdd_transition_free
 #define darray_free sdd_darray_free
+#define obs_source_filter_walks_free sdd_filter_walks_free
 #define obs_data_release sdd_data_release
 #define obs_context_data_free sdd_context_data_free
 void oracle_obs_source_destroy_defer(struct obs_source *source);
@@ -411,6 +418,7 @@ void oracle_obs_source_destroy_defer(struct obs_source *source);
 #undef audio_resampler_destroy
 #undef obs_transition_free
 #undef darray_free
+#undef obs_source_filter_walks_free
 #undef obs_data_release
 #undef obs_context_data_free
 #pragma pop_macro("pthread_mutex_destroy")

@@ -1,0 +1,11 @@
+{
+  "reason": "the walks over a source's filters are owned by Rust (#7703)",
+  "areas": {
+    "core": {
+      "accessor": {
+        "files": 0,
+        "lines": -26
+      }
+    }
+  }
+}

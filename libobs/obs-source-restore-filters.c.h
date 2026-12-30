@@ -28,7 +28,7 @@ void obs_source_restore_filters(obs_source_t *source, obs_data_array_t *array)
 
 	da_free(source->filters);
 	obs_source_filters_publish(source);
-	source->filter_changes++;
+	obs_source_filter_left(source);
 	pthread_mutex_unlock(&source->filter_mutex);
 
 	/* add backed up filters */

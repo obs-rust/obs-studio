@@ -72,6 +72,7 @@ pub mod source_filter_relationship_getters;
 pub mod source_filter_remove;
 pub mod source_filter_set_index;
 pub mod source_filter_set_order;
+pub mod source_filter_walk;
 pub mod source_flags_mixers;
 pub mod source_frame_copy;
 pub mod source_frame_copy_data;

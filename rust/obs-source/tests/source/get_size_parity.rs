@@ -11,10 +11,10 @@
 //! Excluded input: a NULL entry in a filter list, which
 //! `obs_source_filter_add()` never stores; the original C dereferences it
 //! inside `obs_source_base_width()`, the Rust answers 0.
-use core::ffi::{CStr, c_char, c_void};
+use core::ffi::{CStr, c_char, c_ulong, c_void};
 use core::ptr::NonNull;
 use obs_source::ffi::source_get_size::{
-    Libobs, Walk, get_with, obs_source_get_height, obs_source_get_width,
+    Libobs, get_with, obs_source_get_height, obs_source_get_width,
 };
 use obs_source::get_size::{self, Axis, HEIGHT_FUNCTION, WIDTH_FUNCTION};
 use obs_source::size_route::{TYPE_FILTER, TYPE_TRANSITION};
@@ -105,6 +105,17 @@ unsafe extern "C" {
         case: *const Case,
         out: *mut Outcome,
     ) -> bool;
+    /// The recording walk of the fixture, which the original calls too.
+    fn obs_source_filter_walk_begin(source: *mut c_void) -> Walk;
+    fn obs_source_filter_walk_end(source: *mut c_void, walk: Walk) -> bool;
+}
+
+/// `struct obs_source_filter_walk`.
+#[repr(C)]
+struct Walk {
+    reference: *mut c_void,
+    first: *const c_void,
+    changes: c_ulong,
 }
 
 fn originals() -> (Get, Get) {
@@ -143,9 +154,19 @@ fn check_with(width: Get, height: Get, case: &Case) -> Option<Outcome> {
     (ported == original).then_some(original)
 }
 
+/// The Rust with the recording walk. A case without a walk runs the exports
+/// too; the real walk is covered by `filter_walk_parity` and by the Tier 2
+/// test test_source_size_filter_walk.
 fn check(case: &Case) -> Outcome {
-    check_with(obs_source_get_width, obs_source_get_height, case)
-        .unwrap_or_else(|| panic!("the Rust exports disagree with the original C: {case:?}"))
+    let out = check_with(width_recorded, height_recorded, case)
+        .unwrap_or_else(|| panic!("the Rust disagrees with the original C: {case:?}"));
+    if !out.events().iter().any(|event| event[1] == BEGIN) {
+        assert!(
+            check_with(obs_source_get_width, obs_source_get_height, case).is_some(),
+            "the Rust exports disagree with the original C: {case:?}"
+        );
+    }
+    out
 }
 
 /// Node 0 of `kind` with `filters` (node indices), nodes 1 and 2 enabled
@@ -176,6 +197,8 @@ fn case(which: u8, source: i8, kind: i32, filters: &[i8]) -> Case {
 
 #[derive(Clone, Copy)]
 enum Change {
+    /// None: the Rust itself, with the recording walk.
+    Nothing,
     NoLock,
     FilterAsInput,
     IgnoreFilters,
@@ -239,10 +262,13 @@ impl get_size::Libobs for Mutant {
         Libobs.filter(source, index)
     }
     fn begin_walk(&mut self, source: Self::Source) -> Walk {
-        Libobs.begin_walk(source)
+        // SAFETY: a node of the current fixture.
+        unsafe { obs_source_filter_walk_begin(source.as_ptr()) }
     }
     fn end_walk(&mut self, source: Self::Source, walk: Walk) -> bool {
-        Libobs.end_walk(source, walk) && !matches!(self.0, Change::KeepChanged)
+        // SAFETY: the walk begun on this node, ended once.
+        let changed = unsafe { obs_source_filter_walk_end(source.as_ptr(), walk) };
+        changed && !matches!(self.0, Change::KeepChanged)
     }
     fn base_size(&mut self, source: Self::Source, axis: Axis) -> u32 {
         let axis = match (self.0, axis) {
@@ -265,6 +291,7 @@ macro_rules! mutant {
     };
 }
 
+mutant!(width_recorded, height_recorded, Change::Nothing);
 mutant!(width_no_lock, height_no_lock, Change::NoLock);
 mutant!(
     width_filter_input,
