@@ -3,14 +3,14 @@
     "by_dir": {
       "frontend": 93660,
       "libobs": 140515,
-      "plugins": 162583,
-      "shared": 18910
+      "plugins": 162615,
+      "shared": 20753
     },
-    "percent": 22.58,
+    "percent": 22.47,
     "ported_lines": 93840,
-    "total_lines": 415668
+    "total_lines": 417543
   },
-  "commit": "4881c23e",
+  "commit": "e3659d67",
   "date": "2026-12-31",
   "excluded": [
     "rust/obs-c-oracle/legacy/ (Tier 3 oracle copy of the original C)",
@@ -3162,6 +3162,6 @@
     }
   },
   "rust": {
-    "lines": 431745
+    "lines": 435560
   }
 }
