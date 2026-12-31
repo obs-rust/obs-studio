@@ -766,7 +766,8 @@ not get a line.
   that view's video is detached as the view's outputs already were: its
   width and height read 0 instead of freed memory. *Windows, Linux, macOS*,
   pending merge. Issue
-  [#7707](https://github.com/obs-rust/obs-studio/issues/7707).
+  [#7707](https://github.com/obs-rust/obs-studio/issues/7707), PR
+  [#8378](https://github.com/obs-rust/obs-studio/pull/8378).
 
 ### Scenes and UI
 
