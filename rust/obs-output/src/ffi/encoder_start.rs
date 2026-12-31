@@ -16,6 +16,7 @@ unsafe extern "C" {
     fn obs_encoder_start_entry_unlock_init(encoder: *mut c_void);
     fn obs_encoder_start_entry_has_data(encoder: *const c_void) -> bool;
     fn obs_encoder_start_entry_has_media(encoder: *const c_void) -> bool;
+    fn obs_encoder_start_entry_initialize(encoder: *mut c_void) -> bool;
     fn obs_encoder_start_entry_unpause(encoder: *mut c_void);
     fn obs_encoder_start_entry_pause_reset(encoder: *mut c_void);
     fn obs_encoder_start_entry_clear_packet_times(encoder: *mut c_void);
@@ -65,6 +66,10 @@ impl Encoder for Live {
     fn has_media(&mut self) -> bool {
         // SAFETY: see the impl; the init mutex is held.
         unsafe { obs_encoder_start_entry_has_media(self.encoder) }
+    }
+    fn initialize(&mut self) -> bool {
+        // SAFETY: see the impl; the init mutex is held, and it is recursive.
+        unsafe { obs_encoder_start_entry_initialize(self.encoder) }
     }
     fn lock_callbacks(&mut self) {
         // SAFETY: see the impl; the encoder outlives the value, which

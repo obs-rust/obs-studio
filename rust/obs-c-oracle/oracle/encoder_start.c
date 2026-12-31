@@ -37,6 +37,7 @@ enum estart_op {
 	OP_SET_BOOL,
 	OP_PAUSE_RESET,
 	OP_CONNECT,
+	OP_INITIALIZE,
 	OP_KEYFRAME,
 	OP_FIELDS,
 };
@@ -203,6 +204,14 @@ static void estart_add_connection(struct obs_encoder *encoder)
 	record(OP_CONNECT, encoder, 0, 0);
 }
 
+/* Only the export gets here, for an encoder without plugin data: the original
+ * leaves that one alone (#8375). */
+static bool estart_initialize(struct obs_encoder *encoder)
+{
+	record(OP_INITIALIZE, encoder, 0, 0);
+	return false;
+}
+
 static void estart_request_keyframe(void *data)
 {
 	record(OP_KEYFRAME, data, 0, 0);
@@ -220,6 +229,7 @@ static void estart_request_keyframe(void *data)
 #define pause_reset estart_pause_reset
 #define get_callback_idx estart_callback_idx
 #define add_connection estart_add_connection
+#define obs_encoder_initialize estart_initialize
 #include "libobs/obs-encoder-start-fields.c.h"
 
 /* The original, on the C decisions. */

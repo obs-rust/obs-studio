@@ -39,6 +39,9 @@ pub trait Encoder {
     fn has_data(&mut self) -> bool;
     /// `media != NULL`.
     fn has_media(&mut self) -> bool;
+    /// `obs_encoder_initialize(encoder)`: creates the plugin data again; false
+    /// when that fails.
+    fn initialize(&mut self) -> bool;
     /// `pthread_mutex_lock(&callbacks_mutex)`.
     fn lock_callbacks(&mut self);
     /// `pthread_mutex_unlock(&callbacks_mutex)`.
