@@ -19,7 +19,8 @@ pub(crate) struct Adapters {
 pub(crate) struct Locked<P> {
     source: *mut c_void,
     list: *mut darray,
-    unlock: unsafe extern "C" fn(*mut c_void),
+    /// `None` for a list whose mutex another holder on this thread unlocks.
+    unlock: Option<unsafe extern "C" fn(*mut c_void)>,
     pair: PhantomData<P>,
 }
 
@@ -47,8 +48,10 @@ impl<P: Copy + Eq> Registry for Locked<P> {
 
 impl<P> Drop for Locked<P> {
     fn drop(&mut self) {
-        // SAFETY: construction acquired this live source's list mutex.
-        unsafe { (self.unlock)(self.source) };
+        if let Some(unlock) = self.unlock {
+            // SAFETY: construction acquired this live source's list mutex.
+            unsafe { unlock(self.source) };
+        }
     }
 }
 
@@ -71,8 +74,24 @@ pub(crate) unsafe fn lock<P>(source: *mut c_void, adapters: &Adapters) -> Option
         Some(Locked {
             source,
             list: (adapters.fields)(source),
-            unlock: adapters.unlock,
+            unlock: Some(adapters.unlock),
             pair: PhantomData,
         })
+    }
+}
+
+/// The list of a source whose mutex this thread holds already. Dropping it
+/// unlocks nothing.
+///
+/// # Safety
+/// `source` is live, `adapters` names its list, and this thread holds the
+/// list's mutex for as long as the value lives.
+pub(crate) unsafe fn held<P>(source: *mut c_void, adapters: &Adapters) -> Locked<P> {
+    Locked {
+        source,
+        // SAFETY: the caller supplies a live source for these adapters.
+        list: unsafe { (adapters.fields)(source) },
+        unlock: None,
+        pair: PhantomData,
     }
 }
