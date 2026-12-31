@@ -49,6 +49,13 @@ not get a line.
   `GetVirtualCamAudioStatus` request. *All*, pending merge.
   Issue [#8066](https://github.com/obs-rust/obs-studio/issues/8066).
 
+- **Plugins of an upstream OBS Studio installation load.** Many plugin
+  installers put the plugin into upstream OBS Studio's own folder. OBS now also
+  searches that folder, so those plugins work here too. Before, Plugin Manager
+  listed them all as Missing and scenes lost their filters and sources. Portable
+  mode does not search it. *Windows*, pending merge.
+  Issue [#8380](https://github.com/obs-rust/obs-studio/issues/8380).
+
 - **Plugin load failure details.** Plugin Manager shows the operating-system loader's failure reason for a third-party plugin when one is available, instead of only a generic error status. *All*, 2026-12-23. Issue [#7270](https://github.com/obs-rust/obs-studio/issues/7270), PR [#7571](https://github.com/obs-rust/obs-studio/pull/7571).
 
 - **[Backdrop sampling](backdrop-sampling.md).** Plugin authors can add background blur or refraction behind an SDR overlay while keeping text and logos sharp. Each sampling overlay costs one copy of the canvas, not a full-canvas render pass. *All*, 2026-12-20. Issues [#7398](https://github.com/obs-rust/obs-studio/issues/7398), [#7451](https://github.com/obs-rust/obs-studio/issues/7451), PR [#7401](https://github.com/obs-rust/obs-studio/pull/7401).

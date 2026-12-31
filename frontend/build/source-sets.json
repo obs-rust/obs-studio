@@ -178,7 +178,8 @@
     "build/frontend.native-event-filter+.hpp.cpp"
   ],
   "WINDOWS_PLUGIN_MANAGER": [
-    "build/frontend.plugin-manager-pluginmoduleloader_windows+.hpp.cpp"
+    "build/frontend.plugin-manager-pluginmoduleloader_windows+.hpp.cpp",
+    "plugin-manager/UpstreamPluginPaths.hpp"
   ],
   "WINDOWS": [
     "cmake/windows/obs.manifest",

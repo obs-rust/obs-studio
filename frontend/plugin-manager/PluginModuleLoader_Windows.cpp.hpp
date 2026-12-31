@@ -48,6 +48,10 @@
 //     * Binary: <Legacy System Path>/obs-studio/plugins/<Plugin>/bin/<Plugin>.dll
 //     * Data: <Legacy System Path>/obs-studio/plugins/<Plugin>/data
 //
+// * Upstream Path: <Upstream OBS Studio folder, from the registry>
+//     * Binary: <Upstream Path>/obs-plugins/64bit/<Plugin>.dll
+//     * Data: <Upstream Path>/data/obs-plugins/<Plugin>
+//
 
 using State = OBS::PluginManager::State;
 using ModuleType = obs_runtime_module_type;
@@ -88,6 +92,50 @@ State loadPluginsFromPath(const std::string &pathString, ModuleType type, Module
 	State result = (failedModuleCount > 0) ? State::PartialFailure : State::Success;
 
 	return result;
+}
+
+// Upstream's installer records its folder in the key's default value, and the
+// installers of many plugins read it to choose where to put the plugin.
+std::string upstreamInstallFolder()
+{
+	for (const DWORD view : {DWORD{RRF_SUBKEY_WOW6464KEY}, DWORD{RRF_SUBKEY_WOW6432KEY}}) {
+		wchar_t folder[MAX_PATH];
+		DWORD size = sizeof(folder);
+		const LSTATUS status = RegGetValueW(HKEY_LOCAL_MACHINE, L"SOFTWARE\\OBS Studio", nullptr,
+						    RRF_RT_REG_SZ | view, nullptr, folder, &size);
+		if (status == ERROR_SUCCESS && folder[0] != L'\0') {
+			return std::filesystem::path(folder).u8string();
+		}
+	}
+
+	return {};
+}
+
+// Plugins installed for upstream OBS Studio: the first start imports their
+// settings and the scenes that use them (obs-rust/obs-studio#8380).
+State loadUpstreamPlugins(ModuleFailureList &failedModules)
+{
+	const auto paths = OBS::UpstreamPluginPaths(upstreamInstallFolder());
+	if (!paths) {
+		return State::Success;
+	}
+
+	// Not twice when this OBS is the one in that folder.
+	std::error_code error;
+	if (std::filesystem::equivalent(std::filesystem::u8path(paths->binary),
+					std::filesystem::u8path(kLegacyPortableBinaryPath), error)) {
+		return State::Success;
+	}
+
+	blog(LOG_INFO, "Searching for plugins of upstream OBS Studio in '%s'", paths->binary.c_str());
+
+	ModuleLoadInfo info = {0};
+	info.path_info.binary = paths->binary.c_str();
+	info.path_info.data = paths->data.c_str();
+	info.type = OBS_MODULE_TYPE_LEGACY_PLUGIN;
+	info.name = nullptr;
+
+	return (loadPluginsByInfo(info, failedModules) > 0) ? State::PartialFailure : State::Success;
 }
 } // namespace
 
@@ -177,6 +225,11 @@ State PluginManager::loadLegacyPlugins(bool usePortableMode)
 		libraryPluginState = State::Success;
 	}
 
-	return (userPluginState && portablePluginState && libraryPluginState) ? State::Success : State::PartialFailure;
+	// Last, so that a plugin installed for this OBS wins over upstream's copy.
+	State upstreamPluginState = usePortableMode ? State::Success : loadUpstreamPlugins(failedModules_);
+
+	return (userPluginState && portablePluginState && libraryPluginState && upstreamPluginState)
+		       ? State::Success
+		       : State::PartialFailure;
 }
 } // namespace OBS

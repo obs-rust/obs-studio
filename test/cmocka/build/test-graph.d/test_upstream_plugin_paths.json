@@ -1,0 +1,24 @@
+{
+  "schema": 1,
+  "targets": {
+    "test_upstream_plugin_paths": {
+      "sources": [
+        "frontend/tests/test_upstream_plugin_paths.cpp"
+      ],
+      "requires": "HAVE_FRONTEND_PLAIN_TEST_OWNER",
+      "cpp_standard": "17",
+      "watch_inputs": [
+        "frontend/plugin-manager/UpstreamPluginPaths.hpp"
+      ]
+    }
+  },
+  "tests": {
+    "test_upstream_plugin_paths": {
+      "target": "test_upstream_plugin_paths",
+      "requires": "HAVE_FRONTEND_PLAIN_TEST_OWNER",
+      "command": [
+        "${target}"
+      ]
+    }
+  }
+}
