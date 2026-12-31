@@ -6,6 +6,9 @@
 //! every call and every byte of the new source, the old list head and the
 //! core data, each pointer to a fixture object compared as a fixed number.
 use core::ffi::{CStr, c_char, c_long, c_void};
+use core::ptr::NonNull;
+use obs_core::ffi::source_audio_list::{AudioSources, RawLinks};
+use obs_core::source_audio_list::Links;
 use obs_source::ffi::source_init_finalize::obs_source_create_internal_finalize;
 use obs_source::source_init_finalize::{
     OBS_SOURCE_AUDIO, OBS_SOURCE_REQUIRES_CANVAS, SourceInitFinalize, finalize,
@@ -38,13 +41,6 @@ unsafe extern "C" {
         data_size: usize,
     ) -> bool;
     fn obs_source_init_finalize_output_flags(source: *const c_void) -> u32;
-    fn obs_source_init_finalize_lock_audio_sources();
-    fn obs_source_init_finalize_set_next_to_first(source: *mut c_void);
-    fn obs_source_init_finalize_set_prev_next_to_head(source: *mut c_void);
-    fn obs_source_init_finalize_has_first() -> bool;
-    fn obs_source_init_finalize_link_first_back(source: *mut c_void);
-    fn obs_source_init_finalize_set_first(source: *mut c_void);
-    fn obs_source_init_finalize_unlock_audio_sources();
     fn obs_source_init_finalize_is_private(source: *const c_void) -> bool;
     fn obs_source_init_finalize_canvas_insert(source: *mut c_void, canvas: *mut c_void);
     fn obs_source_init_finalize_insert_name(source: *mut c_void);
@@ -279,26 +275,9 @@ impl SourceInitFinalize for Host {
     fn output_flags(&mut self) -> u32 {
         unsafe { obs_source_init_finalize_output_flags(self.source) }
     }
-    fn lock_audio_sources(&mut self) {
-        unsafe { obs_source_init_finalize_lock_audio_sources() }
-    }
-    fn set_next_to_first(&mut self) {
-        unsafe { obs_source_init_finalize_set_next_to_first(self.source) }
-    }
-    fn set_prev_next_to_head(&mut self) {
-        unsafe { obs_source_init_finalize_set_prev_next_to_head(self.source) }
-    }
-    fn has_first(&mut self) -> bool {
-        unsafe { obs_source_init_finalize_has_first() }
-    }
-    fn link_first_back(&mut self) {
-        unsafe { obs_source_init_finalize_link_first_back(self.source) }
-    }
-    fn set_first(&mut self) {
-        unsafe { obs_source_init_finalize_set_first(self.source) }
-    }
-    fn unlock_audio_sources(&mut self) {
-        unsafe { obs_source_init_finalize_unlock_audio_sources() }
+    fn link_audio_source(&mut self) {
+        let source = NonNull::new(self.source).unwrap();
+        unsafe { AudioSources::lock().link_front(source) };
     }
     fn is_private(&mut self) -> bool {
         unsafe { obs_source_init_finalize_is_private(self.source) }
@@ -317,6 +296,30 @@ impl SourceInitFinalize for Host {
     }
 }
 
+/// The audio list step with the mutant's change.
+fn mutant_link(host: &mut Host, mutant: Mutant) {
+    let source = NonNull::new(host.source).unwrap();
+    let mut guard = (mutant != Mutant::NoLock).then(|| unsafe { AudioSources::lock() });
+    if mutant == Mutant::UnlockFirst {
+        guard = None;
+    }
+    // The fixture is this thread's alone, so the mutex is only logged.
+    let mut links = unsafe { RawLinks::unguarded() };
+    let (head, next) = (links.head(), links.next_slot(source));
+    let first = links.read(head);
+    links.write(next, first);
+    links.set_slot_of(source, head);
+    if let Some(first) = first
+        && mutant != Mutant::NoLinkBack
+    {
+        links.set_slot_of(first, next);
+    }
+    if mutant != Mutant::NoNewHead {
+        links.write(head, Some(source));
+    }
+    drop(guard);
+}
+
 /// The core's steps with one changed.
 fn mutant_finalize(host: &mut Host, mutant: Mutant) {
     let early_private = (mutant == Mutant::EarlyPrivate).then(|| host.is_private());
@@ -325,23 +328,7 @@ fn mutant_finalize(host: &mut Host, mutant: Mutant) {
     }
     let flags = host.output_flags();
     if flags & AUDIO != 0 {
-        if mutant != Mutant::NoLock {
-            host.lock_audio_sources();
-        }
-        if mutant == Mutant::UnlockFirst {
-            host.unlock_audio_sources();
-        }
-        host.set_next_to_first();
-        host.set_prev_next_to_head();
-        if host.has_first() && mutant != Mutant::NoLinkBack {
-            host.link_first_back();
-        }
-        if mutant != Mutant::NoNewHead {
-            host.set_first();
-        }
-        if mutant != Mutant::NoLock && mutant != Mutant::UnlockFirst {
-            host.unlock_audio_sources();
-        }
+        mutant_link(host, mutant);
     }
     let private = early_private.unwrap_or_else(|| host.is_private());
     let requires_canvas = |host: &mut Host| {

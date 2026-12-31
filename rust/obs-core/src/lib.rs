@@ -250,6 +250,7 @@ pub mod set_locale;
 pub mod set_output_source;
 pub mod set_video_levels;
 pub mod shutdown_detach;
+pub mod source_audio_list;
 pub mod source_load;
 pub mod source_output_gate;
 pub mod source_profiler;

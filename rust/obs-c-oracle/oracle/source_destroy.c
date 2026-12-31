@@ -23,6 +23,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include "libobs/build/libobs.pch.h"
+#include "source_audio_list.h"
 
 #define SDY_LOG 2048
 #define SDY_FILTERS 4
@@ -492,6 +493,8 @@ bool oracle_sdy_run(sdy_destroy_fn fn, const struct sdy_case *c, char *log, size
 	f->overflow = false;
 	sdy_current = f;
 	sdy_obs = &f->core;
+	static const struct oracle_audio_list_hooks hooks = {sdy_lock, sdy_unlock};
+	oracle_audio_list_set(&f->core, &hooks);
 
 	struct obs_source *source = c->null_source ? NULL : &f->source;
 	if (fn)
@@ -501,6 +504,7 @@ bool oracle_sdy_run(sdy_destroy_fn fn, const struct sdy_case *c, char *log, size
 
 	sdy_current = NULL;
 	sdy_obs = NULL;
+	oracle_audio_list_set(NULL, NULL);
 	sdy_normalize_source(f, &f->source);
 	sdy_normalize_source(f, &f->prev);
 	sdy_normalize_source(f, &f->next);

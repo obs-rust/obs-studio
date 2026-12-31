@@ -2612,6 +2612,19 @@ extern struct darray *obs_source_audio_actions_queue(obs_source_t *source);
 extern void obs_source_audio_actions_lock(obs_source_t *source);
 extern void obs_source_audio_actions_unlock(obs_source_t *source);
 
+/* Where a source's links of the audio source list are, for the Rust owner of
+ * the list (obs-core, ffi/source_audio_list.rs, #7708; mirrored there). */
+struct obs_source_audio_list_offsets {
+	size_t next;      /* next_audio_source */
+	size_t prev_next; /* prev_next_audio_source */
+};
+
+/* obs-source-audio-list-fields.c.h: used by the Rust owner only. */
+extern const struct obs_source_audio_list_offsets obs_source_audio_list_offsets;
+extern struct obs_source **obs_source_audio_list_head(void);
+extern void obs_source_audio_list_lock(void);
+extern void obs_source_audio_list_unlock(void);
+
 /* The fields of a source's async frame queue and cache, by address, for their
  * Rust owner (obs-source, ffi/async_frames.rs, #7690; mirrored there). All
  * of them are guarded by async_mutex. */

@@ -29,8 +29,8 @@
 //!   (the Rust export of [`crate::source_destroy_defer`], #6001) is queued
 //!   on the destruction task thread.
 //!
-//! Every read, store, lock, free, log line and call stays C, reached
-//! through [`SourceDestroy`] one access at a time.
+//! The audio source list is [`obs_core::source_audio_list`]'s. Every other read,
+//! store, lock, free, log line and call stays C, reached through [`SourceDestroy`] one access at a time.
 //!
 //! No intentional differences from C.
 
@@ -83,19 +83,9 @@ pub trait SourceDestroy {
     fn info_type(&mut self) -> u32;
     /// `obs_transition_clear(source)`.
     fn transition_clear(&mut self);
-    /// `pthread_mutex_lock(&obs->data.audio_sources_mutex)`.
-    fn lock_audio_sources(&mut self);
-    /// `source->prev_next_audio_source != NULL`, read now.
-    fn has_prev_next(&mut self) -> bool;
-    /// `*source->prev_next_audio_source = source->next_audio_source`.
-    fn unlink(&mut self);
-    /// `source->next_audio_source != NULL`, read now.
-    fn has_next(&mut self) -> bool;
-    /// `source->next_audio_source->prev_next_audio_source =
-    /// source->prev_next_audio_source`.
-    fn link_next_back(&mut self);
-    /// `pthread_mutex_unlock(&obs->data.audio_sources_mutex)`.
-    fn unlock_audio_sources(&mut self);
+    /// Takes the source off the core's audio source list, if it is on it,
+    /// under `audio_sources_mutex` ([`obs_core::source_audio_list::unlink`]).
+    fn unlink_audio_source(&mut self);
     /// `source->filter_parent != NULL`, read now.
     fn has_filter_parent(&mut self) -> bool;
     /// `obs_source_filter_remove_refless(source->filter_parent, source)`.
@@ -162,14 +152,7 @@ pub fn destroy<H: SourceDestroy>(host: &mut H) {
         host.transition_clear();
     }
 
-    host.lock_audio_sources();
-    if host.has_prev_next() {
-        host.unlink();
-        if host.has_next() {
-            host.link_next_back();
-        }
-    }
-    host.unlock_audio_sources();
+    host.unlink_audio_source();
 
     if host.has_filter_parent() {
         host.remove_from_parent();
