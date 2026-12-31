@@ -4,7 +4,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include <errno.h>
-#include "obs-internal.h"
+#include "encoder_group.h"
 #include "util/threading.h"
 
 struct group_observer {
@@ -66,6 +66,8 @@ static int group_unlock(pthread_mutex_t *mutex)
 {
 	if (group_observer.group->destroy_on_stop && group_observer.group->num_encoders_started)
 		group_event(4);
+	else if (!group_observer.group->encoders.array)
+		group_event(5);
 	group_event(6);
 	return pthread_mutex_unlock(mutex);
 }
@@ -87,8 +89,6 @@ static void group_free(void *ptr)
 					!group_observer.group->encoders.capacity;
 		group_event(8);
 		group_observer.group = NULL;
-	} else {
-		group_event(5);
 	}
 	bfree(ptr);
 }
@@ -111,13 +111,6 @@ static void group_destroy_seam(void *encoder_)
 	observer->weak_pending = true;
 }
 
-static void group_list_free(struct darray *list)
-{
-	group_event(5);
-	darray_free(list);
-}
-
-#define darray_free group_list_free
 #define bzalloc group_zeroed
 #define bfree group_free
 /* The mingw build renames every pthread function on the command line
@@ -156,7 +149,9 @@ void oracle_obs_encoder_group_destroy(obs_encoder_group_t *group);
 #pragma pop_macro("pthread_mutex_init")
 #undef bfree
 #undef bzalloc
-#undef darray_free
+
+/* The Rust owner of the members locks through the same recorder. */
+static const struct oracle_encoder_group_hooks group_hooks = {group_lock, group_unlock};
 
 typedef obs_encoder_group_t *(*group_create_fn)(void);
 typedef void (*group_destroy_fn)(obs_encoder_group_t *);
@@ -173,6 +168,7 @@ size_t oracle_encoder_group_lifecycle_run(group_create_fn create, group_destroy_
 	if (!group_observer.valid)
 		return SIZE_MAX;
 	group_observer.fail_init = fail_init;
+	oracle_encoder_group_set(&group_hooks);
 	obs_encoder_group_t *group = create();
 	if (fail_init) {
 		group_observer.valid &= group == NULL && group_observer.group == NULL;
@@ -216,6 +212,7 @@ size_t oracle_encoder_group_lifecycle_run(group_create_fn create, group_destroy_
 		free(group_observer.encoders);
 	}
 	destroy(NULL);
+	oracle_encoder_group_set(NULL);
 	memcpy(events, group_observer.events, group_observer.length * sizeof(uint32_t));
 	return group_observer.valid ? group_observer.length : SIZE_MAX;
 }

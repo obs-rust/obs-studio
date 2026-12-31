@@ -22,7 +22,7 @@
  * start_ts, start_ts_set, cur_pts and the references still held. Planted
  * mutants of the original run through the same probe. */
 #define _NO_CRT_STDIO_INLINE
-#include "libobs/build/libobs.pch.h"
+#include "encoder_group.h"
 #include <stdlib.h>
 #include <string.h>
 
@@ -400,6 +400,9 @@ typedef void (*receive_video_fn)(void *param, struct video_data *frame);
 
 static uint8_t rv_planes[3][16];
 
+/* The Rust owner of a group's members locks through the same recorder. */
+static const struct oracle_encoder_group_hooks group_hooks = {rv_lock, rv_unlock};
+
 static void run_script(struct rv_log *log, receive_video_fn fn, const struct rv_script *s)
 {
 	struct rv_run *run = calloc(1, sizeof(*run));
@@ -444,9 +447,11 @@ static void run_script(struct rv_log *log, receive_video_fn fn, const struct rv_
 	frame->timestamp = s->timestamp;
 
 	current_run = run;
+	oracle_encoder_group_set(&group_hooks);
 	fn(e, frame);
 
 	record(OP_RESULT, (int64_t)e->start_ts, e->start_ts_set, e->cur_pts, run->held);
+	oracle_encoder_group_set(NULL);
 	current_run = NULL;
 
 	da_free(e->paired_encoders);

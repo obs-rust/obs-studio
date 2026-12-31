@@ -12,7 +12,9 @@
  * entries for them also serve obs-encoder-add-connection-support.c.h, which
  * lets the original run in the C reference's isolated group (the two receive
  * callbacks are not static, so it connects the very ones remove_connection()
- * disconnects). */
+ * disconnects).
+ * The group's lock and members have their own owner (obs-encoder-group-fields.c.h,
+ * #7706). */
 static inline void get_audio_info(const struct obs_encoder *encoder, struct audio_convert_info *info);
 static inline void get_video_info(struct obs_encoder *encoder, struct video_scale_info *info);
 static inline bool gpu_encode_available(const struct obs_encoder *encoder);
@@ -26,15 +28,11 @@ void obs_encoder_add_connection_entry_video_info(obs_encoder_t *encoder, struct 
 bool obs_encoder_add_connection_entry_gpu_encode(const obs_encoder_t *encoder);
 void obs_encoder_add_connection_entry_start_gpu_encode(obs_encoder_t *encoder);
 void obs_encoder_add_connection_entry_start_raw_video(obs_encoder_t *encoder, const struct video_scale_info *info);
-struct obs_encoder_group *obs_encoder_add_connection_entry_group(const obs_encoder_t *encoder);
-void obs_encoder_add_connection_entry_lock_group(struct obs_encoder_group *group);
-void obs_encoder_add_connection_entry_unlock_group(struct obs_encoder_group *group);
 uint32_t obs_encoder_add_connection_entry_divisors_lcm(const struct obs_encoder_group *group);
 void obs_encoder_add_connection_entry_set_divisors_lcm(struct obs_encoder_group *group, uint32_t lcm);
 uint32_t obs_encoder_add_connection_entry_frame_rate_divisor(const obs_encoder_t *encoder);
 uint32_t obs_encoder_add_connection_entry_group_started(const struct obs_encoder_group *group);
 void obs_encoder_add_connection_entry_set_group_started(struct obs_encoder_group *group, uint32_t started);
-size_t obs_encoder_add_connection_entry_group_encoders(const struct obs_encoder_group *group);
 void obs_encoder_add_connection_entry_add_ready_group(obs_encoder_t *encoder);
 void obs_encoder_add_connection_entry_set_active(obs_encoder_t *encoder);
 
@@ -77,21 +75,6 @@ void obs_encoder_add_connection_entry_start_raw_video(obs_encoder_t *encoder, co
 	start_raw_video(encoder->media, info, encoder->frame_rate_divisor, receive_video, encoder);
 }
 
-struct obs_encoder_group *obs_encoder_add_connection_entry_group(const obs_encoder_t *encoder)
-{
-	return encoder->encoder_group;
-}
-
-void obs_encoder_add_connection_entry_lock_group(struct obs_encoder_group *group)
-{
-	pthread_mutex_lock(&group->mutex);
-}
-
-void obs_encoder_add_connection_entry_unlock_group(struct obs_encoder_group *group)
-{
-	pthread_mutex_unlock(&group->mutex);
-}
-
 uint32_t obs_encoder_add_connection_entry_divisors_lcm(const struct obs_encoder_group *group)
 {
 	return group->frame_rate_divisors_lcm;
@@ -115,11 +98,6 @@ uint32_t obs_encoder_add_connection_entry_group_started(const struct obs_encoder
 void obs_encoder_add_connection_entry_set_group_started(struct obs_encoder_group *group, uint32_t started)
 {
 	group->num_encoders_started = started;
-}
-
-size_t obs_encoder_add_connection_entry_group_encoders(const struct obs_encoder_group *group)
-{
-	return group->encoders.num;
 }
 
 void obs_encoder_add_connection_entry_add_ready_group(obs_encoder_t *encoder)

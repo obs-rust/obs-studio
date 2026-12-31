@@ -11,18 +11,11 @@ fn canonical_encoder_set_group_swap_is_registered() {
     const ORIGINAL: &str = "libobs/obs-encoder-set-group.c.h";
     const FIELDS: &str = "libobs/obs-encoder-set-group-fields.c.h";
     const SHIM: &str = "obs_encoder_set_group";
-    const ADAPTERS: [&str; 11] = [
+    const ADAPTERS: [&str; 4] = [
         "obs_encoder_set_group_valid",
-        "obs_encoder_set_group_group_of",
-        "obs_encoder_set_group_lock",
         "obs_encoder_set_group_started",
-        "obs_encoder_set_group_erase",
-        "obs_encoder_set_group_clear",
         "obs_encoder_set_group_release",
         "obs_encoder_set_group_get_ref",
-        "obs_encoder_set_group_push_back",
-        "obs_encoder_set_group_set",
-        "obs_encoder_set_group_unlock",
     ];
 
     let ported =

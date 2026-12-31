@@ -1,13 +1,14 @@
 //! The hidden `obs_encoder_stop()` (#6277) over the live adapter
 //! `libobs/obs-encoder-stop-fields.c.h`, which keeps the validity checks,
-//! the init and group mutexes, `remove_connection()`, the group's fields and
-//! its destruction in C. The callback list goes through its owner
-//! ([`EncoderCallbacks`]), whose guard is the callbacks mutex.
+//! the init mutex, `remove_connection()`, the group's state and its destruction
+//! in C. The callback list and the group's lock go through their owners
+//! ([`EncoderCallbacks`], [`EncoderGroup`]), whose guards are the mutexes.
 use crate::encoder_stop::{self as core, Encoder};
 use crate::ffi::output_delay::{address, encoded_callback_t};
 use ::core::ffi::c_void;
 use ::core::ptr::NonNull;
 use obs_core::ffi::encoder_callbacks::EncoderCallbacks;
+use obs_core::ffi::encoder_group::{EncoderGroup, group_of};
 
 unsafe extern "C" {
     fn obs_encoder_stop_entry_valid(encoder: *const c_void) -> bool;
@@ -15,9 +16,6 @@ unsafe extern "C" {
     fn obs_encoder_stop_entry_lock_init(encoder: *mut c_void);
     fn obs_encoder_stop_entry_unlock_init(encoder: *mut c_void);
     fn obs_encoder_stop_entry_remove_connection(encoder: *mut c_void, shutdown: bool);
-    fn obs_encoder_stop_entry_group(encoder: *const c_void) -> *mut c_void;
-    fn obs_encoder_stop_entry_lock_group(group: *mut c_void);
-    fn obs_encoder_stop_entry_unlock_group(group: *mut c_void);
     fn obs_encoder_stop_entry_destroy_on_stop(group: *const c_void) -> bool;
     fn obs_encoder_stop_entry_group_started(group: *const c_void) -> u32;
     fn obs_encoder_stop_entry_destroy_group(group: *mut c_void);
@@ -31,7 +29,9 @@ struct Live {
     param: *mut c_void,
     /// The callback list, while the core holds its mutex.
     callbacks: Option<EncoderCallbacks>,
-    group: *mut c_void,
+    group: Option<NonNull<c_void>>,
+    /// The group's members, while the core holds its mutex.
+    members: Option<EncoderGroup>,
 }
 
 // SAFETY (every method below but valid() and callback_valid()): the core
@@ -88,29 +88,34 @@ impl Encoder for Live {
     }
     fn load_group(&mut self) -> bool {
         // SAFETY: see the impl.
-        self.group = unsafe { obs_encoder_stop_entry_group(self.encoder) };
-        !self.group.is_null()
+        self.group = NonNull::new(self.encoder).and_then(|encoder| unsafe { group_of(encoder) });
+        self.group.is_some()
     }
     fn lock_group(&mut self) {
-        // SAFETY: see the impl.
-        unsafe { obs_encoder_stop_entry_lock_group(self.group) }
+        // SAFETY: see the impl; the group outlives the value, which
+        // unlock_group() drops or destroy_group() hands on.
+        self.members = self.group.map(|group| unsafe { EncoderGroup::lock(group) });
     }
     fn unlock_group(&mut self) {
-        // SAFETY: see the impl.
-        unsafe { obs_encoder_stop_entry_unlock_group(self.group) }
+        self.members = None;
     }
     fn destroy_on_stop(&mut self) -> bool {
         // SAFETY: see the impl; the group's mutex is held.
-        unsafe { obs_encoder_stop_entry_destroy_on_stop(self.group) }
+        self.group
+            .is_some_and(|group| unsafe { obs_encoder_stop_entry_destroy_on_stop(group.as_ptr()) })
     }
     fn group_started(&mut self) -> u32 {
         // SAFETY: see the impl; the group's mutex is held.
-        unsafe { obs_encoder_stop_entry_group_started(self.group) }
+        self.group.map_or(0, |group| unsafe {
+            obs_encoder_stop_entry_group_started(group.as_ptr())
+        })
     }
     fn destroy_group(&mut self) {
-        // SAFETY: see the impl; the group's mutex is held, as the
-        // destruction expects, and the group is not used again.
-        unsafe { obs_encoder_stop_entry_destroy_group(self.group) }
+        if let Some(members) = self.members.take() {
+            // SAFETY: see the impl; the destruction takes the mutex over, and
+            // the group is not used again.
+            unsafe { obs_encoder_stop_entry_destroy_group(members.into_locked().as_ptr()) }
+        }
     }
 }
 
@@ -131,7 +136,8 @@ pub unsafe extern "C" fn obs_encoder_stop(
         new_packet,
         param,
         callbacks: None,
-        group: ::core::ptr::null_mut(),
+        group: None,
+        members: None,
     });
     crate::ffi::audio_encoder_worker::reap_pending_joins();
 }

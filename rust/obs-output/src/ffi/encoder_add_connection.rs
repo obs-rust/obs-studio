@@ -10,6 +10,8 @@ use crate::ffi::encoder_audio_getters::AudioFields;
 use crate::ffi::encoder_receive_audio::receive_audio;
 use ::core::ffi::{c_int, c_void};
 use ::core::ptr;
+use ::core::ptr::NonNull;
+use obs_core::ffi::encoder_group::{EncoderGroup, group_of};
 use obs_media_io::ffi::audio_io::{audio_data, audio_output_callback_t};
 use obs_media_io::ffi::audio_output::AudioOutput;
 use obs_media_io::ffi::video_io::video_scale_info;
@@ -27,15 +29,11 @@ unsafe extern "C" {
         encoder: *mut c_void,
         info: *const video_scale_info,
     );
-    fn obs_encoder_add_connection_entry_group(encoder: *const c_void) -> *mut c_void;
-    fn obs_encoder_add_connection_entry_lock_group(group: *mut c_void);
-    fn obs_encoder_add_connection_entry_unlock_group(group: *mut c_void);
     fn obs_encoder_add_connection_entry_divisors_lcm(group: *const c_void) -> u32;
     fn obs_encoder_add_connection_entry_set_divisors_lcm(group: *mut c_void, lcm: u32);
     fn obs_encoder_add_connection_entry_frame_rate_divisor(encoder: *const c_void) -> u32;
     fn obs_encoder_add_connection_entry_group_started(group: *const c_void) -> u32;
     fn obs_encoder_add_connection_entry_set_group_started(group: *mut c_void, started: u32);
-    fn obs_encoder_add_connection_entry_group_encoders(group: *const c_void) -> usize;
     fn obs_encoder_add_connection_entry_add_ready_group(encoder: *mut c_void);
     fn obs_encoder_add_connection_entry_set_active(encoder: *mut c_void);
     fn obs_encoder_receive_audio_planes(encoder: *const c_void) -> usize;
@@ -61,6 +59,8 @@ struct Live {
     encoder: *mut c_void,
     info: video_scale_info,
     group: *mut c_void,
+    /// The group's members, while the core holds its mutex.
+    members: Option<EncoderGroup>,
 }
 
 // SAFETY (every method below): the encoder is the caller's live one, which
@@ -118,12 +118,14 @@ impl Encoder for Live {
     }
     fn load_group(&mut self) -> bool {
         // SAFETY: see the impl.
-        self.group = unsafe { obs_encoder_add_connection_entry_group(self.encoder) };
+        let group = NonNull::new(self.encoder).and_then(|encoder| unsafe { group_of(encoder) });
+        self.group = group.map_or(ptr::null_mut(), NonNull::as_ptr);
         !self.group.is_null()
     }
     fn lock_group(&mut self) {
-        // SAFETY: see the impl.
-        unsafe { obs_encoder_add_connection_entry_lock_group(self.group) }
+        // SAFETY: see the impl; the group outlives the value, which
+        // unlock_group() drops.
+        self.members = NonNull::new(self.group).map(|group| unsafe { EncoderGroup::lock(group) });
     }
     fn divisors_lcm(&mut self) -> u32 {
         // SAFETY: see the impl.
@@ -146,12 +148,10 @@ impl Encoder for Live {
         unsafe { obs_encoder_add_connection_entry_set_group_started(self.group, started) }
     }
     fn group_encoders(&mut self) -> usize {
-        // SAFETY: see the impl.
-        unsafe { obs_encoder_add_connection_entry_group_encoders(self.group) }
+        self.members.as_ref().map_or(0, EncoderGroup::len)
     }
     fn unlock_group(&mut self) {
-        // SAFETY: see the impl.
-        unsafe { obs_encoder_add_connection_entry_unlock_group(self.group) }
+        self.members = None;
     }
     fn add_ready_group(&mut self) {
         // SAFETY: see the impl.
@@ -179,6 +179,7 @@ pub unsafe extern "C" fn add_connection(encoder: *mut c_void) {
             range: 0,
             colorspace: 0,
         },
-        group: ::core::ptr::null_mut(),
+        group: ptr::null_mut(),
+        members: None,
     });
 }

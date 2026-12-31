@@ -18,7 +18,21 @@
 
 use core::ffi::c_void;
 use core::marker::PhantomData;
+use core::mem::ManuallyDrop;
 use core::ptr::NonNull;
+
+use obs_util::ffi::darray::{darray, darray_erase, darray_free, darray_push_back};
+
+/// The size of a member, a `struct obs_encoder *`.
+const MEMBER: usize = size_of::<*mut c_void>();
+
+unsafe extern "C" {
+    fn obs_encoder_group_members(group: *mut c_void) -> *mut darray;
+    fn obs_encoder_group_link(encoder: *mut c_void) -> *mut *mut c_void;
+    // C locks its own mutex: on Windows, Rust can link another pthread library.
+    fn obs_encoder_group_lock(group: *mut c_void);
+    fn obs_encoder_group_unlock(group: *mut c_void);
+}
 
 /// An encoder group's members, for as long as this thread holds the group's
 /// mutex.
@@ -34,18 +48,39 @@ pub struct EncoderGroup {
 /// # Safety
 /// `encoder` is live, and no other thread moves it between groups meanwhile.
 #[must_use]
-pub unsafe fn group_of(_encoder: NonNull<c_void>) -> Option<NonNull<c_void>> {
-    todo!()
+pub unsafe fn group_of(encoder: NonNull<c_void>) -> Option<NonNull<c_void>> {
+    // SAFETY: a live encoder, whose pointer nobody writes meanwhile.
+    NonNull::new(unsafe { *obs_encoder_group_link(encoder.as_ptr()) })
 }
 
+impl Drop for EncoderGroup {
+    #[inline]
+    fn drop(&mut self) {
+        // SAFETY: a live group whose mutex this thread holds.
+        unsafe { obs_encoder_group_unlock(self.group.as_ptr()) };
+    }
+}
+
+// SAFETY (every method): the list of the live group, which this thread has to
+// itself until the value is dropped. Its array has `num` valid pointers,
+// allocated by bmem. No method keeps a reference or calls out.
 impl EncoderGroup {
+    #[inline]
+    fn list(&self) -> *mut darray {
+        // SAFETY: a live group.
+        unsafe { obs_encoder_group_members(self.group.as_ptr()) }
+    }
+
     /// Takes the group's mutex until the value is dropped.
     ///
     /// # Safety
     /// `group` is a live group that outlives the value, and this thread does not
     /// hold its mutex.
-    pub unsafe fn lock(_group: NonNull<c_void>) -> Self {
-        todo!()
+    pub unsafe fn lock(group: NonNull<c_void>) -> Self {
+        // SAFETY: a live group whose mutex this thread does not hold.
+        unsafe { obs_encoder_group_lock(group.as_ptr()) };
+        // SAFETY: just locked, and unlocked by the value alone.
+        unsafe { Self::from_locked(group) }
     }
 
     /// The value for a mutex that this thread already holds.
@@ -54,33 +89,41 @@ impl EncoderGroup {
     /// As [`EncoderGroup::lock`], but this thread holds the mutex, and nothing
     /// else unlocks it.
     #[must_use]
-    pub unsafe fn from_locked(_group: NonNull<c_void>) -> Self {
-        todo!()
+    pub unsafe fn from_locked(group: NonNull<c_void>) -> Self {
+        Self {
+            group,
+            thread: PhantomData,
+        }
     }
 
     /// Ends the value with the mutex still held, for
     /// [`EncoderGroup::from_locked`].
     #[must_use]
     pub fn into_locked(self) -> NonNull<c_void> {
-        todo!()
+        ManuallyDrop::new(self).group
     }
 
     /// `encoders.num`.
     #[must_use]
     pub fn len(&self) -> usize {
-        todo!()
+        // SAFETY: the list of the live group, under its mutex.
+        unsafe { (*self.list()).num }
     }
 
     /// Whether the group has no members.
     #[must_use]
     pub fn is_empty(&self) -> bool {
-        todo!()
+        self.len() == 0
     }
 
     /// The member at `index`, `None` when there is none.
     #[must_use]
-    pub fn member(&self, _index: usize) -> Option<NonNull<c_void>> {
-        todo!()
+    pub fn member(&self, index: usize) -> Option<NonNull<c_void>> {
+        if index >= self.len() {
+            return None;
+        }
+        // SAFETY: see the impl; there is such a member.
+        NonNull::new(unsafe { *(*self.list()).array.cast::<*mut c_void>().add(index) })
     }
 
     /// Adds an encoder at the end and points it at this group. The group now has
@@ -88,8 +131,12 @@ impl EncoderGroup {
     ///
     /// # Safety
     /// `encoder` is live and in no group.
-    pub unsafe fn join(&self, _encoder: NonNull<c_void>) {
-        todo!()
+    pub unsafe fn join(&self, encoder: NonNull<c_void>) {
+        let member = encoder.as_ptr();
+        // SAFETY: see the impl; the pointer to the live encoder is copied.
+        unsafe { darray_push_back(MEMBER, self.list(), (&raw const member).cast()) };
+        // SAFETY: a live encoder.
+        unsafe { *obs_encoder_group_link(member) = self.group.as_ptr() };
     }
 
     /// Takes the encoder out of the list and clears its pointer. The caller now
@@ -97,18 +144,27 @@ impl EncoderGroup {
     ///
     /// # Safety
     /// `encoder` is live and in this group.
-    pub unsafe fn leave(&self, _encoder: NonNull<c_void>) {
-        todo!()
+    pub unsafe fn leave(&self, encoder: NonNull<c_void>) {
+        if let Some(index) = (0..self.len()).find(|&i| self.member(i) == Some(encoder)) {
+            // SAFETY: see the impl; there is such a member.
+            unsafe { darray_erase(MEMBER, self.list(), index) };
+        }
+        // SAFETY: a live encoder.
+        unsafe { *obs_encoder_group_link(encoder.as_ptr()) = core::ptr::null_mut() };
     }
 
     /// Clears the pointer of the member at `index` and returns the member, which
     /// stays in the list. The caller now has the group's reference.
-    pub fn unlink(&self, _index: usize) -> Option<NonNull<c_void>> {
-        todo!()
+    pub fn unlink(&self, index: usize) -> Option<NonNull<c_void>> {
+        let encoder = self.member(index)?;
+        // SAFETY: the group's reference keeps its member alive.
+        unsafe { *obs_encoder_group_link(encoder.as_ptr()) = core::ptr::null_mut() };
+        Some(encoder)
     }
 
     /// Frees the list, whose references are gone.
     pub fn free(&self) {
-        todo!()
+        // SAFETY: see the impl.
+        unsafe { darray_free(self.list()) };
     }
 }
