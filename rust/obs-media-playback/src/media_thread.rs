@@ -98,20 +98,141 @@ pub trait MediaHost {
 /// until a kill. `false` when a wait or a frame failed; the media then
 /// reports the stop.
 pub fn run<H: MediaHost + ?Sized>(host: &mut H) -> bool {
-    let _ = (host, Action::Kill);
-    true
+    let facts = host.facts();
+    if !reset_with(host, &facts) {
+        return false;
+    }
+
+    loop {
+        let State { active, pause } = host.state();
+        let mut timeout = false;
+
+        if !active || pause {
+            if !host.wait() {
+                return false;
+            }
+            if pause {
+                host.reset_ts();
+            }
+        } else {
+            timeout = host.sleep();
+        }
+
+        let turn = host.take();
+        match turn.action {
+            Action::Kill => return true,
+            Action::Reset => {
+                reset_with(host, &facts);
+                continue;
+            }
+            Action::Seek => {
+                host.seek_next_ts();
+                // The position is a time of the media; the demuxer's
+                // timestamps count from the file's start time.
+                host.seek_to(facts.start_time.wrapping_add(turn.seek_pos), true);
+                // The seek frame is due now, not at the old next frame (#6564).
+                host.due_now();
+                continue;
+            }
+            Action::ResetTime => {
+                host.reset_ts();
+                continue;
+            }
+            Action::Pause => continue,
+            Action::Run => {}
+        }
+
+        // A preload request sends the frame built last, only while stopped
+        // (see mp_media_prepare_frames()).
+        if turn.preload_frame && host.preload_ready() && !active {
+            host.send_preload_frame();
+        }
+
+        // The frames are ready.
+        if active && !timeout {
+            if facts.has_video {
+                host.next_video(false);
+            }
+            if facts.has_audio {
+                host.next_audio();
+            }
+            if !host.prepare() {
+                return false;
+            }
+            if hold_last_frame(host) || eof_with(host, &facts) {
+                continue;
+            }
+            host.advance();
+        }
+    }
 }
 
 /// `mp_media_thread_reset()`: the reset to the start of the media. `false`
 /// when its first frames failed.
 pub fn reset<H: MediaHost + ?Sized>(host: &mut H) -> bool {
-    let _ = host;
-    true
+    let facts = host.facts();
+    reset_with(host, &facts)
 }
 
 /// `mp_media_thread_eof()`: at the end of playback, ends the play request
 /// and resets.
 pub fn eof<H: MediaHost + ?Sized>(host: &mut H) -> bool {
-    let _ = host;
-    false
+    let facts = host.facts();
+    eof_with(host, &facts)
+}
+
+/// The reset: the seek to the start, the first frames, the clock, the first
+/// frame of a stopped local file and a pending stop.
+fn reset_with<H: MediaHost + ?Sized>(host: &mut H, facts: &Facts) -> bool {
+    let offset = host.begin_reset();
+    host.seek_to(facts.start_time, false);
+    let Reset { stopping, active } = host.take_reset();
+
+    if !host.prepare() {
+        return false;
+    }
+    host.restart_clock(active, offset);
+    host.clear_pause();
+
+    if !active && facts.is_local_file && facts.has_preload_cb {
+        host.next_video(true);
+    }
+
+    // A Play since the stop was taken (Stop and Play on the same tick)
+    // supersedes it: reporting it would end a playing media (#7000).
+    let stopping = stopping && !host.stop_superseded();
+    if stopping && facts.has_stop_cb {
+        host.report_stop();
+    }
+    true
+}
+
+/// The end of playback: ends the play request and resets. A failed reset
+/// still counts as the end.
+fn eof_with<H: MediaHost + ?Sized>(host: &mut H, facts: &Facts) -> bool {
+    if !host.ended() {
+        return false;
+    }
+    host.end();
+    reset_with(host, facts);
+    true
+}
+
+/// Playback that ends without looping keeps its last frame for that frame's
+/// duration, and until libobs has shown it, before it stops (see
+/// `media-thread.c.h`); once per end.
+fn hold_last_frame<H: MediaHost + ?Sized>(host: &mut H) -> bool {
+    if !host.ended() {
+        host.set_held(false);
+        return false;
+    }
+    if host.held() {
+        return false;
+    }
+    host.set_held(true);
+
+    if host.looping() {
+        return false;
+    }
+    host.hold()
 }
