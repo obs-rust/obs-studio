@@ -15,8 +15,7 @@
  * The fields are the real ones of noise-filled sources. The filter chain's
  * stand-in sets rendering_filter on its source, draws the case's first
  * filter through the side's own entry (the C original or the Rust export)
- * and clears it, as obs_source_render_filters() does; the filter target
- * recurses through the side's own entry too. Outside a run the validity
+ * and clears it, as obs_source_render_filters() does. Outside a run the validity
  * stand-in reports to oracle/view.c instead (its sources are not obs_source
  * layouts). With the clobber bits set the
  * update stand-ins also rewrite fields, so a field read in another place
@@ -191,6 +190,13 @@ static obs_source_t *vr_get_ref(obs_source_t *source)
 	return source;
 }
 
+/* The target with a reference; the real one takes the parent's lock, which
+ * these nodes do not have. */
+static obs_source_t *vr_get_target_ref(obs_source_t *filter)
+{
+	return vr_get_ref(filter->filter_target);
+}
+
 static void vr_release(obs_source_t *source)
 {
 	const int32_t n = vr_token(source);
@@ -267,18 +273,13 @@ static void vr_async(obs_source_t *source)
 	vr_record(VR_ASYNC, source, 0);
 }
 
-/* the filter target's draw of the Rust side: its own entry again */
-static void vr_target(obs_source_t *source)
-{
-	vr_entry(source);
-}
-
 /* ------------------------------------------------------------------------ */
 /* the original and the production adapters, over the stand-ins */
 
 #define obs_object_valid vr_object_valid
 #define obs_source_get_ref vr_get_ref
 #define obs_source_release vr_release
+#define obs_filter_get_target_ref vr_get_target_ref
 #define obs_source_skip_video_filter vr_skip
 #define deinterlace_update_async_video vr_deinterlace_update
 #define obs_source_update_async_video vr_update_async
@@ -327,11 +328,8 @@ void oracle_obs_source_video_render(obs_source_t *source);
 #undef obs_source_render_route_video_reads_flags
 #undef obs_source_video_render
 
-#define obs_source_video_render vr_target
-
 #include "source-video-render-fields.inc"
 
-#undef obs_source_video_render
 #undef obs_source_render_async_video
 #undef deinterlace_render
 #undef obs_source_video_render_main_render
@@ -339,6 +337,7 @@ void oracle_obs_source_video_render(obs_source_t *source);
 #undef obs_source_update_async_video
 #undef deinterlace_update_async_video
 #undef obs_source_skip_video_filter
+#undef obs_filter_get_target_ref
 #undef obs_source_release
 #undef obs_source_get_ref
 #undef obs_object_valid

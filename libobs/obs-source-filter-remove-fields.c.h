@@ -9,7 +9,7 @@
 obs_source_t *obs_source_filter_remove_target(const obs_source_t *filter);
 obs_source_t *obs_source_filter_remove_target(const obs_source_t *filter)
 {
-	return filter->filter_target;
+	return obs_filter_link_load(&filter->filter_target);
 }
 
 void obs_source_filter_remove_set_target(obs_source_t *filter, obs_source_t *target);
@@ -56,7 +56,7 @@ bool obs_source_filter_remove_has_callback(const obs_source_t *filter)
 void obs_source_filter_remove_callback(obs_source_t *filter);
 void obs_source_filter_remove_callback(obs_source_t *filter)
 {
-	filter->info.filter_remove(filter->context.data, filter->filter_parent);
+	filter->info.filter_remove(filter->context.data, obs_filter_link_load(&filter->filter_parent));
 }
 
 void obs_source_filter_remove_clear_links(obs_source_t *filter);

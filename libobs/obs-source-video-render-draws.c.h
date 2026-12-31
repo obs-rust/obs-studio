@@ -44,7 +44,7 @@ static inline void obs_source_main_render(obs_source_t *source)
 	uint32_t flags = source->info.output_flags;
 	bool custom_draw = obs_source_render_route_main_custom_draw(flags);
 	bool srgb_aware = obs_source_render_route_main_srgb_aware(flags);
-	const bool has_filter_parent = source->filter_parent != NULL;
+	const bool has_filter_parent = obs_filter_link_load(&source->filter_parent) != NULL;
 	bool default_effect = obs_source_render_route_main_default_effect(
 		flags, has_filter_parent,
 		obs_source_render_route_main_reads_filters(has_filter_parent) && obs_source_has_filters(source));

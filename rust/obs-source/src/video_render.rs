@@ -24,10 +24,13 @@
 //!
 //! Every decision is [`render_route`]'s. The fields, the reference, the
 //! skip, the updates and the draws stay C, reached through the [`Host`]
-//! trait one access at a time. The filter chain and the filter target draw
-//! through `obs_source_video_render()` again.
+//! trait one access at a time. The filter chain draws through
+//! `obs_source_video_render()` again, the filter target through
+//! [`render_video`].
 //!
-//! No intentional differences from C.
+//! The target is drawn with a reference taken under its parent's lock, so a
+//! filter that another thread removes stays alive meanwhile (#7703). Upstream
+//! draws the bare pointer; the C reference does as the Rust.
 
 #![deny(
     clippy::arithmetic_side_effects,
@@ -90,13 +93,13 @@ pub trait Host {
     fn has_video_render(&self, source: Self::Source) -> bool;
     /// `source->filter_target`; `None` is NULL.
     fn filter_target(&self, source: Self::Source) -> Option<Self::Source>;
+    /// `obs_filter_get_target_ref(source)`: the target with a reference,
+    /// read under its parent's `filter_mutex`; `None` when it is gone.
+    fn filter_target_ref(&self, source: Self::Source) -> Option<Self::Source>;
     /// `obs_source_render_filters(source)`.
     fn render_filters(&self, source: Self::Source);
     /// `obs_source_main_render(source)`.
     fn main_render(&self, source: Self::Source);
-    /// `obs_source_video_render(target)`, the filter target's draw; `None`
-    /// is NULL.
-    fn video_render(&self, target: Option<Self::Source>);
     /// `deinterlace_render(source)`.
     fn deinterlace_render(&self, source: Self::Source);
     /// `obs_source_render_async_video(source)`.
@@ -140,8 +143,7 @@ pub fn video_render<H: Host>(host: &H, source: Option<H::Source>) {
     }
 }
 
-/// `source_render_video(source)`, on the reference
-/// [`video_render`] took.
+/// `source_render_video(source)`, on a reference that the caller holds.
 pub fn render_video<H: Host>(host: &H, source: H::Source) {
     let source_type = host.source_type(source);
     let flags = if render_route::video_reads_flags(source_type) {
@@ -190,7 +192,13 @@ pub fn render_video<H: Host>(host: &H, source: H::Source) {
     match draw_route(host, source) {
         Draw::Filters => host.render_filters(source),
         Draw::Main => host.main_render(source),
-        Draw::Target => host.video_render(host.filter_target(source)),
+        Draw::Target => {
+            // Another thread may remove the target while it is drawn.
+            if let Some(target) = host.filter_target_ref(source) {
+                render_video(host, target);
+                host.release(target);
+            }
+        }
         Draw::Deinterlace => host.deinterlace_render(source),
         Draw::Async => host.render_async_video(source),
         // not a draw of source_render_video()
