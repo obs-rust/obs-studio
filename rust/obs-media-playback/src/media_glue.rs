@@ -11,7 +11,9 @@
 //! `media.c.h`, which implements them for the hybrid build through C tables
 //! (see [`crate::ffi::media_glue`]).
 
-use crate::frame_format::ScaleSrc;
+use crate::clock;
+use crate::decode::NO_PTS;
+use crate::frame_format::{ScaleSrc, scale, scale_action};
 
 /// `AVERROR_EOF` (`MP_AVERROR_EOF`): the end of the file, not logged.
 pub const AVERROR_EOF: i32 = -0x2046_4F45;
@@ -166,26 +168,153 @@ pub trait InterruptHost {
     fn set_last_poll(&mut self, ts: u64);
 }
 
-/// `mp_glue_next_packet()` (`mp_media_next_packet()`). Not ported yet.
+/// `mp_glue_next_packet()` (`mp_media_next_packet()`): reads the next
+/// packet into one from the pool (or a new one) and gives it to the decoder
+/// of its stream, audio first, or back to the pool when no decoder takes it
+/// or it is empty. A failed read puts the packet back too, and logs unless
+/// it is the end of the file or a stop. FFmpeg's result of the read.
 pub fn next_packet<H: PacketHost + ?Sized>(host: &mut H) -> i32 {
-    let _ = host;
-    0
+    if !host.pool_take() {
+        host.alloc();
+    }
+
+    let ret = host.read();
+    if ret < 0 {
+        if ret != AVERROR_EOF && ret != AVERROR_EXIT {
+            host.log_read_failed(ret);
+        }
+        host.pool_put();
+        return ret;
+    }
+
+    let streams = host.streams();
+    let packet = host.packet();
+    let audio = streams.has_audio && packet.stream_index == streams.audio_index;
+    let video = !audio && streams.has_video && packet.stream_index == streams.video_index;
+
+    if packet.size == 0 || !(audio || video) {
+        host.pool_put();
+    } else if audio {
+        host.push_audio();
+    } else {
+        host.push_video();
+    }
+    ret
 }
 
-/// `mp_glue_check_scaling()` (`mp_media_check_scaling()`). Not ported yet.
+/// The scaler for the frame, built anew (`mp_media_init_scaling()`): no
+/// context, or no picture (which frees the scaler), fails with a warning.
+fn init_scaling<H: ScaleHost + ?Sized>(host: &mut H, frame: &ScaleSrc) -> bool {
+    if !host.get_scaler() {
+        host.log_no_scaler();
+        return false;
+    }
+    host.set_details(frame.space, frame.range);
+    if !host.alloc_picture() {
+        host.log_no_picture();
+        host.free_scaler();
+        return false;
+    }
+    host.keep_source(frame);
+    true
+}
+
+/// `mp_glue_check_scaling()` (`mp_media_check_scaling()`): for each video
+/// frame (its size, format and colour details can change from one frame to
+/// the next), drops the scaler once the frame needs no conversion, keeps it,
+/// sets new colour details on it, or builds a new one. `false` when a new
+/// one could not be built.
 pub fn check_scaling<H: ScaleHost + ?Sized>(host: &mut H) -> bool {
-    let _ = host;
-    false
+    let facts = host.facts();
+    let scaler = facts.has_scaler.then_some(facts.scaler);
+
+    match scale_action(facts.scale_format, facts.frame, scaler) {
+        scale::NONE => {
+            if facts.has_scaler {
+                host.free_scaler();
+            }
+            true
+        }
+        scale::KEEP => true,
+        scale::COLOR => {
+            host.set_details(facts.frame.space, facts.frame.range);
+            host.keep_color(facts.frame.space, facts.frame.range);
+            true
+        }
+        _ => {
+            host.free_scaler();
+            init_scaling(host, &facts.frame)
+        }
+    }
 }
 
-/// `mp_glue_measure_duration()` (`mp_media_measure_duration()`). Not
-/// ported yet.
+/// `MP_CLOCK_NO_PTS` as `None`.
+const fn known(ts: i64) -> Option<i64> {
+    if ts == NO_PTS { None } else { Some(ts) }
+}
+
+/// `mp_glue_measure_duration()` (`mp_media_measure_duration()`): reads the
+/// file again, packet by packet without decoding, up to
+/// [`MAX_MEASURE_BYTES`], for the end of its last packet of the media's
+/// audio or video stream (a video packet without a duration lasts one frame
+/// at the frame rate, when it has one) and the count of its video packets.
+/// A packet counts only with a timestamp and a stream the file has. Keeps
+/// both under the mutex; a file that cannot be opened again keeps nothing.
 pub fn measure_duration<H: MeasureHost + ?Sized>(host: &mut H) {
-    let _ = host;
+    let facts = host.facts();
+    let mut end = NO_PTS;
+    let mut frames = 0_i64;
+
+    if !host.open() {
+        return;
+    }
+
+    if host.alloc_packet() {
+        while host.read() {
+            let packet = host.packet();
+            let index = packet.stream_index;
+            let ts = clock::packet_ts(known(packet.pts), known(packet.dts));
+
+            if let Some(ts) = ts
+                && (index == facts.video_index || index == facts.audio_index)
+                && index < packet.nb_streams
+            {
+                let is_video = index == facts.video_index;
+                let mut frame_ticks = 0;
+                if is_video {
+                    frames = frames.wrapping_add(1);
+                    if facts.rate_num > 0 && facts.rate_den > 0 {
+                        frame_ticks = host.frame_ticks(index);
+                    }
+                }
+                let packet_end = clock::packet_end(ts, packet.duration, is_video, frame_ticks);
+                end = clock::measured_end(known(end), host.to_us(index, packet_end));
+            }
+
+            host.unref();
+            if host.position() > MAX_MEASURE_BYTES {
+                break;
+            }
+        }
+    }
+    host.close();
+
+    let measured = host.lock_measured();
+    host.store_unlock(
+        clock::measured_duration(measured, known(end), facts.start_time),
+        frames,
+    );
 }
 
-/// `mp_glue_interrupt()` (`interrupt_callback()`). Not ported yet.
+/// `mp_glue_interrupt()` (`interrupt_callback()`): whether FFmpeg should
+/// stop. The stop is checked (under the mutex) at most every
+/// [`INTERRUPT_POLL_NS`]; in between, FFmpeg goes on.
 pub fn interrupt<H: InterruptHost + ?Sized>(host: &mut H) -> bool {
-    let _ = host;
-    false
+    let ts = host.now();
+    if ts.wrapping_sub(host.last_poll()) <= INTERRUPT_POLL_NS {
+        return false;
+    }
+    let stop = host.interrupted();
+    host.set_last_poll(ts);
+    stop
 }
