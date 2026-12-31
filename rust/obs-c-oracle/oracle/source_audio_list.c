@@ -14,12 +14,12 @@ void oracle_audio_list_set(struct obs_core *core, const struct oracle_audio_list
 
 static int al_lock(pthread_mutex_t *mutex)
 {
-	return al_hooks->lock(mutex);
+	return al_hooks ? al_hooks->lock(mutex) : pthread_mutex_lock(mutex);
 }
 
 static int al_unlock(pthread_mutex_t *mutex)
 {
-	return al_hooks->unlock(mutex);
+	return al_hooks ? al_hooks->unlock(mutex) : pthread_mutex_unlock(mutex);
 }
 
 #undef pthread_mutex_lock

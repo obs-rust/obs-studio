@@ -1,6 +1,7 @@
 /* The core and the mutex recorder an oracle puts behind the Rust owner of the
- * audio source list (source_audio_list.c), for the calling thread. Whoever
- * installs them takes them away again with NULL. */
+ * audio source list (source_audio_list.c), for the calling thread; without a
+ * recorder it is the real mutex. Whoever installs them takes them away again
+ * with NULL. */
 #pragma once
 
 #include "libobs/build/libobs.pch.h"

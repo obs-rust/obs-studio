@@ -278,6 +278,7 @@ mod shutdown_detach_layout;
 mod shutdown_detach_parity;
 mod source_audio_actions;
 mod source_audio_buffers;
+mod source_audio_list;
 mod source_load;
 mod source_load_parity;
 mod source_output_gate;

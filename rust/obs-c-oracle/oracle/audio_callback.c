@@ -25,6 +25,7 @@
 #include <stddef.h>
 #include <string.h>
 #include "libobs/build/libobs.pch.h"
+#include "source_audio_list.h"
 
 #define ORACLE_TICK_SOURCES 12
 #define ORACLE_TICK_VIEWS 4
@@ -552,8 +553,10 @@ void oracle_tick_free(void *opaque)
 	for (size_t mix = 0; mix < MAX_AUDIO_MIXES; mix++)
 		for (size_t ch = 0; ch < MAX_AUDIO_CHANNELS; ch++)
 			bfree(world->out[mix].data[ch]);
-	if (current == world)
+	if (current == world) {
 		current = NULL;
+		oracle_audio_list_set(NULL, NULL);
+	}
 	bfree(world);
 }
 
@@ -605,6 +608,15 @@ int oracle_tick_add_source(void *opaque, const struct oracle_tick_source_init *i
 	world->src[world->src_len++] = source;
 	push_input(source, world->channels, init->frames);
 	return id;
+}
+
+/* The source oracle_tick_add_source() numbered `id`. */
+void *oracle_tick_source(void *opaque, int id);
+void *oracle_tick_source(void *opaque, int id)
+{
+	struct oracle_tick_world *world = opaque;
+
+	return world->src[id];
 }
 
 void oracle_tick_set_tree(void *opaque, int source, const int *tree, size_t len)
@@ -696,6 +708,7 @@ void oracle_tick_use(void *opaque)
 {
 	current = opaque;
 	oracle_tick_obs = &current->core;
+	oracle_audio_list_set(&current->core, NULL);
 }
 
 /* The audio output clears the mixes before each tick. The *out_ts slot is

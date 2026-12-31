@@ -27,6 +27,8 @@ const struct obs_source_audio_buffers_offsets obs_source_audio_buffers_offsets =
 	.own_clock_timing_set = offsetof(struct obs_source, own_clock_timing_set),
 	.own_clock_compensation = offsetof(struct obs_source, own_clock_compensation),
 	.own_clock_drift = offsetof(struct obs_source, own_clock_drift),
+	.pending = offsetof(struct obs_source, audio_pending),
+	.pending_stop = offsetof(struct obs_source, pending_stop),
 };
 
 void obs_source_audio_buffers_lock(obs_source_t *source)
