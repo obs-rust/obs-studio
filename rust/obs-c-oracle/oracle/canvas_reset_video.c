@@ -49,6 +49,11 @@ void oracle_canvas_reset_video_run(reset_fn candidate, uint32_t flags, long raw_
 	memset(trace, 0, 6 * sizeof(*trace));
 	memset(&canvas, 0x5a, sizeof(canvas));
 	canvas.flags = flags;
+	/* No mix: the Rust entry moves the outputs and encoders on the canvas's
+	 * mix video around the reset (#7707), which needs the core's lists; with
+	 * no mix it frees nothing and moves nothing, as the C. Tier 2
+	 * test_canvas_release_active_output covers the move. */
+	canvas.mix = NULL;
 	memset(&ovi, 0x33, sizeof(ovi));
 	memcpy(&canvas_before, &canvas, sizeof(canvas));
 	memcpy(&ovi_before, &ovi, sizeof(ovi));

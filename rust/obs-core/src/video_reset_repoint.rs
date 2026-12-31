@@ -210,6 +210,35 @@ pub fn outputs_starting<V: Videos>(core: &mut V) -> bool {
     starting
 }
 
+/// `obs_canvas_reset_video()`'s carry (#7707): the canvas's own mix video is
+/// freed by `reset`, so the inactive outputs and video encoders that hold it
+/// move to the canvas's new mix, or to nothing when the reset left it none,
+/// as [`collect_mix_videos`] to [`release_freed_videos`] move them across
+/// `obs_reset_video()`. The C freed the mix under them. A canvas without a
+/// mix frees nothing, and only `reset` runs. Answers what `reset` answered.
+/// The caller holds the canvas, so its mix video is read without the
+/// canvases' lock, as `obs_canvas_get_video()` reads it.
+pub fn reset_canvas<V: Videos>(
+    core: &mut V,
+    canvas: V::Handle,
+    reset: impl FnOnce(&mut V) -> bool,
+) -> bool {
+    let Some(video) = core.canvas_mix_video(canvas) else {
+        return reset(core);
+    };
+    let freed = [FreedVideo {
+        video,
+        canvas: Some(core.canvas_ref(canvas)),
+    }];
+
+    let unbound = unbind_encoders(core, &freed);
+    let reset_done = reset(core);
+    repoint_outputs(core, &freed);
+    rebind_encoders(core, &unbound);
+    release_freed_videos(core, &freed);
+    reset_done
+}
+
 /// Drops the canvas reference of every freed mix; the array itself belongs to
 /// the caller, which frees it.
 pub fn release_freed_videos<V: Videos>(core: &mut V, freed: &[FreedVideo<V::Handle>]) {
