@@ -44,6 +44,7 @@ bool oracle_encoder_group_has_array(const struct obs_encoder_group *group);
 const struct obs_encoder *oracle_encoder_group_at(const struct obs_encoder_group *group, size_t idx);
 const struct obs_encoder_group *oracle_encoder_group_of(const struct obs_encoder *encoder);
 void oracle_encoder_group_held(int *held, int *locks);
+void oracle_encoder_group_state(struct obs_encoder_group *group, uint64_t *values, bool write);
 
 struct obs_encoder_group *oracle_encoder_group_new(void)
 {
@@ -105,6 +106,33 @@ void oracle_encoder_group_held(int *held, int *locks)
 {
 	*held = eg_held;
 	*locks = eg_locks;
+}
+
+/* The nine fields of the group's state, in the order of the struct; `write`
+ * stores the values, otherwise they are read. */
+void oracle_encoder_group_state(struct obs_encoder_group *group, uint64_t *values, bool write)
+{
+	if (write) {
+		group->destroy_on_stop = values[0] != 0;
+		group->num_encoders_started = (uint32_t)values[1];
+		group->start_timestamp = values[2];
+		group->frame_rate_divisors_lcm = (uint32_t)values[3];
+		group->reconfigure_request = values[4];
+		group->next_pts = (int64_t)values[5];
+		group->encoders_updated_next_pts = (uint32_t)values[6];
+		group->encoders_reconfigured = (uint32_t)values[7];
+		group->reconfigure_again = values[8] != 0;
+	} else {
+		values[0] = group->destroy_on_stop;
+		values[1] = group->num_encoders_started;
+		values[2] = group->start_timestamp;
+		values[3] = group->frame_rate_divisors_lcm;
+		values[4] = group->reconfigure_request;
+		values[5] = (uint64_t)group->next_pts;
+		values[6] = group->encoders_updated_next_pts;
+		values[7] = group->encoders_reconfigured;
+		values[8] = group->reconfigure_again;
+	}
 }
 
 #undef pthread_mutex_lock

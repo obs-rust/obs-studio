@@ -1,7 +1,8 @@
-//! The owner of an encoder group's members (#7706): which encoders start
-//! together, and each member's pointer back to its group.
+//! The owner of an encoder group (#7706): which encoders start together, each
+//! member's pointer back to its group, and the group's state (how many run, when
+//! they start, and the settings change they apply together).
 //!
-//! The list stays a `DARRAY` in `struct obs_encoder_group` and the pointer stays
+//! The list and the state stay in `struct obs_encoder_group` and the pointer stays
 //! in `struct obs_encoder`, with no copy here: the unchanged C tests read and
 //! write them ("C-stored" in the ownership rules of
 //! `docs/rust-port/testing-policy.md`).
@@ -34,7 +35,23 @@ unsafe extern "C" {
     fn obs_encoder_group_unlock(group: *mut c_void);
 }
 
-/// An encoder group's members, for as long as this thread holds the group's
+/// The reconfigure fields of `struct obs_encoder_group`, by which the members
+/// apply new settings on the same frame.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct Reconfig {
+    /// The request counter; 0 is "no request yet".
+    pub request: u64,
+    /// The pts on which the encoders apply the current request.
+    pub next_pts: i64,
+    /// The encoders that took the current request.
+    pub updated_next_pts: u32,
+    /// The encoders that applied the current request.
+    pub reconfigured: u32,
+    /// Start a new request once all applied this one.
+    pub again: bool,
+}
+
+/// An encoder group's members and state, for as long as this thread holds the group's
 /// mutex.
 #[derive(Debug)]
 pub struct EncoderGroup {
@@ -166,5 +183,60 @@ impl EncoderGroup {
     pub fn free(&self) {
         // SAFETY: see the impl.
         unsafe { darray_free(self.list()) };
+    }
+
+    /// `num_encoders_started`: how many members run.
+    #[must_use]
+    pub fn started(&self) -> u32 {
+        todo!()
+    }
+
+    /// Sets [`EncoderGroup::started`].
+    pub fn set_started(&self, _value: u32) {
+        todo!()
+    }
+
+    /// The frame on which the members start, 0 before that is known.
+    #[must_use]
+    pub fn start_timestamp(&self) -> u64 {
+        todo!()
+    }
+
+    /// Sets [`EncoderGroup::start_timestamp`].
+    pub fn set_start_timestamp(&self, _value: u64) {
+        todo!()
+    }
+
+    /// The least common multiple of the members' frame rate divisors.
+    #[must_use]
+    pub fn divisors_lcm(&self) -> u32 {
+        todo!()
+    }
+
+    /// Sets [`EncoderGroup::divisors_lcm`].
+    pub fn set_divisors_lcm(&self, _value: u32) {
+        todo!()
+    }
+
+    /// Whether the last stop destroys the group.
+    #[must_use]
+    pub fn destroy_on_stop(&self) -> bool {
+        todo!()
+    }
+
+    /// Sets [`EncoderGroup::destroy_on_stop`].
+    pub fn set_destroy_on_stop(&self, _value: bool) {
+        todo!()
+    }
+
+    /// A copy of the reconfigure fields.
+    #[must_use]
+    pub fn reconfig(&self) -> Reconfig {
+        todo!()
+    }
+
+    /// Stores the reconfigure fields.
+    pub fn set_reconfig(&self, _value: &Reconfig) {
+        todo!()
     }
 }

@@ -3376,6 +3376,19 @@ extern void obs_encoder_callbacks_unlock(obs_encoder_t *encoder);
  * their Rust owner only (obs-core, ffi/encoder_group.rs, #7706). */
 extern struct darray *obs_encoder_group_members(obs_encoder_group_t *group);
 extern obs_encoder_group_t **obs_encoder_group_link(obs_encoder_t *encoder);
+/* Where a group's state is. */
+struct obs_encoder_group_state {
+	bool *destroy_on_stop;
+	uint32_t *num_encoders_started;
+	uint64_t *start_timestamp;
+	uint32_t *frame_rate_divisors_lcm;
+	uint64_t *reconfigure_request;
+	int64_t *next_pts;
+	uint32_t *encoders_updated_next_pts;
+	uint32_t *encoders_reconfigured;
+	bool *reconfigure_again;
+};
+extern struct obs_encoder_group_state obs_encoder_group_state(obs_encoder_group_t *group);
 extern void obs_encoder_group_lock(obs_encoder_group_t *group);
 extern void obs_encoder_group_unlock(obs_encoder_group_t *group);
 
