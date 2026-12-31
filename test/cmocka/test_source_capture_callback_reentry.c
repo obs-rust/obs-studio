@@ -287,7 +287,7 @@ static void another_thread_waits_for_the_running_callback(void **state)
 
 /* ------------------------------------------------------------------------ */
 
-static int start(void **state)
+static int group_setup(void **state)
 {
 	(void)state;
 	alarm(DEADLOCK_SECONDS);
@@ -301,7 +301,7 @@ static int start(void **state)
 	return 0;
 }
 
-static int stop(void **state)
+static int group_teardown(void **state)
 {
 	(void)state;
 	if (obs_up)
@@ -318,5 +318,5 @@ int main(void)
 		cmocka_unit_test(an_added_callback_waits_for_the_next_packet),
 		cmocka_unit_test(another_thread_waits_for_the_running_callback),
 	};
-	return cmocka_run_group_tests(tests, start, stop);
+	return cmocka_run_group_tests(tests, group_setup, group_teardown);
 }
