@@ -2606,6 +2606,12 @@ extern const struct obs_source_audio_buffers_offsets obs_source_audio_buffers_of
 extern void obs_source_audio_buffers_lock(obs_source_t *source);
 extern void obs_source_audio_buffers_unlock(obs_source_t *source);
 
+/* obs-source-audio-actions-fields.c.h: a source's queue of audio actions, for
+ * its Rust owner only (obs-core, ffi/source_audio_actions.rs, #7708). */
+extern struct darray *obs_source_audio_actions_queue(obs_source_t *source);
+extern void obs_source_audio_actions_lock(obs_source_t *source);
+extern void obs_source_audio_actions_unlock(obs_source_t *source);
+
 /* The fields of a source's async frame queue and cache, by address, for their
  * Rust owner (obs-source, ffi/async_frames.rs, #7690; mirrored there). All
  * of them are guarded by async_mutex. */

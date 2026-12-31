@@ -104,6 +104,9 @@ bool oracle_obs_source_audio_place_mix_on(uint32_t audio_mixers, size_t mix);
 #undef obs_source_apply_audio_volume
 
 #include "source-audio-volume-apply-fields.inc"
+/* The one definition, for the test binaries, of what the owner of the queue
+ * (obs_core::ffi::source_audio_actions) calls. */
+#include "source_audio_actions_fields.inc"
 
 #undef pthread_mutex_unlock
 #undef pthread_mutex_lock

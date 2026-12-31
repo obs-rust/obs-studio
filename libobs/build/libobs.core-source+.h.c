@@ -111,6 +111,7 @@
 #include "libobs/obs-source-async-textures-fields.c.h"
 #include "libobs/obs-source-async-tick-fields.c.h"
 #include "libobs/obs-source-async-update-fields.c.h"
+#include "libobs/obs-source-audio-actions-fields.c.h"
 #include "libobs/obs-source-audio-active-fields.c.h"
 #include "libobs/obs-source-audio-active-setter-fields.c.h"
 #include "libobs/obs-source-audio-buffers-fields.c.h"
