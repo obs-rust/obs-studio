@@ -92,6 +92,11 @@ struct v4l2_data {
 	 * thread. */
 	pthread_mutex_t device_mutex;
 	struct v4l2_identity identity;
+	/* The node device_id led to when the device was opened, NULL while
+	 * no capture runs. device_id can be a stable link such as
+	 * /dev/v4l/by-id/... (upstream obsproject/obs-studio#3003), and udev
+	 * reports the node, after it has already removed the link on unplug. */
+	char *device_node;
 	enum v4l2_identity_match match;
 	/* the node and camera of the settings at the last update or sync, to
 	 * tell a new choice from the node the source moved to (UI thread) */
@@ -1088,13 +1093,35 @@ static int v4l2_open_saved_camera(struct v4l2_data *data)
 }
 
 /* The camera was opened for the first time: record it (settings from
- * before it was saved, or a node picked without it) */
+ * before it was saved, or a node picked without it). Also remember the node
+ * device_id leads to now, for device_removed(). */
 static void v4l2_record_device(struct v4l2_data *data)
 {
 	pthread_mutex_lock(&data->device_mutex);
 	if (!v4l2_identity_known(&data->identity) && v4l2_identity_query(data->dev, data->device_id, &data->identity))
 		data->match = V4L2_MATCH_EXACT;
+	bfree(data->device_node);
+	data->device_node = data->device_id ? os_get_abs_path_ptr(data->device_id) : NULL;
 	pthread_mutex_unlock(&data->device_mutex);
+}
+
+/* Whether udev's node is the source's device: device_id itself, the node a
+ * link in device_id leads to, or the node the open device was found at
+ * (the link is already gone when udev reports a removal). Call with
+ * device_mutex held. */
+static bool v4l2_is_own_node(struct v4l2_data *data, const char *dev)
+{
+	if (!dev || !data->device_id)
+		return false;
+	if (strcmp(data->device_id, dev) == 0)
+		return true;
+	if (data->device_node && strcmp(data->device_node, dev) == 0)
+		return true;
+
+	char *node = os_get_abs_path_ptr(data->device_id);
+	bool same = node && strcmp(node, dev) == 0;
+	bfree(node);
+	return same;
 }
 
 /* Write the node the camera was found at, and the camera, to the settings,
@@ -1160,7 +1187,7 @@ static void device_added(void *vptr, calldata_t *calldata)
 
 	pthread_mutex_lock(&data->device_mutex);
 	struct v4l2_identity saved = data->identity;
-	bool at_node = data->device_id && strcmp(data->device_id, dev) == 0;
+	bool at_node = v4l2_is_own_node(data, dev);
 	enum v4l2_identity_match current = data->match;
 	pthread_mutex_unlock(&data->device_mutex);
 
@@ -1214,7 +1241,7 @@ static void device_removed(void *vptr, calldata_t *calldata)
 	calldata_get_string(calldata, "device", &dev);
 
 	pthread_mutex_lock(&data->device_mutex);
-	bool at_node = dev && data->device_id && strcmp(data->device_id, dev) == 0;
+	bool at_node = v4l2_is_own_node(data, dev);
 	pthread_mutex_unlock(&data->device_mutex);
 	if (!at_node)
 		return;
@@ -1539,6 +1566,11 @@ static void v4l2_terminate(struct v4l2_data *data)
 	}
 
 	v4l2_close_device(data);
+
+	pthread_mutex_lock(&data->device_mutex);
+	bfree(data->device_node);
+	data->device_node = NULL;
+	pthread_mutex_unlock(&data->device_mutex);
 }
 
 /*
