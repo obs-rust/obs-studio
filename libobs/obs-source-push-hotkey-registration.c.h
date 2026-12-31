@@ -1,21 +1,26 @@
 #include "libobs/build/libobs.pch.h"
 
+static void obs_source_push_hotkey_store(void *data, bool talk, bool pressed)
+{
+	struct obs_source *source = data;
+	if (talk)
+		source->user_push_to_talk_pressed = pressed;
+	else
+		source->user_push_to_mute_pressed = pressed;
+}
+
 static void obs_source_hotkey_push_to_mute(void *data, obs_hotkey_id id, obs_hotkey_t *key, bool pressed)
 {
 	UNUSED_PARAMETER(id);
 	UNUSED_PARAMETER(key);
-	obs_source_push_hotkey_dispatch(data, false, pressed, os_gettime_ns, obs_source_push_hotkey_lock,
-					obs_source_push_hotkey_append, obs_source_push_hotkey_unlock,
-					obs_source_push_hotkey_store);
+	obs_source_push_hotkey_dispatch(data, false, pressed, os_gettime_ns, obs_source_push_hotkey_store);
 }
 
 static void obs_source_hotkey_push_to_talk(void *data, obs_hotkey_id id, obs_hotkey_t *key, bool pressed)
 {
 	UNUSED_PARAMETER(id);
 	UNUSED_PARAMETER(key);
-	obs_source_push_hotkey_dispatch(data, true, pressed, os_gettime_ns, obs_source_push_hotkey_lock,
-					obs_source_push_hotkey_append, obs_source_push_hotkey_unlock,
-					obs_source_push_hotkey_store);
+	obs_source_push_hotkey_dispatch(data, true, pressed, os_gettime_ns, obs_source_push_hotkey_store);
 }
 
 /* obs-source.c.h's hidden getter (no EXPORT) for this file's callbacks, so

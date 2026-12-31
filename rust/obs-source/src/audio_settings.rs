@@ -69,6 +69,12 @@ pub trait Source {
     where
         Self: 'a;
 
+    /// `audio_actions_mutex` held, with the queue it guards; dropping it is
+    /// `pthread_mutex_unlock(&source->audio_actions_mutex)`.
+    type Actions<'a>
+    where
+        Self: 'a;
+
     /// `obs_source_valid()`: logs `func` for `None`.
     fn valid(source: Option<&Self>, func: &'static CStr) -> bool;
     /// `os_gettime_ns()`.
@@ -81,10 +87,8 @@ pub trait Source {
 
     /// Lock `audio_buf_mutex` until the value is dropped.
     fn lock_audio_buf(&self) -> Self::Buffers<'_>;
-    /// Lock `audio_actions_mutex`.
-    fn lock_actions(&self);
-    /// Unlock `audio_actions_mutex`.
-    fn unlock_actions(&self);
+    /// Lock `audio_actions_mutex` until the value is dropped.
+    fn lock_actions(&self) -> Self::Actions<'_>;
 
     /// Read `user_volume`, under `audio_buf_mutex`.
     fn user_volume(&self, buffers: &Self::Buffers<'_>) -> f32;
@@ -122,9 +126,9 @@ pub trait Source {
     fn set_monitoring_running(&self, value: bool);
 
     /// Queue an `AUDIO_ACTION_VOL`, under `audio_actions_mutex`.
-    fn push_volume_action(&self, timestamp: u64, volume: f32);
+    fn push_volume_action(&self, actions: &Self::Actions<'_>, timestamp: u64, volume: f32);
     /// Queue an `AUDIO_ACTION_MUTE`, under `audio_actions_mutex`.
-    fn push_mute_action(&self, timestamp: u64, muted: bool);
+    fn push_mute_action(&self, actions: &Self::Actions<'_>, timestamp: u64, muted: bool);
 
     /// The `volume` signal of the source and, with `also_core`, the
     /// `source_volume` signal of libobs, on one calldata. Returns the volume
@@ -185,9 +189,9 @@ pub fn set_volume<S: Source>(source: Option<&S>, volume: f32) {
     // A handler may change it.
     let stored = clamp_volume(to_f32(source.signal_volume(f64::from(volume), also_core)));
 
-    source.lock_actions();
-    source.push_volume_action(timestamp, volume);
-    source.unlock_actions();
+    let actions = source.lock_actions();
+    source.push_volume_action(&actions, timestamp, volume);
+    drop(actions);
 
     let buffers = source.lock_audio_buf();
     source.set_user_volume(&buffers, stored);
@@ -260,9 +264,9 @@ pub fn set_muted<S: Source>(source: Option<&S>, muted: bool) {
 
     source.signal_muted(muted);
 
-    source.lock_actions();
-    source.push_mute_action(timestamp, muted);
-    source.unlock_actions();
+    let actions = source.lock_actions();
+    source.push_mute_action(&actions, timestamp, muted);
+    drop(actions);
 }
 
 /// `obs_source_set_monitoring_enabled()`.

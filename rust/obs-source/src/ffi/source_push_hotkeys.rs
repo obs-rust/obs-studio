@@ -1,13 +1,15 @@
-//! The source remains opaque; every host operation uses its live C adapter.
+//! The source remains opaque. The queue goes through its owner in obs-core;
+//! the clock and the user flag use their live C adapters.
 use crate::push_hotkeys::{self, Host, Kind};
 use core::ffi::c_void;
+use core::ptr::NonNull;
+use obs_core::ffi::source_audio_actions::{Action, ActionKind, AudioActions};
 
 struct Source {
     source: *mut c_void,
+    /// The queue, while the core holds its mutex.
+    actions: Option<AudioActions>,
     clock: unsafe extern "C" fn() -> u64,
-    lock: unsafe extern "C" fn(*mut c_void),
-    append: unsafe extern "C" fn(*mut c_void, u64, bool, bool),
-    unlock: unsafe extern "C" fn(*mut c_void),
     store: unsafe extern "C" fn(*mut c_void, bool, bool),
 }
 impl Host for Source {
@@ -16,16 +18,22 @@ impl Host for Source {
         unsafe { (self.clock)() }
     }
     fn lock(&mut self) {
-        // SAFETY: dispatch's caller supplies a live source for this entire event.
-        unsafe { (self.lock)(self.source) }
+        // SAFETY: dispatch's caller supplies a live source for this entire
+        // event, and the core locks once.
+        self.actions =
+            NonNull::new(self.source).map(|source| unsafe { AudioActions::lock(source) });
     }
     fn append(&mut self, timestamp: u64, kind: Kind, pressed: bool) {
-        // SAFETY: the safe core holds this source's queue mutex around the append.
-        unsafe { (self.append)(self.source, timestamp, kind == Kind::Talk, pressed) }
+        let kind = match kind {
+            Kind::Talk => ActionKind::PushToTalk(pressed),
+            Kind::Mute => ActionKind::PushToMute(pressed),
+        };
+        if let Some(actions) = &self.actions {
+            actions.push(Action { timestamp, kind });
+        }
     }
     fn unlock(&mut self) {
-        // SAFETY: the core paired this unlock with its lock on the same source.
-        unsafe { (self.unlock)(self.source) }
+        self.actions = None;
     }
     fn store(&mut self, kind: Kind, pressed: bool) {
         // SAFETY: the source is live and the core has released the queue mutex.
@@ -41,18 +49,13 @@ pub unsafe extern "C" fn obs_source_push_hotkey_dispatch(
     talk: bool,
     pressed: bool,
     clock: unsafe extern "C" fn() -> u64,
-    lock: unsafe extern "C" fn(*mut c_void),
-    append: unsafe extern "C" fn(*mut c_void, u64, bool, bool),
-    unlock: unsafe extern "C" fn(*mut c_void),
     store: unsafe extern "C" fn(*mut c_void, bool, bool),
 ) {
     push_hotkeys::event(
         &mut Source {
             source,
             clock,
-            lock,
-            append,
-            unlock,
+            actions: None,
             store,
         },
         if talk { Kind::Talk } else { Kind::Mute },

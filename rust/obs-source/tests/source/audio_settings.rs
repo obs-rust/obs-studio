@@ -117,8 +117,24 @@ impl Drop for Locked<'_> {
     }
 }
 
+/// `audio_actions_mutex`, held.
+struct LockedActions<'a>(&'a Fake);
+
+impl Drop for LockedActions<'_> {
+    fn drop(&mut self) {
+        if !std::thread::panicking() {
+            assert!(
+                self.0.actions_locked.replace(false),
+                "audio_actions_mutex not held"
+            );
+            self.0.record("unlock actions");
+        }
+    }
+}
+
 impl Source for Fake {
     type Buffers<'a> = Locked<'a>;
+    type Actions<'a> = LockedActions<'a>;
 
     fn valid(source: Option<&Self>, func: &'static CStr) -> bool {
         static_log(format!("valid {}", func.to_str().unwrap()));
@@ -147,20 +163,13 @@ impl Source for Fake {
         Locked(self)
     }
 
-    fn lock_actions(&self) {
+    fn lock_actions(&self) -> LockedActions<'_> {
         assert!(
             !self.actions_locked.replace(true),
             "audio_actions_mutex twice"
         );
         self.record("lock actions");
-    }
-
-    fn unlock_actions(&self) {
-        assert!(
-            self.actions_locked.replace(false),
-            "audio_actions_mutex not held"
-        );
-        self.record("unlock actions");
+        LockedActions(self)
     }
 
     fn user_volume(&self, _: &Locked<'_>) -> f32 {
@@ -229,12 +238,12 @@ impl Source for Fake {
         self.monitoring_enabled.set(value);
     }
 
-    fn push_volume_action(&self, timestamp: u64, volume: f32) {
+    fn push_volume_action(&self, _: &LockedActions<'_>, timestamp: u64, volume: f32) {
         self.need_actions("volume action");
         self.record(format!("action volume {timestamp} {volume}"));
     }
 
-    fn push_mute_action(&self, timestamp: u64, muted: bool) {
+    fn push_mute_action(&self, _: &LockedActions<'_>, timestamp: u64, muted: bool) {
         self.need_actions("mute action");
         self.record(format!("action mute {timestamp} {muted}"));
     }

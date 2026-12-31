@@ -1,4 +1,5 @@
-//! Timestamped push-hotkey events; queue ownership and source layout stay in C.
+//! Timestamped push-hotkey events. The queue is
+//! `obs_core::ffi::source_audio_actions`; the source layout stays in C.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Kind {
     Mute,

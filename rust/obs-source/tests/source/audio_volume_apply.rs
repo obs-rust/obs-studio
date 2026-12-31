@@ -8,8 +8,8 @@
 //! (clamped) timestamp under the mutex, then the multiply of the source's
 //! mixes channel by channel after it is released.
 use obs_source::audio_volume_apply::{
-    Action, ActionKind, FRAMES, Host, MAX_AUDIO_MIXES, apply_audio_action, apply_audio_actions,
-    apply_audio_volume, duration,
+    Action, ActionKind, FRAMES, Host, MAX_AUDIO_MIXES, Queue, apply_audio_action,
+    apply_audio_actions, apply_audio_volume, duration,
 };
 use std::cell::RefCell;
 
@@ -81,32 +81,44 @@ impl Model {
     }
 }
 
+/// The model's queue while its mutex is held.
+struct LockedQueue<'a>(&'a Model);
+
+impl Drop for LockedQueue<'_> {
+    fn drop(&mut self) {
+        if !std::thread::panicking() {
+            assert!(self.0.locked(), "unlocked while not held");
+            self.0.state.borrow_mut().locked = false;
+            self.0.push(Event::Unlock);
+        }
+    }
+}
+
+impl Queue for LockedQueue<'_> {
+    fn first(&self) -> Option<Action> {
+        assert!(self.0.locked(), "queue read without the mutex");
+        self.0.push(Event::Count);
+        let first = self.0.state.borrow().queue.first().copied();
+        if first.is_some() {
+            self.0.push(Event::Action(0));
+        }
+        first
+    }
+    fn pop_first(&self) {
+        assert!(self.0.locked(), "queue written without the mutex");
+        self.0.push(Event::Erase(0));
+        self.0.state.borrow_mut().queue.remove(0);
+    }
+}
+
 impl Host for Model {
     type Source = ();
-    fn lock_actions(&self, (): ()) {
+    type Queue<'a> = LockedQueue<'a>;
+    fn lock_actions(&self, (): ()) -> LockedQueue<'_> {
         assert!(!self.locked(), "locked twice");
         self.state.borrow_mut().locked = true;
         self.push(Event::Lock);
-    }
-    fn unlock_actions(&self, (): ()) {
-        assert!(self.locked(), "unlocked while not held");
-        self.state.borrow_mut().locked = false;
-        self.push(Event::Unlock);
-    }
-    fn action_count(&self, (): ()) -> usize {
-        assert!(self.locked(), "queue read without the mutex");
-        self.push(Event::Count);
-        self.state.borrow().queue.len()
-    }
-    fn action(&self, (): (), index: usize) -> Action {
-        assert!(self.locked(), "queue read without the mutex");
-        self.push(Event::Action(index));
-        self.state.borrow().queue[index]
-    }
-    fn erase_action(&self, (): (), index: usize) {
-        assert!(self.locked(), "queue written without the mutex");
-        self.push(Event::Erase(index));
-        self.state.borrow_mut().queue.remove(index);
+        LockedQueue(self)
     }
     fn audio_ts(&self, (): ()) -> u64 {
         self.push(Event::AudioTs);
@@ -479,7 +491,7 @@ fn each_action_sets_its_field() {
         (),
         &Action {
             timestamp: 7,
-            kind: ActionKind::Other,
+            kind: ActionKind::Other(4),
         },
     );
     assert!(m.events().is_empty());
