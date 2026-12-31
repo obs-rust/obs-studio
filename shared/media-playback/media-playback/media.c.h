@@ -21,6 +21,8 @@ static int64_t base_sys_ts = 0;
 /* frame-format.h and clock.h name the FFmpeg and libswscale values they map (#7691):
  * they must be theirs. */
 _Static_assert(MP_CLOCK_NO_PTS == AV_NOPTS_VALUE, "AV_NOPTS_VALUE");
+_Static_assert(MP_AVERROR_EOF == AVERROR_EOF, "AVERROR_EOF");
+_Static_assert(MP_AVERROR_EXIT == AVERROR_EXIT, "AVERROR_EXIT");
 _Static_assert(MP_AV_PIX_FMT_NONE == AV_PIX_FMT_NONE, "AV_PIX_FMT_NONE");
 _Static_assert(MP_AV_PIX_FMT_YUV420P == AV_PIX_FMT_YUV420P, "AV_PIX_FMT_YUV420P");
 _Static_assert(MP_AV_PIX_FMT_YUYV422 == AV_PIX_FMT_YUYV422, "AV_PIX_FMT_YUYV422");
@@ -73,51 +75,100 @@ _Static_assert(MP_SWS_CS_BT2020 == SWS_CS_BT2020, "SWS_CS_BT2020");
 /* mp_clock_duration() and _frames() count in microseconds. */
 _Static_assert(AV_TIME_BASE == 1000000, "AV_TIME_BASE");
 
-static inline struct mp_decode *get_packet_decoder(mp_media_t *media, const AVPacket *pkt)
-{
-	if (media->has_audio && pkt->stream_index == media->a.stream->index)
-		return &media->a;
-	if (media->has_video && pkt->stream_index == media->v.stream->index)
-		return &media->v;
-
-	return NULL;
-}
-
 void mp_media_free_packet(struct mp_media *media, AVPacket *pkt)
 {
 	av_packet_unref(pkt);
 	da_push_back(media->packet_pool, &pkt);
 }
 
+/* The packet read (media-glue.h) calls the media through these, with the
+ * packet on the caller's stack. */
+struct mp_packet_ctx {
+	mp_media_t *m;
+	AVPacket *pkt;
+};
+
+static bool packet_pool_take(void *opaque)
+{
+	struct mp_packet_ctx *c = opaque;
+	AVPacket **const cached = da_end(c->m->packet_pool);
+	if (!cached)
+		return false;
+	c->pkt = *cached;
+	da_pop_back(c->m->packet_pool);
+	return true;
+}
+
+static void packet_alloc(void *opaque)
+{
+	struct mp_packet_ctx *c = opaque;
+	c->pkt = av_packet_alloc();
+}
+
+static int packet_read(void *opaque)
+{
+	struct mp_packet_ctx *c = opaque;
+	return av_read_frame(c->m->fmt, c->pkt);
+}
+
+static void packet_log_read_failed(void *opaque, int err)
+{
+	UNUSED_PARAMETER(opaque);
+	blog(LOG_WARNING, "MP: av_read_frame failed: %s (%d)", av_err2str(err), err);
+}
+
+static void packet_pool_put(void *opaque)
+{
+	struct mp_packet_ctx *c = opaque;
+	mp_media_free_packet(c->m, c->pkt);
+}
+
+static struct mp_packet_streams packet_streams(void *opaque)
+{
+	struct mp_packet_ctx *c = opaque;
+	mp_media_t *m = c->m;
+	return (struct mp_packet_streams){
+		.has_audio = m->has_audio,
+		.audio_index = m->has_audio ? m->a.stream->index : -1,
+		.has_video = m->has_video,
+		.video_index = m->has_video ? m->v.stream->index : -1,
+	};
+}
+
+static struct mp_packet_read packet_packet(void *opaque)
+{
+	struct mp_packet_ctx *c = opaque;
+	return (struct mp_packet_read){.stream_index = c->pkt->stream_index, .size = c->pkt->size};
+}
+
+static void packet_push_audio(void *opaque)
+{
+	struct mp_packet_ctx *c = opaque;
+	mp_decode_push_packet(&c->m->a, c->pkt);
+}
+
+static void packet_push_video(void *opaque)
+{
+	struct mp_packet_ctx *c = opaque;
+	mp_decode_push_packet(&c->m->v, c->pkt);
+}
+
 static int mp_media_next_packet(mp_media_t *media)
 {
-	AVPacket *pkt;
-	AVPacket **const cached = da_end(media->packet_pool);
-	if (cached) {
-		pkt = *cached;
-		da_pop_back(media->packet_pool);
-	} else {
-		pkt = av_packet_alloc();
-	}
-
-	int ret = av_read_frame(media->fmt, pkt);
-	if (ret < 0) {
-		if (ret != AVERROR_EOF && ret != AVERROR_EXIT)
-			blog(LOG_WARNING, "MP: av_read_frame failed: %s (%d)", av_err2str(ret), ret);
-		/* Back to the pool: it was taken (or allocated) above, and a failed
-		 * read (timeout, EOF, abort) leaves it unused. */
-		mp_media_free_packet(media, pkt);
-		return ret;
-	}
-
-	struct mp_decode *d = get_packet_decoder(media, pkt);
-	if (d && pkt->size) {
-		mp_decode_push_packet(d, pkt);
-	} else {
-		mp_media_free_packet(media, pkt);
-	}
-
-	return ret;
+	struct mp_packet_ctx c = {.m = media};
+	const struct mp_packet_host host = {
+		.opaque = &c,
+		.pool_take = packet_pool_take,
+		.alloc = packet_alloc,
+		.read = packet_read,
+		.log_read_failed = packet_log_read_failed,
+		.pool_put = packet_pool_put,
+		.streams = packet_streams,
+		.packet = packet_packet,
+		.push_audio = packet_push_audio,
+		.push_video = packet_push_video,
+	};
+	return mp_glue_next_packet(&host);
 }
 
 static inline bool mp_media_ready_to_start(mp_media_t *m)
@@ -140,37 +191,6 @@ static void mp_media_free_scaling(mp_media_t *m)
 	m->scale_ready = false;
 }
 
-static bool mp_media_init_scaling(mp_media_t *m, const AVFrame *f)
-{
-	int space = mp_format_sws_colorspace((int)f->colorspace);
-	int range = mp_format_sws_range((int)f->color_range);
-	const int *coeff = sws_getCoefficients(space);
-
-	m->swscale = sws_getCachedContext(NULL, f->width, f->height, f->format, f->width, f->height, m->scale_format,
-					  SWS_POINT, NULL, NULL, NULL);
-	if (!m->swscale) {
-		blog(LOG_WARNING, "MP: Failed to initialize scaler");
-		return false;
-	}
-
-	sws_setColorspaceDetails(m->swscale, coeff, range, coeff, range, 0, FIXED_1_0, FIXED_1_0);
-
-	int ret = av_image_alloc(m->scale_pic, m->scale_linesizes, f->width, f->height, m->scale_format, 32);
-	if (ret < 0) {
-		blog(LOG_WARNING, "MP: Failed to create scale pic data");
-		mp_media_free_scaling(m);
-		return false;
-	}
-
-	m->scale_src_format = f->format;
-	m->scale_src_width = f->width;
-	m->scale_src_height = f->height;
-	m->scale_space = space;
-	m->scale_range = range;
-	m->scale_ready = false;
-	return true;
-}
-
 /* An exact seek drops the frames before its target (clock.c). */
 static inline void mp_media_drop_before_seek_target(mp_media_t *m, struct mp_decode *d)
 {
@@ -178,53 +198,110 @@ static inline void mp_media_drop_before_seek_target(mp_media_t *m, struct mp_dec
 		d->frame_ready = false;
 }
 
-/* The size, pixel format and colour details of a stream can change from
- * one frame to the next (adaptive streams, files assembled from parts), so
- * check every frame against the scaler and rebuild it, or drop it once the
- * frames no longer need conversion. */
-static bool mp_media_check_scaling(mp_media_t *m)
+/* The scaler check (media-glue.h) calls the media through these. */
+static struct mp_scale_facts scale_facts(void *opaque)
 {
+	mp_media_t *m = opaque;
 	const AVFrame *f = m->v.frame;
 
 	m->scale_format = closest_format(f->format);
 
-	struct mp_format_scale_src frame = {
-		.format = f->format,
-		.width = f->width,
-		.height = f->height,
-		.space = mp_format_sws_colorspace((int)f->colorspace),
-		.range = mp_format_sws_range((int)f->color_range),
+	return (struct mp_scale_facts){
+		.scale_format = m->scale_format,
+		.frame =
+			{
+				.format = f->format,
+				.width = f->width,
+				.height = f->height,
+				.space = mp_format_sws_colorspace((int)f->colorspace),
+				.range = mp_format_sws_range((int)f->color_range),
+			},
+		.has_scaler = m->swscale != NULL,
+		.scaler =
+			{
+				.format = m->scale_src_format,
+				.width = m->scale_src_width,
+				.height = m->scale_src_height,
+				.space = m->scale_space,
+				.range = m->scale_range,
+			},
 	};
-	struct mp_format_scale_src scaler = {
-		.format = m->scale_src_format,
-		.width = m->scale_src_width,
-		.height = m->scale_src_height,
-		.space = m->scale_space,
-		.range = m->scale_range,
+}
+
+static void scale_free_scaler(void *opaque)
+{
+	mp_media_free_scaling(opaque);
+}
+
+static void scale_set_details(void *opaque, int space, int range)
+{
+	mp_media_t *m = opaque;
+	const int *coeff = sws_getCoefficients(space);
+	sws_setColorspaceDetails(m->swscale, coeff, range, coeff, range, 0, FIXED_1_0, FIXED_1_0);
+}
+
+static void scale_keep_color(void *opaque, int space, int range)
+{
+	mp_media_t *m = opaque;
+	m->scale_space = space;
+	m->scale_range = range;
+	m->scale_ready = false;
+}
+
+static bool scale_get_scaler(void *opaque)
+{
+	mp_media_t *m = opaque;
+	const AVFrame *f = m->v.frame;
+	m->swscale = sws_getCachedContext(NULL, f->width, f->height, f->format, f->width, f->height, m->scale_format,
+					  SWS_POINT, NULL, NULL, NULL);
+	return m->swscale != NULL;
+}
+
+static void scale_log_no_scaler(void *opaque)
+{
+	UNUSED_PARAMETER(opaque);
+	blog(LOG_WARNING, "MP: Failed to initialize scaler");
+}
+
+static bool scale_alloc_picture(void *opaque)
+{
+	mp_media_t *m = opaque;
+	const AVFrame *f = m->v.frame;
+	return av_image_alloc(m->scale_pic, m->scale_linesizes, f->width, f->height, m->scale_format, 32) >= 0;
+}
+
+static void scale_log_no_picture(void *opaque)
+{
+	UNUSED_PARAMETER(opaque);
+	blog(LOG_WARNING, "MP: Failed to create scale pic data");
+}
+
+static void scale_keep_source(void *opaque, const struct mp_format_scale_src *src)
+{
+	mp_media_t *m = opaque;
+	m->scale_src_format = src->format;
+	m->scale_src_width = src->width;
+	m->scale_src_height = src->height;
+	m->scale_space = src->space;
+	m->scale_range = src->range;
+	m->scale_ready = false;
+}
+
+static bool mp_media_check_scaling(mp_media_t *m)
+{
+	const struct mp_scale_host host = {
+		.opaque = m,
+		.facts = scale_facts,
+		.free_scaler = scale_free_scaler,
+		.set_details = scale_set_details,
+		.keep_color = scale_keep_color,
+		.get_scaler = scale_get_scaler,
+		.log_no_scaler = scale_log_no_scaler,
+		.alloc_picture = scale_alloc_picture,
+		.log_no_picture = scale_log_no_picture,
+		.keep_source = scale_keep_source,
 	};
-
-	switch (mp_format_scale(m->scale_format, frame, m->swscale != NULL, scaler)) {
-	case MP_FORMAT_SCALE_NONE:
-		if (m->swscale)
-			mp_media_free_scaling(m);
-		return true;
-	case MP_FORMAT_SCALE_KEEP:
-		return true;
-	case MP_FORMAT_SCALE_COLOR: {
-		const int *coeff = sws_getCoefficients(frame.space);
-		sws_setColorspaceDetails(m->swscale, coeff, frame.range, coeff, frame.range, 0, FIXED_1_0, FIXED_1_0);
-		m->scale_space = frame.space;
-		m->scale_range = frame.range;
-		m->scale_ready = false;
-		return true;
-	}
-	case MP_FORMAT_SCALE_REBUILD:
-	default:
-		break;
-	}
-
-	mp_media_free_scaling(m);
-	return mp_media_init_scaling(m, f);
+	return mp_glue_check_scaling(&host);
 }
 
 static bool mp_media_scale_frame(mp_media_t *m)
@@ -847,21 +924,44 @@ static bool mp_media_hold(mp_media_t *m)
 	return true;
 }
 
+/* The interrupt throttle (media-glue.h) calls the media through these. */
+static uint64_t interrupt_now(void *opaque)
+{
+	UNUSED_PARAMETER(opaque);
+	return os_gettime_ns();
+}
+
+static uint64_t interrupt_last_poll(void *opaque)
+{
+	mp_media_t *m = opaque;
+	return m->interrupt_poll_ts;
+}
+
+static bool interrupt_interrupted(void *opaque)
+{
+	mp_media_t *m = opaque;
+	pthread_mutex_lock(&m->mutex);
+	bool stop = mp_control_interrupted(&m->ctl);
+	pthread_mutex_unlock(&m->mutex);
+	return stop;
+}
+
+static void interrupt_set_last_poll(void *opaque, uint64_t ts)
+{
+	mp_media_t *m = opaque;
+	m->interrupt_poll_ts = ts;
+}
+
 static int interrupt_callback(void *data)
 {
-	mp_media_t *m = data;
-	bool stop = false;
-	uint64_t ts = os_gettime_ns();
-
-	if ((ts - m->interrupt_poll_ts) > 20000000) {
-		pthread_mutex_lock(&m->mutex);
-		stop = mp_control_interrupted(&m->ctl);
-		pthread_mutex_unlock(&m->mutex);
-
-		m->interrupt_poll_ts = ts;
-	}
-
-	return stop;
+	const struct mp_interrupt_host host = {
+		.opaque = data,
+		.now = interrupt_now,
+		.last_poll = interrupt_last_poll,
+		.interrupted = interrupt_interrupted,
+		.set_last_poll = interrupt_set_last_poll,
+	};
+	return mp_glue_interrupt(&host);
 }
 
 static void reset_ts(mp_media_t *m)
@@ -872,64 +972,131 @@ static void reset_ts(mp_media_t *m)
 	m->next_ns = 0;
 }
 
-/* A file can hold more than its header says: the duration in the header
- * can be too short (some editors write AVI files like that) or missing
- * (Matroska or WebM written to a pipe or by a live recorder). A Stinger
- * times its transition with the duration, so for it, measure the duration
- * up to the end of the file's last audio or video packet, and count the
- * video packets. This only demuxes (it does not decode), and stops after
- * MAX_MEASURE_BYTES. */
-#define MAX_MEASURE_BYTES (1024LL * 1024LL * 1024LL)
+/* The duration measurement (media-glue.h) calls the media through these,
+ * with the file it opens again and its packet on the caller's stack. */
+struct mp_measure_ctx {
+	mp_media_t *m;
+	AVFormatContext *fmt;
+	AVPacket *pkt;
+};
+
+static struct mp_measure_facts measure_facts(void *opaque)
+{
+	struct mp_measure_ctx *c = opaque;
+	mp_media_t *m = c->m;
+	AVRational rate = m->has_video ? m->v.stream->avg_frame_rate : (AVRational){0, 1};
+	return (struct mp_measure_facts){
+		.video_index = m->has_video ? m->v.stream->index : -1,
+		.audio_index = m->has_audio ? m->a.stream->index : -1,
+		.rate_num = rate.num,
+		.rate_den = rate.den,
+		.start_time = m->start_time,
+	};
+}
+
+static bool measure_open(void *opaque)
+{
+	struct mp_measure_ctx *c = opaque;
+	c->fmt = avformat_alloc_context();
+	if (!c->fmt)
+		return false;
+	c->fmt->interrupt_callback.callback = interrupt_callback;
+	c->fmt->interrupt_callback.opaque = c->m;
+
+	return avformat_open_input(&c->fmt, c->m->path, c->m->fmt->iformat, NULL) >= 0;
+}
+
+static bool measure_alloc_packet(void *opaque)
+{
+	struct mp_measure_ctx *c = opaque;
+	c->pkt = av_packet_alloc();
+	return c->pkt != NULL;
+}
+
+static bool measure_read(void *opaque)
+{
+	struct mp_measure_ctx *c = opaque;
+	return av_read_frame(c->fmt, c->pkt) >= 0;
+}
+
+static struct mp_measure_packet measure_packet(void *opaque)
+{
+	struct mp_measure_ctx *c = opaque;
+	return (struct mp_measure_packet){
+		.stream_index = c->pkt->stream_index,
+		.nb_streams = (int)c->fmt->nb_streams,
+		.pts = c->pkt->pts,
+		.dts = c->pkt->dts,
+		.duration = c->pkt->duration,
+	};
+}
+
+static int64_t measure_frame_ticks(void *opaque, int index)
+{
+	struct mp_measure_ctx *c = opaque;
+	AVRational rate = c->m->v.stream->avg_frame_rate;
+	return av_rescale_q(1, av_inv_q(rate), c->fmt->streams[index]->time_base);
+}
+
+static int64_t measure_to_us(void *opaque, int index, int64_t ts)
+{
+	struct mp_measure_ctx *c = opaque;
+	return av_rescale_q(ts, c->fmt->streams[index]->time_base, AV_TIME_BASE_Q);
+}
+
+static void measure_unref(void *opaque)
+{
+	struct mp_measure_ctx *c = opaque;
+	av_packet_unref(c->pkt);
+}
+
+static int64_t measure_position(void *opaque)
+{
+	struct mp_measure_ctx *c = opaque;
+	return avio_tell(c->fmt->pb);
+}
+
+static void measure_close(void *opaque)
+{
+	struct mp_measure_ctx *c = opaque;
+	av_packet_free(&c->pkt);
+	avformat_close_input(&c->fmt);
+}
+
+static int64_t measure_lock_measured(void *opaque)
+{
+	struct mp_measure_ctx *c = opaque;
+	pthread_mutex_lock(&c->m->mutex);
+	return c->m->measured_duration;
+}
+
+static void measure_store_unlock(void *opaque, int64_t duration, int64_t frames)
+{
+	struct mp_measure_ctx *c = opaque;
+	c->m->measured_duration = duration;
+	c->m->measured_frames = frames;
+	pthread_mutex_unlock(&c->m->mutex);
+}
 
 static void mp_media_measure_duration(mp_media_t *m)
 {
-	int v_idx = m->has_video ? m->v.stream->index : -1;
-	int a_idx = m->has_audio ? m->a.stream->index : -1;
-	AVRational v_rate = m->has_video ? m->v.stream->avg_frame_rate : (AVRational){0, 1};
-	int64_t end = AV_NOPTS_VALUE;
-	int64_t frames = 0;
-
-	AVFormatContext *fmt = avformat_alloc_context();
-	if (!fmt)
-		return;
-	fmt->interrupt_callback.callback = interrupt_callback;
-	fmt->interrupt_callback.opaque = m;
-
-	if (avformat_open_input(&fmt, m->path, m->fmt->iformat, NULL) < 0)
-		return;
-
-	AVPacket *pkt = av_packet_alloc();
-	while (pkt && av_read_frame(fmt, pkt) >= 0) {
-		int idx = pkt->stream_index;
-		int64_t ts = mp_clock_packet_ts(pkt->pts, pkt->dts);
-
-		if ((idx == v_idx || idx == a_idx) && idx < (int)fmt->nb_streams && ts != AV_NOPTS_VALUE) {
-			AVStream *st = fmt->streams[idx];
-			bool is_video = idx == v_idx;
-			int64_t frame_ticks = 0;
-
-			if (is_video) {
-				frames++;
-				if (v_rate.num > 0 && v_rate.den > 0)
-					frame_ticks = av_rescale_q(1, av_inv_q(v_rate), st->time_base);
-			}
-
-			int64_t pkt_end = mp_clock_packet_end(ts, pkt->duration, is_video, frame_ticks);
-			end = mp_clock_measured_end(end, av_rescale_q(pkt_end, st->time_base, AV_TIME_BASE_Q));
-		}
-
-		av_packet_unref(pkt);
-		if (avio_tell(fmt->pb) > MAX_MEASURE_BYTES)
-			break;
-	}
-	av_packet_free(&pkt);
-	avformat_close_input(&fmt);
-
-	int64_t start = m->start_time;
-	pthread_mutex_lock(&m->mutex);
-	m->measured_duration = mp_clock_measured_duration(m->measured_duration, end, start);
-	m->measured_frames = frames;
-	pthread_mutex_unlock(&m->mutex);
+	struct mp_measure_ctx c = {.m = m};
+	const struct mp_measure_host host = {
+		.opaque = &c,
+		.facts = measure_facts,
+		.open = measure_open,
+		.alloc_packet = measure_alloc_packet,
+		.read = measure_read,
+		.packet = measure_packet,
+		.frame_ticks = measure_frame_ticks,
+		.to_us = measure_to_us,
+		.unref = measure_unref,
+		.position = measure_position,
+		.close = measure_close,
+		.lock_measured = measure_lock_measured,
+		.store_unlock = measure_store_unlock,
+	};
+	mp_glue_measure_duration(&host);
 }
 
 /* The open (open-seek.h) calls the media through these, with what it opens
@@ -1623,4 +1790,3 @@ void mp_media_seek(mp_media_t *m, int64_t pos)
 #undef FIXED_1_0
 #undef MP_LIVE_PROBESIZE
 #undef MP_LIVE_ANALYZE_DURATION_US
-#undef MAX_MEASURE_BYTES

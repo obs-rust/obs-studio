@@ -144,6 +144,7 @@ pub mod media_decode;
 pub mod media_frame_build;
 pub mod media_frame_format;
 pub mod media_frame_pump;
+pub mod media_media_glue;
 pub mod media_media_thread;
 pub mod media_open_options;
 pub mod media_open_seek;

@@ -4,9 +4,9 @@
 //! when it opens and seeks (`open-options.h`), the preload cache's
 //! playback cursor (`cursor.h`), its thread's loop (`cache-thread.h`), the
 //! media thread's loop (`media-thread.h`), the frame pump (`frame-pump.h`),
-//! the frame build (`frame-build.h`) and the open and the seek
-//! (`open-seek.h`), which `media.c.h` and
-//! `cache.c.h` call in the hybrid build.
+//! the frame build (`frame-build.h`), the open and the seek
+//! (`open-seek.h`) and the FFmpeg glue's order (`media-glue.h`), which
+//! `media.c.h` and `cache.c.h` call in the hybrid build.
 
 pub mod cache_thread;
 pub mod clock;
@@ -17,6 +17,7 @@ pub mod ffmpeg;
 pub mod frame_build;
 pub mod frame_format;
 pub mod frame_pump;
+pub mod media_glue;
 pub mod media_thread;
 pub mod open_options;
 pub mod open_seek;
