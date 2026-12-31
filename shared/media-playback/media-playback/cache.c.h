@@ -88,52 +88,113 @@ static inline bool mp_cache_sleep(mp_cache_t *c)
 	return timeout;
 }
 
-bool mp_cache_decode(mp_cache_t *c);
-bool mp_cache_decode(mp_cache_t *c)
+/* The full decode (frame-pump.h) calls the media and the cache through
+ * these. */
+static struct mp_frame_facts decode_facts(void *o)
 {
-	mp_media_t *m = &c->m;
-	bool success = false;
+	mp_cache_t *c = o;
+	struct mp_frame_facts facts = {
+		.has_video = c->m.has_video,
+		.has_audio = c->m.has_audio,
+	};
+	return facts;
+}
 
-	m->full_decode = true;
+static void decode_begin(void *o)
+{
+	mp_cache_t *c = o;
+	c->m.full_decode = true;
+}
 
-	mp_media_reset(m);
+static void decode_reset(void *o)
+{
+	mp_cache_t *c = o;
+	mp_media_reset(&c->m);
+}
 
-	while (!mp_media_eof(m)) {
-		if (m->has_video)
-			mp_media_next_video(m, false);
-		if (m->has_audio)
-			mp_media_next_audio(m);
+static bool decode_eof(void *o)
+{
+	mp_cache_t *c = o;
+	return mp_media_eof(&c->m);
+}
 
-		if (!mp_media_prepare_frames(m))
-			goto fail;
-	}
+static void decode_next_video(void *o)
+{
+	mp_cache_t *c = o;
+	mp_media_next_video(&c->m, false);
+}
 
-	success = true;
+static void decode_next_audio(void *o)
+{
+	mp_cache_t *c = o;
+	mp_media_next_audio(&c->m);
+}
 
-	/* The header's duration can be shorter than the file or missing; a
-	 * Stinger times its transition with it, so use what was decoded where
-	 * that is longer. */
-	int64_t end_ns = 0;
+static bool decode_prepare(void *o)
+{
+	mp_cache_t *c = o;
+	return mp_media_prepare_frames(&c->m);
+}
+
+static struct mp_frame_end decode_last_video(void *o)
+{
+	mp_cache_t *c = o;
+	struct mp_frame_end end = {0};
 	if (c->video_frames.num) {
 		struct obs_source_frame *last = &c->video_frames.array[c->video_frames.num - 1];
-		end_ns = (int64_t)last->timestamp + c->final_v_duration;
+		end.present = true;
+		end.timestamp = (int64_t)last->timestamp;
+		end.duration = c->final_v_duration;
 	}
+	return end;
+}
+
+static struct mp_frame_end decode_last_audio(void *o)
+{
+	mp_cache_t *c = o;
+	struct mp_frame_end end = {0};
 	if (c->audio_segments.num) {
 		struct obs_source_audio *last = &c->audio_segments.array[c->audio_segments.num - 1];
-		int64_t a_end_ns = (int64_t)last->timestamp + c->final_a_duration;
-		if (a_end_ns > end_ns)
-			end_ns = a_end_ns;
+		end.present = true;
+		end.timestamp = (int64_t)last->timestamp;
+		end.duration = c->final_a_duration;
 	}
-	int64_t decoded = end_ns / 1000;
+	return end;
+}
 
+static void decode_raise_duration(void *o, int64_t decoded)
+{
+	mp_cache_t *c = o;
 	pthread_mutex_lock(&c->mutex);
 	if (decoded > c->media_duration)
 		c->media_duration = decoded;
 	pthread_mutex_unlock(&c->mutex);
+}
 
-fail:
-	mp_media_free(m);
-	return success;
+static void decode_free(void *o)
+{
+	mp_cache_t *c = o;
+	mp_media_free(&c->m);
+}
+
+bool mp_cache_decode(mp_cache_t *c);
+bool mp_cache_decode(mp_cache_t *c)
+{
+	const struct mp_frame_decode_host host = {
+		.opaque = c,
+		.facts = decode_facts,
+		.begin = decode_begin,
+		.reset = decode_reset,
+		.eof = decode_eof,
+		.next_video = decode_next_video,
+		.next_audio = decode_next_audio,
+		.prepare = decode_prepare,
+		.last_video = decode_last_video,
+		.last_audio = decode_last_audio,
+		.raise_duration = decode_raise_duration,
+		.free = decode_free,
+	};
+	return mp_frame_pump_decode_all(&host);
 }
 
 static void seek_to(mp_cache_t *c, int64_t pos)

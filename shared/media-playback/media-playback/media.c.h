@@ -244,65 +244,152 @@ static bool mp_media_scale_frame(mp_media_t *m)
 	return true;
 }
 
+/* The frame pump (frame-pump.h) calls the media through these. */
+static struct mp_frame_facts pump_facts(void *opaque)
+{
+	mp_media_t *m = opaque;
+	struct mp_frame_facts facts = {
+		.has_video = m->has_video,
+		.has_audio = m->has_audio,
+		.is_local_file = m->is_local_file,
+		.has_video_cb = m->v_cb || m->v_preload_cb || m->v_seek_cb,
+	};
+	return facts;
+}
+
+static bool pump_seeking_paused(void *opaque)
+{
+	mp_media_t *m = opaque;
+	return m->seek_next_ts && m->ctl.pause;
+}
+
+static bool pump_ready(void *opaque)
+{
+	return mp_media_ready_to_start(opaque);
+}
+
+static bool pump_eof(void *opaque)
+{
+	mp_media_t *m = opaque;
+	return m->eof;
+}
+
+static void pump_set_eof(void *opaque)
+{
+	mp_media_t *m = opaque;
+	m->eof = true;
+}
+
+static enum mp_frame_packet pump_next_packet(void *opaque)
+{
+	int ret = mp_media_next_packet(opaque);
+	if (ret == AVERROR_EOF || ret == AVERROR_EXIT)
+		return MP_FRAME_PACKET_END;
+	return ret < 0 ? MP_FRAME_PACKET_ERROR : MP_FRAME_PACKET_READ;
+}
+
+static void pump_clear_frame(void *opaque)
+{
+	mp_media_t *m = opaque;
+	m->obsframe.data[0] = NULL;
+}
+
+static bool pump_video_ready(void *opaque)
+{
+	mp_media_t *m = opaque;
+	return m->v.frame_ready;
+}
+
+static void pump_clear_scaled(void *opaque)
+{
+	mp_media_t *m = opaque;
+	m->scale_ready = false;
+}
+
+static bool pump_decode_video(void *opaque)
+{
+	mp_media_t *m = opaque;
+	return mp_decode_frame(&m->v);
+}
+
+static bool pump_decode_audio(void *opaque)
+{
+	mp_media_t *m = opaque;
+	return mp_decode_frame(&m->a);
+}
+
+static bool pump_seek_exact(void *opaque)
+{
+	mp_media_t *m = opaque;
+	return m->seek_exact;
+}
+
+static void pump_drop_video(void *opaque)
+{
+	mp_media_t *m = opaque;
+	mp_media_drop_before_seek_target(m, &m->v);
+}
+
+static void pump_drop_audio(void *opaque)
+{
+	mp_media_t *m = opaque;
+	mp_media_drop_before_seek_target(m, &m->a);
+}
+
+static void pump_clear_seek_exact(void *opaque)
+{
+	mp_media_t *m = opaque;
+	m->seek_exact = false;
+}
+
+static bool pump_check_scaling(void *opaque)
+{
+	return mp_media_check_scaling(opaque);
+}
+
+static bool pump_scale_pending(void *opaque)
+{
+	mp_media_t *m = opaque;
+	return m->swscale && !m->scale_ready;
+}
+
+static bool pump_keyed(void *opaque)
+{
+	mp_media_t *m = opaque;
+	return m->v.got_first_keyframe || mp_decode_is_keyframe(&m->v, m->v.frame);
+}
+
+static void pump_scale(void *opaque)
+{
+	(void)mp_media_scale_frame(opaque);
+}
+
 bool mp_media_prepare_frames(mp_media_t *m);
 bool mp_media_prepare_frames(mp_media_t *m)
 {
-	bool actively_seeking = m->seek_next_ts && m->ctl.pause;
-
-	while (!mp_media_ready_to_start(m)) {
-		if (!m->eof) {
-			int ret = mp_media_next_packet(m);
-			if (ret == AVERROR_EOF || ret == AVERROR_EXIT) {
-				if (!actively_seeking) {
-					m->eof = true;
-				} else {
-					break;
-				}
-			} else if (ret < 0) {
-				return false;
-			}
-		}
-
-		/* kind of a cheap fix, but because a stinger might be
-		 * interrupted and restart playback, the request_preload signal
-		 * might happen when the current frame is invalid, so clear out
-		 * these pointers to signify they're not valid. (the obsframe
-		 * structure is only used in the media thread, so this isn't a
-		 * threading issue) */
-		m->obsframe.data[0] = NULL;
-
-		if (m->has_video) {
-			if (!m->v.frame_ready)
-				m->scale_ready = false;
-			if (!mp_decode_frame(&m->v))
-				return false;
-		}
-		if (m->has_audio && !mp_decode_frame(&m->a))
-			return false;
-
-		if (m->seek_exact) {
-			if (m->has_video)
-				mp_media_drop_before_seek_target(m, &m->v);
-			if (m->has_audio)
-				mp_media_drop_before_seek_target(m, &m->a);
-		}
-	}
-
-	if (mp_media_ready_to_start(m))
-		m->seek_exact = false;
-
-	if (m->has_video && m->v.frame_ready) {
-		if (!mp_media_check_scaling(m))
-			return false;
-		/* Run software pixel-format conversion before the inter-frame sleep
-		 * so waking at the presentation deadline delivers the frame directly (#6564). */
-		if (m->swscale && !m->scale_ready && (m->v_cb || m->v_preload_cb || m->v_seek_cb) &&
-		    (m->is_local_file || m->v.got_first_keyframe || mp_decode_is_keyframe(&m->v, m->v.frame))) {
-			(void)mp_media_scale_frame(m);
-		}
-	}
-
-	return true;
+	const struct mp_frame_host host = {
+		.opaque = m,
+		.facts = pump_facts,
+		.seeking_paused = pump_seeking_paused,
+		.ready = pump_ready,
+		.eof = pump_eof,
+		.set_eof = pump_set_eof,
+		.next_packet = pump_next_packet,
+		.clear_frame = pump_clear_frame,
+		.video_ready = pump_video_ready,
+		.clear_scaled = pump_clear_scaled,
+		.decode_video = pump_decode_video,
+		.decode_audio = pump_decode_audio,
+		.seek_exact = pump_seek_exact,
+		.drop_video = pump_drop_video,
+		.drop_audio = pump_drop_audio,
+		.clear_seek_exact = pump_clear_seek_exact,
+		.check_scaling = pump_check_scaling,
+		.scale_pending = pump_scale_pending,
+		.keyed = pump_keyed,
+		.scale = pump_scale,
+	};
+	return mp_frame_pump_prepare(&host);
 }
 
 static inline int64_t mp_media_get_next_min_pts(mp_media_t *m)
