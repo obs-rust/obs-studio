@@ -42,19 +42,11 @@
       "sanitizers": "address,undefined",
       "conditional_link_options": [
         {
-          "name": "/FORCE:MULTIPLE",
-          "requires": "MSVC"
-        },
-        {
           "name": "/INCREMENTAL:NO",
           "requires": "MSVC"
         },
         {
           "name": "/WX:NO",
-          "requires": "MSVC"
-        },
-        {
-          "name": "/IGNORE:4006",
           "requires": "MSVC"
         },
         {
