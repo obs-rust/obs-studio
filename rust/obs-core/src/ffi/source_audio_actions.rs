@@ -168,19 +168,38 @@ impl AudioActions {
         unsafe { obs_source_audio_actions_queue(self.source.as_ptr()) }
     }
 
-    /// `da_push_back(audio_actions, &action)`. Stub: queues nothing yet.
+    /// `da_push_back(audio_actions, &action)`.
     #[inline]
     pub fn push(&self, action: Action) {
-        let _ = (self.queue(), Raw::from(action), darray_ensure_capacity);
+        let queue = self.queue();
+        // SAFETY: see the impl; the capacity covers the new element.
+        unsafe {
+            let num = (*queue).num;
+            darray_ensure_capacity(size_of::<Raw>(), queue, num + 1);
+            (*queue).array.cast::<Raw>().add(num).write(action.into());
+            (*queue).num = num + 1;
+        }
     }
 
-    /// `audio_actions.array[0]`, `None` for an empty queue. Stub: always `None`.
+    /// `audio_actions.array[0]`, `None` for an empty queue.
     #[inline]
     pub fn first(&self) -> Option<Action> {
-        None
+        let queue = self.queue();
+        // SAFETY: see the impl; read only when there is an element.
+        unsafe { ((*queue).num > 0).then(|| (*queue).array.cast::<Raw>().read().into()) }
     }
 
-    /// `da_erase(audio_actions, 0)`. Stub: removes nothing yet.
+    /// `da_erase(audio_actions, 0)`; nothing for an empty queue.
     #[inline]
-    pub fn pop_first(&self) {}
+    pub fn pop_first(&self) {
+        let queue = self.queue();
+        // SAFETY: see the impl; the elements after the first move down by one.
+        unsafe {
+            if let Some(left) = (*queue).num.checked_sub(1) {
+                let first = (*queue).array.cast::<Raw>();
+                first.copy_from(first.add(1), left);
+                (*queue).num = left;
+            }
+        }
+    }
 }

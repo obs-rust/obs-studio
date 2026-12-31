@@ -185,7 +185,6 @@
 #include "libobs/obs-source-process-filter-end-fields.c.h"
 #include "libobs/obs-source-properties-fields.c.h"
 #include "libobs/obs-source-public-constructors-fields.c.h"
-#include "libobs/obs-source-push-hotkey-fields.c.h"
 #include "libobs/obs-source-push-hotkey-registration.c.h"
 #include "libobs/obs-source-push-query-fields.c.h"
 #include "libobs/obs-source-push-to-enable-fields.c.h"
