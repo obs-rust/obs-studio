@@ -247,12 +247,15 @@ fn the_state_is_the_one_c_stored() {
     assert_eq!(other.reconfig(), Reconfig::default());
 }
 
+/// Stores one field.
+type Set = &'static dyn Fn(&EncoderGroup);
+
 #[test]
 fn c_reads_each_stored_field_and_no_other_changes() {
     let f = Fixture::new(1, 0);
     let mut want = [0; 9];
     let group = f.lock(0);
-    let steps: [(usize, &dyn Fn(&EncoderGroup)); 4] = [
+    let steps: [(usize, Set); 4] = [
         (0, &|g| g.set_destroy_on_stop(true)),
         (1, &|g| g.set_started(0xf000_0002)),
         (2, &|g| g.set_start_timestamp(u64::MAX - 3)),
