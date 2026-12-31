@@ -1960,12 +1960,15 @@ void OBSBasic::closeWindow()
 	StopCompanionStreamingForShutdown(outputHandler.get());
 
 	if (introCheckThread) {
+		introCheckThread->requestInterruption();
 		introCheckThread->wait();
 	}
 	if (whatsNewInitThread) {
 		whatsNewInitThread->wait();
 	}
 	if (updateCheckThread) {
+		/* It can wait for an answer from this thread, or download (#8381). */
+		updateCheckThread->requestInterruption();
 		updateCheckThread->wait();
 	}
 	if (logUploadThread) {

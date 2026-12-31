@@ -14,9 +14,6 @@ class LinuxUpdateThread : public QThread {
 	void info(const QString &title, const QString &text);
 	void notifyNoUpdates(const std::string &current, const std::string &branch);
 
-private slots:
-	void infoMsg(const QString &title, const QString &text);
-
 public:
 	explicit LinuxUpdateThread(bool manualUpdate_) : manualUpdate(manualUpdate_) {}
 };

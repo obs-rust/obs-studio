@@ -118,6 +118,14 @@ static size_t header_write(char *ptr, size_t size, size_t nmemb, vector<string> 
 	return total;
 }
 
+/* curl calls this at least once per second, also while the server is silent. A
+ * thread that is asked to stop ends its transfer: closing OBS waits for the
+ * update thread, whose download is more than 200 MB (#8381, #7817). */
+static int stop_with_thread(void *, curl_off_t, curl_off_t, curl_off_t, curl_off_t)
+{
+	return QThread::currentThread()->isInterruptionRequested() ? 1 : 0;
+}
+
 bool GetRemoteFile(const char *url, std::string &str, std::string &error, long *responseCode, const char *contentType,
 		   std::string request_type, const char *postData, std::vector<std::string> extraHeaders,
 		   std::string *signature, int timeoutSec, bool fail_on_error, int postDataSize)
@@ -163,6 +171,9 @@ bool GetRemoteFile(const char *url, std::string &str, std::string &error, long *
 		curl_easy_setopt(curl.get(), CURLOPT_WRITEFUNCTION, string_write);
 		curl_easy_setopt(curl.get(), CURLOPT_WRITEDATA, &str);
 		curl_obs_set_revoke_setting(curl.get());
+
+		curl_easy_setopt(curl.get(), CURLOPT_NOPROGRESS, 0L);
+		curl_easy_setopt(curl.get(), CURLOPT_XFERINFOFUNCTION, stop_with_thread);
 
 		if (signature) {
 			/* Signed files are verified after download, so they may come

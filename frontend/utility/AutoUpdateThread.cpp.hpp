@@ -124,46 +124,29 @@ static bool CanWriteTo(const wstring &dir)
 
 /* ------------------------------------------------------------------------ */
 
-void AutoUpdateThread::infoMsg(const QString &title, const QString &text)
-{
-	OBSMessageBox::information(App()->GetMainWindow(), title, text);
-}
-
 void AutoUpdateThread::info(const QString &title, const QString &text)
 {
-	QMetaObject::invokeMethod(this, &AutoUpdateThread::infoMsg, Qt::BlockingQueuedConnection, title, text);
-}
-
-int AutoUpdateThread::queryUpdateSlot(bool localManualUpdate, const QString &text)
-{
-	OBSUpdate updateDlg(App()->GetMainWindow(), localManualUpdate, text);
-	return updateDlg.exec();
+	InformOnUiThread(this, []() { return App()->GetMainWindow(); }, title, text, QTStr("OK"));
 }
 
 int AutoUpdateThread::queryUpdate(bool localManualUpdate, const char *text_utf8)
 {
-	int ret = OBSUpdate::No;
-	QString text = text_utf8;
-	QMetaObject::invokeMethod(this, &AutoUpdateThread::queryUpdateSlot, Qt::BlockingQueuedConnection,
-				  qReturnArg(ret), localManualUpdate, text);
-	return ret;
-}
-
-bool AutoUpdateThread::queryRepairSlot()
-{
-	QMessageBox::StandardButton res =
-		OBSMessageBox::question(App()->GetMainWindow(), QTStr("Updater.RepairConfirm.Title"),
-					QTStr("Updater.RepairConfirm.Text"), QMessageBox::Yes | QMessageBox::Cancel);
-
-	return res == QMessageBox::Yes;
+	const QString text = text_utf8;
+	return AskOnUiThread(this, OBSUpdate::No, [=](const UiAnswer &answer) {
+		OpenAsQuestion(new OBSUpdate(App()->GetMainWindow(), localManualUpdate, text), answer);
+	});
 }
 
 bool AutoUpdateThread::queryRepair()
 {
-	bool ret = false;
-	QMetaObject::invokeMethod(this, &AutoUpdateThread::queryRepairSlot, Qt::BlockingQueuedConnection,
-				  Q_RETURN_ARG(bool, ret));
-	return ret;
+	return AskOnUiThread(this, QMessageBox::Cancel, [](const UiAnswer &answer) {
+		       auto *box = new QMessageBox(QMessageBox::Question, QTStr("Updater.RepairConfirm.Title"),
+						   QTStr("Updater.RepairConfirm.Text"), QMessageBox::NoButton,
+						   App()->GetMainWindow());
+		       box->addButton(QMessageBox::Yes)->setText(QTStr("Yes"));
+		       box->addButton(QMessageBox::Cancel)->setText(QTStr("Cancel"));
+		       OpenAsQuestion(box, answer);
+	       }) == QMessageBox::Yes;
 }
 
 void AutoUpdateThread::run()
@@ -302,6 +285,11 @@ try {
 
 		int queryResult = queryUpdate(manualUpdate, notesHtml.c_str());
 
+		if (isInterruptionRequested()) {
+			/* OBS closes and the user did not answer: ask again next time. */
+			return;
+		}
+
 		if (queryResult == OBSUpdate::No) {
 			if (!manualUpdate) {
 				long long t = (long long)time(nullptr);
@@ -329,6 +317,9 @@ try {
 	if (!GetRemoteFile(release.url.c_str(), zip, error, &responseCode, nullptr, "", nullptr, {},
 			   &unusedSignature) ||
 	    responseCode != 200) {
+		if (isInterruptionRequested()) {
+			throw string("OBS closed during the update download; nothing was installed");
+		}
 		info(QTStr("Updater.FailedToLaunch"), QString::fromStdString(release.url));
 		throw strprintf("Failed to download %s: %s", release.url.c_str(), error.c_str());
 	}
@@ -433,6 +424,10 @@ try {
 	execInfo.lpFile = L"powershell.exe";
 	execInfo.lpParameters = parameters.c_str();
 	execInfo.nShow = SW_HIDE;
+
+	if (isInterruptionRequested()) {
+		throw string("OBS closed before the update was installed");
+	}
 
 	if (!ShellExecuteExW(&execInfo)) {
 		QString msg = QTStr("Updater.FailedToLaunch");

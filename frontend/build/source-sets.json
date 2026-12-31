@@ -157,7 +157,9 @@
     "utility/ObsRustUpdateManifest.hpp",
     "utility/update-helpers.hpp",
     "build/frontend.linux-updatethread+.hpp.cpp",
-    "utility/LinuxUpdateThread.hpp"
+    "utility/LinuxUpdateThread.hpp",
+    "utility/UiThreadDialog.hpp",
+    "utility/UiThreadQuestion.hpp"
   ],
   "LINUX": [
     "build/frontend.utility-config-dir-private-host-posix+.h.c",
@@ -190,6 +192,8 @@
     "obs.rc",
     "build/frontend.windows-autoupdatethread+.hpp.cpp",
     "utility/AutoUpdateThread.hpp",
+    "utility/UiThreadDialog.hpp",
+    "utility/UiThreadQuestion.hpp",
     "utility/obs-rust-update.hpp",
     "utility/ObsRustUpdateManifest.hpp",
     "build/frontend.windows-nativeeventfilter+.hpp.cpp",
