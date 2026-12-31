@@ -28,6 +28,7 @@
 #include "media-playback/open-options.h"
 #include "media-playback/media-thread.h"
 #include "media-playback/frame-pump.h"
+#include "media-playback/frame-build.h"
 
 #include <libavdevice/avdevice.h>
 #include <libavutil/imgutils.h>

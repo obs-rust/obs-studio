@@ -14,10 +14,12 @@
 //! steps; [`media_thread`], the media thread's loop (`media-thread.c.h`),
 //! which calls the media through such a table; and [`frame_pump`], the order
 //! in which the media reads and decodes its next frames and the preload
-//! cache decodes the whole media (`frame-pump.c.h`), through two more. The
-//! media thread's frame building and FFmpeg calls are still C and use them
+//! cache decodes the whole media (`frame-pump.c.h`), through two more; and
+//! [`frame_build`], how the media turns a decoded frame into the audio or
+//! video frame OBS takes and where it sends it (`frame-build.c.h`), through
+//! two more. The media thread's FFmpeg calls are still C and use them
 //! through `decode.h`, `clock.h`, `frame-format.h`, `control.h`,
-//! `open-options.h`, `media-thread.h` and `frame-pump.h`.
+//! `open-options.h`, `media-thread.h`, `frame-pump.h` and `frame-build.h`.
 //!
 //! No crate links FFmpeg. As in the media-remux port, its calls and struct
 //! layouts stay in a private C file (`decode-ffmpeg.c.h`), which [`ffi`] puts
@@ -32,6 +34,7 @@ pub mod cursor;
 pub mod decode;
 #[allow(unsafe_code)] // the C ABI shim
 pub mod ffi;
+pub mod frame_build;
 pub mod frame_format;
 pub mod frame_pump;
 pub mod media_thread;

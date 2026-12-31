@@ -404,165 +404,276 @@ static inline int64_t mp_media_get_base_pts(mp_media_t *m)
 				 m->a.next_pts);
 }
 
-static inline bool mp_media_can_play_frame(mp_media_t *m, struct mp_decode *d)
+static inline struct mp_build_clock mp_media_build_clock(mp_media_t *m)
 {
-	return mp_clock_can_play(m->full_decode, d->frame_ready, d->frame_pts, m->next_pts_ns);
+	return (struct mp_build_clock){
+		.full_decode = m->full_decode,
+		.next_pts_ns = m->next_pts_ns,
+		.base_ts = m->base_ts,
+		.start_ts = m->start_ts,
+		.play_sys_ts = m->play_sys_ts,
+		.base_sys_ts = base_sys_ts,
+	};
 }
 
-static inline uint64_t mp_media_frame_ts(mp_media_t *m, struct mp_decode *d)
+/* The frame build (frame-build.h) calls the media through these. */
+static struct mp_build_audio_facts build_audio_facts(void *opaque)
 {
-	return mp_clock_frame_ts(m->full_decode, d->frame_pts, m->base_ts, m->start_ts, m->play_sys_ts, base_sys_ts);
+	mp_media_t *m = opaque;
+
+	return (struct mp_build_audio_facts){
+		.clock = mp_media_build_clock(m),
+		.frame_ready = m->a.frame_ready,
+		.frame_pts = m->a.frame_pts,
+		.has_cb = m->a_cb != NULL,
+		.speed = m->speed,
+	};
+}
+
+static struct mp_build_audio_frame build_audio_frame(void *opaque)
+{
+	mp_media_t *m = opaque;
+	const AVFrame *f = m->a.frame;
+	struct mp_build_audio_frame frame = {
+		.sample_rate = f->sample_rate,
+		.channels = f->ch_layout.nb_channels,
+		.format = f->format,
+		.nb_samples = f->nb_samples,
+	};
+
+	for (size_t i = 0; i < MAX_AV_PLANES; i++)
+		frame.data[i] = f->data[i];
+	return frame;
+}
+
+static void build_audio_clear_ready(void *opaque)
+{
+	mp_media_t *m = opaque;
+	m->a.frame_ready = false;
+}
+
+static void build_audio_send(void *opaque, const struct mp_build_audio *a)
+{
+	mp_media_t *m = opaque;
+	struct obs_source_audio audio = {0};
+
+	for (size_t i = 0; i < MAX_AV_PLANES; i++)
+		audio.data[i] = a->data[i];
+	audio.frames = a->frames;
+	audio.speakers = a->speakers;
+	audio.format = a->format;
+	audio.samples_per_sec = a->samples_per_sec;
+	audio.timestamp = a->timestamp;
+
+	m->a_cb(m->opaque, &audio);
 }
 
 void mp_media_next_audio(mp_media_t *m);
 void mp_media_next_audio(mp_media_t *m)
 {
-	struct mp_decode *d = &m->a;
-	struct obs_source_audio audio = {0};
-	AVFrame *f = d->frame;
+	const struct mp_build_audio_host host = {
+		.opaque = m,
+		.facts = build_audio_facts,
+		.clear_ready = build_audio_clear_ready,
+		.frame = build_audio_frame,
+		.send = build_audio_send,
+	};
 
-	if (!mp_media_can_play_frame(m, d))
-		return;
+	mp_frame_build_audio(&host);
+}
 
-	d->frame_ready = false;
-	if (!m->a_cb)
-		return;
+static struct mp_build_video_facts build_video_facts(void *opaque)
+{
+	mp_media_t *m = opaque;
+	const struct mp_decode *d = &m->v;
 
-	for (size_t i = 0; i < MAX_AV_PLANES; i++)
-		audio.data[i] = f->data[i];
+	return (struct mp_build_video_facts){
+		.clock = mp_media_build_clock(m),
+		.frame_ready = d->frame_ready,
+		.frame_pts = d->frame_pts,
+		.output_pts = m->v_output_pts,
+		.has_cb = m->v_cb != NULL,
+		.has_seek_cb = m->v_seek_cb != NULL,
+		.request_preload = m->request_preload,
+		.seek_next_ts = m->seek_next_ts,
+		.has_scaler = m->swscale != NULL,
+		.is_local_file = m->is_local_file,
+		.is_linear_alpha = m->is_linear_alpha,
+		.got_first_keyframe = d->got_first_keyframe,
+		.force_range = m->force_range,
+		.scale_format = (int)m->scale_format,
+		.cur_format = m->obsframe.format,
+		.cur_space = m->cur_space,
+		.cur_range = m->cur_range,
+		.max_luminance = d->max_luminance,
+	};
+}
 
-	audio.samples_per_sec = mp_format_audio_rate(f->sample_rate, m->speed);
-	audio.speakers = mp_format_speakers((uint8_t)f->ch_layout.nb_channels);
-	audio.format = mp_format_audio(f->format);
-	audio.frames = (uint32_t)f->nb_samples;
-	audio.timestamp = mp_media_frame_ts(m, d);
+static struct mp_build_video_frame build_video_frame(void *opaque)
+{
+	mp_media_t *m = opaque;
+	const AVFrame *f = m->v.frame;
+	struct mp_build_video_frame frame = {
+		.width = f->width,
+		.height = f->height,
+		.colorspace = (int)f->colorspace,
+		.color_trc = (int)f->color_trc,
+		.color_primaries = (int)f->color_primaries,
+		.color_range = (int)f->color_range,
+	};
 
-	if (audio.format == AUDIO_FORMAT_UNKNOWN)
-		return;
+	for (size_t i = 0; i < MAX_AV_PLANES; i++) {
+		frame.planes.data[i] = f->data[i];
+		frame.planes.linesize[i] = f->linesize[i];
+	}
+	return frame;
+}
 
-	m->a_cb(m->opaque, &audio);
+static void build_video_clear_ready(void *opaque)
+{
+	mp_media_t *m = opaque;
+	m->v.frame_ready = false;
+}
+
+static void build_video_set_output(void *opaque, int64_t interval, int64_t pts)
+{
+	mp_media_t *m = opaque;
+	m->v_output_interval = interval;
+	m->v_output_pts = pts;
+}
+
+static void build_video_clear_scaled(void *opaque)
+{
+	mp_media_t *m = opaque;
+	m->scale_ready = false;
+}
+
+static void build_video_log_zero_size(void *opaque, int width, int height)
+{
+	mp_media_t *m = opaque;
+	blog(LOG_ERROR, "MP: media frame width or height are zero ('%s': %" PRIu32 "x%" PRIu32 ")", m->path,
+	     (uint32_t)width, (uint32_t)height);
+}
+
+static bool build_video_scale(void *opaque)
+{
+	return mp_media_scale_frame(opaque);
+}
+
+static struct mp_build_src_planes build_video_scaled(void *opaque)
+{
+	mp_media_t *m = opaque;
+	struct mp_build_src_planes planes = {0};
+
+	for (size_t i = 0; i < 4; i++) {
+		planes.data[i] = m->scale_pic[i];
+		planes.linesize[i] = m->scale_linesizes[i];
+	}
+	return planes;
+}
+
+static void build_video_set_planes(void *opaque, const struct mp_build_planes *planes, size_t count)
+{
+	mp_media_t *m = opaque;
+	struct obs_source_frame *frame = &m->obsframe;
+
+	for (size_t i = 0; i < count; i++) {
+		frame->data[i] = planes->data[i];
+		frame->linesize[i] = planes->linesize[i];
+	}
+}
+
+static bool build_video_set_color(void *opaque, enum video_format format, enum video_colorspace space,
+				  enum video_range_type range)
+{
+	mp_media_t *m = opaque;
+	struct obs_source_frame *frame = &m->obsframe;
+	bool success;
+
+	frame->format = format;
+	frame->full_range = range == VIDEO_RANGE_FULL;
+
+	success = video_format_get_parameters_for_format(space, range, format, frame->color_matrix,
+							 frame->color_range_min, frame->color_range_max);
+
+	m->cur_space = space;
+	m->cur_range = range;
+	return success;
+}
+
+static void build_video_clear_format(void *opaque)
+{
+	mp_media_t *m = opaque;
+	m->obsframe.format = VIDEO_FORMAT_NONE;
+}
+
+static void build_video_set_fields(void *opaque, const struct mp_build_fields *fields)
+{
+	mp_media_t *m = opaque;
+	struct obs_source_frame *frame = &m->obsframe;
+
+	frame->timestamp = fields->timestamp;
+	frame->width = fields->width;
+	frame->height = fields->height;
+	frame->max_luminance = fields->max_luminance;
+	frame->flip = fields->flip;
+	frame->flags = fields->linear_alpha ? OBS_SOURCE_FRAME_LINEAR_ALPHA : 0;
+	frame->trc = (uint8_t)fields->trc;
+}
+
+static bool build_video_is_keyframe(void *opaque)
+{
+	mp_media_t *m = opaque;
+	return mp_decode_is_keyframe(&m->v, m->v.frame);
+}
+
+static void build_video_set_keyed(void *opaque)
+{
+	mp_media_t *m = opaque;
+	m->v.got_first_keyframe = true;
+}
+
+static void build_video_send(void *opaque, enum mp_build_target target)
+{
+	mp_media_t *m = opaque;
+
+	switch (target) {
+	case MP_BUILD_TARGET_SEEK:
+		m->v_seek_cb(m->opaque, &m->obsframe);
+		break;
+	case MP_BUILD_TARGET_PRELOAD:
+		m->v_preload_cb(m->opaque, &m->obsframe);
+		break;
+	case MP_BUILD_TARGET_PLAY:
+	default:
+		m->v_cb(m->opaque, &m->obsframe);
+		break;
+	}
 }
 
 void mp_media_next_video(mp_media_t *m, bool preload);
 void mp_media_next_video(mp_media_t *m, bool preload)
 {
-	struct mp_decode *d = &m->v;
-	struct obs_source_frame *frame = &m->obsframe;
-	enum video_format new_format;
-	enum video_colorspace new_space;
-	enum video_range_type new_range;
-	AVFrame *f = d->frame;
+	const struct mp_build_video_host host = {
+		.opaque = m,
+		.facts = build_video_facts,
+		.clear_ready = build_video_clear_ready,
+		.frame = build_video_frame,
+		.set_output = build_video_set_output,
+		.clear_scaled = build_video_clear_scaled,
+		.log_zero_size = build_video_log_zero_size,
+		.scale = build_video_scale,
+		.scaled = build_video_scaled,
+		.set_planes = build_video_set_planes,
+		.set_color = build_video_set_color,
+		.clear_format = build_video_clear_format,
+		.set_fields = build_video_set_fields,
+		.is_keyframe = build_video_is_keyframe,
+		.set_keyed = build_video_set_keyed,
+		.send = build_video_send,
+	};
 
-	if (!preload) {
-		if (!mp_media_can_play_frame(m, d))
-			return;
-
-		d->frame_ready = false;
-		m->v_output_interval = d->frame_pts - m->v_output_pts;
-		m->v_output_pts = d->frame_pts;
-
-		if (!m->v_cb) {
-			m->scale_ready = false;
-			return;
-		}
-	} else if (!d->frame_ready) {
-		return;
-	}
-
-	if (!f->width || !f->height) {
-		if (!preload)
-			m->scale_ready = false;
-		blog(LOG_ERROR, "MP: media frame width or height are zero ('%s': %" PRIu32 "x%" PRIu32 ")", m->path,
-		     f->width, f->height);
-		return;
-	}
-
-	bool flip = false;
-	if (m->swscale) {
-		if (!mp_media_scale_frame(m)) {
-			if (!preload)
-				m->scale_ready = false;
-			return;
-		}
-		if (!preload)
-			m->scale_ready = false;
-
-		flip = mp_format_flipped(m->scale_linesizes[0], m->scale_linesizes[1]);
-		for (size_t i = 0; i < 4; i++) {
-			frame->data[i] = m->scale_pic[i];
-			frame->linesize[i] = (uint32_t)abs(m->scale_linesizes[i]);
-		}
-
-	} else {
-		if (!preload)
-			m->scale_ready = false;
-		flip = mp_format_flipped(f->linesize[0], f->linesize[1]);
-
-		for (size_t i = 0; i < MAX_AV_PLANES; i++) {
-			frame->data[i] = f->data[i];
-			frame->linesize[i] = (uint32_t)abs(f->linesize[i]);
-		}
-	}
-
-	if (flip)
-		frame->data[0] -= frame->linesize[0] * ((size_t)f->height - 1);
-
-	new_format = mp_format_video(m->scale_format);
-	new_space = mp_format_color_space((int)f->colorspace, (int)f->color_trc, (int)f->color_primaries);
-	new_range = mp_format_color_range(m->force_range, (int)f->color_range);
-
-	if (new_format != frame->format || new_space != m->cur_space || new_range != m->cur_range) {
-		bool success;
-
-		frame->format = new_format;
-		frame->full_range = new_range == VIDEO_RANGE_FULL;
-
-		success = video_format_get_parameters_for_format(new_space, new_range, new_format, frame->color_matrix,
-								 frame->color_range_min, frame->color_range_max);
-
-		frame->format = new_format;
-		m->cur_space = new_space;
-		m->cur_range = new_range;
-
-		if (!success) {
-			frame->format = VIDEO_FORMAT_NONE;
-			return;
-		}
-	}
-
-	if (frame->format == VIDEO_FORMAT_NONE)
-		return;
-
-	frame->timestamp = mp_media_frame_ts(m, d);
-
-	frame->width = (uint32_t)f->width;
-	frame->height = (uint32_t)f->height;
-	frame->max_luminance = d->max_luminance;
-	frame->flip = flip;
-	frame->flags = m->is_linear_alpha ? OBS_SOURCE_FRAME_LINEAR_ALPHA : 0;
-	frame->trc = (uint8_t)mp_format_trc((int)f->color_trc);
-
-	if (!m->is_local_file && !d->got_first_keyframe) {
-		if (!mp_decode_is_keyframe(d, f))
-			return;
-
-		d->got_first_keyframe = true;
-	}
-
-	if (preload) {
-		switch (mp_clock_preload_target(m->seek_next_ts, m->v_seek_cb != NULL, m->request_preload)) {
-		case MP_CLOCK_PRELOAD_SEEK:
-			m->v_seek_cb(m->opaque, frame);
-			break;
-		case MP_CLOCK_PRELOAD_FRAME:
-			m->v_preload_cb(m->opaque, frame);
-			break;
-		case MP_CLOCK_PRELOAD_NONE:
-			break;
-		}
-	} else {
-		m->v_cb(m->opaque, frame);
-	}
+	mp_frame_build_video(&host, preload);
 }
 
 static void mp_media_calc_next_ns(mp_media_t *m)
