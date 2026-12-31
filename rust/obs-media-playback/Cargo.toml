@@ -2,7 +2,7 @@
 autotests = false
 name = "obs-media-playback"
 version = "0.1.0"
-description = "Rust port of shared/media-playback (the decoder, packet queue, playback clock, frame description, media thread requests, open options and the preload cache's cursor and thread loop, and the media thread's loop); see rust/README.md"
+description = "Rust port of shared/media-playback (the decoder, packet queue, playback clock, frame description, media thread requests, open options and the preload cache's cursor and thread loop, the media thread's loop and the frame pump); see rust/README.md"
 edition.workspace = true
 rust-version.workspace = true
 license.workspace = true

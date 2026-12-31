@@ -1,0 +1,9 @@
+# Seeds for failure cases proptest has generated in the past. It is
+# automatically read and these particular cases re-run before any
+# novel cases are generated.
+#
+# It is recommended to check this file in to source control so that
+# everyone who runs the test benefits from these saved cases.
+cc 8c2ee88f8a73f27f780a1a4aa6ce5634bcf5bcda936334e580ec7e3806697520 # shrinks to video = End { present: true, timestamp: 0, duration: -1000 }, audio = End { present: false, timestamp: 0, duration: 0 }
+cc c6620d1dfc457127b44630fef1e50d4b2219f9037fb811b69e15fede71f097d5 # shrinks to script = Script { facts: Facts { has_video: false, has_audio: false, is_local_file: false, has_video_cb: false }, seeking_paused: false, readies: [], eofs: [], packets: [], video_readies: [], decodes: [], seek_exacts: [], check_scalings: [], scale_pendings: [], keyeds: [], ends: [], prepares: [], last_video: End { present: false, timestamp: 0, duration: 0 }, last_audio: End { present: false, timestamp: 0, duration: 0 }, log: [] }
+cc 83179eff6d504166bcb96371d9ab16f14bf583822241ba827c24da4daaee8a05 # shrinks to script = Script { facts: Facts { has_video: false, has_audio: false, is_local_file: false, has_video_cb: false }, seeking_paused: false, readies: [], eofs: [], packets: [], video_readies: [], decodes: [], seek_exacts: [], check_scalings: [], scale_pendings: [], keyeds: [], ends: [], prepares: [], last_video: End { present: false, timestamp: 0, duration: 0 }, last_audio: End { present: false, timestamp: 0, duration: 0 }, log: [] }
