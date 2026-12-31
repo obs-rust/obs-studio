@@ -50,6 +50,7 @@ CMOCKA_FIELD_USERS = (
     "test/cmocka/test_encoder_init.c",
     "test/cmocka/test_encoder_shared_restart.c",
     "test/cmocka/test_encoder_start.c",
+    "test/cmocka/test_encoder_start_after_shutdown.c",
     "test/cmocka/test_encoder_stop.c",
     "test/cmocka/test_encoder_stop_packet_times.c",
 )

@@ -1,0 +1,11 @@
+{
+  "reason": "an output that starts on an encoder which was shut down meanwhile initializes it again (#8375)",
+  "areas": {
+    "core": {
+      "accessor": {
+        "files": 0,
+        "lines": 5
+      }
+    }
+  }
+}

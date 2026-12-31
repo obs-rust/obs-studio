@@ -80,10 +80,28 @@ fn grid() -> impl Iterator<Item = Script> {
     })
 }
 
+/// The one intentional difference (#8375): an encoder with media whose plugin
+/// data is gone is initialized again. The C leaves it alone, and the output
+/// that starts on it never gets a packet.
+fn starts_without_data(script: &Script) -> bool {
+    script.encoder_null == 0
+        && script.callback_null == 0
+        && script.data_null != 0
+        && script.media_null == 0
+}
+
 #[test]
 fn every_call_matches_c() {
-    for script in grid() {
+    for script in grid().filter(|script| !starts_without_data(script)) {
         assert_eq!(probe(&script), 0, "{script:?}");
+    }
+}
+
+/// The scripts left out above all differ, so none is left out in vain.
+#[test]
+fn an_encoder_without_data_is_initialized_again() {
+    for script in grid().filter(starts_without_data) {
+        assert_eq!(probe(&script), 1, "{script:?}");
     }
 }
 
@@ -133,6 +151,6 @@ proptest! {
             encoder_type,
             keyframe,
         };
-        prop_assert_eq!(probe(&script), 0, "{:?}", script);
+        prop_assert_eq!(probe(&script), u32::from(starts_without_data(&script)), "{:?}", script);
     }
 }

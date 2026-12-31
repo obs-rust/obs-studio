@@ -2844,6 +2844,10 @@ area.
   x264 encoder lost the map of the ones before: about 32 KB at 1080p, or 2 MB a
   second for a region that follows something at 60 fps. *All*, pending merge.
   Issue [#8164](https://github.com/obs-rust/obs-studio/issues/8164).
+- A stream could go live without ever sending a packet: when a recording on the
+  same encoder stopped while the stream was still connecting, the encoder was
+  shut down and the stream did not start it again. *All*, pending merge.
+  Issue [#8375](https://github.com/obs-rust/obs-studio/issues/8375).
 
 ### Sources and filters
 
