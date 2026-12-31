@@ -252,6 +252,15 @@ static int teardown(void **state)
 
 int v4l2_open(const char *file, int oflag, ...)
 {
+	/* A stable link such as /dev/v4l/by-id/... opens the node it names,
+	 * as in the kernel */
+	char target[256];
+	ssize_t len = readlink(file, target, sizeof(target) - 1);
+	if (len > 0) {
+		target[len] = 0;
+		file = target;
+	}
+
 	/* Only the test's nodes exist; real devices are never touched. */
 	int camera = NO_CAMERA;
 	for (int i = 0; i < NODES; i++) {
@@ -436,6 +445,34 @@ static void plug(int camera, int node)
 {
 	plug_quietly(camera, node);
 	udev_signal("device_added", node);
+}
+
+/* The stable name udev gives a camera, /dev/v4l/by-id/<model>-<serial>:
+ * udev makes the link to the camera's node before it announces the node,
+ * and removes it when the camera goes away. */
+#define BY_ID_LINK FIXTURE_DIR "/dev/v4l/by-id/usb-Fake_UVC_Webcam_A1B2C3-video-index0"
+
+static void link_by_id(int node)
+{
+	mkdir(FIXTURE_DIR "/dev/v4l", 0755);
+	mkdir(FIXTURE_DIR "/dev/v4l/by-id", 0755);
+	unlink(BY_ID_LINK);
+	run_or_fail("symlink by-id", symlink(node_path[node], BY_ID_LINK));
+}
+
+static void plug_linked(int camera, int node)
+{
+	plug_quietly(camera, node);
+	link_by_id(node);
+	udev_signal("device_added", node);
+}
+
+static void unplug_linked(int node)
+{
+	fake.at_node[node] = NO_CAMERA;
+	write_sysfs_node(node);
+	unlink(BY_ID_LINK);
+	udev_signal("device_removed", node);
 }
 
 void obs_source_output_video(obs_source_t *source, const struct obs_source_frame *frame)
@@ -845,6 +882,64 @@ static void picking_a_camera_in_properties_stores_it(void **state)
 	}
 }
 
+/* The settings name the camera by a stable link, /dev/v4l/by-id/...
+ * (upstream obsproject/obs-studio#3003): udev reports the node the link
+ * points to, never the link. The source stops when the camera goes away,
+ * resumes when it comes back under another number, and keeps the link. */
+static void a_camera_saved_by_its_link_is_released_and_resumes(void **state)
+{
+	(void)state;
+	plug_quietly(SERIAL_A, 0);
+	link_by_id(0);
+	obs_data_t *settings = camera_settings(0);
+	obs_data_set_string(settings, "device_id", BY_ID_LINK);
+	void *source = create_source(settings);
+	check_captures(SERIAL_A, "after creating the source");
+
+	unplug_linked(0);
+	int away = captured_camera();
+	plug_linked(SERIAL_A, 1);
+	int back = captured_camera();
+	save_source(source, settings);
+	char *saved = bstrdup(obs_data_get_string(settings, "device_id"));
+
+	destroy_source(source);
+	obs_data_release(settings);
+
+	bool ok = away == NO_CAMERA && back == SERIAL_A && strcmp(saved, BY_ID_LINK) == 0;
+	if (!ok)
+		fprintf(stderr,
+			"camera saved as its by-id link: captures %s after the unplug (expected nothing), %s after it "
+			"came back as video1 (expected %s), device_id %s (expected the link)\n",
+			camera_name(away), camera_name(back), camera_name(SERIAL_A), saved);
+	bfree(saved);
+	if (!ok)
+		fail();
+}
+
+/* The camera named by its link is not there when the source is created:
+ * the source captures it when it is plugged in. */
+static void a_camera_saved_by_its_link_starts_when_plugged_in(void **state)
+{
+	(void)state;
+	obs_data_t *settings = camera_settings(0);
+	obs_data_set_string(settings, "device_id", BY_ID_LINK);
+	void *source = create_source(settings);
+	check_captures(NO_CAMERA, "with the camera away");
+
+	plug_linked(SERIAL_A, 2);
+	int camera = captured_camera();
+
+	destroy_source(source);
+	obs_data_release(settings);
+
+	if (camera != SERIAL_A) {
+		fprintf(stderr, "after plugging in the camera saved as its by-id link: captures %s, expected %s\n",
+			camera_name(camera), camera_name(SERIAL_A));
+		fail();
+	}
+}
+
 /* ------------------------------------------------------------------------ */
 /* Controls: these pass before the fix too */
 
@@ -910,6 +1005,8 @@ int main(void)
 		cmocka_unit_test_setup_teardown(the_camera_replaces_its_twin_when_it_comes_back, setup, teardown),
 		cmocka_unit_test_setup_teardown(old_settings_with_only_a_path_still_work, setup, teardown),
 		cmocka_unit_test_setup_teardown(picking_a_camera_in_properties_stores_it, setup, teardown),
+		cmocka_unit_test_setup_teardown(a_camera_saved_by_its_link_is_released_and_resumes, setup, teardown),
+		cmocka_unit_test_setup_teardown(a_camera_saved_by_its_link_starts_when_plugged_in, setup, teardown),
 		cmocka_unit_test_setup_teardown(a_camera_without_serial_moved_to_another_port_is_still_captured, setup,
 						teardown),
 		cmocka_unit_test_setup_teardown(plugging_in_another_camera_leaves_the_capture_alone, setup, teardown),
