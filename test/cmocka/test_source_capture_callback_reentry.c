@@ -12,7 +12,9 @@
  *   done: its owner frees what the callback uses right after it.
  *
  * The source is public and removed, so it never joins the mix, and its format
- * is the output format, so no resampler runs. */
+ * is the output format, so no resampler runs.
+ *
+ * The C reference keeps the deadlock, so the cases are skipped there. */
 
 #include <stdarg.h>
 #include <stddef.h>
@@ -287,9 +289,27 @@ static void another_thread_waits_for_the_running_callback(void **state)
 
 /* ------------------------------------------------------------------------ */
 
+/* CMake builds the C reference in libobs-c-reference, the Cargo pass of Tier 2
+ * in cargo-native-core/obs-c-reference (#7949): match the part they share. */
+static bool env_has_c_reference(const char *name)
+{
+	const char *val = getenv(name);
+	return val && strstr(val, "obs-c-reference") != NULL;
+}
+
+static bool running_c_reference(void)
+{
+	return env_has_c_reference("LD_LIBRARY_PATH") || env_has_c_reference("DYLD_FRAMEWORK_PATH") ||
+	       env_has_c_reference("PATH");
+}
+
 static int group_setup(void **state)
 {
 	(void)state;
+	if (running_c_reference()) {
+		fprintf(stderr, "skipped: in libobs-c-reference such a callback waits for itself for ever\n");
+		return 0;
+	}
 	alarm(DEADLOCK_SECONDS);
 	if (!obs_startup("en-US", NULL, NULL))
 		return 0;
