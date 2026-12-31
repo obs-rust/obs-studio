@@ -827,6 +827,25 @@ static inline void output_frame(struct obs_core_video_mix *video, const struct o
 	video->cur_texture = obs_video_step_ring(video->cur_texture).next;
 }
 
+extern void stop_gpu_encoding_thread(struct obs_core_video_mix *video);
+extern void free_gpu_encoding(struct obs_core_video_mix *video);
+
+/* #7707: obs_view_remove() detaches a texture encoder that is still active
+ * from the view's video_t, so its later stop no longer finds this mix and
+ * the mix's GPU encode thread kept waiting on its semaphore forever, with the
+ * encode pool. Stop the thread and free the pool before the mix is freed, as
+ * the last stop_gpu_encode() would have; nothing is locked here. */
+static void free_removed_mix_gpu_encoding(struct obs_core_video_mix *mix)
+{
+	stop_gpu_encoding_thread(mix);
+
+	gs_enter_context(obs->video.graphics);
+	pthread_mutex_lock(&mix->gpu_encoder_mutex);
+	free_gpu_encoding(mix);
+	pthread_mutex_unlock(&mix->gpu_encoder_mutex);
+	gs_leave_context();
+}
+
 static inline void output_frames(bool *saw_display)
 {
 	DARRAY(struct obs_core_video_mix *) removed;
@@ -853,6 +872,7 @@ static inline void output_frames(bool *saw_display)
 
 	if (removed.num > 0) {
 		for (size_t i = 0; i < removed.num; i++) {
+			free_removed_mix_gpu_encoding(removed.array[i]);
 			obs_free_video_mix(removed.array[i]);
 		}
 	}

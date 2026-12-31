@@ -768,6 +768,12 @@ not get a line.
   pending merge. Issue
   [#7707](https://github.com/obs-rust/obs-studio/issues/7707), PR
   [#8378](https://github.com/obs-rust/obs-studio/pull/8378).
+- **A GPU encoder on a removed view no longer leaves a thread behind.** When
+  a plugin removes a view while a hardware (texture) encoder is still
+  recording or streaming from it, the view's GPU encode thread and its encode
+  textures are now freed with the view instead of waiting forever. *Windows,
+  Linux, macOS*, pending merge. Issue
+  [#7707](https://github.com/obs-rust/obs-studio/issues/7707).
 
 ### Scenes and UI
 
