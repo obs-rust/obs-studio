@@ -5,7 +5,6 @@
 //! copies, `obs_encoder_shutdown()` and the encoder's flags in C.
 use crate::encoder_group_reconfig::Group;
 use crate::encoder_remove_connection::{Encoder, remove_connection as core};
-use crate::ffi::encoder_group_reconfig::obs_encoder_group_reconfig;
 use ::core::ffi::{c_int, c_void};
 use ::core::ptr;
 use ::core::ptr::NonNull;
@@ -17,18 +16,6 @@ unsafe extern "C" {
     fn obs_encoder_remove_connection_entry_gpu_encode(encoder: *const c_void) -> bool;
     fn obs_encoder_remove_connection_entry_stop_gpu_encode(encoder: *mut c_void);
     fn obs_encoder_remove_connection_entry_stop_raw_video(encoder: *mut c_void);
-    fn obs_encoder_remove_connection_entry_group_started(group: *const c_void) -> u32;
-    fn obs_encoder_remove_connection_entry_set_group_started(group: *mut c_void, started: u32);
-    fn obs_encoder_remove_connection_entry_clear_start_timestamp(group: *mut c_void);
-    fn obs_encoder_remove_connection_entry_reset_divisors_lcm(group: *mut c_void);
-    fn obs_encoder_remove_connection_entry_group_reconfig(
-        group: *const c_void,
-        reconfig: *mut obs_encoder_group_reconfig,
-    );
-    fn obs_encoder_remove_connection_entry_set_group_reconfig(
-        group: *mut c_void,
-        reconfig: *const obs_encoder_group_reconfig,
-    );
     fn obs_encoder_remove_connection_entry_shutdown(encoder: *mut c_void);
     fn obs_encoder_remove_connection_entry_clear_initialized(encoder: *mut c_void);
     fn obs_encoder_remove_connection_entry_set_inactive(encoder: *mut c_void);
@@ -84,31 +71,31 @@ impl Encoder for Live {
         self.members = NonNull::new(self.group).map(|group| unsafe { EncoderGroup::lock(group) });
     }
     fn group_started(&mut self) -> u32 {
-        // SAFETY: see the impl.
-        unsafe { obs_encoder_remove_connection_entry_group_started(self.group) }
+        self.members.as_ref().map_or(0, EncoderGroup::started)
     }
     fn set_group_started(&mut self, started: u32) {
-        // SAFETY: see the impl.
-        unsafe { obs_encoder_remove_connection_entry_set_group_started(self.group, started) }
+        if let Some(group) = &self.members {
+            group.set_started(started);
+        }
     }
     fn clear_start_timestamp(&mut self) {
-        // SAFETY: see the impl.
-        unsafe { obs_encoder_remove_connection_entry_clear_start_timestamp(self.group) }
+        if let Some(group) = &self.members {
+            group.set_start_timestamp(0);
+        }
     }
     fn reset_divisors_lcm(&mut self) {
-        // SAFETY: see the impl.
-        unsafe { obs_encoder_remove_connection_entry_reset_divisors_lcm(self.group) }
+        if let Some(group) = &self.members {
+            group.set_divisors_lcm(1);
+        }
     }
     fn group_reconfig(&mut self) -> Group {
-        let mut reconfig = obs_encoder_group_reconfig::default();
-        // SAFETY: see the impl; the adapter writes the whole struct.
-        unsafe { obs_encoder_remove_connection_entry_group_reconfig(self.group, &mut reconfig) };
-        reconfig.into()
+        let reconfig = self.members.as_ref().map(EncoderGroup::reconfig);
+        reconfig.unwrap_or_default().into()
     }
     fn set_group_reconfig(&mut self, reconfig: &Group) {
-        let reconfig = obs_encoder_group_reconfig::from(*reconfig);
-        // SAFETY: see the impl; the adapter only reads the struct.
-        unsafe { obs_encoder_remove_connection_entry_set_group_reconfig(self.group, &reconfig) }
+        if let Some(group) = &self.members {
+            group.set_reconfig(&(*reconfig).into());
+        }
     }
     fn unlock_group(&mut self) {
         self.members = None;

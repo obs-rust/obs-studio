@@ -3,12 +3,10 @@
 #![allow(unsafe_code)]
 use super::encoder_group_lifecycle::Model;
 use core::ffi::c_void;
-use core::mem::{align_of, offset_of, size_of};
 use lifecycle::Backend;
 use obs_output::encoder_group_lifecycle as lifecycle;
 use obs_output::ffi::encoder_group_lifecycle::{
-    GroupFields, obs_encoder_group_actually_destroy, obs_encoder_group_create,
-    obs_encoder_group_destroy,
+    obs_encoder_group_actually_destroy, obs_encoder_group_create, obs_encoder_group_destroy,
 };
 use proptest::prelude::*;
 
@@ -29,7 +27,6 @@ unsafe extern "C" {
         fail_init: bool,
         events: *mut u32,
     ) -> usize;
-    fn oracle_encoder_group_lifecycle_layout(layout: *mut usize);
 }
 
 fn check(count: usize, started: u32, repeats: usize, direct: bool, fail_init: bool) {
@@ -85,22 +82,6 @@ fn check(count: usize, started: u32, repeats: usize, direct: bool, fail_init: bo
         assert!(length <= events.len(), "native lifecycle invariants failed");
         assert_eq!(&events[..length], model.trace);
     }
-}
-
-#[test]
-fn layout_matches_real_header() {
-    let mut layout = [usize::MAX; 4];
-    // SAFETY: the helper writes exactly four size_t values.
-    unsafe { oracle_encoder_group_lifecycle_layout(layout.as_mut_ptr()) };
-    assert_eq!(
-        layout,
-        [
-            size_of::<GroupFields>(),
-            align_of::<GroupFields>(),
-            offset_of!(GroupFields, started),
-            offset_of!(GroupFields, destroy_on_stop)
-        ]
-    );
 }
 
 #[test]

@@ -1,18 +1,15 @@
 #include "libobs/build/libobs.pch.h"
 
-/* Private adapters for the Rust receive_video() (#6693), the raw-video
- * callback of a non-texture encoder: the receive_video profiler scope, the
- * frame's timestamp, the encoder's group, start_ts, start_ts_set,
- * first_received, paired_encoders, cur_pts, timebase_num and
- * frame_rate_divisor, the group mutex and start_timestamp, the strong
+/* Private adapters for the Rust receive_video() (#6693), the raw-video callback
+ * of a non-texture encoder: the receive_video profiler scope, the frame's
+ * timestamp, the encoder's start_ts, start_ts_set, first_received,
+ * paired_encoders, cur_pts, timebase_num and frame_rate_divisor, the strong
  * reference and the first_received and first_raw_ts of a paired encoder,
- * video_pause_check(), handle_encoder_group_reconfigure_request(), the
- * encode frame's planes, frames and pts, and do_encode() with the frame's
- * timestamp. Rust decides which are used and in which order, and computes
- * the group wait, the paired wait and the pts step. Hidden in libobs: not
- * EXPORT.
- * The group's lock and members have their own owner (obs-encoder-group-fields.c.h,
- * #7706). */
+ * video_pause_check(), handle_encoder_group_reconfigure_request(), the encode
+ * frame's planes, frames and pts, and do_encode() with the frame's timestamp.
+ * Rust decides which are used and in which order, and computes the group wait,
+ * the paired wait and the pts step. The group has its own owner
+ * (obs-encoder-group-fields.c.h, #7706). Hidden in libobs: not EXPORT. */
 
 void handle_encoder_group_reconfigure_request(obs_encoder_t *encoder);
 
@@ -40,12 +37,6 @@ uint64_t obs_encoder_receive_video_start_ts(const struct obs_encoder *encoder);
 uint64_t obs_encoder_receive_video_start_ts(const struct obs_encoder *encoder)
 {
 	return encoder->start_ts;
-}
-
-uint64_t obs_encoder_receive_video_group_start(const struct obs_encoder *encoder);
-uint64_t obs_encoder_receive_video_group_start(const struct obs_encoder *encoder)
-{
-	return encoder->encoder_group->start_timestamp;
 }
 
 bool obs_encoder_receive_video_first_received(struct obs_encoder *encoder);

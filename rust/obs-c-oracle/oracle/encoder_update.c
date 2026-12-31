@@ -4,7 +4,7 @@
  *
  * Both run on the same real-layout encoder and group, with real obs_data
  * settings (both merge through the same obs_data_apply()), through the same
- * recording stand-ins for the group mutex, the reconfigure copies and the
+ * recording stand-ins for the group mutex and the
  * plugin's update callback; the export reaches them through the production
  * adapter (libobs/obs-encoder-update-fields.c.h, compiled here under its own
  * names, the one definition of each step in the oracle library). The
@@ -32,8 +32,6 @@
 enum eu_op {
 	OP_LOCK = 1,
 	OP_UNLOCK,
-	OP_RECONFIG_GET,
-	OP_RECONFIG_SET,
 	OP_CALLBACK,
 	OP_FIELDS,
 };
@@ -162,7 +160,6 @@ static int eu_unlock(pthread_mutex_t *mutex)
 static inline struct obs_encoder_group_reconfig eu_reconfig_get(const struct obs_encoder_group *group)
 {
 	struct obs_encoder_group_reconfig reconfig;
-	record(OP_RECONFIG_GET, group, 0, 0);
 	reconfig.reconfigure_request = group->reconfigure_request;
 	reconfig.next_pts = group->next_pts;
 	reconfig.encoders_updated_next_pts = group->encoders_updated_next_pts;
@@ -173,10 +170,6 @@ static inline struct obs_encoder_group_reconfig eu_reconfig_get(const struct obs
 
 static inline void eu_reconfig_set(struct obs_encoder_group *group, const struct obs_encoder_group_reconfig *reconfig)
 {
-	record(OP_RECONFIG_SET, group,
-	       (int64_t)reconfig->reconfigure_request * 1009 + reconfig->next_pts * 101 +
-		       (int64_t)reconfig->encoders_updated_next_pts * 11,
-	       (int64_t)reconfig->encoders_reconfigured * 3 + (reconfig->reconfigure_again ? 1 : 0));
 	group->reconfigure_request = reconfig->reconfigure_request;
 	group->next_pts = reconfig->next_pts;
 	group->encoders_updated_next_pts = reconfig->encoders_updated_next_pts;

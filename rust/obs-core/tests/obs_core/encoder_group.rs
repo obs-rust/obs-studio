@@ -7,7 +7,7 @@
 use std::ffi::{c_int, c_void};
 use std::ptr::NonNull;
 
-use obs_core::ffi::encoder_group::{EncoderGroup, group_of};
+use obs_core::ffi::encoder_group::{EncoderGroup, Reconfig, group_of};
 use proptest::prelude::*;
 
 unsafe extern "C" {
@@ -20,6 +20,7 @@ unsafe extern "C" {
     fn oracle_encoder_group_has_array(group: *const c_void) -> bool;
     fn oracle_encoder_group_at(group: *const c_void, idx: usize) -> *mut c_void;
     fn oracle_encoder_group_of(encoder: *const c_void) -> *mut c_void;
+    fn oracle_encoder_group_state(group: *mut c_void, values: *mut u64, write: bool);
     fn oracle_encoder_group_held(held: *mut c_int, locks: *mut c_int);
 }
 
@@ -72,6 +73,22 @@ impl Fixture {
         // SAFETY: a live encoder.
         let group = unsafe { oracle_encoder_group_of(self.encoders[encoder].as_ptr()) };
         self.groups.iter().position(|g| g.as_ptr() == group)
+    }
+    /// The state as C reads it: `destroy_on_stop`, started, start timestamp,
+    /// divisors, then the five reconfigure fields.
+    fn state(&self, group: usize) -> [u64; 9] {
+        let mut values = [0; 9];
+        // SAFETY: a live group, and nine values for C to fill.
+        unsafe {
+            oracle_encoder_group_state(self.groups[group].as_ptr(), values.as_mut_ptr(), false);
+        }
+        values
+    }
+    fn set_state(&self, group: usize, mut values: [u64; 9]) {
+        // SAFETY: a live group, and nine values for C to read.
+        unsafe {
+            oracle_encoder_group_state(self.groups[group].as_ptr(), values.as_mut_ptr(), true);
+        }
     }
     fn has_array(&self, group: usize) -> bool {
         // SAFETY: a live group.
@@ -192,6 +209,66 @@ fn a_held_mutex_can_be_handed_on() {
     assert_eq!(held(), (1, 1), "not taken again");
     drop(group);
     assert_eq!(held(), (0, 1));
+}
+
+/// Each field has a value that no narrower or neighbouring field can hold.
+const STATE: [u64; 9] = [
+    1,
+    0xf000_0002,
+    u64::MAX - 3,
+    0xf000_0004,
+    u64::MAX - 5,
+    1 << 63,
+    0xf000_0007,
+    0xf000_0008,
+    1,
+];
+const RECONFIG: Reconfig = Reconfig {
+    request: u64::MAX - 5,
+    next_pts: i64::MIN,
+    updated_next_pts: 0xf000_0007,
+    reconfigured: 0xf000_0008,
+    again: true,
+};
+
+#[test]
+fn the_state_is_the_one_c_stored() {
+    let f = Fixture::new(2, 0);
+    f.set_state(0, STATE);
+    let group = f.lock(0);
+    assert!(group.destroy_on_stop());
+    assert_eq!(group.started(), 0xf000_0002);
+    assert_eq!(group.start_timestamp(), u64::MAX - 3);
+    assert_eq!(group.divisors_lcm(), 0xf000_0004);
+    assert_eq!(group.reconfig(), RECONFIG);
+    drop(group);
+    let other = f.lock(1);
+    assert!(!other.destroy_on_stop());
+    assert_eq!(other.reconfig(), Reconfig::default());
+}
+
+/// Stores one field.
+type Set = &'static dyn Fn(&EncoderGroup);
+
+#[test]
+fn c_reads_each_stored_field_and_no_other_changes() {
+    let f = Fixture::new(1, 0);
+    let mut want = [0; 9];
+    let group = f.lock(0);
+    let steps: [(usize, Set); 4] = [
+        (0, &|g| g.set_destroy_on_stop(true)),
+        (1, &|g| g.set_started(0xf000_0002)),
+        (2, &|g| g.set_start_timestamp(u64::MAX - 3)),
+        (3, &|g| g.set_divisors_lcm(0xf000_0004)),
+    ];
+    for (field, set) in steps {
+        set(&group);
+        want[field] = STATE[field];
+        assert_eq!(f.state(0), want);
+    }
+    group.set_reconfig(&RECONFIG);
+    assert_eq!(f.state(0), STATE);
+    assert!(group.is_empty());
 }
 
 proptest! {

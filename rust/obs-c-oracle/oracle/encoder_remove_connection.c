@@ -5,7 +5,7 @@
  * Both run on the same real-layout encoder and group, through the same
  * recording stand-ins for audio_output_disconnect(), gpu_encode_available(),
  * stop_gpu_encode(), stop_raw_video(), receive_audio() and receive_video()
- * (by address), the group mutex, the reconfigure copies,
+ * (by address), the group mutex,
  * obs_encoder_shutdown() and the active flag's atomic store; the export
  * reaches them through the production adapter
  * (libobs/obs-encoder-remove-connection-fields.c.h, compiled here under its
@@ -36,8 +36,6 @@ enum rc_op {
 	OP_STOP_RAW,
 	OP_LOCK,
 	OP_UNLOCK,
-	OP_RECONFIG_GET,
-	OP_RECONFIG_SET,
 	OP_SHUTDOWN,
 	OP_SET_BOOL,
 	OP_FIELDS,
@@ -193,7 +191,6 @@ static int rc_unlock(pthread_mutex_t *mutex)
 static inline struct obs_encoder_group_reconfig rc_reconfig_get(const struct obs_encoder_group *group)
 {
 	struct obs_encoder_group_reconfig reconfig;
-	record(OP_RECONFIG_GET, group, 0, 0);
 	reconfig.reconfigure_request = group->reconfigure_request;
 	reconfig.next_pts = group->next_pts;
 	reconfig.encoders_updated_next_pts = group->encoders_updated_next_pts;
@@ -204,10 +201,6 @@ static inline struct obs_encoder_group_reconfig rc_reconfig_get(const struct obs
 
 static inline void rc_reconfig_set(struct obs_encoder_group *group, const struct obs_encoder_group_reconfig *reconfig)
 {
-	record(OP_RECONFIG_SET, group,
-	       (int64_t)reconfig->reconfigure_request * 1009 + reconfig->next_pts * 101 +
-		       (int64_t)reconfig->encoders_updated_next_pts * 11,
-	       (int64_t)reconfig->encoders_reconfigured * 3 + (reconfig->reconfigure_again ? 1 : 0));
 	group->reconfigure_request = reconfig->reconfigure_request;
 	group->next_pts = reconfig->next_pts;
 	group->encoders_updated_next_pts = reconfig->encoders_updated_next_pts;

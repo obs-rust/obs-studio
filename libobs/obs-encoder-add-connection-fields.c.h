@@ -1,20 +1,18 @@
 #include "libobs/build/libobs.pch.h"
 
-/* The encoder and group steps of add_connection() (#6307). The Rust core
- * runs them in the original's order; C keeps the type, the audio and video
- * info (get_audio_info() and get_video_info(), which may call the plugin),
- * the media calls with receive_audio() and receive_video(),
- * gpu_encode_available() and start_gpu_encode(), the group mutex and fields,
- * add_ready_encoder_group() and the active flag, so no layout is mirrored
- * beyond struct video_scale_info, a public struct the core passes back
- * unchanged. Hidden in libobs: not EXPORT. get_audio_info(),
- * get_video_info() and gpu_encode_available() stay in obs-encoder.c.h; the
- * entries for them also serve obs-encoder-add-connection-support.c.h, which
- * lets the original run in the C reference's isolated group (the two receive
- * callbacks are not static, so it connects the very ones remove_connection()
- * disconnects).
- * The group's lock and members have their own owner (obs-encoder-group-fields.c.h,
- * #7706). */
+/* The encoder steps of add_connection() (#6307). The Rust core runs them in the
+ * original's order; C keeps the type, the audio and video info
+ * (get_audio_info() and get_video_info(), which may call the plugin), the media
+ * calls with receive_audio() and receive_video(), gpu_encode_available() and
+ * start_gpu_encode(), add_ready_encoder_group() and the active flag, so no
+ * layout is mirrored beyond struct video_scale_info, a public struct the core
+ * passes back unchanged. The group has its own owner
+ * (obs-encoder-group-fields.c.h, #7706). Hidden in libobs: not EXPORT.
+ * get_audio_info(), get_video_info() and gpu_encode_available() stay in
+ * obs-encoder.c.h; the entries for them also serve
+ * obs-encoder-add-connection-support.c.h, which lets the original run in the C
+ * reference's isolated group (the two receive callbacks are not static, so it
+ * connects the very ones remove_connection() disconnects). */
 static inline void get_audio_info(const struct obs_encoder *encoder, struct audio_convert_info *info);
 static inline void get_video_info(struct obs_encoder *encoder, struct video_scale_info *info);
 static inline bool gpu_encode_available(const struct obs_encoder *encoder);
@@ -28,11 +26,7 @@ void obs_encoder_add_connection_entry_video_info(obs_encoder_t *encoder, struct 
 bool obs_encoder_add_connection_entry_gpu_encode(const obs_encoder_t *encoder);
 void obs_encoder_add_connection_entry_start_gpu_encode(obs_encoder_t *encoder);
 void obs_encoder_add_connection_entry_start_raw_video(obs_encoder_t *encoder, const struct video_scale_info *info);
-uint32_t obs_encoder_add_connection_entry_divisors_lcm(const struct obs_encoder_group *group);
-void obs_encoder_add_connection_entry_set_divisors_lcm(struct obs_encoder_group *group, uint32_t lcm);
 uint32_t obs_encoder_add_connection_entry_frame_rate_divisor(const obs_encoder_t *encoder);
-uint32_t obs_encoder_add_connection_entry_group_started(const struct obs_encoder_group *group);
-void obs_encoder_add_connection_entry_set_group_started(struct obs_encoder_group *group, uint32_t started);
 void obs_encoder_add_connection_entry_add_ready_group(obs_encoder_t *encoder);
 void obs_encoder_add_connection_entry_set_active(obs_encoder_t *encoder);
 
@@ -75,29 +69,9 @@ void obs_encoder_add_connection_entry_start_raw_video(obs_encoder_t *encoder, co
 	start_raw_video(encoder->media, info, encoder->frame_rate_divisor, receive_video, encoder);
 }
 
-uint32_t obs_encoder_add_connection_entry_divisors_lcm(const struct obs_encoder_group *group)
-{
-	return group->frame_rate_divisors_lcm;
-}
-
-void obs_encoder_add_connection_entry_set_divisors_lcm(struct obs_encoder_group *group, uint32_t lcm)
-{
-	group->frame_rate_divisors_lcm = lcm;
-}
-
 uint32_t obs_encoder_add_connection_entry_frame_rate_divisor(const obs_encoder_t *encoder)
 {
 	return encoder->frame_rate_divisor;
-}
-
-uint32_t obs_encoder_add_connection_entry_group_started(const struct obs_encoder_group *group)
-{
-	return group->num_encoders_started;
-}
-
-void obs_encoder_add_connection_entry_set_group_started(struct obs_encoder_group *group, uint32_t started)
-{
-	group->num_encoders_started = started;
 }
 
 void obs_encoder_add_connection_entry_add_ready_group(obs_encoder_t *encoder)

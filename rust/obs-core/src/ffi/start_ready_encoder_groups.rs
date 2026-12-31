@@ -23,9 +23,6 @@ unsafe extern "C" {
     fn obs_video_start_ready_encoder_groups_count(video: *const Video) -> usize;
     fn obs_video_start_ready_encoder_groups_at(video: *const Video, index: usize) -> *mut c_void;
     fn obs_video_start_ready_encoder_groups_clear(video: *mut Video);
-    fn obs_video_start_ready_encoder_groups_group_started(group: *const c_void) -> u32;
-    fn obs_video_start_ready_encoder_groups_group_start(group: *const c_void) -> u64;
-    fn obs_video_start_ready_encoder_groups_set_group_start(group: *mut c_void, start: u64);
     fn obs_weak_encoder_get_encoder(weak: *mut c_void) -> *mut c_void;
     fn obs_weak_encoder_release(weak: *mut c_void);
     fn obs_encoder_get_ref(encoder: *mut c_void) -> *mut c_void;
@@ -82,9 +79,8 @@ impl crate::start_ready_encoder_groups::Host for LibobsHost {
     fn unlock_group(&mut self, _group: NonNull<c_void>) {
         self.members = None;
     }
-    fn started(&mut self, group: NonNull<c_void>) -> u32 {
-        // SAFETY: read under the group mutex.
-        unsafe { obs_video_start_ready_encoder_groups_group_started(group.as_ptr()) }
+    fn started(&mut self, _group: NonNull<c_void>) -> u32 {
+        self.members.as_ref().map_or(0, EncoderGroup::started)
     }
     fn members(&mut self, _group: NonNull<c_void>) -> usize {
         self.members.as_ref().map_or(0, EncoderGroup::len)
@@ -96,13 +92,15 @@ impl crate::start_ready_encoder_groups::Host for LibobsHost {
             .and_then(|members| members.member(index));
         member.map_or(ptr::null_mut(), NonNull::as_ptr)
     }
-    fn start(&mut self, group: NonNull<c_void>) -> u64 {
-        // SAFETY: read under the group mutex.
-        unsafe { obs_video_start_ready_encoder_groups_group_start(group.as_ptr()) }
+    fn start(&mut self, _group: NonNull<c_void>) -> u64 {
+        self.members
+            .as_ref()
+            .map_or(0, EncoderGroup::start_timestamp)
     }
-    fn set_start(&mut self, group: NonNull<c_void>, start: u64) {
-        // SAFETY: written under the group mutex.
-        unsafe { obs_video_start_ready_encoder_groups_set_group_start(group.as_ptr(), start) }
+    fn set_start(&mut self, _group: NonNull<c_void>, start: u64) {
+        if let Some(group) = &self.members {
+            group.set_start_timestamp(start);
+        }
     }
     fn get_ref(&mut self, encoder: *mut c_void) {
         // SAFETY: a member the group holds a strong reference to.

@@ -5,14 +5,7 @@ use core::ffi::c_void;
 use core::ptr::NonNull;
 use obs_core::ffi::encoder_group::EncoderGroup;
 
-#[repr(C)]
-pub struct GroupFields {
-    pub started: *mut u32,
-    pub destroy_on_stop: *mut bool,
-}
-
 unsafe extern "C" {
-    fn obs_encoder_group_lifecycle_fields(group: *mut c_void) -> GroupFields;
     fn obs_encoder_group_lifecycle_alloc() -> *mut c_void;
     fn obs_encoder_group_lifecycle_free(group: *mut c_void);
     fn obs_encoder_group_lifecycle_init(group: *mut c_void) -> bool;
@@ -47,14 +40,12 @@ impl Backend for Native {
         // SAFETY: the core just unlocked the mutex and no owner remains.
         unsafe { obs_encoder_group_lifecycle_mutex_destroy(group) }
     }
-    fn started(&mut self, group: Self::Group) -> u32 {
-        // SAFETY: the core holds the mutex; the private adapter borrows live fields.
-        unsafe { *obs_encoder_group_lifecycle_fields(group).started }
+    fn started(&mut self, _group: Self::Group) -> u32 {
+        self.0.as_ref().map_or(0, EncoderGroup::started)
     }
-    fn defer(&mut self, group: Self::Group) {
-        // SAFETY: the core holds the mutex and the group stays alive.
-        unsafe {
-            *obs_encoder_group_lifecycle_fields(group).destroy_on_stop = true;
+    fn defer(&mut self, _group: Self::Group) {
+        if let Some(group) = &self.0 {
+            group.set_destroy_on_stop(true);
         }
     }
     fn count(&mut self, _group: Self::Group) -> usize {

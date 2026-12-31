@@ -50,7 +50,6 @@ unsafe extern "C" {
     fn obs_encoder_receive_video_profile_end();
     fn obs_encoder_receive_video_timestamp(frame: *const VideoData) -> u64;
     fn obs_encoder_receive_video_start_ts(encoder: *const Encoder) -> u64;
-    fn obs_encoder_receive_video_group_start(encoder: *const Encoder) -> u64;
     fn obs_encoder_receive_video_first_received(encoder: *mut Encoder) -> bool;
     fn obs_encoder_receive_video_paired_count(encoder: *const Encoder) -> usize;
     fn obs_encoder_receive_video_paired_get(encoder: *mut Encoder, index: usize) -> *mut Encoder;
@@ -121,8 +120,9 @@ impl ReceiveVideo for Live {
             .map(|group| unsafe { EncoderGroup::lock(group) });
     }
     fn group_start_timestamp(&mut self) -> u64 {
-        // SAFETY: see the impl; under the group mutex.
-        unsafe { obs_encoder_receive_video_group_start(self.encoder) }
+        self.members
+            .as_ref()
+            .map_or(0, EncoderGroup::start_timestamp)
     }
     fn group_unlock(&mut self) {
         self.members = None;

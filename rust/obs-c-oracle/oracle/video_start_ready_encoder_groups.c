@@ -344,8 +344,8 @@ void oracle_video_start_ready_encoder_groups_original(const struct sr_case *c, s
 	sr_run(oracle_obs_video_start_ready_encoder_groups, c, out);
 }
 
-/* The adapters against the real fields. The group's lock and members have their
- * own (encoder_group.c). */
+/* The adapters against the real fields. The group has its own
+ * (encoder_group.c). */
 bool oracle_video_start_ready_encoder_groups_adapters(void);
 bool oracle_video_start_ready_encoder_groups_adapters(void)
 {
@@ -359,14 +359,9 @@ bool oracle_video_start_ready_encoder_groups_adapters(void)
 	};
 	sr_arm(&c);
 	struct obs_core_video *v = &sr_video;
-	struct obs_encoder_group *g = &sr_groups[1];
 	bool ok = obs_video_start_ready_encoder_groups_count(v) == 3 &&
 		  obs_video_start_ready_encoder_groups_at(v, 0) == &sr_weaks[2] &&
-		  obs_video_start_ready_encoder_groups_at(v, 1) == NULL &&
-		  obs_video_start_ready_encoder_groups_group_started(g) == 2 &&
-		  obs_video_start_ready_encoder_groups_group_start(g) == 55;
-	obs_video_start_ready_encoder_groups_set_group_start(g, 77);
-	ok = ok && g->start_timestamp == 77;
+		  obs_video_start_ready_encoder_groups_at(v, 1) == NULL;
 	obs_video_start_ready_encoder_groups_lock(v);
 	obs_video_start_ready_encoder_groups_clear(v);
 	obs_video_start_ready_encoder_groups_unlock(v);

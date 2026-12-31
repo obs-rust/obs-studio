@@ -29,11 +29,7 @@ unsafe extern "C" {
         encoder: *mut c_void,
         info: *const video_scale_info,
     );
-    fn obs_encoder_add_connection_entry_divisors_lcm(group: *const c_void) -> u32;
-    fn obs_encoder_add_connection_entry_set_divisors_lcm(group: *mut c_void, lcm: u32);
     fn obs_encoder_add_connection_entry_frame_rate_divisor(encoder: *const c_void) -> u32;
-    fn obs_encoder_add_connection_entry_group_started(group: *const c_void) -> u32;
-    fn obs_encoder_add_connection_entry_set_group_started(group: *mut c_void, started: u32);
     fn obs_encoder_add_connection_entry_add_ready_group(encoder: *mut c_void);
     fn obs_encoder_add_connection_entry_set_active(encoder: *mut c_void);
     fn obs_encoder_receive_audio_planes(encoder: *const c_void) -> usize;
@@ -128,24 +124,24 @@ impl Encoder for Live {
         self.members = NonNull::new(self.group).map(|group| unsafe { EncoderGroup::lock(group) });
     }
     fn divisors_lcm(&mut self) -> u32 {
-        // SAFETY: see the impl.
-        unsafe { obs_encoder_add_connection_entry_divisors_lcm(self.group) }
+        self.members.as_ref().map_or(0, EncoderGroup::divisors_lcm)
     }
     fn set_divisors_lcm(&mut self, lcm: u32) {
-        // SAFETY: see the impl.
-        unsafe { obs_encoder_add_connection_entry_set_divisors_lcm(self.group, lcm) }
+        if let Some(group) = &self.members {
+            group.set_divisors_lcm(lcm);
+        }
     }
     fn frame_rate_divisor(&mut self) -> u32 {
         // SAFETY: see the impl.
         unsafe { obs_encoder_add_connection_entry_frame_rate_divisor(self.encoder) }
     }
     fn group_started(&mut self) -> u32 {
-        // SAFETY: see the impl.
-        unsafe { obs_encoder_add_connection_entry_group_started(self.group) }
+        self.members.as_ref().map_or(0, EncoderGroup::started)
     }
     fn set_group_started(&mut self, started: u32) {
-        // SAFETY: see the impl.
-        unsafe { obs_encoder_add_connection_entry_set_group_started(self.group, started) }
+        if let Some(group) = &self.members {
+            group.set_started(started);
+        }
     }
     fn group_encoders(&mut self) -> usize {
         self.members.as_ref().map_or(0, EncoderGroup::len)
