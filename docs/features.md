@@ -781,6 +781,13 @@ not get a line.
   textures are now freed with the view instead of waiting forever. *Windows,
   Linux, macOS*, pending merge. Issue
   [#7707](https://github.com/obs-rust/obs-studio/issues/7707).
+- **Outputs and encoders survive the canvas they record.** When a plugin
+  releases a canvas while an output or encoder still uses its video, the
+  output and encoder now let go of it, report no size and can be started
+  again on another video. Before, they kept the freed video, and a hardware
+  (texture) encoder left the canvas's GPU encode thread running. *Windows,
+  Linux, macOS*, pending merge. Issue
+  [#7707](https://github.com/obs-rust/obs-studio/issues/7707).
 
 ### Scenes and UI
 

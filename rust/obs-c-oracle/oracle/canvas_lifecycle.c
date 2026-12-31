@@ -151,6 +151,7 @@ void obs_canvas_lifecycle_signal_create(obs_canvas_t *canvas);
 void obs_canvas_lifecycle_log_created(obs_canvas_t *canvas, bool private);
 void obs_canvas_lifecycle_signal_destroy(obs_canvas_t *canvas);
 void obs_canvas_lifecycle_clear_mix(obs_canvas_t *canvas);
+void obs_canvas_lifecycle_remove_mix(obs_canvas_t *canvas);
 void obs_canvas_lifecycle_lock_sources(obs_canvas_t *canvas);
 void obs_canvas_lifecycle_unlock_sources(obs_canvas_t *canvas);
 void obs_canvas_lifecycle_source_unlisted(void *source);
@@ -389,6 +390,15 @@ void obs_canvas_lifecycle_clear_mix(obs_canvas_t *canvas)
 	cl_put_u(canvas->mix ? 1 : 0);
 	cl_put(");");
 	canvas->mix = NULL;
+}
+
+/* The Rust destroy takes the mix off the canvas's view and leaves the free to
+ * the graphics thread (#7707); the C destroy frees it at once. This fixture has
+ * no outputs, encoders or graphics thread, so both leave the canvas without its
+ * mix, recorded alike. test_canvas_release_active_output covers the difference. */
+void obs_canvas_lifecycle_remove_mix(obs_canvas_t *canvas)
+{
+	obs_canvas_lifecycle_clear_mix(canvas);
 }
 
 /* The Rust walks the list under the canvas's mutex and marks each source it
