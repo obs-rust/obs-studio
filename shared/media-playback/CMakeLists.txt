@@ -11,8 +11,9 @@ find_package(FFmpeg 8.0 REQUIRED avcodec avdevice avutil avformat)
 # (media-playback/cache-thread.h), the media thread's loop
 # (media-playback/media-thread.h), the frame pump
 # (media-playback/frame-pump.h), the frame build
-# (media-playback/frame-build.h) and the open and the seek
-# (media-playback/open-seek.h), #7691. The hybrid backend links the Rust
+# (media-playback/frame-build.h), the open and the seek
+# (media-playback/open-seek.h) and the FFmpeg glue's order
+# (media-playback/media-glue.h), #7691. The hybrid backend links the Rust
 # port and the C file with the decoder's FFmpeg calls; the C backend compiles
 # the originals. Both are INTERFACE sources, as the rest of
 # this library, so the unchanged tests get whichever backend is built.
@@ -48,6 +49,7 @@ else()
       build/media-playback.frame-pump+.h.c
       build/media-playback.frame-build+.h.c
       build/media-playback.open-seek+.h.c
+      build/media-playback.media-glue+.h.c
   )
 endif()
 
@@ -74,6 +76,7 @@ target_sources(
     media-playback/frame-pump.h
     media-playback/media-playback.h
     media-playback/media.h
+    media-playback/media-glue.h
     media-playback/media-thread.h
     media-playback/network-timeout.h
     media-playback/open-options.h
