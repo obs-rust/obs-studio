@@ -31,6 +31,7 @@
 #include "media-playback/frame-build.h"
 #include "media-playback/open-seek.h"
 #include "media-playback/media-glue.h"
+#include "media-playback/media-life.h"
 
 #include <libavdevice/avdevice.h>
 #include <libavutil/imgutils.h>

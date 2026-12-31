@@ -1569,39 +1569,31 @@ static void *mp_media_thread_start(void *opaque)
 	return NULL;
 }
 
-static inline bool mp_media_init_internal(mp_media_t *m, const struct mp_media_info *info)
+/* The steps of the public lifecycle (media-life.h): opaque is a struct
+ * mp_life_ctx, info set only while mp_media_init() runs. */
+struct mp_life_ctx {
+	mp_media_t *m;
+	const struct mp_media_info *info;
+};
+
+static struct mp_life_options life_options(void *opaque)
 {
-	if (pthread_mutex_init(&m->mutex, NULL) != 0) {
-		blog(LOG_WARNING, "MP: Failed to init mutex");
-		return false;
-	}
-	if (os_sem_init(&m->sem, 0) != 0) {
-		blog(LOG_WARNING, "MP: Failed to init semaphore");
-		return false;
-	}
-	if (os_event_init(&m->wake, OS_EVENT_TYPE_AUTO) != 0) {
-		blog(LOG_WARNING, "MP: Failed to init wake event");
-		return false;
-	}
-
-	m->path = info->path ? bstrdup(info->path) : NULL;
-	m->format_name = info->format ? bstrdup(info->format) : NULL;
-	m->hw = info->hardware_decoding;
-
-	if (info->full_decode)
-		return true;
-
-	if (pthread_create(&m->thread, NULL, mp_media_thread_start, m) != 0) {
-		blog(LOG_WARNING, "MP: Could not create media thread");
-		return false;
-	}
-
-	m->thread_valid = true;
-	return true;
+	const struct mp_media_info *info = ((struct mp_life_ctx *)opaque)->info;
+	struct mp_life_options options = {
+		.is_local_file = info->is_local_file,
+		.full_decode = info->full_decode,
+		.measure_duration = info->measure_duration,
+		.speed = info->speed,
+	};
+	return options;
 }
 
-bool mp_media_init(mp_media_t *media, const struct mp_media_info *info)
+static void life_prepare(void *opaque, struct mp_life_settings settings)
 {
+	struct mp_life_ctx *c = opaque;
+	mp_media_t *media = c->m;
+	const struct mp_media_info *info = c->info;
+
 	memset(media, 0, sizeof(*media));
 	pthread_mutex_init_value(&media->mutex);
 	media->opaque = info->opaque;
@@ -1614,15 +1606,16 @@ bool mp_media_init(mp_media_t *media, const struct mp_media_info *info)
 	media->force_range = info->force_range;
 	media->is_linear_alpha = info->is_linear_alpha;
 	media->buffering = info->buffering;
-	media->speed = info->speed;
+	media->speed = settings.speed;
 	media->request_preload = info->request_preload;
 	media->is_local_file = info->is_local_file;
-	/* the cache measures what it decodes */
-	media->measure_duration = info->measure_duration && info->is_local_file && !info->full_decode;
+	media->measure_duration = settings.measure_duration;
 	da_init(media->packet_pool);
+}
 
-	if (!info->is_local_file || media->speed < 1 || media->speed > 200)
-		media->speed = 100;
+static void life_register_ffmpeg(void *opaque)
+{
+	UNUSED_PARAMETER(opaque);
 
 	static bool initialized = false;
 	if (!initialized) {
@@ -1630,28 +1623,286 @@ bool mp_media_init(mp_media_t *media, const struct mp_media_info *info)
 		avformat_network_init();
 		initialized = true;
 	}
+}
+
+static void life_start_clock(void *opaque)
+{
+	UNUSED_PARAMETER(opaque);
 
 	if (!base_sys_ts)
 		base_sys_ts = (int64_t)os_gettime_ns();
-
-	if (!mp_media_init_internal(media, info)) {
-		mp_media_free(media);
-		return false;
-	}
-
-	return true;
 }
 
-static void mp_kill_thread(mp_media_t *m)
+static bool life_init_mutex(void *opaque)
 {
-	if (m->thread_valid) {
-		pthread_mutex_lock(&m->mutex);
-		mp_control_kill(&m->ctl);
-		pthread_mutex_unlock(&m->mutex);
-		mp_media_wake(m);
+	return pthread_mutex_init(&((struct mp_life_ctx *)opaque)->m->mutex, NULL) == 0;
+}
 
-		pthread_join(m->thread, NULL);
+static bool life_init_sem(void *opaque)
+{
+	return os_sem_init(&((struct mp_life_ctx *)opaque)->m->sem, 0) == 0;
+}
+
+static bool life_init_wake(void *opaque)
+{
+	return os_event_init(&((struct mp_life_ctx *)opaque)->m->wake, OS_EVENT_TYPE_AUTO) == 0;
+}
+
+static void life_log_failed(void *opaque, int failure)
+{
+	UNUSED_PARAMETER(opaque);
+
+	switch (failure) {
+	case MP_LIFE_NO_MUTEX:
+		blog(LOG_WARNING, "MP: Failed to init mutex");
+		break;
+	case MP_LIFE_NO_SEMAPHORE:
+		blog(LOG_WARNING, "MP: Failed to init semaphore");
+		break;
+	case MP_LIFE_NO_WAKE:
+		blog(LOG_WARNING, "MP: Failed to init wake event");
+		break;
+	default:
+		blog(LOG_WARNING, "MP: Could not create media thread");
+		break;
 	}
+}
+
+static void life_copy_source(void *opaque)
+{
+	struct mp_life_ctx *c = opaque;
+	mp_media_t *m = c->m;
+	const struct mp_media_info *info = c->info;
+
+	m->path = info->path ? bstrdup(info->path) : NULL;
+	m->format_name = info->format ? bstrdup(info->format) : NULL;
+	m->hw = info->hardware_decoding;
+}
+
+static bool life_create_thread(void *opaque)
+{
+	mp_media_t *m = ((struct mp_life_ctx *)opaque)->m;
+	return pthread_create(&m->thread, NULL, mp_media_thread_start, m) == 0;
+}
+
+static void life_set_thread_valid(void *opaque)
+{
+	((struct mp_life_ctx *)opaque)->m->thread_valid = true;
+}
+
+static void life_lock(void *opaque)
+{
+	pthread_mutex_lock(&((struct mp_life_ctx *)opaque)->m->mutex);
+}
+
+static void life_unlock(void *opaque)
+{
+	pthread_mutex_unlock(&((struct mp_life_ctx *)opaque)->m->mutex);
+}
+
+static void life_wake(void *opaque)
+{
+	mp_media_wake(((struct mp_life_ctx *)opaque)->m);
+}
+
+static void life_control(void *opaque, struct mp_life_command command)
+{
+	struct mp_media_control *ctl = &((struct mp_life_ctx *)opaque)->m->ctl;
+
+	switch (command.kind) {
+	case MP_LIFE_PLAY:
+		mp_control_play(ctl, command.looping, command.reconnecting);
+		break;
+	case MP_LIFE_PLAY_PAUSE:
+		mp_control_play_pause(ctl, command.pause);
+		break;
+	case MP_LIFE_PRELOAD:
+		mp_control_preload_frame(ctl);
+		break;
+	case MP_LIFE_STOP:
+		mp_control_stop(ctl);
+		break;
+	case MP_LIFE_SEEK:
+		mp_control_seek(ctl, command.pos);
+		break;
+	default:
+		mp_control_kill(ctl);
+		break;
+	}
+}
+
+static struct mp_life_preload life_preload(void *opaque)
+{
+	const mp_media_t *m = ((struct mp_life_ctx *)opaque)->m;
+	struct mp_life_preload p = {
+		.request_preload = m->request_preload,
+		.thread_valid = m->thread_valid,
+		.has_preload_cb = m->v_preload_cb != NULL,
+	};
+	return p;
+}
+
+static bool life_thread_valid(void *opaque)
+{
+	return ((struct mp_life_ctx *)opaque)->m->thread_valid;
+}
+
+static void life_join(void *opaque)
+{
+	pthread_join(((struct mp_life_ctx *)opaque)->m->thread, NULL);
+}
+
+static void life_free_decoders(void *opaque)
+{
+	mp_media_t *m = ((struct mp_life_ctx *)opaque)->m;
+	mp_decode_free(&m->v);
+	mp_decode_free(&m->a);
+}
+
+static void life_free_packets(void *opaque)
+{
+	mp_media_t *m = ((struct mp_life_ctx *)opaque)->m;
+	for (size_t i = 0; i < m->packet_pool.num; i++)
+		av_packet_free(&m->packet_pool.array[i]);
+	da_free(m->packet_pool);
+}
+
+static void life_close_input(void *opaque)
+{
+	avformat_close_input(&((struct mp_life_ctx *)opaque)->m->fmt);
+}
+
+static void life_destroy_mutex(void *opaque)
+{
+	pthread_mutex_destroy(&((struct mp_life_ctx *)opaque)->m->mutex);
+}
+
+static void life_destroy_sem(void *opaque)
+{
+	os_sem_destroy(((struct mp_life_ctx *)opaque)->m->sem);
+}
+
+static bool life_has_wake(void *opaque)
+{
+	return ((struct mp_life_ctx *)opaque)->m->wake != NULL;
+}
+
+static void life_destroy_wake(void *opaque)
+{
+	os_event_destroy(((struct mp_life_ctx *)opaque)->m->wake);
+}
+
+static void life_free_scaler(void *opaque)
+{
+	mp_media_t *m = ((struct mp_life_ctx *)opaque)->m;
+	sws_freeContext(m->swscale);
+	av_freep(&m->scale_pic[0]);
+}
+
+static void life_free_strings(void *opaque)
+{
+	mp_media_t *m = ((struct mp_life_ctx *)opaque)->m;
+	bfree(m->path);
+	bfree(m->format_name);
+	bfree(m->ffmpeg_options);
+}
+
+static void life_clear(void *opaque)
+{
+	mp_media_t *media = ((struct mp_life_ctx *)opaque)->m;
+	memset(media, 0, sizeof(*media));
+	pthread_mutex_init_value(&media->mutex);
+}
+
+static struct mp_life_position life_position(void *opaque)
+{
+	mp_media_t *m = ((struct mp_life_ctx *)opaque)->m;
+	struct mp_life_position p = {
+		.base_pts = mp_media_get_base_pts(m),
+		.speed = m->speed,
+		.start_time = m->start_time,
+	};
+	return p;
+}
+
+/* The header values, published with m->fmt under the mutex (#6496); the
+ * context itself is not read, the media thread changes it while reading
+ * packets (#6702). */
+static struct mp_life_facts life_facts(void *opaque)
+{
+	const mp_media_t *m = ((struct mp_life_ctx *)opaque)->m;
+	struct mp_life_facts f = {
+		.has_fmt = m->fmt != NULL,
+		.video_index = m->header_video_stream,
+		.nb_frames = m->header_nb_frames,
+		.rate_num = m->header_frame_rate.num,
+		.rate_den = m->header_frame_rate.den,
+		.header_duration = m->header_duration,
+		.measured_duration = m->measured_duration,
+		.measured_frames = m->measured_frames,
+	};
+	return f;
+}
+
+static void life_log_no_video(void *opaque)
+{
+	UNUSED_PARAMETER(opaque);
+	blog(LOG_WARNING, "MP: Getting number of frames failed: No "
+			  "video stream in media file!");
+}
+
+static void life_log_estimate(void *opaque)
+{
+	UNUSED_PARAMETER(opaque);
+	blog(LOG_DEBUG, "MP: nb_frames not set, estimating using frame "
+			"rate and duration");
+}
+
+static struct mp_life_host mp_life_host(struct mp_life_ctx *c)
+{
+	struct mp_life_host h = {
+		.opaque = c,
+		.options = life_options,
+		.prepare = life_prepare,
+		.register_ffmpeg = life_register_ffmpeg,
+		.start_clock = life_start_clock,
+		.init_mutex = life_init_mutex,
+		.init_sem = life_init_sem,
+		.init_wake = life_init_wake,
+		.log_failed = life_log_failed,
+		.copy_source = life_copy_source,
+		.create_thread = life_create_thread,
+		.set_thread_valid = life_set_thread_valid,
+		.lock = life_lock,
+		.unlock = life_unlock,
+		.wake = life_wake,
+		.control = life_control,
+		.preload = life_preload,
+		.thread_valid = life_thread_valid,
+		.join = life_join,
+		.free_decoders = life_free_decoders,
+		.free_packets = life_free_packets,
+		.close_input = life_close_input,
+		.destroy_mutex = life_destroy_mutex,
+		.destroy_sem = life_destroy_sem,
+		.has_wake = life_has_wake,
+		.destroy_wake = life_destroy_wake,
+		.free_scaler = life_free_scaler,
+		.free_strings = life_free_strings,
+		.clear = life_clear,
+		.position = life_position,
+		.facts = life_facts,
+		.log_no_video = life_log_no_video,
+		.log_estimate = life_log_estimate,
+	};
+	return h;
+}
+
+bool mp_media_init(mp_media_t *media, const struct mp_media_info *info)
+{
+	struct mp_life_ctx c = {media, info};
+	const struct mp_life_host host = mp_life_host(&c);
+	return mp_life_init(&host);
 }
 
 void mp_media_free(mp_media_t *media)
@@ -1659,131 +1910,68 @@ void mp_media_free(mp_media_t *media)
 	if (!media)
 		return;
 
-	mp_media_stop(media);
-	mp_kill_thread(media);
-	mp_decode_free(&media->v);
-	mp_decode_free(&media->a);
-	for (size_t i = 0; i < media->packet_pool.num; i++)
-		av_packet_free(&media->packet_pool.array[i]);
-	da_free(media->packet_pool);
-	avformat_close_input(&media->fmt);
-	pthread_mutex_destroy(&media->mutex);
-	os_sem_destroy(media->sem);
-	if (media->wake)
-		os_event_destroy(media->wake);
-	sws_freeContext(media->swscale);
-	av_freep(&media->scale_pic[0]);
-	bfree(media->path);
-	bfree(media->format_name);
-	bfree(media->ffmpeg_options);
-	memset(media, 0, sizeof(*media));
-	pthread_mutex_init_value(&media->mutex);
+	struct mp_life_ctx c = {media, NULL};
+	const struct mp_life_host host = mp_life_host(&c);
+	mp_life_free(&host);
+}
+
+static void mp_media_command(mp_media_t *m, struct mp_life_command command)
+{
+	struct mp_life_ctx c = {m, NULL};
+	const struct mp_life_host host = mp_life_host(&c);
+	mp_life_command(&host, command);
 }
 
 void mp_media_play(mp_media_t *m, bool loop, bool reconnecting)
 {
-	pthread_mutex_lock(&m->mutex);
-	mp_control_play(&m->ctl, loop, reconnecting);
-	pthread_mutex_unlock(&m->mutex);
-
-	mp_media_wake(m);
+	struct mp_life_command command = {.kind = MP_LIFE_PLAY, .looping = loop, .reconnecting = reconnecting};
+	mp_media_command(m, command);
 }
 
 void mp_media_play_pause(mp_media_t *m, bool pause)
 {
-	pthread_mutex_lock(&m->mutex);
-	mp_control_play_pause(&m->ctl, pause);
-	pthread_mutex_unlock(&m->mutex);
-
-	mp_media_wake(m);
+	struct mp_life_command command = {.kind = MP_LIFE_PLAY_PAUSE, .pause = pause};
+	mp_media_command(m, command);
 }
 
 void mp_media_preload_frame(mp_media_t *m)
 {
-	if (m->request_preload && m->thread_valid && m->v_preload_cb) {
-		pthread_mutex_lock(&m->mutex);
-		mp_control_preload_frame(&m->ctl);
-		pthread_mutex_unlock(&m->mutex);
-		mp_media_wake(m);
-	}
+	struct mp_life_ctx c = {m, NULL};
+	const struct mp_life_host host = mp_life_host(&c);
+	mp_life_preload_frame(&host);
 }
 
 void mp_media_stop(mp_media_t *m)
 {
-	pthread_mutex_lock(&m->mutex);
-	mp_control_stop(&m->ctl);
-	pthread_mutex_unlock(&m->mutex);
-
-	mp_media_wake(m);
+	struct mp_life_command command = {.kind = MP_LIFE_STOP};
+	mp_media_command(m, command);
 }
 
-/* In milliseconds of the media, counted from the file's start time like the
- * duration and seeks: the decoded timestamps of an MPEG-TS file can start
- * anywhere. */
 int64_t mp_media_get_current_time(mp_media_t *m)
 {
-	pthread_mutex_lock(&m->mutex);
-	int64_t t = mp_clock_position_ms(mp_media_get_base_pts(m), m->speed, m->start_time);
-	pthread_mutex_unlock(&m->mutex);
-	return t;
-}
-
-/* The header's duration, or the measured one where that is longer. A file
- * without a duration in its header (AV_NOPTS_VALUE) reports 0. Called with
- * m->mutex held: m->fmt is published under it (#6496), and the header values
- * with it; the context itself is not read, the media thread changes it
- * while reading packets (#6702). */
-static int64_t media_duration_locked(const mp_media_t *m)
-{
-	if (!m->fmt)
-		return 0;
-
-	return mp_clock_duration(m->header_duration, m->measured_duration);
+	struct mp_life_ctx c = {m, NULL};
+	const struct mp_life_host host = mp_life_host(&c);
+	return mp_life_current_time(&host);
 }
 
 int64_t mp_media_get_frames(mp_media_t *m)
 {
-	pthread_mutex_lock(&m->mutex);
-	if (!m->fmt) {
-		pthread_mutex_unlock(&m->mutex);
-		return 0;
-	}
-
-	if (m->header_video_stream < 0) {
-		pthread_mutex_unlock(&m->mutex);
-		blog(LOG_WARNING, "MP: Getting number of frames failed: No "
-				  "video stream in media file!");
-		return 0;
-	}
-
-	int64_t nb_frames = m->header_nb_frames;
-	AVRational avg_frame_rate = m->header_frame_rate;
-	int64_t duration = media_duration_locked(m);
-	int64_t measured_frames = m->measured_frames;
-	pthread_mutex_unlock(&m->mutex);
-
-	if (nb_frames <= 0)
-		blog(LOG_DEBUG, "MP: nb_frames not set, estimating using frame "
-				"rate and duration");
-
-	return mp_clock_frames(nb_frames, duration, avg_frame_rate.num, avg_frame_rate.den, measured_frames);
+	struct mp_life_ctx c = {m, NULL};
+	const struct mp_life_host host = mp_life_host(&c);
+	return mp_life_frames(&host);
 }
 
 int64_t mp_media_get_duration(mp_media_t *m)
 {
-	pthread_mutex_lock(&m->mutex);
-	int64_t duration = media_duration_locked(m);
-	pthread_mutex_unlock(&m->mutex);
-	return duration;
+	struct mp_life_ctx c = {m, NULL};
+	const struct mp_life_host host = mp_life_host(&c);
+	return mp_life_duration(&host);
 }
 
 void mp_media_seek(mp_media_t *m, int64_t pos)
 {
-	pthread_mutex_lock(&m->mutex);
-	mp_control_seek(&m->ctl, pos);
-	pthread_mutex_unlock(&m->mutex);
-
-	mp_media_wake(m);
+	struct mp_life_command command = {.kind = MP_LIFE_SEEK, .pos = pos};
+	mp_media_command(m, command);
 }
 
 /* File-local macros (BUILD.md): out of the next file in the unity group. */

@@ -21,6 +21,8 @@ mod frame_pump;
 mod frame_pump_parity;
 mod media_glue;
 mod media_glue_parity;
+mod media_life;
+mod media_life_parity;
 mod media_thread;
 mod media_thread_parity;
 mod open_options;

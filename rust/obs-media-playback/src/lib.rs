@@ -18,13 +18,15 @@
 //! [`frame_build`], how the media turns a decoded frame into the audio or
 //! video frame OBS takes and where it sends it (`frame-build.c.h`), through
 //! two more; [`open_seek`], the order in which the media opens its input
-//! and seeks (`open-seek.c.h`), through two more; and [`media_glue`], the
+//! and seeks (`open-seek.c.h`), through two more; [`media_glue`], the
 //! order of the media's FFmpeg glue: the packet read, the scaler check, the
 //! duration measurement and the interrupt throttle (`media-glue.c.h`),
-//! through four more. The media thread's FFmpeg calls are still C and use
-//! them through `decode.h`, `clock.h`, `frame-format.h`, `control.h`,
-//! `open-options.h`, `media-thread.h`, `frame-pump.h`, `frame-build.h`,
-//! `open-seek.h` and `media-glue.h`.
+//! through four more; and [`media_life`], the media's public lifecycle: its
+//! init, free, requests and getters (`media-life.c.h`), through one more.
+//! The media thread's FFmpeg calls are still C and use them through
+//! `decode.h`, `clock.h`, `frame-format.h`, `control.h`, `open-options.h`,
+//! `media-thread.h`, `frame-pump.h`, `frame-build.h`, `open-seek.h`,
+//! `media-glue.h` and `media-life.h`.
 //!
 //! No crate links FFmpeg. As in the media-remux port, its calls and struct
 //! layouts stay in a private C file (`decode-ffmpeg.c.h`), which [`ffi`] puts
@@ -43,6 +45,7 @@ pub mod frame_build;
 pub mod frame_format;
 pub mod frame_pump;
 pub mod media_glue;
+pub mod media_life;
 pub mod media_thread;
 pub mod open_options;
 pub mod open_seek;
