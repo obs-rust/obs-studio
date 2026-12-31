@@ -629,8 +629,9 @@ const MUX_PROTOCOL_C_REFERENCE: &str =
 /// decoder, the playback clock, the frame description, the media thread
 /// requests, its open options, the preload cache's cursor and its thread's
 /// loop, the media thread's loop, the frame pump, the frame build, the open
-/// and the seek, the FFmpeg glue's order and the public lifecycle (#7691).
-pub(crate) const MEDIA_PLAYBACK_C_GROUPS: [&str; 13] = [
+/// and the seek, the FFmpeg glue's order, the public lifecycle and the preload
+/// cache's public lifecycle and send glue (#7691).
+pub(crate) const MEDIA_PLAYBACK_C_GROUPS: [&str; 14] = [
     "decode",
     "clock",
     "frame-format",
@@ -644,6 +645,7 @@ pub(crate) const MEDIA_PLAYBACK_C_GROUPS: [&str; 13] = [
     "open-seek",
     "media-glue",
     "media-life",
+    "cache-life",
 ];
 
 pub fn build_ffmpeg(

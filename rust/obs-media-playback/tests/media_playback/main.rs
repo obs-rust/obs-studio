@@ -1,6 +1,8 @@
 //! obs-media-playback tests: a module of the core category binary
 //! (`obs-tests-core`, rust/obs-data/tests/core.rs), not a binary of its own.
 
+mod cache_life;
+mod cache_life_parity;
 mod cache_thread;
 mod cache_thread_parity;
 mod clock;

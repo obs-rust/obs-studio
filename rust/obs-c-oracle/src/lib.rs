@@ -136,6 +136,7 @@ pub mod ipc_pipe_server;
 pub mod key_combination_host_posix;
 pub mod lexer;
 pub mod lzw;
+pub mod media_cache_life;
 pub mod media_cache_thread;
 pub mod media_clock;
 pub mod media_control;
