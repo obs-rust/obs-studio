@@ -25,6 +25,9 @@ extern bool mp_media_reset(mp_media_t *m);
 
 static int64_t base_sys_ts = 0;
 
+_Static_assert(MP_CLOCK_NO_PTS == AV_NOPTS_VALUE, "AV_NOPTS_VALUE");
+_Static_assert(MP_CACHE_AUDIO_PLANES == MAX_AV_PLANES, "MAX_AV_PLANES");
+
 /* Every timing decision of the cache thread is in clock.h and cursor.h
  * (#7691): the same clock as media.c's, and the cursor over the cached
  * frames. */
@@ -197,38 +200,340 @@ bool mp_cache_decode(mp_cache_t *c)
 	return mp_frame_pump_decode_all(&host);
 }
 
-static void seek_to(mp_cache_t *c, int64_t pos)
+/* The public lifecycle and the send glue (cache-life.h) call the cache
+ * through these: c is the cache, info the caller's (mp_cache_init() only). */
+struct mp_cache_life_ctx {
+	mp_cache_t *c;
+	const struct mp_media_info *info;
+};
+
+static void *mp_cache_thread_start(void *opaque);
+static void fill_video(void *data, struct obs_source_frame *frame);
+static void fill_audio(void *data, struct obs_source_audio *audio);
+
+static inline mp_cache_t *life_cache(void *opaque)
 {
-	struct mp_cache_frames f = mp_cache_frames(c);
-
-	pthread_mutex_lock(&c->mutex);
-	bool valid = mp_cache_cursor_seek(&c->cur, &f, pos, c->media_duration, c->speed);
-	pthread_mutex_unlock(&c->mutex);
-
-	if (!valid)
-		blog(LOG_WARNING, "MP: Invalid seek position");
+	return ((struct mp_cache_life_ctx *)opaque)->c;
 }
 
-static void mp_cache_next_video(mp_cache_t *c, bool preload)
+static void life_init_mutex_value(void *opaque)
 {
+	pthread_mutex_init_value(&life_cache(opaque)->mutex);
+}
+
+static bool life_init_media(void *opaque, struct mp_cache_inner inner)
+{
+	struct mp_cache_life_ctx *ctx = opaque;
+	mp_cache_t *c = ctx->c;
+	struct mp_media_info info2 = *ctx->info;
+
+	if (inner.fill_callbacks) {
+		info2.opaque = c;
+		info2.v_cb = fill_video;
+		info2.a_cb = fill_audio;
+	}
+	if (!inner.keep_preload_cb)
+		info2.v_preload_cb = NULL;
+	if (!inner.keep_seek_cb)
+		info2.v_seek_cb = NULL;
+	if (!inner.keep_stop_cb)
+		info2.stop_cb = NULL;
+	info2.full_decode = inner.full_decode;
+
+	return mp_media_init(&c->m, &info2);
+}
+
+static bool life_open_media(void *opaque)
+{
+	return mp_media_init2(&life_cache(opaque)->m);
+}
+
+static void life_keep_callbacks(void *opaque)
+{
+	struct mp_cache_life_ctx *ctx = opaque;
+	mp_cache_t *c = ctx->c;
+	const struct mp_media_info *info = ctx->info;
+
+	c->opaque = info->opaque;
+	c->v_cb = info->v_cb;
+	c->a_cb = info->a_cb;
+	c->stop_cb = info->stop_cb;
+	c->ffmpeg_options = info->ffmpeg_options;
+	c->v_seek_cb = info->v_seek_cb;
+	c->v_preload_cb = info->v_preload_cb;
+	c->request_preload = info->request_preload;
+	c->speed = info->speed;
+}
+
+static struct mp_cache_media life_media(void *opaque)
+{
+	const mp_media_t *m = &life_cache(opaque)->m;
+	struct mp_cache_media media = {
+		.duration = m->fmt->duration,
+		.has_video = m->has_video,
+		.has_audio = m->has_audio,
+	};
+	return media;
+}
+
+static void life_keep_media(void *opaque, struct mp_cache_media media)
+{
+	mp_cache_t *c = life_cache(opaque);
+
+	c->media_duration = media.duration;
+	c->has_video = media.has_video;
+	c->has_audio = media.has_audio;
+}
+
+static void life_start_clock(void *opaque)
+{
+	UNUSED_PARAMETER(opaque);
+
+	if (!base_sys_ts)
+		base_sys_ts = (int64_t)os_gettime_ns();
+}
+
+static bool life_init_mutex(void *opaque)
+{
+	return pthread_mutex_init(&life_cache(opaque)->mutex, NULL) == 0;
+}
+
+static bool life_init_sem(void *opaque)
+{
+	return os_sem_init(&life_cache(opaque)->sem, 0) == 0;
+}
+
+static bool life_init_wake(void *opaque)
+{
+	return os_event_init(&life_cache(opaque)->wake, OS_EVENT_TYPE_AUTO) == 0;
+}
+
+static void life_log_failed(void *opaque, int failure)
+{
+	UNUSED_PARAMETER(opaque);
+
+	switch (failure) {
+	case MP_LIFE_NO_MUTEX:
+		blog(LOG_WARNING, "MP: Failed to init mutex");
+		break;
+	case MP_LIFE_NO_SEMAPHORE:
+		blog(LOG_WARNING, "MP: Failed to init semaphore");
+		break;
+	case MP_LIFE_NO_WAKE:
+		blog(LOG_WARNING, "MP: Failed to init wake event");
+		break;
+	default:
+		blog(LOG_WARNING, "MP: Could not create media thread");
+		break;
+	}
+}
+
+static void life_copy_source(void *opaque)
+{
+	struct mp_cache_life_ctx *ctx = opaque;
+	mp_cache_t *c = ctx->c;
+	const struct mp_media_info *info = ctx->info;
+
+	c->path = info->path ? bstrdup(info->path) : NULL;
+	c->format_name = info->format ? bstrdup(info->format) : NULL;
+}
+
+static bool life_create_thread(void *opaque)
+{
+	mp_cache_t *c = life_cache(opaque);
+	return pthread_create(&c->thread, NULL, mp_cache_thread_start, c) == 0;
+}
+
+static void life_set_thread_valid(void *opaque)
+{
+	life_cache(opaque)->thread_valid = true;
+}
+
+static void life_lock(void *opaque)
+{
+	pthread_mutex_lock(&life_cache(opaque)->mutex);
+}
+
+static void life_unlock(void *opaque)
+{
+	pthread_mutex_unlock(&life_cache(opaque)->mutex);
+}
+
+static void life_wake(void *opaque)
+{
+	mp_cache_wake(life_cache(opaque));
+}
+
+static void life_control(void *opaque, struct mp_life_command command)
+{
+	struct mp_media_control *ctl = &life_cache(opaque)->ctl;
+
+	switch (command.kind) {
+	case MP_LIFE_PLAY:
+		mp_control_play(ctl, command.looping, command.reconnecting);
+		break;
+	case MP_LIFE_PLAY_PAUSE:
+		mp_control_play_pause(ctl, command.pause);
+		break;
+	case MP_LIFE_PRELOAD:
+		mp_control_preload_frame(ctl);
+		break;
+	case MP_LIFE_STOP:
+		mp_control_stop(ctl);
+		break;
+	case MP_LIFE_SEEK:
+		mp_control_seek(ctl, command.pos);
+		break;
+	default:
+		mp_control_kill(ctl);
+		break;
+	}
+}
+
+static struct mp_life_preload life_preload(void *opaque)
+{
+	const mp_cache_t *c = life_cache(opaque);
+	struct mp_life_preload p = {
+		.request_preload = c->request_preload,
+		.thread_valid = c->thread_valid,
+		.has_preload_cb = c->v_preload_cb != NULL,
+	};
+	return p;
+}
+
+static bool life_thread_valid(void *opaque)
+{
+	return life_cache(opaque)->thread_valid;
+}
+
+static void life_join(void *opaque)
+{
+	pthread_join(life_cache(opaque)->thread, NULL);
+}
+
+static void life_free_media(void *opaque)
+{
+	mp_media_free(&life_cache(opaque)->m);
+}
+
+static size_t life_video_count(void *opaque)
+{
+	return life_cache(opaque)->video_frames.num;
+}
+
+static void life_free_video_frame(void *opaque, size_t index)
+{
+	obs_source_frame_free(&life_cache(opaque)->video_frames.array[index]);
+}
+
+static size_t life_audio_count(void *opaque)
+{
+	return life_cache(opaque)->audio_segments.num;
+}
+
+static void life_free_audio_segment(void *opaque, size_t index)
+{
+	struct obs_source_audio *a = &life_cache(opaque)->audio_segments.array[index];
+	bfree((void *)(uintptr_t)a->data[0]);
+}
+
+static void life_free_arrays(void *opaque)
+{
+	mp_cache_t *c = life_cache(opaque);
+
+	da_free(c->video_frames);
+	da_free(c->audio_segments);
+}
+
+static void life_free_strings(void *opaque)
+{
+	mp_cache_t *c = life_cache(opaque);
+
+	bfree(c->path);
+	bfree(c->format_name);
+}
+
+static void life_destroy_mutex(void *opaque)
+{
+	pthread_mutex_destroy(&life_cache(opaque)->mutex);
+}
+
+static void life_destroy_sem(void *opaque)
+{
+	os_sem_destroy(life_cache(opaque)->sem);
+}
+
+static bool life_has_wake(void *opaque)
+{
+	return life_cache(opaque)->wake != NULL;
+}
+
+static void life_destroy_wake(void *opaque)
+{
+	os_event_destroy(life_cache(opaque)->wake);
+}
+
+static void life_clear(void *opaque)
+{
+	mp_cache_t *c = life_cache(opaque);
+	memset(c, 0, sizeof(*c));
+}
+
+static struct mp_cache_position life_position(void *opaque)
+{
+	mp_cache_t *c = life_cache(opaque);
+	struct mp_cache_position p = {
+		.base_pts = mp_cache_get_base_pts(c),
+		.speed = c->speed,
+	};
+	return p;
+}
+
+static int64_t life_frames(void *opaque)
+{
+	return (int64_t)life_cache(opaque)->video_frames.num;
+}
+
+static int64_t life_duration(void *opaque)
+{
+	return life_cache(opaque)->media_duration;
+}
+
+static struct mp_cache_next life_next_video(void *opaque, bool preload)
+{
+	mp_cache_t *c = life_cache(opaque);
 	struct mp_cache_frames f = mp_cache_frames(c);
-	struct mp_cache_next next =
-		mp_cache_cursor_next_video(&c->cur, &f, preload, c->v_seek_cb != NULL, c->request_preload, base_sys_ts);
 
-	if (next.send == MP_CACHE_SEND_NONE)
-		return;
+	return mp_cache_cursor_next_video(&c->cur, &f, preload, c->v_seek_cb != NULL, c->request_preload, base_sys_ts);
+}
 
+static struct mp_cache_next life_next_audio(void *opaque)
+{
+	mp_cache_t *c = life_cache(opaque);
+	struct mp_cache_frames f = mp_cache_frames(c);
+
+	return mp_cache_cursor_next_audio(&c->cur, &f, base_sys_ts);
+}
+
+static bool life_has_video_cb(void *opaque)
+{
+	return life_cache(opaque)->v_cb != NULL;
+}
+
+static bool life_has_audio_cb(void *opaque)
+{
+	return life_cache(opaque)->a_cb != NULL;
+}
+
+static void life_send_video(void *opaque, struct mp_cache_next next)
+{
+	mp_cache_t *c = life_cache(opaque);
 	struct obs_source_frame dup = c->video_frames.array[next.index];
 	dup.timestamp = next.timestamp;
 
 	switch (next.send) {
 	case MP_CACHE_SEND_FRAME:
-		if (c->v_cb)
-			c->v_cb(c->opaque, &dup);
-
-		pthread_mutex_lock(&c->mutex);
-		mp_cache_cursor_video_sent(&c->cur, &f);
-		pthread_mutex_unlock(&c->mutex);
+		c->v_cb(c->opaque, &dup);
 		break;
 	case MP_CACHE_SEND_SEEK:
 		c->v_seek_cb(c->opaque, &dup);
@@ -241,22 +546,118 @@ static void mp_cache_next_video(mp_cache_t *c, bool preload)
 	}
 }
 
-static void mp_cache_next_audio(mp_cache_t *c)
+static void life_send_audio(void *opaque, struct mp_cache_next next)
 {
-	struct mp_cache_frames f = mp_cache_frames(c);
-	struct mp_cache_next next = mp_cache_cursor_next_audio(&c->cur, &f, base_sys_ts);
-
-	if (next.send != MP_CACHE_SEND_FRAME)
-		return;
-
+	mp_cache_t *c = life_cache(opaque);
 	struct obs_source_audio dup = c->audio_segments.array[next.index];
 	dup.timestamp = next.timestamp;
-	if (c->a_cb)
-		c->a_cb(c->opaque, &dup);
 
-	pthread_mutex_lock(&c->mutex);
+	c->a_cb(c->opaque, &dup);
+}
+
+static void life_video_sent(void *opaque)
+{
+	mp_cache_t *c = life_cache(opaque);
+	struct mp_cache_frames f = mp_cache_frames(c);
+
+	mp_cache_cursor_video_sent(&c->cur, &f);
+}
+
+static void life_audio_sent(void *opaque)
+{
+	mp_cache_t *c = life_cache(opaque);
+	struct mp_cache_frames f = mp_cache_frames(c);
+
 	mp_cache_cursor_audio_sent(&c->cur, &f);
-	pthread_mutex_unlock(&c->mutex);
+}
+
+static bool life_seek(void *opaque, int64_t pos)
+{
+	mp_cache_t *c = life_cache(opaque);
+	struct mp_cache_frames f = mp_cache_frames(c);
+
+	return mp_cache_cursor_seek(&c->cur, &f, pos, c->media_duration, c->speed);
+}
+
+static void life_log_invalid_seek(void *opaque)
+{
+	UNUSED_PARAMETER(opaque);
+	blog(LOG_WARNING, "MP: Invalid seek position");
+}
+
+static struct mp_cache_life_host mp_cache_life_host(struct mp_cache_life_ctx *ctx)
+{
+	struct mp_cache_life_host h = {
+		.opaque = ctx,
+		.init_mutex_value = life_init_mutex_value,
+		.init_media = life_init_media,
+		.open_media = life_open_media,
+		.keep_callbacks = life_keep_callbacks,
+		.media = life_media,
+		.keep_media = life_keep_media,
+		.start_clock = life_start_clock,
+		.init_mutex = life_init_mutex,
+		.init_sem = life_init_sem,
+		.init_wake = life_init_wake,
+		.log_failed = life_log_failed,
+		.copy_source = life_copy_source,
+		.create_thread = life_create_thread,
+		.set_thread_valid = life_set_thread_valid,
+		.lock = life_lock,
+		.unlock = life_unlock,
+		.wake = life_wake,
+		.control = life_control,
+		.preload = life_preload,
+		.thread_valid = life_thread_valid,
+		.join = life_join,
+		.free_media = life_free_media,
+		.video_count = life_video_count,
+		.free_video_frame = life_free_video_frame,
+		.audio_count = life_audio_count,
+		.free_audio_segment = life_free_audio_segment,
+		.free_arrays = life_free_arrays,
+		.free_strings = life_free_strings,
+		.destroy_mutex = life_destroy_mutex,
+		.destroy_sem = life_destroy_sem,
+		.has_wake = life_has_wake,
+		.destroy_wake = life_destroy_wake,
+		.clear = life_clear,
+		.position = life_position,
+		.frames = life_frames,
+		.duration = life_duration,
+		.next_video = life_next_video,
+		.next_audio = life_next_audio,
+		.has_video_cb = life_has_video_cb,
+		.has_audio_cb = life_has_audio_cb,
+		.send_video = life_send_video,
+		.send_audio = life_send_audio,
+		.video_sent = life_video_sent,
+		.audio_sent = life_audio_sent,
+		.seek = life_seek,
+		.log_invalid_seek = life_log_invalid_seek,
+	};
+	return h;
+}
+
+static void seek_to(mp_cache_t *c, int64_t pos)
+{
+	struct mp_cache_life_ctx ctx = {c, NULL};
+	const struct mp_cache_life_host host = mp_cache_life_host(&ctx);
+	mp_cache_life_seek_to(&host, pos);
+}
+
+static void mp_cache_next_video(mp_cache_t *c, bool preload)
+{
+	struct mp_cache_life_ctx ctx = {c, NULL};
+	const struct mp_cache_life_host host = mp_cache_life_host(&ctx);
+	mp_cache_life_send_video(&host, preload);
+}
+
+static void mp_cache_next_audio(mp_cache_t *c)
+{
+	struct mp_cache_life_ctx ctx = {c, NULL};
+	const struct mp_cache_life_host host = mp_cache_life_host(&ctx);
+	mp_cache_life_send_audio(&host);
 }
 
 /* The steps the thread's loop (cache-thread.h) calls. */
@@ -518,22 +919,17 @@ static void fill_audio(void *data, struct obs_source_audio *audio)
 	dup.timestamp = cache_timestamp(c, audio->timestamp);
 
 	size_t size = get_total_audio_size(dup.format, dup.speakers, dup.frames);
-	dup.data[0] = bmalloc(size);
+	uint8_t *out = bmalloc(size);
+	dup.data[0] = out;
 
-	size_t planes = get_audio_planes(dup.format, dup.speakers);
-	if (planes > 1) {
-		size = get_audio_bytes_per_channel(dup.format) * dup.frames;
-		uint8_t *out = (uint8_t *)(uintptr_t)dup.data[0];
+	struct mp_cache_audio_layout layout = mp_cache_life_audio_layout(
+		get_audio_planes(dup.format, dup.speakers), size, get_audio_bytes_per_channel(dup.format), dup.frames);
 
-		for (size_t i = 0; i < planes; i++) {
-			if (i > 0)
-				dup.data[i] = out;
+	for (size_t i = 0; i < layout.planes; i++) {
+		if (i > 0)
+			dup.data[i] = out + layout.offset[i];
 
-			memcpy(out, audio->data[i], size);
-			out += size;
-		}
-	} else {
-		memcpy((uint8_t *)(uintptr_t)dup.data[0], audio->data[0], size);
+		memcpy(out + layout.offset[i], audio->data[i], layout.size[i]);
 	}
 
 	c->final_a_duration = c->m.a.last_duration;
@@ -541,93 +937,11 @@ static void fill_audio(void *data, struct obs_source_audio *audio)
 	da_push_back(c->audio_segments, &dup);
 }
 
-static inline bool mp_cache_init_internal(mp_cache_t *c, const struct mp_media_info *info)
-{
-	if (pthread_mutex_init(&c->mutex, NULL) != 0) {
-		blog(LOG_WARNING, "MP: Failed to init mutex");
-		return false;
-	}
-	if (os_sem_init(&c->sem, 0) != 0) {
-		blog(LOG_WARNING, "MP: Failed to init semaphore");
-		return false;
-	}
-	if (os_event_init(&c->wake, OS_EVENT_TYPE_AUTO) != 0) {
-		blog(LOG_WARNING, "MP: Failed to init wake event");
-		return false;
-	}
-
-	c->path = info->path ? bstrdup(info->path) : NULL;
-	c->format_name = info->format ? bstrdup(info->format) : NULL;
-
-	if (pthread_create(&c->thread, NULL, mp_cache_thread_start, c) != 0) {
-		blog(LOG_WARNING, "MP: Could not create media thread");
-		return false;
-	}
-
-	c->thread_valid = true;
-	return true;
-}
-
 bool mp_cache_init(mp_cache_t *c, const struct mp_media_info *info)
 {
-	struct mp_media_info info2 = *info;
-
-	info2.opaque = c;
-	info2.v_cb = fill_video;
-	info2.a_cb = fill_audio;
-	info2.v_preload_cb = NULL;
-	info2.v_seek_cb = NULL;
-	info2.stop_cb = NULL;
-	info2.full_decode = true;
-
-	mp_media_t *m = &c->m;
-
-	pthread_mutex_init_value(&c->mutex);
-
-	if (!mp_media_init(m, &info2)) {
-		mp_cache_free(c);
-		return false;
-	}
-	if (!mp_media_init2(m)) {
-		mp_cache_free(c);
-		return false;
-	}
-
-	c->opaque = info->opaque;
-	c->v_cb = info->v_cb;
-	c->a_cb = info->a_cb;
-	c->stop_cb = info->stop_cb;
-	c->ffmpeg_options = info->ffmpeg_options;
-	c->v_seek_cb = info->v_seek_cb;
-	c->v_preload_cb = info->v_preload_cb;
-	c->request_preload = info->request_preload;
-	c->speed = info->speed;
-	c->media_duration = m->fmt->duration != AV_NOPTS_VALUE ? m->fmt->duration : 0;
-
-	c->has_video = m->has_video;
-	c->has_audio = m->has_audio;
-
-	if (!base_sys_ts)
-		base_sys_ts = (int64_t)os_gettime_ns();
-
-	if (!mp_cache_init_internal(c, info)) {
-		mp_cache_free(c);
-		return false;
-	}
-
-	return true;
-}
-
-static void mp_kill_thread(mp_cache_t *c)
-{
-	if (c->thread_valid) {
-		pthread_mutex_lock(&c->mutex);
-		mp_control_kill(&c->ctl);
-		pthread_mutex_unlock(&c->mutex);
-		mp_cache_wake(c);
-
-		pthread_join(c->thread, NULL);
-	}
+	struct mp_cache_life_ctx ctx = {c, info};
+	const struct mp_cache_life_host host = mp_cache_life_host(&ctx);
+	return mp_cache_life_init(&host);
 }
 
 void mp_cache_free(mp_cache_t *c)
@@ -635,29 +949,16 @@ void mp_cache_free(mp_cache_t *c)
 	if (!c)
 		return;
 
-	mp_cache_stop(c);
-	mp_kill_thread(c);
+	struct mp_cache_life_ctx ctx = {c, NULL};
+	const struct mp_cache_life_host host = mp_cache_life_host(&ctx);
+	mp_cache_life_free(&host);
+}
 
-	mp_media_free(&c->m);
-
-	for (size_t i = 0; i < c->video_frames.num; i++) {
-		struct obs_source_frame *f = &c->video_frames.array[i];
-		obs_source_frame_free(f);
-	}
-	for (size_t i = 0; i < c->audio_segments.num; i++) {
-		struct obs_source_audio *a = &c->audio_segments.array[i];
-		bfree((void *)(uintptr_t)a->data[0]);
-	}
-	da_free(c->video_frames);
-	da_free(c->audio_segments);
-
-	bfree(c->path);
-	bfree(c->format_name);
-	pthread_mutex_destroy(&c->mutex);
-	os_sem_destroy(c->sem);
-	if (c->wake)
-		os_event_destroy(c->wake);
-	memset(c, 0, sizeof(*c));
+static void mp_cache_command(mp_cache_t *c, struct mp_life_command command)
+{
+	struct mp_cache_life_ctx ctx = {c, NULL};
+	const struct mp_cache_life_host host = mp_cache_life_host(&ctx);
+	mp_cache_life_command(&host, command);
 }
 
 void mp_cache_play(mp_cache_t *c, bool loop)
@@ -665,70 +966,52 @@ void mp_cache_play(mp_cache_t *c, bool loop)
 	/* A play while playing restarts the cache. A stop the thread has not
 	 * handled yet still resets it, but playback starts again, so it must not
 	 * report that it stopped. */
-	pthread_mutex_lock(&c->mutex);
-	mp_control_play(&c->ctl, loop, false);
-	pthread_mutex_unlock(&c->mutex);
-
-	mp_cache_wake(c);
+	struct mp_life_command command = {.kind = MP_LIFE_PLAY, .looping = loop, .reconnecting = false};
+	mp_cache_command(c, command);
 }
 
 void mp_cache_play_pause(mp_cache_t *c, bool pause)
 {
-	pthread_mutex_lock(&c->mutex);
-	mp_control_play_pause(&c->ctl, pause);
-	pthread_mutex_unlock(&c->mutex);
-
-	mp_cache_wake(c);
+	struct mp_life_command command = {.kind = MP_LIFE_PLAY_PAUSE, .pause = pause};
+	mp_cache_command(c, command);
 }
 
 void mp_cache_stop(mp_cache_t *c)
 {
-	pthread_mutex_lock(&c->mutex);
-	mp_control_stop(&c->ctl);
-	pthread_mutex_unlock(&c->mutex);
-
-	mp_cache_wake(c);
+	struct mp_life_command command = {.kind = MP_LIFE_STOP};
+	mp_cache_command(c, command);
 }
 
 void mp_cache_preload_frame(mp_cache_t *c)
 {
-	if (c->request_preload && c->thread_valid && c->v_preload_cb) {
-		pthread_mutex_lock(&c->mutex);
-		mp_control_preload_frame(&c->ctl);
-		pthread_mutex_unlock(&c->mutex);
-		mp_cache_wake(c);
-	}
+	struct mp_cache_life_ctx ctx = {c, NULL};
+	const struct mp_cache_life_host host = mp_cache_life_host(&ctx);
+	mp_cache_life_preload_frame(&host);
 }
 
 int64_t mp_cache_get_current_time(mp_cache_t *c)
 {
-	pthread_mutex_lock(&c->mutex);
-	int64_t t = mp_cache_get_base_pts(c) * (int64_t)c->speed / 100000000LL;
-	pthread_mutex_unlock(&c->mutex);
-	return t;
+	struct mp_cache_life_ctx ctx = {c, NULL};
+	const struct mp_cache_life_host host = mp_cache_life_host(&ctx);
+	return mp_cache_life_current_time(&host);
 }
 
 void mp_cache_seek(mp_cache_t *c, int64_t pos)
 {
-	pthread_mutex_lock(&c->mutex);
-	mp_control_seek(&c->ctl, pos);
-	pthread_mutex_unlock(&c->mutex);
-
-	mp_cache_wake(c);
+	struct mp_life_command command = {.kind = MP_LIFE_SEEK, .pos = pos};
+	mp_cache_command(c, command);
 }
 
 int64_t mp_cache_get_frames(mp_cache_t *c)
 {
-	pthread_mutex_lock(&c->mutex);
-	int64_t frames = (int64_t)c->video_frames.num;
-	pthread_mutex_unlock(&c->mutex);
-	return frames;
+	struct mp_cache_life_ctx ctx = {c, NULL};
+	const struct mp_cache_life_host host = mp_cache_life_host(&ctx);
+	return mp_cache_life_frames(&host);
 }
 
 int64_t mp_cache_get_duration(mp_cache_t *c)
 {
-	pthread_mutex_lock(&c->mutex);
-	int64_t duration = c->media_duration;
-	pthread_mutex_unlock(&c->mutex);
-	return duration;
+	struct mp_cache_life_ctx ctx = {c, NULL};
+	const struct mp_cache_life_host host = mp_cache_life_host(&ctx);
+	return mp_cache_life_duration(&host);
 }

@@ -13,8 +13,9 @@ find_package(FFmpeg 8.0 REQUIRED avcodec avdevice avutil avformat)
 # (media-playback/frame-pump.h), the frame build
 # (media-playback/frame-build.h), the open and the seek
 # (media-playback/open-seek.h), the FFmpeg glue's order
-# (media-playback/media-glue.h) and the public lifecycle
-# (media-playback/media-life.h), #7691. The hybrid backend links the Rust
+# (media-playback/media-glue.h), the public lifecycle
+# (media-playback/media-life.h) and the preload cache's public lifecycle
+# (media-playback/cache-life.h), #7691. The hybrid backend links the Rust
 # port and the C file with the decoder's FFmpeg calls; the C backend compiles
 # the originals. Both are INTERFACE sources, as the rest of
 # this library, so the unchanged tests get whichever backend is built.
@@ -52,6 +53,7 @@ else()
       build/media-playback.open-seek+.h.c
       build/media-playback.media-glue+.h.c
       build/media-playback.media-life+.h.c
+      build/media-playback.cache-life+.h.c
   )
 endif()
 
@@ -67,6 +69,7 @@ target_sources(
     build/media-playback.cache+.h.c
     build/media-playback.core+.h.c
     media-playback/cache.h
+    media-playback/cache-life.h
     media-playback/cache-thread.h
     media-playback/clock.h
     media-playback/closest-format.h

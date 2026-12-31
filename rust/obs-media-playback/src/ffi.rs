@@ -5,10 +5,12 @@
 //! playback cursor (`cursor.h`), its thread's loop (`cache-thread.h`), the
 //! media thread's loop (`media-thread.h`), the frame pump (`frame-pump.h`),
 //! the frame build (`frame-build.h`), the open and the seek
-//! (`open-seek.h`), the FFmpeg glue's order (`media-glue.h`) and the
-//! public lifecycle (`media-life.h`), which
+//! (`open-seek.h`), the FFmpeg glue's order (`media-glue.h`), the
+//! public lifecycle (`media-life.h`) and the preload cache's public
+//! lifecycle and send glue (`cache-life.h`), which
 //! `media.c.h` and `cache.c.h` call in the hybrid build.
 
+pub mod cache_life;
 pub mod cache_thread;
 pub mod clock;
 pub mod control;

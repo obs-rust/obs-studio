@@ -21,12 +21,15 @@
 //! and seeks (`open-seek.c.h`), through two more; [`media_glue`], the
 //! order of the media's FFmpeg glue: the packet read, the scaler check, the
 //! duration measurement and the interrupt throttle (`media-glue.c.h`),
-//! through four more; and [`media_life`], the media's public lifecycle: its
-//! init, free, requests and getters (`media-life.c.h`), through one more.
+//! through four more; [`media_life`], the media's public lifecycle: its
+//! init, free, requests and getters (`media-life.c.h`), through one more;
+//! and [`cache_life`], the preload cache's public lifecycle and send glue:
+//! its init, free, requests and getters, the dispatch of its next frames and
+//! the plane layout of its audio (`cache-life.c.h`), through one more.
 //! The media thread's FFmpeg calls are still C and use them through
 //! `decode.h`, `clock.h`, `frame-format.h`, `control.h`, `open-options.h`,
 //! `media-thread.h`, `frame-pump.h`, `frame-build.h`, `open-seek.h`,
-//! `media-glue.h` and `media-life.h`.
+//! `media-glue.h`, `media-life.h` and `cache-life.h`.
 //!
 //! No crate links FFmpeg. As in the media-remux port, its calls and struct
 //! layouts stay in a private C file (`decode-ffmpeg.c.h`), which [`ffi`] puts
@@ -34,6 +37,7 @@
 
 #![deny(unsafe_code)]
 
+pub mod cache_life;
 pub mod cache_thread;
 pub mod clock;
 pub mod control;

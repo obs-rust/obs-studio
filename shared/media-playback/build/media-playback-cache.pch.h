@@ -12,6 +12,7 @@
 #include "media-playback/media-playback.h"
 #include "media-playback/cache.h"
 #include "media-playback/cache-thread.h"
+#include "media-playback/cache-life.h"
 #include "media-playback/frame-pump.h"
 #include "media-playback/clock.h"
 #include "media-playback/media.h"
