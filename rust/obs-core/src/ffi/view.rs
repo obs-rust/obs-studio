@@ -67,6 +67,12 @@ unsafe extern "C" {
     fn obs_view_detach_outputs_output_next(output: *mut c_void) -> *mut c_void;
     fn obs_view_detach_outputs_output_video(output: *const c_void) -> *mut c_void;
     fn obs_view_detach_outputs_output_set_video(output: *mut c_void, video: *mut c_void);
+    fn obs_view_detach_outputs_encoders_lock();
+    fn obs_view_detach_outputs_encoders_unlock();
+    fn obs_view_detach_outputs_encoder_first() -> *mut c_void;
+    fn obs_view_detach_outputs_encoder_next(encoder: *mut c_void) -> *mut c_void;
+    fn obs_view_detach_outputs_encoder_media(encoder: *const c_void) -> *mut c_void;
+    fn obs_view_detach_outputs_encoder_set_media(encoder: *mut c_void, media: *mut c_void);
 
     fn obs_source_get_ref(source: *mut c_void) -> *mut c_void;
     fn obs_source_release(source: *mut c_void);
@@ -374,6 +380,24 @@ impl Host for LibobsHost {
     }
     fn output_set_video(&self, output: Handle, video: Handle) {
         unsafe { obs_view_detach_outputs_output_set_video(p(output), p(video)) }
+    }
+    fn encoders_lock(&self) {
+        unsafe { obs_view_detach_outputs_encoders_lock() }
+    }
+    fn encoders_unlock(&self) {
+        unsafe { obs_view_detach_outputs_encoders_unlock() }
+    }
+    fn encoder_first(&self) -> Handle {
+        unsafe { h(obs_view_detach_outputs_encoder_first()) }
+    }
+    fn encoder_next(&self, encoder: Handle) -> Handle {
+        unsafe { h(obs_view_detach_outputs_encoder_next(p(encoder))) }
+    }
+    fn encoder_media(&self, encoder: Handle) -> Handle {
+        unsafe { h(obs_view_detach_outputs_encoder_media(p(encoder))) }
+    }
+    fn encoder_set_media(&self, encoder: Handle, media: Handle) {
+        unsafe { obs_view_detach_outputs_encoder_set_media(p(encoder), p(media)) }
     }
     fn mix_info(&self, index: usize) -> Handle {
         unsafe { h(obs_view_mix_info(index)) }

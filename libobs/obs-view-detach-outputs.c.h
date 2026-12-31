@@ -17,11 +17,12 @@
 
 #include "libobs/build/libobs.pch.h"
 
-/* obs_view_remove()'s first step (#6487, #7015): detach every output that
- * holds one of the view's video_t, on the caller's thread, while the mixes
- * are still listed and alive. The graphics thread frees a view-less mix
- * later; clearing output->video there raced the caller's reads of it. The
- * two mutexes are taken one after the other, never nested. */
+/* obs_view_remove()'s first step (#6487, #7015): detach every output and
+ * every encoder that holds one of the view's video_t, on the caller's
+ * thread, while the mixes are still listed and alive. The graphics thread
+ * frees a view-less mix later; clearing output->video there raced the
+ * caller's reads of it, and an encoder kept the freed pointer (#7707). The
+ * mutexes are taken one after the other, never nested. */
 void obs_view_detach_outputs(struct obs_view *view)
 {
 	DARRAY(video_t *) videos;
@@ -47,6 +48,18 @@ void obs_view_detach_outputs(struct obs_view *view)
 			}
 		}
 		pthread_mutex_unlock(&obs->data.outputs_mutex);
+
+		pthread_mutex_lock(&obs->data.encoders_mutex);
+		for (struct obs_encoder *encoder = obs->data.first_encoder; encoder;
+		     encoder = (struct obs_encoder *)encoder->context.next) {
+			for (size_t i = 0; i < videos.num; i++) {
+				if (encoder->media == videos.array[i]) {
+					encoder->media = NULL;
+					break;
+				}
+			}
+		}
+		pthread_mutex_unlock(&obs->data.encoders_mutex);
 	}
 
 	da_free(videos);
