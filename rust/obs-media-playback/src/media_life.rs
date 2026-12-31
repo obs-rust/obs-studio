@@ -13,6 +13,8 @@
 //! in `media.c.h`, which implements it for the hybrid build through a C table
 //! (see [`crate::ffi::media_life`]).
 
+use crate::clock;
+
 /// `struct mp_life_options`: what [`normalize`] reads of
 /// `struct mp_media_info`.
 #[repr(C)]
@@ -177,51 +179,162 @@ pub trait LifeHost {
     fn log_estimate(&mut self);
 }
 
-/// `mp_life_normalize()`: `mp_media_init()`'s option rules. Stub (RED).
+/// `mp_life_normalize()`: `mp_media_init()`'s option rules.
 #[must_use]
 pub const fn normalize(options: LifeOptions) -> LifeSettings {
-    let _ = options;
+    let speed = if !options.is_local_file || options.speed < 1 || options.speed > 200 {
+        100
+    } else {
+        options.speed
+    };
     LifeSettings {
-        speed: 0,
-        measure_duration: false,
+        speed,
+        measure_duration: options.measure_duration && options.is_local_file && !options.full_decode,
     }
 }
 
-/// `mp_life_init()` (`mp_media_init()`). Stub (RED).
+/// `mp_media_init_internal()`: the mutex, the semaphore, the wake event, the
+/// source, then the thread (none for a full decode).
+fn init_internal<H: LifeHost>(host: &mut H, options: &LifeOptions) -> bool {
+    if !host.init_mutex() {
+        host.log_failed(NO_MUTEX);
+        return false;
+    }
+    if !host.init_sem() {
+        host.log_failed(NO_SEMAPHORE);
+        return false;
+    }
+    if !host.init_wake() {
+        host.log_failed(NO_WAKE);
+        return false;
+    }
+
+    host.copy_source();
+
+    if options.full_decode {
+        return true;
+    }
+
+    if !host.create_thread() {
+        host.log_failed(NO_THREAD);
+        return false;
+    }
+
+    host.set_thread_valid();
+    true
+}
+
+/// `mp_life_init()` (`mp_media_init()`): sets the media up and starts its
+/// thread; on a failure releases it again ([`free`]) and gives `false`.
 pub fn init<H: LifeHost>(host: &mut H) -> bool {
-    let _ = host;
-    false
+    let options = host.options();
+
+    host.prepare(normalize(options));
+    host.register_ffmpeg();
+    host.start_clock();
+
+    if !init_internal(host, &options) {
+        free(host);
+        return false;
+    }
+
+    true
 }
 
-/// `mp_life_command()`. Stub (RED).
+/// `mp_life_command()`: the request under the mutex, then the wake.
 pub fn command<H: LifeHost>(host: &mut H, command: LifeCommand) {
-    let _ = (host, command);
+    host.lock();
+    host.control(command);
+    host.unlock();
+
+    host.wake();
 }
 
-/// `mp_life_free()` (`mp_media_free()`). Stub (RED).
+/// `mp_life_free()` (`mp_media_free()`): stops and ends the media thread
+/// (only a thread that was started is joined), then releases the media.
 pub fn free<H: LifeHost>(host: &mut H) {
-    let _ = host;
+    command(host, LifeCommand::of(STOP));
+
+    if host.thread_valid() {
+        command(host, LifeCommand::of(KILL));
+        host.join();
+    }
+
+    host.free_decoders();
+    host.free_packets();
+    host.close_input();
+    host.destroy_mutex();
+    host.destroy_sem();
+    if host.has_wake() {
+        host.destroy_wake();
+    }
+    host.free_scaler();
+    host.free_strings();
+    host.clear();
 }
 
-/// `mp_life_preload_frame()`. Stub (RED).
+/// `mp_life_preload_frame()`: the request only with a preload request, a
+/// thread and a preload callback.
 pub fn preload_frame<H: LifeHost>(host: &mut H) {
-    let _ = host;
+    let gates = host.preload();
+
+    if gates.request_preload && gates.thread_valid && gates.has_preload_cb {
+        command(host, LifeCommand::of(PRELOAD));
+    }
 }
 
-/// `mp_life_current_time()`. Stub (RED).
+/// `mp_life_current_time()`: in milliseconds of the media, counted from the
+/// file's start time.
 pub fn current_time<H: LifeHost>(host: &mut H) -> i64 {
-    let _ = host;
-    0
+    host.lock();
+    let p = host.position();
+    let t = clock::position_ms(p.base_pts, p.speed, p.start_time);
+    host.unlock();
+    t
 }
 
-/// `mp_life_duration()`. Stub (RED).
+/// The header's duration, or the measured one where that is longer; 0
+/// before the media is open.
+const fn duration_of(facts: &LifeFacts) -> i64 {
+    if facts.has_fmt {
+        clock::duration(facts.header_duration, facts.measured_duration)
+    } else {
+        0
+    }
+}
+
+/// `mp_life_duration()`.
 pub fn duration<H: LifeHost>(host: &mut H) -> i64 {
-    let _ = host;
-    0
+    host.lock();
+    let facts = host.facts();
+    let d = duration_of(&facts);
+    host.unlock();
+    d
 }
 
-/// `mp_life_frames()`. Stub (RED).
+/// `mp_life_frames()`: 0 before the media is open, and 0 with a warning
+/// without a video stream; the estimate note without a frame count in the
+/// header.
 pub fn frames<H: LifeHost>(host: &mut H) -> i64 {
-    let _ = host;
-    0
+    host.lock();
+    let f = host.facts();
+    if !f.has_fmt {
+        host.unlock();
+        return 0;
+    }
+
+    if f.video_index < 0 {
+        host.unlock();
+        host.log_no_video();
+        return 0;
+    }
+
+    let d = duration_of(&f);
+    host.unlock();
+
+    if f.nb_frames <= 0 {
+        host.log_estimate();
+    }
+
+    clock::frames(f.nb_frames, d, f.rate_num, f.rate_den, f.measured_frames)
 }
