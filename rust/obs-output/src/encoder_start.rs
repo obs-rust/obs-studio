@@ -5,8 +5,10 @@
 //!
 //! A NULL encoder, then a NULL callback, is refused with the original's
 //! debug line. Then, under the init mutex, `obs_encoder_start_internal()`
-//! runs: an encoder with no plugin data, or (read only when there is data)
-//! no media, is left alone. Otherwise, under the callbacks mutex, the start
+//! runs: an encoder with no media is left alone. One whose plugin data is gone
+//! is initialized again, and left alone when that fails: an intentional
+//! difference from the C, which leaves every encoder without data alone
+//! (#8375). Then, under the callbacks mutex, the start
 //! is the encoder's first when it has no callback yet
 //! ([`crate::encoder_lifecycle::first`], asked before the lookup), and the
 //! callback and parameter are added when they are not there already
@@ -86,7 +88,15 @@ pub fn start<E: Encoder>(encoder: &mut E) {
 
 /// `obs_encoder_start_internal()`, under the init mutex.
 fn start_internal<E: Encoder>(encoder: &mut E) {
-    if !encoder.has_data() || !encoder.has_media() {
+    let has_data = encoder.has_data();
+    if !encoder.has_media() {
+        return;
+    }
+    // The output initialized its encoders before it began to connect. Since
+    // then, the last other output on this one can have stopped, which shuts
+    // the encoder down (#8375). That stop holds the init mutex too, so none
+    // gets in between here.
+    if !has_data && !encoder.initialize() {
         return;
     }
 
