@@ -9,7 +9,7 @@
 //! `media.c.h`, which implements them for the hybrid build through C tables
 //! (see [`crate::ffi::open_seek`]).
 
-use crate::open_options::OpenOptions;
+use crate::open_options::{OpenOptions, seek_plan};
 
 /// `struct mp_open_facts`: what [`open`] reads of the media first.
 #[repr(C)]
@@ -109,8 +109,65 @@ pub trait SeekHost {
 /// header and opens its decoders, then measures the duration when asked
 /// for. `false` when the media could not be opened.
 pub fn open<H: OpenHost + ?Sized>(host: &mut H) -> bool {
-    let _ = host;
-    false // RED stub (#7691 step 5f)
+    let facts = host.facts();
+
+    // An unknown format name logs and opens without one.
+    if facts.has_format_name && !host.find_format() {
+        host.log_no_format();
+    }
+    if facts.options.buffer_size {
+        host.set_buffer_size();
+    }
+    // A bad option string logs and opens with what parsed.
+    if facts.has_ffmpeg_options {
+        let err = host.parse_options();
+        if err != 0 {
+            host.log_bad_options(err);
+        }
+    }
+
+    // A context of its own: it goes to the media only once the stream info
+    // is in (#6496).
+    host.alloc_context();
+    if facts.options.no_buffer {
+        host.set_no_buffer();
+    }
+    if facts.options.network {
+        if facts.options.live_probe {
+            host.set_live_probe();
+        }
+        host.set_network();
+    }
+
+    let ret = host.open_input();
+    // Read after the open, whatever it gave (#2101).
+    let reconnecting = host.reconnecting();
+    if ret < 0 {
+        // A reconnect retries quietly.
+        if !reconnecting {
+            host.log_open_failed();
+        }
+        return false;
+    }
+
+    if !host.find_stream_info() {
+        host.log_no_stream_info();
+        host.close_input();
+        return false;
+    }
+
+    host.publish();
+    let has_video = host.init_video();
+    let has_audio = host.init_audio();
+    if !has_video && !has_audio {
+        host.log_no_streams();
+        return false;
+    }
+
+    if facts.measure_duration {
+        host.measure_duration();
+    }
+    true
 }
 
 /// `mp_open_seek_seek()` (`seek_to()`): seeks a local file to `pos`
@@ -119,5 +176,31 @@ pub fn open<H: OpenHost + ?Sized>(host: &mut H) -> bool {
 /// and, after a paused seek, preloads the first frame. A network input is
 /// not seeked.
 pub fn seek<H: SeekHost + ?Sized>(host: &mut H, pos: i64, exact: bool) {
-    let _ = (host, pos, exact); // RED stub (#7691 step 5f)
+    let facts = host.facts();
+    let plan = seek_plan(facts.has_duration, exact);
+    if !facts.is_local_file {
+        return;
+    }
+
+    let ret = host.seek_frame(pos, plan.backward);
+    if ret < 0 {
+        host.log_seek_failed(ret);
+    }
+    // The demuxer reads from the new position: the end of the file reached
+    // before (early, by an album cover's single frame) no longer applies.
+    host.clear_eof();
+    // Only a seek that worked lands where the frames before pos can be
+    // dropped.
+    host.set_target(plan.exact && ret >= 0, pos);
+
+    if facts.has_video {
+        host.flush_video();
+        host.clear_scaled();
+        if facts.seek_next_ts && facts.paused && facts.has_preload_cb && host.prepare() {
+            host.preload();
+        }
+    }
+    if facts.has_audio {
+        host.flush_audio();
+    }
 }
