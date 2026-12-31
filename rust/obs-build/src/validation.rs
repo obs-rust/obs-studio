@@ -743,7 +743,7 @@ fn configure_transport_test_sdks(
     // This builder has no obs-media-playback-plugin archive, so the decoder,
     // the playback clock, the frame description, the media thread requests,
     // its open options, the preload cache's cursor and its thread's loop, the
-    // media thread's loop, the frame pump and the frame build come from the original C here, as OBS::filters-dsp does. CMake's Tier 2 links the Rust staticlib.
+    // media thread's loop, the frame pump, the frame build and the open and the seek come from the original C here, as OBS::filters-dsp does. CMake's Tier 2 links the Rust staticlib.
     let mut decoder = SharedLibrary {
         name: "media-decode-c-reference".into(),
         sources: crate::plugins::MEDIA_PLAYBACK_C_GROUPS

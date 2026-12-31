@@ -3,8 +3,9 @@
 //! the requests to the media thread (`control.h`), what it asks of FFmpeg
 //! when it opens and seeks (`open-options.h`), the preload cache's
 //! playback cursor (`cursor.h`), its thread's loop (`cache-thread.h`), the
-//! media thread's loop (`media-thread.h`), the frame pump (`frame-pump.h`)
-//! and the frame build (`frame-build.h`), which `media.c.h` and
+//! media thread's loop (`media-thread.h`), the frame pump (`frame-pump.h`),
+//! the frame build (`frame-build.h`) and the open and the seek
+//! (`open-seek.h`), which `media.c.h` and
 //! `cache.c.h` call in the hybrid build.
 
 pub mod cache_thread;
@@ -18,3 +19,4 @@ pub mod frame_format;
 pub mod frame_pump;
 pub mod media_thread;
 pub mod open_options;
+pub mod open_seek;

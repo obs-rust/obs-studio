@@ -685,45 +685,100 @@ static void mp_media_calc_next_ns(mp_media_t *m)
 	m->next_pts_ns = min_next_ns;
 }
 
+/* The seek (open-seek.h) calls the media through these. */
+static struct mp_seek_facts seek_facts(void *opaque)
+{
+	mp_media_t *m = opaque;
+
+	return (struct mp_seek_facts){
+		.has_duration = m->fmt->duration != AV_NOPTS_VALUE,
+		.is_local_file = m->is_local_file,
+		.has_video = m->has_video,
+		.has_audio = m->has_audio,
+		.seek_next_ts = m->seek_next_ts,
+		.paused = m->ctl.pause,
+		.has_preload_cb = m->v_preload_cb != NULL,
+	};
+}
+
+static int seek_frame(void *opaque, int64_t pos, bool backward)
+{
+	mp_media_t *m = opaque;
+	AVStream *stream = m->fmt->streams[0];
+	int seek_flags = backward ? AVSEEK_FLAG_BACKWARD : AVSEEK_FLAG_FRAME;
+	int64_t seek_target = backward ? av_rescale_q(pos, AV_TIME_BASE_Q, stream->time_base) : pos;
+
+	return av_seek_frame(m->fmt, 0, seek_target, seek_flags);
+}
+
+static void seek_log_failed(void *opaque, int err)
+{
+	UNUSED_PARAMETER(opaque);
+	blog(LOG_WARNING, "MP: Failed to seek: %s", av_err2str(err));
+}
+
+static void seek_clear_eof(void *opaque)
+{
+	mp_media_t *m = opaque;
+	m->eof = false;
+}
+
+static void seek_set_target(void *opaque, bool exact, int64_t pos)
+{
+	mp_media_t *m = opaque;
+
+	/* Decoded pts are in nanoseconds and scaled by the speed. */
+	m->seek_exact = exact;
+	m->seek_target_ns = av_rescale_q(pos * 1000, (AVRational){1, m->speed}, (AVRational){1, 100});
+}
+
+static void seek_flush_video(void *opaque)
+{
+	mp_media_t *m = opaque;
+	mp_decode_flush(&m->v);
+}
+
+static void seek_clear_scaled(void *opaque)
+{
+	mp_media_t *m = opaque;
+	m->scale_ready = false;
+}
+
+static bool seek_prepare(void *opaque)
+{
+	return mp_media_prepare_frames(opaque);
+}
+
+static void seek_preload(void *opaque)
+{
+	mp_media_next_video(opaque, true);
+}
+
+static void seek_flush_audio(void *opaque)
+{
+	mp_media_t *m = opaque;
+	mp_decode_flush(&m->a);
+}
+
 /* pos is in microseconds. exact: play from pos itself, not from the keyframe
  * before it (a seek the user asked for, not a restart). */
 static void seek_to(mp_media_t *m, int64_t pos, bool exact)
 {
-	AVStream *stream = m->fmt->streams[0];
-	struct mp_seek_plan plan = mp_seek_plan(m->fmt->duration != AV_NOPTS_VALUE, exact);
-	int seek_flags = plan.backward ? AVSEEK_FLAG_BACKWARD : AVSEEK_FLAG_FRAME;
-	int64_t seek_target = plan.backward ? av_rescale_q(pos, AV_TIME_BASE_Q, stream->time_base) : pos;
+	const struct mp_seek_host host = {
+		.opaque = m,
+		.facts = seek_facts,
+		.seek_frame = seek_frame,
+		.log_seek_failed = seek_log_failed,
+		.clear_eof = seek_clear_eof,
+		.set_target = seek_set_target,
+		.flush_video = seek_flush_video,
+		.clear_scaled = seek_clear_scaled,
+		.prepare = seek_prepare,
+		.preload = seek_preload,
+		.flush_audio = seek_flush_audio,
+	};
 
-	if (m->is_local_file) {
-		int ret = av_seek_frame(m->fmt, 0, seek_target, seek_flags);
-		if (ret < 0) {
-			blog(LOG_WARNING, "MP: Failed to seek: %s", av_err2str(ret));
-		}
-
-		/* The demuxer reads from the new position, so the end of the
-		 * file reached before the seek no longer applies. It is
-		 * reached early when a stream has no more packets: an album
-		 * cover (an attached picture) is a video stream with a single
-		 * frame, so reading ahead for the next video frame reads to
-		 * the end of the file at once. Without this, playback ended
-		 * right after a seek and started over. */
-		m->eof = false;
-
-		/* A backward seek lands on the keyframe at or before pos:
-		 * decode from there and drop the frames before pos. Decoded
-		 * pts are in nanoseconds and scaled by the speed. */
-		m->seek_exact = plan.exact && ret >= 0;
-		m->seek_target_ns = av_rescale_q(pos * 1000, (AVRational){1, m->speed}, (AVRational){1, 100});
-	}
-
-	if (m->has_video && m->is_local_file) {
-		mp_decode_flush(&m->v);
-		m->scale_ready = false;
-		if (m->seek_next_ts && m->ctl.pause && m->v_preload_cb && mp_media_prepare_frames(m))
-			mp_media_next_video(m, true);
-	}
-	if (m->has_audio && m->is_local_file)
-		mp_decode_flush(&m->a);
+	mp_open_seek_seek(&host, pos, exact);
 }
 
 /* The reset's steps (media-thread.h): mp_media_thread_reset() calls them in
@@ -809,101 +864,6 @@ static int interrupt_callback(void *data)
 	return stop;
 }
 
-#define MP_LIVE_PROBESIZE (512 * 1024)
-#define MP_LIVE_ANALYZE_DURATION_US 500000
-
-static bool init_avformat(mp_media_t *m)
-{
-	const AVInputFormat *format = NULL;
-
-	if (m->format_name && *m->format_name) {
-		format = av_find_input_format(m->format_name);
-		if (!format)
-			blog(LOG_INFO,
-			     "MP: Unable to find input format for "
-			     "'%s'",
-			     m->path);
-	}
-
-	struct mp_open_options options = mp_open_options(m->path, m->is_local_file, m->buffering);
-	AVDictionary *opts = NULL;
-	if (options.buffer_size)
-		av_dict_set_int(&opts, "buffer_size", m->buffering, 0);
-
-	if (m->ffmpeg_options) {
-		int ret = av_dict_parse_string(&opts, m->ffmpeg_options, "=", " ", 0);
-		if (ret)
-			blog(LOG_WARNING, "Failed to parse FFmpeg options: %s\n%s", av_err2str(ret), m->ffmpeg_options);
-	}
-
-	/* Open and probe a context of its own: avformat_open_input() frees it
-	 * and stores NULL when it fails, and the stream info fills it in place,
-	 * while mp_media_get_duration() and mp_media_get_frames() read m->fmt on
-	 * the caller's thread. It goes to m->fmt, under the mutex, once the
-	 * stream info is in (#6496). */
-	AVFormatContext *fmt = avformat_alloc_context();
-	if (options.no_buffer) {
-		fmt->flags |= AVFMT_FLAG_NOBUFFER;
-	}
-	if (options.network) {
-		if (options.live_probe) {
-			/* Cap FFmpeg's default 5 MB / 5 s probe window on unbuffered live
-			 * streams while keeping any explicit overrides from ffmpeg_options (#6564). */
-			av_dict_set_int(&opts, "probesize", MP_LIVE_PROBESIZE, AV_DICT_DONT_OVERWRITE);
-			av_dict_set_int(&opts, "analyzeduration", MP_LIVE_ANALYZE_DURATION_US, AV_DICT_DONT_OVERWRITE);
-		}
-		mp_media_set_network_timeouts(&opts, m->path);
-		fmt->interrupt_callback.callback = interrupt_callback;
-		fmt->interrupt_callback.opaque = m;
-	}
-
-	int ret = avformat_open_input(&fmt, m->path, format, opts ? &opts : NULL);
-	av_dict_free(&opts);
-
-	/* mp_media_play sets it under the mutex (#2101). */
-	pthread_mutex_lock(&m->mutex);
-	bool reconnecting = m->ctl.reconnecting;
-	pthread_mutex_unlock(&m->mutex);
-
-	if (ret < 0) {
-		if (!reconnecting)
-			blog(LOG_WARNING, "MP: Failed to open media: '%s'", m->path);
-		return false;
-	}
-
-	if (avformat_find_stream_info(fmt, NULL) < 0) {
-		blog(LOG_WARNING, "MP: Failed to find stream info for '%s'", m->path);
-		avformat_close_input(&fmt);
-		return false;
-	}
-
-	/* The readers on other threads get these, never the context: reading
-	 * packets changes it without the mutex (#6702). */
-	int v_stream = av_find_best_stream(fmt, AVMEDIA_TYPE_VIDEO, -1, -1, NULL, 0);
-
-	pthread_mutex_lock(&m->mutex);
-	m->fmt = fmt;
-	m->start_time = fmt->start_time != AV_NOPTS_VALUE ? fmt->start_time : 0;
-	m->header_duration = fmt->duration != AV_NOPTS_VALUE ? fmt->duration : 0;
-	m->header_video_stream = v_stream;
-	m->header_nb_frames = v_stream >= 0 ? fmt->streams[v_stream]->nb_frames : 0;
-	m->header_frame_rate = v_stream >= 0 ? fmt->streams[v_stream]->avg_frame_rate : (AVRational){0, 1};
-	m->ctl.reconnecting = false;
-	pthread_mutex_unlock(&m->mutex);
-	os_atomic_store_bool(&m->has_video, mp_decode_init(m, AVMEDIA_TYPE_VIDEO, m->hw));
-	os_atomic_store_bool(&m->has_audio, mp_decode_init(m, AVMEDIA_TYPE_AUDIO, m->hw));
-
-	if (!m->has_video && !m->has_audio) {
-		blog(LOG_WARNING,
-		     "MP: Could not initialize audio or video: "
-		     "'%s'",
-		     m->path);
-		return false;
-	}
-
-	return true;
-}
-
 static void reset_ts(mp_media_t *m)
 {
 	m->base_ts = mp_clock_loop_base(m->base_ts, mp_media_get_base_pts(m), 0);
@@ -972,15 +932,221 @@ static void mp_media_measure_duration(mp_media_t *m)
 	pthread_mutex_unlock(&m->mutex);
 }
 
+/* The open (open-seek.h) calls the media through these, with what it opens
+ * on the caller's stack. */
+struct mp_open_ctx {
+	mp_media_t *m;
+	const AVInputFormat *format;
+	AVDictionary *opts;
+	AVFormatContext *fmt;
+};
+
+static struct mp_open_facts open_facts(void *opaque)
+{
+	struct mp_open_ctx *c = opaque;
+	mp_media_t *m = c->m;
+
+	return (struct mp_open_facts){
+		.has_format_name = m->format_name && *m->format_name,
+		.has_ffmpeg_options = m->ffmpeg_options != NULL,
+		.measure_duration = m->measure_duration,
+		.options = mp_open_options(m->path, m->is_local_file, m->buffering),
+	};
+}
+
+static bool open_find_format(void *opaque)
+{
+	struct mp_open_ctx *c = opaque;
+	c->format = av_find_input_format(c->m->format_name);
+	return c->format != NULL;
+}
+
+static void open_log_no_format(void *opaque)
+{
+	struct mp_open_ctx *c = opaque;
+	blog(LOG_INFO,
+	     "MP: Unable to find input format for "
+	     "'%s'",
+	     c->m->path);
+}
+
+static void open_set_buffer_size(void *opaque)
+{
+	struct mp_open_ctx *c = opaque;
+	av_dict_set_int(&c->opts, "buffer_size", c->m->buffering, 0);
+}
+
+static int open_parse_options(void *opaque)
+{
+	struct mp_open_ctx *c = opaque;
+	return av_dict_parse_string(&c->opts, c->m->ffmpeg_options, "=", " ", 0);
+}
+
+static void open_log_bad_options(void *opaque, int err)
+{
+	struct mp_open_ctx *c = opaque;
+	blog(LOG_WARNING, "Failed to parse FFmpeg options: %s\n%s", av_err2str(err), c->m->ffmpeg_options);
+}
+
+static void open_alloc_context(void *opaque)
+{
+	struct mp_open_ctx *c = opaque;
+	c->fmt = avformat_alloc_context();
+}
+
+static void open_set_no_buffer(void *opaque)
+{
+	struct mp_open_ctx *c = opaque;
+	c->fmt->flags |= AVFMT_FLAG_NOBUFFER;
+}
+
+#define MP_LIVE_PROBESIZE (512 * 1024)
+#define MP_LIVE_ANALYZE_DURATION_US 500000
+
+static void open_set_live_probe(void *opaque)
+{
+	struct mp_open_ctx *c = opaque;
+
+	/* Cap FFmpeg's default 5 MB / 5 s probe window on unbuffered live
+	 * streams while keeping any explicit overrides from ffmpeg_options (#6564). */
+	av_dict_set_int(&c->opts, "probesize", MP_LIVE_PROBESIZE, AV_DICT_DONT_OVERWRITE);
+	av_dict_set_int(&c->opts, "analyzeduration", MP_LIVE_ANALYZE_DURATION_US, AV_DICT_DONT_OVERWRITE);
+}
+
+static void open_set_network(void *opaque)
+{
+	struct mp_open_ctx *c = opaque;
+
+	mp_media_set_network_timeouts(&c->opts, c->m->path);
+	c->fmt->interrupt_callback.callback = interrupt_callback;
+	c->fmt->interrupt_callback.opaque = c->m;
+}
+
+static int open_input(void *opaque)
+{
+	struct mp_open_ctx *c = opaque;
+	int ret = avformat_open_input(&c->fmt, c->m->path, c->format, c->opts ? &c->opts : NULL);
+
+	av_dict_free(&c->opts);
+	return ret;
+}
+
+static bool open_reconnecting(void *opaque)
+{
+	struct mp_open_ctx *c = opaque;
+	mp_media_t *m = c->m;
+
+	pthread_mutex_lock(&m->mutex);
+	bool reconnecting = m->ctl.reconnecting;
+	pthread_mutex_unlock(&m->mutex);
+	return reconnecting;
+}
+
+static void open_log_failed(void *opaque)
+{
+	struct mp_open_ctx *c = opaque;
+	blog(LOG_WARNING, "MP: Failed to open media: '%s'", c->m->path);
+}
+
+static bool open_find_stream_info(void *opaque)
+{
+	struct mp_open_ctx *c = opaque;
+	return avformat_find_stream_info(c->fmt, NULL) >= 0;
+}
+
+static void open_log_no_stream_info(void *opaque)
+{
+	struct mp_open_ctx *c = opaque;
+	blog(LOG_WARNING, "MP: Failed to find stream info for '%s'", c->m->path);
+}
+
+static void open_close_input(void *opaque)
+{
+	struct mp_open_ctx *c = opaque;
+	avformat_close_input(&c->fmt);
+}
+
+static void open_publish(void *opaque)
+{
+	struct mp_open_ctx *c = opaque;
+	mp_media_t *m = c->m;
+	AVFormatContext *fmt = c->fmt;
+	int v_stream = av_find_best_stream(fmt, AVMEDIA_TYPE_VIDEO, -1, -1, NULL, 0);
+
+	pthread_mutex_lock(&m->mutex);
+	m->fmt = fmt;
+	m->start_time = fmt->start_time != AV_NOPTS_VALUE ? fmt->start_time : 0;
+	m->header_duration = fmt->duration != AV_NOPTS_VALUE ? fmt->duration : 0;
+	m->header_video_stream = v_stream;
+	m->header_nb_frames = v_stream >= 0 ? fmt->streams[v_stream]->nb_frames : 0;
+	m->header_frame_rate = v_stream >= 0 ? fmt->streams[v_stream]->avg_frame_rate : (AVRational){0, 1};
+	m->ctl.reconnecting = false;
+	pthread_mutex_unlock(&m->mutex);
+}
+
+static bool open_init_video(void *opaque)
+{
+	struct mp_open_ctx *c = opaque;
+	bool has_video = mp_decode_init(c->m, AVMEDIA_TYPE_VIDEO, c->m->hw);
+
+	os_atomic_store_bool(&c->m->has_video, has_video);
+	return has_video;
+}
+
+static bool open_init_audio(void *opaque)
+{
+	struct mp_open_ctx *c = opaque;
+	bool has_audio = mp_decode_init(c->m, AVMEDIA_TYPE_AUDIO, c->m->hw);
+
+	os_atomic_store_bool(&c->m->has_audio, has_audio);
+	return has_audio;
+}
+
+static void open_log_no_streams(void *opaque)
+{
+	struct mp_open_ctx *c = opaque;
+	blog(LOG_WARNING,
+	     "MP: Could not initialize audio or video: "
+	     "'%s'",
+	     c->m->path);
+}
+
+static void open_measure_duration(void *opaque)
+{
+	struct mp_open_ctx *c = opaque;
+	mp_media_measure_duration(c->m);
+}
+
 bool mp_media_init2(mp_media_t *m);
 bool mp_media_init2(mp_media_t *m)
 {
-	if (!init_avformat(m)) {
-		return false;
-	}
-	if (m->measure_duration)
-		mp_media_measure_duration(m);
-	return true;
+	struct mp_open_ctx ctx = {.m = m};
+	const struct mp_open_host host = {
+		.opaque = &ctx,
+		.facts = open_facts,
+		.find_format = open_find_format,
+		.log_no_format = open_log_no_format,
+		.set_buffer_size = open_set_buffer_size,
+		.parse_options = open_parse_options,
+		.log_bad_options = open_log_bad_options,
+		.alloc_context = open_alloc_context,
+		.set_no_buffer = open_set_no_buffer,
+		.set_live_probe = open_set_live_probe,
+		.set_network = open_set_network,
+		.open_input = open_input,
+		.reconnecting = open_reconnecting,
+		.log_open_failed = open_log_failed,
+		.find_stream_info = open_find_stream_info,
+		.log_no_stream_info = open_log_no_stream_info,
+		.close_input = open_close_input,
+		.publish = open_publish,
+		.init_video = open_init_video,
+		.init_audio = open_init_audio,
+		.log_no_streams = open_log_no_streams,
+		.measure_duration = open_measure_duration,
+	};
+
+	return mp_open_seek_open(&host);
 }
 
 /* The media's steps that the loop of the thread calls (media-thread.h). */
