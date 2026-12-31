@@ -628,8 +628,8 @@ const MUX_PROTOCOL_C_REFERENCE: &str =
 /// obs-media-playback-plugin archive compiles from the original C: the
 /// decoder, the playback clock, the frame description, the media thread
 /// requests, its open options, the preload cache's cursor and its thread's
-/// loop (#7691).
-pub(crate) const MEDIA_PLAYBACK_C_GROUPS: [&str; 7] = [
+/// loop, and the media thread's loop (#7691).
+pub(crate) const MEDIA_PLAYBACK_C_GROUPS: [&str; 8] = [
     "decode",
     "clock",
     "frame-format",
@@ -637,6 +637,7 @@ pub(crate) const MEDIA_PLAYBACK_C_GROUPS: [&str; 7] = [
     "open-options",
     "cursor",
     "cache-thread",
+    "media-thread",
 ];
 
 pub fn build_ffmpeg(

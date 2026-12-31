@@ -528,8 +528,9 @@ static void seek_to(mp_media_t *m, int64_t pos, bool exact)
 		mp_decode_flush(&m->a);
 }
 
-bool mp_media_reset(mp_media_t *m);
-bool mp_media_reset(mp_media_t *m)
+/* The reset's steps (media-thread.h): mp_media_thread_reset() calls them in
+ * order, between the seek, the first frames and the callbacks. */
+static int64_t mp_media_begin_reset(mp_media_t *m)
 {
 	int64_t next_ts = mp_media_get_base_pts(m);
 	int64_t offset = next_ts - m->next_pts_ns;
@@ -537,18 +538,11 @@ bool mp_media_reset(mp_media_t *m)
 	m->eof = false;
 	m->base_ts = mp_clock_loop_base(m->base_ts, next_ts, m->start_ts);
 	m->seek_next_ts = false;
+	return offset;
+}
 
-	seek_to(m, m->start_time, false);
-
-	pthread_mutex_lock(&m->mutex);
-	struct mp_control_reset pending = mp_control_begin_reset(&m->ctl);
-	pthread_mutex_unlock(&m->mutex);
-	bool stopping = pending.stopping;
-	bool active = pending.active;
-
-	if (!mp_media_prepare_frames(m))
-		return false;
-
+static void mp_media_restart_clock(mp_media_t *m, bool active, int64_t offset)
+{
 	if (active) {
 		if (!m->play_sys_ts)
 			m->play_sys_ts = (int64_t)os_gettime_ns();
@@ -559,22 +553,6 @@ bool mp_media_reset(mp_media_t *m)
 		m->play_sys_ts = (int64_t)os_gettime_ns();
 		m->next_ns = 0;
 	}
-
-	m->ctl.pause = false;
-
-	if (!active && m->is_local_file && m->v_preload_cb)
-		mp_media_next_video(m, true);
-
-	/* A Play since the stop was taken above supersedes it (#7000).
-	 * mp_media_play() sets active under the mutex. */
-	if (stopping) {
-		pthread_mutex_lock(&m->mutex);
-		stopping = !mp_control_stop_superseded(&m->ctl);
-		pthread_mutex_unlock(&m->mutex);
-	}
-	if (stopping && m->stop_cb)
-		m->stop_cb(m->opaque);
-	return true;
 }
 
 /* A request (play, stop, seek, ...) wakes the thread at once, also out of
@@ -601,44 +579,10 @@ static inline bool mp_media_sleep(mp_media_t *m)
 	return timeout;
 }
 
-bool mp_media_eof(mp_media_t *m);
-bool mp_media_eof(mp_media_t *m)
+/* The hold of the last frame (media-thread.h): its duration, and for video
+ * the libobs frame interval that shows it. */
+static bool mp_media_hold(mp_media_t *m)
 {
-	bool eof = mp_clock_ended(m->has_video, m->v.frame_ready, m->has_audio, m->a.frame_ready);
-
-	if (eof) {
-		pthread_mutex_lock(&m->mutex);
-		mp_control_end(&m->ctl);
-		pthread_mutex_unlock(&m->mutex);
-
-		mp_media_reset(m);
-	}
-
-	return eof;
-}
-
-/* Playback that ends without looping keeps its last frame for that frame's
- * duration before it stops, as looping playback does before it starts over.
- * Stopping also clears the source (with "Show nothing when playback ends"),
- * which drops the frames libobs has not shown yet. libobs shows a buffered
- * async frame up to one frame interval plus one output frame after it is
- * output, so wait for that as well, and one more output frame for jitter. */
-static bool mp_media_hold_last_frame(mp_media_t *m)
-{
-	if (!mp_clock_ended(m->has_video, m->v.frame_ready, m->has_audio, m->a.frame_ready)) {
-		m->last_frame_held = false;
-		return false;
-	}
-	if (m->last_frame_held)
-		return false;
-	m->last_frame_held = true;
-
-	pthread_mutex_lock(&m->mutex);
-	bool looping = m->ctl.looping;
-	pthread_mutex_unlock(&m->mutex);
-	if (looping)
-		return false;
-
 	int64_t hold = mp_clock_hold(mp_media_get_base_pts(m), m->next_pts_ns, m->has_video, m->v_output_interval,
 				     m->has_video ? obs_get_frame_interval_ns() : 0);
 
@@ -841,6 +785,234 @@ bool mp_media_init2(mp_media_t *m)
 	return true;
 }
 
+/* The media's steps that the loop of the thread calls (media-thread.h). */
+
+static struct mp_media_facts host_facts(void *opaque)
+{
+	mp_media_t *m = opaque;
+	return (struct mp_media_facts){
+		.has_video = os_atomic_load_bool(&m->has_video),
+		.has_audio = os_atomic_load_bool(&m->has_audio),
+		.is_local_file = m->is_local_file,
+		.has_preload_cb = m->v_preload_cb != NULL,
+		.has_stop_cb = m->stop_cb != NULL,
+		.start_time = m->start_time,
+	};
+}
+
+static struct mp_media_state host_state(void *opaque)
+{
+	mp_media_t *m = opaque;
+	pthread_mutex_lock(&m->mutex);
+	struct mp_media_state state = {.active = m->ctl.active, .pause = m->ctl.pause};
+	pthread_mutex_unlock(&m->mutex);
+	return state;
+}
+
+static bool host_wait(void *opaque)
+{
+	mp_media_t *m = opaque;
+	return os_sem_wait(m->sem) >= 0;
+}
+
+static bool host_sleep(void *opaque)
+{
+	return mp_media_sleep(opaque);
+}
+
+static struct mp_control_turn host_take(void *opaque)
+{
+	mp_media_t *m = opaque;
+	pthread_mutex_lock(&m->mutex);
+	struct mp_control_turn turn = mp_control_take(&m->ctl);
+	pthread_mutex_unlock(&m->mutex);
+	return turn;
+}
+
+static void host_reset_ts(void *opaque)
+{
+	reset_ts(opaque);
+}
+
+static void host_seek_to(void *opaque, int64_t pos, bool exact)
+{
+	seek_to(opaque, pos, exact);
+}
+
+static void host_seek_next_ts(void *opaque)
+{
+	mp_media_t *m = opaque;
+	m->seek_next_ts = true;
+}
+
+static void host_due_now(void *opaque)
+{
+	mp_media_t *m = opaque;
+	m->next_ns = 0;
+}
+
+static bool host_preload_ready(void *opaque)
+{
+	mp_media_t *m = opaque;
+	return m->obsframe.data[0] != NULL;
+}
+
+static void host_send_preload_frame(void *opaque)
+{
+	mp_media_t *m = opaque;
+	m->v_preload_cb(m->opaque, &m->obsframe);
+}
+
+static void host_next_video(void *opaque, bool preload)
+{
+	mp_media_next_video(opaque, preload);
+}
+
+static void host_next_audio(void *opaque)
+{
+	mp_media_next_audio(opaque);
+}
+
+static bool host_prepare(void *opaque)
+{
+	return mp_media_prepare_frames(opaque);
+}
+
+static bool host_ended(void *opaque)
+{
+	mp_media_t *m = opaque;
+	return mp_clock_ended(m->has_video, m->v.frame_ready, m->has_audio, m->a.frame_ready);
+}
+
+static bool host_held(void *opaque)
+{
+	mp_media_t *m = opaque;
+	return m->last_frame_held;
+}
+
+static void host_set_held(void *opaque, bool held)
+{
+	mp_media_t *m = opaque;
+	m->last_frame_held = held;
+}
+
+static bool host_looping(void *opaque)
+{
+	mp_media_t *m = opaque;
+	pthread_mutex_lock(&m->mutex);
+	bool looping = m->ctl.looping;
+	pthread_mutex_unlock(&m->mutex);
+	return looping;
+}
+
+static bool host_hold(void *opaque)
+{
+	return mp_media_hold(opaque);
+}
+
+static void host_end(void *opaque)
+{
+	mp_media_t *m = opaque;
+	pthread_mutex_lock(&m->mutex);
+	mp_control_end(&m->ctl);
+	pthread_mutex_unlock(&m->mutex);
+}
+
+static int64_t host_begin_reset(void *opaque)
+{
+	return mp_media_begin_reset(opaque);
+}
+
+static struct mp_control_reset host_take_reset(void *opaque)
+{
+	mp_media_t *m = opaque;
+	pthread_mutex_lock(&m->mutex);
+	struct mp_control_reset pending = mp_control_begin_reset(&m->ctl);
+	pthread_mutex_unlock(&m->mutex);
+	return pending;
+}
+
+static void host_restart_clock(void *opaque, bool active, int64_t offset)
+{
+	mp_media_restart_clock(opaque, active, offset);
+}
+
+static void host_clear_pause(void *opaque)
+{
+	mp_media_t *m = opaque;
+	m->ctl.pause = false;
+}
+
+static bool host_stop_superseded(void *opaque)
+{
+	mp_media_t *m = opaque;
+	pthread_mutex_lock(&m->mutex);
+	bool superseded = mp_control_stop_superseded(&m->ctl);
+	pthread_mutex_unlock(&m->mutex);
+	return superseded;
+}
+
+static void host_report_stop(void *opaque)
+{
+	mp_media_t *m = opaque;
+	m->stop_cb(m->opaque);
+}
+
+static void host_advance(void *opaque)
+{
+	mp_media_calc_next_ns(opaque);
+}
+
+static struct mp_media_host mp_media_host(mp_media_t *m)
+{
+	return (struct mp_media_host){
+		.opaque = m,
+		.facts = host_facts,
+		.state = host_state,
+		.wait = host_wait,
+		.sleep = host_sleep,
+		.take = host_take,
+		.reset_ts = host_reset_ts,
+		.seek_to = host_seek_to,
+		.seek_next_ts = host_seek_next_ts,
+		.due_now = host_due_now,
+		.preload_ready = host_preload_ready,
+		.send_preload_frame = host_send_preload_frame,
+		.next_video = host_next_video,
+		.next_audio = host_next_audio,
+		.prepare = host_prepare,
+		.ended = host_ended,
+		.held = host_held,
+		.set_held = host_set_held,
+		.looping = host_looping,
+		.hold = host_hold,
+		.end = host_end,
+		.begin_reset = host_begin_reset,
+		.take_reset = host_take_reset,
+		.restart_clock = host_restart_clock,
+		.clear_pause = host_clear_pause,
+		.stop_superseded = host_stop_superseded,
+		.report_stop = host_report_stop,
+		.advance = host_advance,
+	};
+}
+
+/* The preload cache's decode (cache.c) resets and ends the media through
+ * these. */
+bool mp_media_reset(mp_media_t *m);
+bool mp_media_reset(mp_media_t *m)
+{
+	const struct mp_media_host host = mp_media_host(m);
+	return mp_media_thread_reset(&host);
+}
+
+bool mp_media_eof(mp_media_t *m);
+bool mp_media_eof(mp_media_t *m)
+{
+	const struct mp_media_host host = mp_media_host(m);
+	return mp_media_thread_eof(&host);
+}
+
 static inline bool mp_media_thread(mp_media_t *m)
 {
 	os_set_thread_name("mp_media_thread");
@@ -848,83 +1020,9 @@ static inline bool mp_media_thread(mp_media_t *m)
 	if (!mp_media_init2(m)) {
 		return false;
 	}
-	if (!mp_media_reset(m)) {
-		return false;
-	}
 
-	for (;;) {
-		bool is_active, pause;
-		bool timeout = false;
-
-		pthread_mutex_lock(&m->mutex);
-		is_active = m->ctl.active;
-		pause = m->ctl.pause;
-		pthread_mutex_unlock(&m->mutex);
-
-		if (!is_active || pause) {
-			if (os_sem_wait(m->sem) < 0)
-				return false;
-			if (pause)
-				reset_ts(m);
-		} else {
-			timeout = mp_media_sleep(m);
-		}
-
-		pthread_mutex_lock(&m->mutex);
-		struct mp_control_turn turn = mp_control_take(&m->ctl);
-		pthread_mutex_unlock(&m->mutex);
-
-		if (turn.action == MP_CONTROL_KILL) {
-			break;
-		}
-		if (turn.action == MP_CONTROL_RESET) {
-			mp_media_reset(m);
-			continue;
-		}
-
-		if (turn.action == MP_CONTROL_SEEK) {
-			m->seek_next_ts = true;
-			/* seek_pos is a time of the media; the demuxer's
-			 * timestamps count from the file's start time */
-			seek_to(m, m->start_time + turn.seek_pos, true);
-			/* the seek frame is due now, not at the old next frame (#6564) */
-			m->next_ns = 0;
-			continue;
-		}
-
-		if (turn.action == MP_CONTROL_RESET_TIME) {
-			reset_ts(m);
-			continue;
-		}
-
-		if (turn.action == MP_CONTROL_PAUSE)
-			continue;
-
-		/* see note in mp_media_prepare_frames() for context on the
-		 * pointer check */
-		if (turn.preload_frame && m->obsframe.data[0] && !is_active) {
-			m->v_preload_cb(m->opaque, &m->obsframe);
-		}
-
-		/* frames are ready */
-		if (is_active && !timeout) {
-			if (m->has_video)
-				mp_media_next_video(m, false);
-			if (m->has_audio)
-				mp_media_next_audio(m);
-
-			if (!mp_media_prepare_frames(m))
-				return false;
-			if (mp_media_hold_last_frame(m))
-				continue;
-			if (mp_media_eof(m))
-				continue;
-
-			mp_media_calc_next_ns(m);
-		}
-	}
-
-	return true;
+	const struct mp_media_host host = mp_media_host(m);
+	return mp_media_thread_run(&host);
 }
 
 static void *mp_media_thread_start(void *opaque)
