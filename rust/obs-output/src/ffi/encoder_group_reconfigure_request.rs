@@ -13,27 +13,23 @@ use crate::encoder_group_reconfigure_request::{
 use crate::ffi::encoder_group_reconfig::{obs_encoder_group_reconfig, obs_encoder_reconfig};
 use core::ffi::c_void;
 use core::ptr;
+use core::ptr::NonNull;
+use obs_core::ffi::encoder_group::{EncoderGroup, group_of};
 
 /// `struct obs_encoder`, opaque here.
 type Encoder = c_void;
-/// `struct obs_encoder_group`, opaque here.
-type EncoderGroup = c_void;
 
 unsafe extern "C" {
-    fn obs_encoder_group_reconfigure_request_group(encoder: *const Encoder) -> *mut EncoderGroup;
-    fn obs_encoder_group_reconfigure_request_lock_group(group: *mut EncoderGroup);
-    fn obs_encoder_group_reconfigure_request_unlock_group(group: *mut EncoderGroup);
     fn obs_encoder_group_reconfigure_request_group_reconfig(
-        group: *const EncoderGroup,
+        group: *const c_void,
         reconfig: *mut obs_encoder_group_reconfig,
     );
     fn obs_encoder_group_reconfigure_request_set_group_reconfig(
-        group: *mut EncoderGroup,
+        group: *mut c_void,
         reconfig: *const obs_encoder_group_reconfig,
     );
-    fn obs_encoder_group_reconfigure_request_group_encoders(group: *const EncoderGroup) -> usize;
-    fn obs_encoder_group_reconfigure_request_group_started(group: *const EncoderGroup) -> u32;
-    fn obs_encoder_group_reconfigure_request_group_lcm(group: *const EncoderGroup) -> u32;
+    fn obs_encoder_group_reconfigure_request_group_started(group: *const c_void) -> u32;
+    fn obs_encoder_group_reconfigure_request_group_lcm(group: *const c_void) -> u32;
     fn obs_encoder_group_reconfigure_request_encoder_reconfig(
         encoder: *const Encoder,
         reconfig: *mut obs_encoder_reconfig,
@@ -51,7 +47,9 @@ unsafe extern "C" {
 /// The caller's encoder, and the group `load_group()` read.
 struct Live {
     encoder: *mut Encoder,
-    group: *mut EncoderGroup,
+    group: *mut c_void,
+    /// The group's members, while the core holds its mutex.
+    members: Option<EncoderGroup>,
 }
 
 // SAFETY (every method below): the export's contract: `encoder` is a live
@@ -63,12 +61,14 @@ struct Live {
 impl GroupReconfigureRequest for Live {
     fn load_group(&mut self) -> bool {
         // SAFETY: see the impl.
-        self.group = unsafe { obs_encoder_group_reconfigure_request_group(self.encoder) };
+        let group = NonNull::new(self.encoder).and_then(|encoder| unsafe { group_of(encoder) });
+        self.group = group.map_or(ptr::null_mut(), NonNull::as_ptr);
         !self.group.is_null()
     }
     fn lock_group(&mut self) {
-        // SAFETY: see the impl.
-        unsafe { obs_encoder_group_reconfigure_request_lock_group(self.group) }
+        // SAFETY: see the impl; the group outlives the value, which
+        // unlock_group() drops.
+        self.members = NonNull::new(self.group).map(|group| unsafe { EncoderGroup::lock(group) });
     }
     fn group_reconfig(&mut self) -> GroupReconfig {
         let mut reconfig = obs_encoder_group_reconfig::default();
@@ -85,8 +85,7 @@ impl GroupReconfigureRequest for Live {
         reconfig.into()
     }
     fn group_encoders(&mut self) -> usize {
-        // SAFETY: see the impl.
-        unsafe { obs_encoder_group_reconfigure_request_group_encoders(self.group) }
+        self.members.as_ref().map_or(0, EncoderGroup::len)
     }
     fn group_started(&mut self) -> u32 {
         // SAFETY: see the impl.
@@ -125,8 +124,7 @@ impl GroupReconfigureRequest for Live {
         unsafe { obs_encoder_group_reconfigure_request_set_group_reconfig(self.group, &reconfig) }
     }
     fn unlock_group(&mut self) {
-        // SAFETY: the mutex lock_group() locked.
-        unsafe { obs_encoder_group_reconfigure_request_unlock_group(self.group) }
+        self.members = None;
     }
 }
 
@@ -141,5 +139,6 @@ pub unsafe extern "C" fn handle_encoder_group_reconfigure_request(encoder: *mut 
     core_handle(&mut Live {
         encoder,
         group: ptr::null_mut(),
+        members: None,
     });
 }

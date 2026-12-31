@@ -17,7 +17,7 @@
  * call the log gets those fields again. Planted mutants of the original run
  * through the same probe. No intentional differences. */
 #define _NO_CRT_STDIO_INLINE
-#include "libobs/build/libobs.pch.h"
+#include "encoder_group.h"
 #include <stdlib.h>
 #include <string.h>
 
@@ -376,6 +376,9 @@ static const struct mutant_shape shapes[AC_MUTANTS] = {
 
 typedef void (*add_fn)(struct obs_encoder *encoder);
 
+/* The Rust owner of a group's members locks through the same recorder. */
+static const struct oracle_encoder_group_hooks group_hooks = {ac_lock, ac_unlock};
+
 static void run(struct ac_log *log, add_fn add, const struct ac_script *s)
 {
 	struct obs_encoder *encoder = calloc(1, sizeof(*encoder));
@@ -388,6 +391,7 @@ static void run(struct ac_log *log, add_fn add, const struct ac_script *s)
 	state->group = group;
 	state->script = s;
 	current_run = state;
+	oracle_encoder_group_set(&group_hooks);
 
 	encoder->info.type = (enum obs_encoder_type)s->type;
 	encoder->media = &state->media;
@@ -406,6 +410,7 @@ static void run(struct ac_log *log, add_fn add, const struct ac_script *s)
 	record(OP_FIELDS, encoder->encoder_group, 0, 0);
 
 	group->encoders.num = 0;
+	oracle_encoder_group_set(NULL);
 	current_run = NULL;
 	free(state);
 	free(group);

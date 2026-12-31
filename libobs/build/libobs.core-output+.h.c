@@ -24,6 +24,7 @@
 #include "libobs/obs-encoder-get-name-fields.c.h"
 #include "libobs/obs-encoder-gpu-rescale-setup-fields.c.h"
 #include "libobs/obs-encoder-gpu-scaling-getters-fields.c.h"
+#include "libobs/obs-encoder-group-fields.c.h"
 #include "libobs/obs-encoder-group-lifecycle-fields.c.h"
 #include "libobs/obs-encoder-group-num-started-fields.c.h"
 #include "libobs/obs-encoder-group-reconfigure-request-fields.c.h"

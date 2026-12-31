@@ -5,7 +5,9 @@
  * group's mutex, counts, start timestamp and members stay in C; Rust decides
  * when each is locked, read or written, in the original's order. As in the
  * original, the list and the group fields are read only under their
- * mutexes. */
+ * mutexes.
+ * The group's lock and members have their own owner (obs-encoder-group-fields.c.h,
+ * #7706). */
 void obs_video_start_ready_encoder_groups_lock(struct obs_core_video *video);
 void obs_video_start_ready_encoder_groups_lock(struct obs_core_video *video)
 {
@@ -36,40 +38,10 @@ void obs_video_start_ready_encoder_groups_clear(struct obs_core_video *video)
 	da_clear(video->ready_encoder_groups);
 }
 
-struct obs_encoder_group *obs_video_start_ready_encoder_groups_group(const obs_encoder_t *encoder);
-struct obs_encoder_group *obs_video_start_ready_encoder_groups_group(const obs_encoder_t *encoder)
-{
-	return encoder->encoder_group;
-}
-
-void obs_video_start_ready_encoder_groups_group_lock(struct obs_encoder_group *group);
-void obs_video_start_ready_encoder_groups_group_lock(struct obs_encoder_group *group)
-{
-	pthread_mutex_lock(&group->mutex);
-}
-
-void obs_video_start_ready_encoder_groups_group_unlock(struct obs_encoder_group *group);
-void obs_video_start_ready_encoder_groups_group_unlock(struct obs_encoder_group *group)
-{
-	pthread_mutex_unlock(&group->mutex);
-}
-
 uint32_t obs_video_start_ready_encoder_groups_group_started(const struct obs_encoder_group *group);
 uint32_t obs_video_start_ready_encoder_groups_group_started(const struct obs_encoder_group *group)
 {
 	return group->num_encoders_started;
-}
-
-size_t obs_video_start_ready_encoder_groups_group_count(const struct obs_encoder_group *group);
-size_t obs_video_start_ready_encoder_groups_group_count(const struct obs_encoder_group *group)
-{
-	return group->encoders.num;
-}
-
-obs_encoder_t *obs_video_start_ready_encoder_groups_group_member(const struct obs_encoder_group *group, size_t index);
-obs_encoder_t *obs_video_start_ready_encoder_groups_group_member(const struct obs_encoder_group *group, size_t index)
-{
-	return group->encoders.array[index];
 }
 
 uint64_t obs_video_start_ready_encoder_groups_group_start(const struct obs_encoder_group *group);

@@ -10,28 +10,12 @@
  * decides which are used and in which order. The reconfigure copies also
  * serve obs-encoder-group-reconfigure-request-support.c.h, which lets the
  * original run in the C reference's isolated group. Hidden in libobs: not
- * EXPORT. */
+ * EXPORT.
+ * The group's lock and members have their own owner (obs-encoder-group-fields.c.h,
+ * #7706). */
 static inline struct obs_encoder_group_reconfig group_reconfig_get(const struct obs_encoder_group *group);
 static inline void group_reconfig_set(struct obs_encoder_group *group,
 				      const struct obs_encoder_group_reconfig *reconfig);
-
-struct obs_encoder_group *obs_encoder_group_reconfigure_request_group(const struct obs_encoder *encoder);
-struct obs_encoder_group *obs_encoder_group_reconfigure_request_group(const struct obs_encoder *encoder)
-{
-	return encoder->encoder_group;
-}
-
-void obs_encoder_group_reconfigure_request_lock_group(struct obs_encoder_group *group);
-void obs_encoder_group_reconfigure_request_lock_group(struct obs_encoder_group *group)
-{
-	pthread_mutex_lock(&group->mutex);
-}
-
-void obs_encoder_group_reconfigure_request_unlock_group(struct obs_encoder_group *group);
-void obs_encoder_group_reconfigure_request_unlock_group(struct obs_encoder_group *group)
-{
-	pthread_mutex_unlock(&group->mutex);
-}
 
 void obs_encoder_group_reconfigure_request_group_reconfig(const struct obs_encoder_group *group,
 							  struct obs_encoder_group_reconfig *reconfig);
@@ -47,12 +31,6 @@ void obs_encoder_group_reconfigure_request_set_group_reconfig(struct obs_encoder
 							      const struct obs_encoder_group_reconfig *reconfig)
 {
 	group_reconfig_set(group, reconfig);
-}
-
-size_t obs_encoder_group_reconfigure_request_group_encoders(const struct obs_encoder_group *group);
-size_t obs_encoder_group_reconfigure_request_group_encoders(const struct obs_encoder_group *group)
-{
-	return group->encoders.num;
 }
 
 uint32_t obs_encoder_group_reconfigure_request_group_started(const struct obs_encoder_group *group);

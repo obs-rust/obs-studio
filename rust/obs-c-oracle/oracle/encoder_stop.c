@@ -18,6 +18,7 @@
  * probe. No intentional differences. */
 #define _NO_CRT_STDIO_INLINE
 #include "encoder_callbacks.h"
+#include "encoder_group.h"
 #include <stdlib.h>
 #include <string.h>
 
@@ -351,8 +352,10 @@ static const struct mutant_shape shapes[ES_MUTANTS] = {
 
 typedef void (*stop_fn)(obs_encoder_t *encoder, encoded_callback_t new_packet, void *param);
 
-/* The Rust owner of the callback list locks through the same recorder. */
+/* The Rust owners of the callback list and the group lock through the same
+ * recorder. */
 static const struct oracle_encoder_callbacks_hooks callbacks_hooks = {es_lock, es_unlock};
+static const struct oracle_encoder_group_hooks group_hooks = {es_lock, es_unlock};
 
 static void run(struct es_log *log, stop_fn stop, const struct es_script *s)
 {
@@ -370,6 +373,7 @@ static void run(struct es_log *log, stop_fn stop, const struct es_script *s)
 	state->script = s;
 	current_run = state;
 	oracle_encoder_callbacks_set(&callbacks_hooks);
+	oracle_encoder_group_set(&group_hooks);
 
 	unsigned count = s->callbacks < ES_CALLBACKS ? s->callbacks : ES_CALLBACKS - 1;
 	for (unsigned i = 0; i < count; i++) {
@@ -396,6 +400,7 @@ static void run(struct es_log *log, stop_fn stop, const struct es_script *s)
 	       (int64_t)state->groups[0]->num_encoders_started * 1000 + state->groups[1]->num_encoders_started);
 
 	oracle_encoder_callbacks_set(NULL);
+	oracle_encoder_group_set(NULL);
 	current_run = NULL;
 	for (unsigned g = 0; g < 2; g++)
 		free(state->groups[g]);

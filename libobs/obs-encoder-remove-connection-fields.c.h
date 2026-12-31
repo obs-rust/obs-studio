@@ -10,7 +10,9 @@
  * gpu_encode_available() and the copies also serve
  * obs-encoder-remove-connection-support.c.h, which lets the original run in
  * the C reference's isolated group (the two receive callbacks are not
- * static, so it disconnects the ones add_connection() connected). */
+ * static, so it disconnects the ones add_connection() connected).
+ * The group's lock and members have their own owner (obs-encoder-group-fields.c.h,
+ * #7706). */
 static inline bool gpu_encode_available(const struct obs_encoder *encoder);
 void receive_audio(void *param, size_t mix_idx, struct audio_data *in);
 void receive_video(void *param, struct video_data *frame);
@@ -23,9 +25,6 @@ void obs_encoder_remove_connection_entry_disconnect_audio(obs_encoder_t *encoder
 bool obs_encoder_remove_connection_entry_gpu_encode(const obs_encoder_t *encoder);
 void obs_encoder_remove_connection_entry_stop_gpu_encode(obs_encoder_t *encoder);
 void obs_encoder_remove_connection_entry_stop_raw_video(obs_encoder_t *encoder);
-struct obs_encoder_group *obs_encoder_remove_connection_entry_group(const obs_encoder_t *encoder);
-void obs_encoder_remove_connection_entry_lock_group(struct obs_encoder_group *group);
-void obs_encoder_remove_connection_entry_unlock_group(struct obs_encoder_group *group);
 uint32_t obs_encoder_remove_connection_entry_group_started(const struct obs_encoder_group *group);
 void obs_encoder_remove_connection_entry_set_group_started(struct obs_encoder_group *group, uint32_t started);
 void obs_encoder_remove_connection_entry_clear_start_timestamp(struct obs_encoder_group *group);
@@ -61,21 +60,6 @@ void obs_encoder_remove_connection_entry_stop_gpu_encode(obs_encoder_t *encoder)
 void obs_encoder_remove_connection_entry_stop_raw_video(obs_encoder_t *encoder)
 {
 	stop_raw_video(encoder->media, receive_video, encoder);
-}
-
-struct obs_encoder_group *obs_encoder_remove_connection_entry_group(const obs_encoder_t *encoder)
-{
-	return encoder->encoder_group;
-}
-
-void obs_encoder_remove_connection_entry_lock_group(struct obs_encoder_group *group)
-{
-	pthread_mutex_lock(&group->mutex);
-}
-
-void obs_encoder_remove_connection_entry_unlock_group(struct obs_encoder_group *group)
-{
-	pthread_mutex_unlock(&group->mutex);
 }
 
 uint32_t obs_encoder_remove_connection_entry_group_started(const struct obs_encoder_group *group)

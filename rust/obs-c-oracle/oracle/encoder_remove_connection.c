@@ -17,7 +17,7 @@
  * Planted mutants of the original run through the same probe. No
  * intentional differences. */
 #define _NO_CRT_STDIO_INLINE
-#include "libobs/build/libobs.pch.h"
+#include "encoder_group.h"
 #include <stdlib.h>
 #include <string.h>
 
@@ -355,6 +355,9 @@ static const struct mutant_shape shapes[RC_MUTANTS] = {
 
 typedef void (*remove_fn)(struct obs_encoder *encoder, bool shutdown);
 
+/* The Rust owner of a group's members locks through the same recorder. */
+static const struct oracle_encoder_group_hooks group_hooks = {rc_lock, rc_unlock};
+
 static void run(struct rc_log *log, remove_fn remove, const struct rc_script *s)
 {
 	struct obs_encoder *encoder = calloc(1, sizeof(*encoder));
@@ -367,6 +370,7 @@ static void run(struct rc_log *log, remove_fn remove, const struct rc_script *s)
 	state->group = group;
 	state->script = s;
 	current_run = state;
+	oracle_encoder_group_set(&group_hooks);
 
 	encoder->info.type = (enum obs_encoder_type)s->type;
 	encoder->media = &state->media;
@@ -388,6 +392,7 @@ static void run(struct rc_log *log, remove_fn remove, const struct rc_script *s)
 
 	record(OP_FIELDS, encoder->encoder_group, 0, 0);
 
+	oracle_encoder_group_set(NULL);
 	current_run = NULL;
 	free(state);
 	free(group);

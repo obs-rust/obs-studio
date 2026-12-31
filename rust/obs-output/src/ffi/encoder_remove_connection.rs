@@ -7,6 +7,9 @@ use crate::encoder_group_reconfig::Group;
 use crate::encoder_remove_connection::{Encoder, remove_connection as core};
 use crate::ffi::encoder_group_reconfig::obs_encoder_group_reconfig;
 use ::core::ffi::{c_int, c_void};
+use ::core::ptr;
+use ::core::ptr::NonNull;
+use obs_core::ffi::encoder_group::{EncoderGroup, group_of};
 
 unsafe extern "C" {
     fn obs_encoder_remove_connection_entry_type(encoder: *const c_void) -> c_int;
@@ -14,9 +17,6 @@ unsafe extern "C" {
     fn obs_encoder_remove_connection_entry_gpu_encode(encoder: *const c_void) -> bool;
     fn obs_encoder_remove_connection_entry_stop_gpu_encode(encoder: *mut c_void);
     fn obs_encoder_remove_connection_entry_stop_raw_video(encoder: *mut c_void);
-    fn obs_encoder_remove_connection_entry_group(encoder: *const c_void) -> *mut c_void;
-    fn obs_encoder_remove_connection_entry_lock_group(group: *mut c_void);
-    fn obs_encoder_remove_connection_entry_unlock_group(group: *mut c_void);
     fn obs_encoder_remove_connection_entry_group_started(group: *const c_void) -> u32;
     fn obs_encoder_remove_connection_entry_set_group_started(group: *mut c_void, started: u32);
     fn obs_encoder_remove_connection_entry_clear_start_timestamp(group: *mut c_void);
@@ -38,6 +38,8 @@ unsafe extern "C" {
 struct Live {
     encoder: *mut c_void,
     group: *mut c_void,
+    /// The group's members, while the core holds its mutex.
+    members: Option<EncoderGroup>,
     shutdown: bool,
 }
 
@@ -72,12 +74,14 @@ impl Encoder for Live {
     }
     fn load_group(&mut self) -> bool {
         // SAFETY: see the impl.
-        self.group = unsafe { obs_encoder_remove_connection_entry_group(self.encoder) };
+        let group = NonNull::new(self.encoder).and_then(|encoder| unsafe { group_of(encoder) });
+        self.group = group.map_or(ptr::null_mut(), NonNull::as_ptr);
         !self.group.is_null()
     }
     fn lock_group(&mut self) {
-        // SAFETY: see the impl.
-        unsafe { obs_encoder_remove_connection_entry_lock_group(self.group) }
+        // SAFETY: see the impl; the group outlives the value, which
+        // unlock_group() drops.
+        self.members = NonNull::new(self.group).map(|group| unsafe { EncoderGroup::lock(group) });
     }
     fn group_started(&mut self) -> u32 {
         // SAFETY: see the impl.
@@ -107,8 +111,7 @@ impl Encoder for Live {
         unsafe { obs_encoder_remove_connection_entry_set_group_reconfig(self.group, &reconfig) }
     }
     fn unlock_group(&mut self) {
-        // SAFETY: see the impl.
-        unsafe { obs_encoder_remove_connection_entry_unlock_group(self.group) }
+        self.members = None;
     }
     fn shutdown(&mut self) {
         // SAFETY: see the impl.
@@ -134,7 +137,8 @@ pub unsafe extern "C" fn remove_connection(encoder: *mut c_void, shutdown: bool)
     core(
         &mut Live {
             encoder,
-            group: ::core::ptr::null_mut(),
+            group: ptr::null_mut(),
+            members: None,
             shutdown,
         },
         shutdown,

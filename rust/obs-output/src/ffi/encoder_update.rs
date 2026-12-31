@@ -6,6 +6,9 @@ use crate::encoder_group_reconfig::Group;
 use crate::encoder_update::{Encoder, update as core};
 use crate::ffi::encoder_group_reconfig::obs_encoder_group_reconfig;
 use ::core::ffi::{c_char, c_int, c_void};
+use ::core::ptr;
+use ::core::ptr::NonNull;
+use obs_core::ffi::encoder_group::{EncoderGroup, group_of};
 
 unsafe extern "C" {
     fn obs_encoder_update_entry_settings(encoder: *const c_void) -> *mut c_void;
@@ -13,10 +16,7 @@ unsafe extern "C" {
     fn obs_encoder_update_entry_has_callback(encoder: *const c_void) -> bool;
     fn obs_encoder_update_entry_active(encoder: *const c_void) -> bool;
     fn obs_encoder_update_entry_call(encoder: *mut c_void);
-    fn obs_encoder_update_entry_group(encoder: *const c_void) -> *mut c_void;
     fn obs_encoder_update_entry_request_reconfigure(encoder: *mut c_void);
-    fn obs_encoder_update_entry_lock_group(group: *mut c_void);
-    fn obs_encoder_update_entry_unlock_group(group: *mut c_void);
     fn obs_encoder_update_entry_group_reconfig(
         group: *const c_void,
         reconfig: *mut obs_encoder_group_reconfig,
@@ -25,7 +25,6 @@ unsafe extern "C" {
         group: *mut c_void,
         reconfig: *const obs_encoder_group_reconfig,
     );
-    fn obs_encoder_update_entry_group_encoders(group: *const c_void) -> usize;
     fn obs_encoder_update_entry_last_handled(encoder: *const c_void) -> u64;
     fn obs_data_apply(target: *mut c_void, apply_data: *mut c_void);
     fn blog(level: c_int, format: *const c_char, ...);
@@ -37,6 +36,8 @@ struct Live {
     encoder: *mut c_void,
     settings: *mut c_void,
     group: *mut c_void,
+    /// The group's members, while the core holds its mutex.
+    members: Option<EncoderGroup>,
 }
 
 // SAFETY (every method below): the encoder is the caller's live one, which
@@ -74,7 +75,8 @@ impl Encoder for Live {
     }
     fn load_group(&mut self) -> bool {
         // SAFETY: see the impl.
-        self.group = unsafe { obs_encoder_update_entry_group(self.encoder) };
+        let group = NonNull::new(self.encoder).and_then(|encoder| unsafe { group_of(encoder) });
+        self.group = group.map_or(ptr::null_mut(), NonNull::as_ptr);
         !self.group.is_null()
     }
     fn request_reconfigure(&mut self) {
@@ -82,8 +84,9 @@ impl Encoder for Live {
         unsafe { obs_encoder_update_entry_request_reconfigure(self.encoder) }
     }
     fn lock_group(&mut self) {
-        // SAFETY: see the impl.
-        unsafe { obs_encoder_update_entry_lock_group(self.group) }
+        // SAFETY: see the impl; the group outlives the value, which
+        // unlock_group() drops.
+        self.members = NonNull::new(self.group).map(|group| unsafe { EncoderGroup::lock(group) });
     }
     fn group_reconfig(&mut self) -> Group {
         let mut reconfig = obs_encoder_group_reconfig::default();
@@ -92,8 +95,7 @@ impl Encoder for Live {
         reconfig.into()
     }
     fn group_encoders(&mut self) -> usize {
-        // SAFETY: see the impl.
-        unsafe { obs_encoder_update_entry_group_encoders(self.group) }
+        self.members.as_ref().map_or(0, EncoderGroup::len)
     }
     fn last_handled_reconfigure_request(&mut self) -> u64 {
         // SAFETY: see the impl.
@@ -105,8 +107,7 @@ impl Encoder for Live {
         unsafe { obs_encoder_update_entry_set_group_reconfig(self.group, &reconfig) }
     }
     fn unlock_group(&mut self) {
-        // SAFETY: see the impl.
-        unsafe { obs_encoder_update_entry_unlock_group(self.group) }
+        self.members = None;
     }
 }
 
@@ -119,7 +120,8 @@ pub unsafe extern "C" fn obs_encoder_update(encoder: *mut c_void, settings: *mut
     let mut live = Live {
         encoder,
         settings,
-        group: ::core::ptr::null_mut(),
+        group: ptr::null_mut(),
+        members: None,
     };
     core((!encoder.is_null()).then_some(&mut live), |name| {
         // SAFETY: both strings are static and NUL terminated.

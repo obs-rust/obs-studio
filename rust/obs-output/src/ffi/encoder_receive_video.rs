@@ -9,6 +9,8 @@
 use crate::encoder_receive_video::{Paired, ReceiveVideo, receive_video as core_receive_video};
 use core::ffi::c_void;
 use core::ptr;
+use core::ptr::NonNull;
+use obs_core::ffi::encoder_group::{EncoderGroup, group_of};
 
 /// `struct obs_encoder`, opaque here.
 type Encoder = c_void;
@@ -47,11 +49,8 @@ unsafe extern "C" {
     fn obs_encoder_receive_video_profile_start();
     fn obs_encoder_receive_video_profile_end();
     fn obs_encoder_receive_video_timestamp(frame: *const VideoData) -> u64;
-    fn obs_encoder_receive_video_has_group(encoder: *const Encoder) -> bool;
     fn obs_encoder_receive_video_start_ts(encoder: *const Encoder) -> u64;
-    fn obs_encoder_receive_video_group_lock(encoder: *mut Encoder);
     fn obs_encoder_receive_video_group_start(encoder: *const Encoder) -> u64;
-    fn obs_encoder_receive_video_group_unlock(encoder: *mut Encoder);
     fn obs_encoder_receive_video_first_received(encoder: *mut Encoder) -> bool;
     fn obs_encoder_receive_video_paired_count(encoder: *const Encoder) -> usize;
     fn obs_encoder_receive_video_paired_get(encoder: *mut Encoder, index: usize) -> *mut Encoder;
@@ -84,6 +83,15 @@ struct Live {
     enc_frame: EncoderFrame,
     /// The paired encoder `paired_get` took a strong reference to.
     paired: *mut Encoder,
+    /// The group's members, while the core holds its mutex.
+    members: Option<EncoderGroup>,
+}
+
+impl Live {
+    fn group(&self) -> Option<NonNull<c_void>> {
+        // SAFETY: the live encoder of the impl below.
+        NonNull::new(self.encoder).and_then(|encoder| unsafe { group_of(encoder.cast()) })
+    }
 }
 
 // SAFETY (every method below): the export's contract: `encoder` is a live,
@@ -99,25 +107,25 @@ impl ReceiveVideo for Live {
         unsafe { obs_encoder_receive_video_timestamp(self.frame) }
     }
     fn has_group(&mut self) -> bool {
-        // SAFETY: see the impl.
-        unsafe { obs_encoder_receive_video_has_group(self.encoder) }
+        self.group().is_some()
     }
     fn start_ts(&mut self) -> u64 {
         // SAFETY: see the impl.
         unsafe { obs_encoder_receive_video_start_ts(self.encoder) }
     }
     fn group_lock(&mut self) {
-        // SAFETY: see the impl; the core locks only with a group set, and
-        // unlocks it before anything else.
-        unsafe { obs_encoder_receive_video_group_lock(self.encoder) }
+        // SAFETY: see the impl; the core locks only with a group set, which
+        // outlives the value, and unlocks it before anything else.
+        self.members = self
+            .group()
+            .map(|group| unsafe { EncoderGroup::lock(group) });
     }
     fn group_start_timestamp(&mut self) -> u64 {
         // SAFETY: see the impl; under the group mutex.
         unsafe { obs_encoder_receive_video_group_start(self.encoder) }
     }
     fn group_unlock(&mut self) {
-        // SAFETY: the mutex `group_lock` locked.
-        unsafe { obs_encoder_receive_video_group_unlock(self.encoder) }
+        self.members = None;
     }
     fn first_received(&mut self) -> bool {
         // SAFETY: see the impl; an atomic load.
@@ -217,5 +225,6 @@ pub unsafe extern "C" fn receive_video(param: *mut c_void, frame: *mut VideoData
         frame,
         enc_frame: EncoderFrame::default(),
         paired: ptr::null_mut(),
+        members: None,
     });
 }

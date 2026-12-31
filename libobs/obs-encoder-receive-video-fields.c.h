@@ -10,7 +10,9 @@
  * encode frame's planes, frames and pts, and do_encode() with the frame's
  * timestamp. Rust decides which are used and in which order, and computes
  * the group wait, the paired wait and the pts step. Hidden in libobs: not
- * EXPORT. */
+ * EXPORT.
+ * The group's lock and members have their own owner (obs-encoder-group-fields.c.h,
+ * #7706). */
 
 void handle_encoder_group_reconfigure_request(obs_encoder_t *encoder);
 
@@ -34,34 +36,16 @@ uint64_t obs_encoder_receive_video_timestamp(const struct video_data *frame)
 	return frame->timestamp;
 }
 
-bool obs_encoder_receive_video_has_group(const struct obs_encoder *encoder);
-bool obs_encoder_receive_video_has_group(const struct obs_encoder *encoder)
-{
-	return encoder->encoder_group != NULL;
-}
-
 uint64_t obs_encoder_receive_video_start_ts(const struct obs_encoder *encoder);
 uint64_t obs_encoder_receive_video_start_ts(const struct obs_encoder *encoder)
 {
 	return encoder->start_ts;
 }
 
-void obs_encoder_receive_video_group_lock(struct obs_encoder *encoder);
-void obs_encoder_receive_video_group_lock(struct obs_encoder *encoder)
-{
-	pthread_mutex_lock(&encoder->encoder_group->mutex);
-}
-
 uint64_t obs_encoder_receive_video_group_start(const struct obs_encoder *encoder);
 uint64_t obs_encoder_receive_video_group_start(const struct obs_encoder *encoder)
 {
 	return encoder->encoder_group->start_timestamp;
-}
-
-void obs_encoder_receive_video_group_unlock(struct obs_encoder *encoder);
-void obs_encoder_receive_video_group_unlock(struct obs_encoder *encoder)
-{
-	pthread_mutex_unlock(&encoder->encoder_group->mutex);
 }
 
 bool obs_encoder_receive_video_first_received(struct obs_encoder *encoder);

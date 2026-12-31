@@ -44,7 +44,7 @@ unsafe extern "C" {
 
     /* The production adapter, reached by the mutants below. */
     fn obs_encoder_set_group_release(encoder: *mut c_void);
-    fn obs_encoder_set_group_push_back(group: *mut c_void, reference: *mut c_void);
+    fn oracle_encoder_set_group_push_again(group: *mut c_void, encoder: *mut c_void);
     fn blog(level: c_int, format: *const c_char, ...);
 }
 
@@ -665,7 +665,7 @@ unsafe extern "C" fn duplicate_member(encoder: *mut c_void, group: *mut c_void) 
     let result = unsafe { obs_encoder_set_group(encoder, group) };
     if result && !group.is_null() {
         // SAFETY: the probe's fixture darray takes the same pointer again.
-        unsafe { obs_encoder_set_group_push_back(group, encoder) };
+        unsafe { oracle_encoder_set_group_push_again(group, encoder) };
     }
     result
 }

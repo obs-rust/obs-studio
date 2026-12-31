@@ -1,0 +1,11 @@
+{
+  "reason": "an encoder group's lock and members have one Rust owner (#7706)",
+  "areas": {
+    "core": {
+      "accessor": {
+        "files": 1,
+        "lines": -172
+      }
+    }
+  }
+}
