@@ -11,6 +11,7 @@
         "shared/media-playback/media-playback/media-thread.c.h",
         "shared/media-playback/media-playback/frame-pump.c.h",
         "shared/media-playback/media-playback/frame-build.c.h",
+        "shared/media-playback/media-playback/open-seek.c.h",
         "shared/media-playback/media-playback/decode.c.h",
         "shared/media-playback/media-playback/network-timeout.c.h"
       ],
@@ -57,6 +58,8 @@
         "shared/media-playback/media-playback/frame-pump.h",
         "shared/media-playback/build/media-playback-frame-build.pch.h",
         "shared/media-playback/media-playback/frame-build.h",
+        "shared/media-playback/build/media-playback-open-seek.pch.h",
+        "shared/media-playback/media-playback/open-seek.h",
         "test/cmocka/data/media_packet_eof_leak.mkv"
       ]
     }

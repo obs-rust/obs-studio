@@ -23,3 +23,5 @@ mod media_thread;
 mod media_thread_parity;
 mod open_options;
 mod open_options_parity;
+mod open_seek;
+mod open_seek_parity;
