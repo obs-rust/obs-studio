@@ -1,7 +1,9 @@
 //! `send_off_encoder_packet()` (hidden, #6687) of
 //! `libobs/obs-encoder-send-packets.c.h` over the private adapters of
 //! `libobs/obs-encoder-send-off-packet-fields.c.h`, which keep the encoder,
-//! its locks, its timing array, its callbacks and the log in C. The packet
+//! its pause lock, its timing array and the log in C. The callback list goes
+//! through its owner ([`EncoderCallbacks`]), whose guard is
+//! `callbacks_mutex`. The packet
 //! is read and written through its `#[repr(C)]` mirror. The decisions and
 //! every timestamp are the safe core's
 //! ([`crate::encoder_send_off_packet::send_off`]).
@@ -9,7 +11,8 @@ use super::output_delay::{encoder_packet, encoder_packet_time};
 use super::packet_fanout::{FanoutGuard, release_shared};
 use crate::encoder_send_off_packet::{SendOff, send_off};
 use core::ffi::{c_int, c_void};
-use core::ptr;
+use core::ptr::{self, NonNull};
+use obs_core::ffi::encoder_callbacks::EncoderCallbacks;
 
 /// `struct obs_encoder`, opaque here.
 type Encoder = c_void;
@@ -35,21 +38,20 @@ unsafe extern "C" {
         out: *mut encoder_packet_time,
     );
     fn obs_encoder_send_off_log_no_time(pts: i64);
-    fn obs_encoder_send_off_lock_callbacks(encoder: *mut Encoder);
-    fn obs_encoder_send_off_callback_count(encoder: *const Encoder) -> usize;
     fn obs_encoder_send_off_send(
         encoder: *mut Encoder,
-        idx: usize,
+        cb: *mut c_void,
         pkt: *mut encoder_packet,
         packet_time: *mut encoder_packet_time,
     );
-    fn obs_encoder_send_off_unlock_callbacks(encoder: *mut Encoder);
     fn obs_encoder_send_off_count_frame(encoder: *mut Encoder);
 }
 
 struct Live {
     encoder: *mut Encoder,
     pkt: *mut encoder_packet,
+    /// The callback list, while the core holds its mutex.
+    callbacks: Option<EncoderCallbacks>,
     /// The timing entry taken out of the array, which every callback gets.
     time: encoder_packet_time,
     /// Active per-thread shared packet fan-out scope while dispatching.
@@ -161,12 +163,13 @@ impl SendOff for Live {
         unsafe { obs_encoder_send_off_log_no_time(pts) }
     }
     fn lock_callbacks(&mut self) {
-        // SAFETY: see the impl; paired with `unlock_callbacks`.
-        unsafe { obs_encoder_send_off_lock_callbacks(self.encoder) }
+        // SAFETY: see the impl; the encoder outlives the value, which
+        // unlock_callbacks() drops.
+        self.callbacks =
+            NonNull::new(self.encoder).map(|encoder| unsafe { EncoderCallbacks::lock(encoder) });
     }
     fn callback_count(&mut self) -> usize {
-        // SAFETY: see the impl; read under callbacks_mutex.
-        unsafe { obs_encoder_send_off_callback_count(self.encoder) }
+        self.callbacks.as_ref().map_or(0, EncoderCallbacks::len)
     }
     fn send(&mut self, index: usize, with_time: bool) {
         let time: *mut encoder_packet_time = if with_time {
@@ -174,14 +177,17 @@ impl SendOff for Live {
         } else {
             ptr::null_mut()
         };
-        // SAFETY: see the impl; `index` is below the count read under
-        // callbacks_mutex, which this thread holds; the timing lives in
-        // this frame for the call. The callback must not unwind.
-        unsafe { obs_encoder_send_off_send(self.encoder, index, self.pkt, time) }
+        // None only when a callback of this packet shortened the list.
+        let Some(entry) = self.callbacks.as_ref().and_then(|list| list.entry(index)) else {
+            return;
+        };
+        // SAFETY: see the impl; an entry of the list, whose mutex this thread
+        // holds; the timing lives in this frame for the call. The callback
+        // must not unwind.
+        unsafe { obs_encoder_send_off_send(self.encoder, entry.as_ptr(), self.pkt, time) }
     }
     fn unlock_callbacks(&mut self) {
-        // SAFETY: see the impl; this thread holds callbacks_mutex.
-        unsafe { obs_encoder_send_off_unlock_callbacks(self.encoder) }
+        self.callbacks = None;
     }
     fn begin_fanout(&mut self, callback_count: usize) {
         // SAFETY: `self.pkt` is a valid packet for the whole dispatch loop.
@@ -222,6 +228,7 @@ pub unsafe extern "C" fn send_off_encoder_packet(
         &mut Live {
             encoder,
             pkt,
+            callbacks: None,
             time: encoder_packet_time::default(),
             fanout: None,
             pending_release: None,

@@ -25,11 +25,19 @@ use core::ffi::c_void;
 use core::marker::PhantomData;
 use core::ptr::NonNull;
 
-use obs_util::ffi::darray::darray;
+use obs_util::ffi::darray::{darray, darray_erase, darray_free, darray_push_back};
 
 /// The address of an `encoded_callback_t`, NULL for none. This module stores and
 /// compares it and never calls it: the packet types are the caller's.
 pub type NewPacket = *const c_void;
+
+/// `struct encoder_callback`; the adapters check the layout.
+#[repr(C)]
+struct Raw {
+    sent_first_packet: bool,
+    new_packet: NewPacket,
+    param: *mut c_void,
+}
 
 unsafe extern "C" {
     fn obs_encoder_callbacks_list(encoder: *mut c_void) -> *mut darray;
@@ -55,6 +63,9 @@ impl Drop for EncoderCallbacks {
     }
 }
 
+// SAFETY (every method): the list of the live encoder, which this thread has to
+// itself until the value is dropped. Its array has `num` valid `struct
+// encoder_callback`, allocated by bmem. No method keeps a reference or calls out.
 impl EncoderCallbacks {
     /// Takes `callbacks_mutex` until the value is dropped. This thread may
     /// already hold it.
@@ -94,23 +105,49 @@ impl EncoderCallbacks {
 
     /// The first entry with this callback and parameter (`get_callback_idx()`).
     #[must_use]
-    pub fn position(&self, _new_packet: NewPacket, _param: *mut c_void) -> Option<usize> {
-        None
+    pub fn position(&self, new_packet: NewPacket, param: *mut c_void) -> Option<usize> {
+        (0..self.len()).find(|&index| {
+            self.entry(index).is_some_and(|entry| {
+                // SAFETY: see the impl; an entry of the array.
+                let entry = unsafe { entry.cast::<Raw>().as_ref() };
+                entry.new_packet == new_packet && entry.param == param
+            })
+        })
     }
 
     /// Adds an entry at the end, which has not had its first packet.
-    pub fn push(&self, _new_packet: NewPacket, _param: *mut c_void) {}
+    pub fn push(&self, new_packet: NewPacket, param: *mut c_void) {
+        let entry = Raw {
+            sent_first_packet: false,
+            new_packet,
+            param,
+        };
+        // SAFETY: see the impl; the entry is copied.
+        unsafe { darray_push_back(size_of::<Raw>(), self.list(), (&raw const entry).cast()) };
+    }
 
     /// Removes the entry at `index`; nothing when there is none.
-    pub fn remove(&self, _index: usize) {}
+    pub fn remove(&self, index: usize) {
+        if index < self.len() {
+            // SAFETY: see the impl; there is such an entry.
+            unsafe { darray_erase(size_of::<Raw>(), self.list(), index) };
+        }
+    }
 
     /// Removes every entry and frees the array.
-    pub fn free(&self) {}
+    pub fn free(&self) {
+        // SAFETY: see the impl.
+        unsafe { darray_free(self.list()) };
+    }
 
     /// The `struct encoder_callback` at `index`, `None` when there is none. It
     /// moves when the list changes.
     #[must_use]
-    pub fn entry(&self, _index: usize) -> Option<NonNull<c_void>> {
-        None
+    pub fn entry(&self, index: usize) -> Option<NonNull<c_void>> {
+        if index >= self.len() {
+            return None;
+        }
+        // SAFETY: see the impl; there is such an entry.
+        NonNull::new(unsafe { (*self.list()).array.cast::<Raw>().add(index) }.cast())
     }
 }

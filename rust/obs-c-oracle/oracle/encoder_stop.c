@@ -5,18 +5,19 @@
  * Both run on the same real-layout encoder and groups, through the same
  * recording stand-ins for the validity checks (obs_object_valid(), whose
  * debug line names the function and the parameter), the mutexes,
- * get_callback_idx(), remove_connection() and
+ * remove_connection() and
  * obs_encoder_group_actually_destroy(); the export reaches them through the
  * production adapter (libobs/obs-encoder-stop-fields.c.h, compiled here under
- * its own names, the one definition of each step in the oracle library),
- * which erases from the encoder's real callback list. The original asks the
+ * its own names, the one definition of each step in the oracle library) and
+ * erases from the encoder's real callback list through its owner, which locks
+ * through the same recorder (oracle/encoder_callbacks.c). The original asks the
  * C decisions of oracle/encoder_lifecycle.c. Each stand-in call is logged
  * with its arguments and the encoder's callback count and group at that
  * moment; after the call the log gets the encoder's callbacks and group and
  * both groups' fields. Planted mutants of the original run through the same
  * probe. No intentional differences. */
 #define _NO_CRT_STDIO_INLINE
-#include "libobs/build/libobs.pch.h"
+#include "encoder_callbacks.h"
 #include <stdlib.h>
 #include <string.h>
 
@@ -33,7 +34,6 @@ enum es_op {
 	OP_VALID = 1,
 	OP_LOCK,
 	OP_UNLOCK,
-	OP_IDX,
 	OP_REMOVE,
 	OP_DESTROY,
 	OP_FIELDS,
@@ -172,17 +172,14 @@ int es_unlock(pthread_mutex_t *mutex)
 /* As get_callback_idx() of obs-encoder.c.h. */
 static inline size_t es_callback_idx(const struct obs_encoder *encoder, encoded_callback_t new_packet, void *param)
 {
-	size_t idx = DARRAY_INVALID;
 	for (size_t i = 0; i < encoder->callbacks.num; i++) {
 		struct encoder_callback *cb = encoder->callbacks.array + i;
 
 		if (cb->new_packet == new_packet && cb->param == param) {
-			idx = i;
-			break;
+			return i;
 		}
 	}
-	record(OP_IDX, encoder, idx == DARRAY_INVALID ? -1 : (int64_t)idx, which(param));
-	return idx;
+	return DARRAY_INVALID;
 }
 
 static void es_remove_connection(struct obs_encoder *encoder, bool shutdown)
@@ -354,6 +351,9 @@ static const struct mutant_shape shapes[ES_MUTANTS] = {
 
 typedef void (*stop_fn)(obs_encoder_t *encoder, encoded_callback_t new_packet, void *param);
 
+/* The Rust owner of the callback list locks through the same recorder. */
+static const struct oracle_encoder_callbacks_hooks callbacks_hooks = {es_lock, es_unlock};
+
 static void run(struct es_log *log, stop_fn stop, const struct es_script *s)
 {
 	struct obs_encoder *encoder = calloc(1, sizeof(*encoder));
@@ -369,6 +369,7 @@ static void run(struct es_log *log, stop_fn stop, const struct es_script *s)
 	state->encoder = encoder;
 	state->script = s;
 	current_run = state;
+	oracle_encoder_callbacks_set(&callbacks_hooks);
 
 	unsigned count = s->callbacks < ES_CALLBACKS ? s->callbacks : ES_CALLBACKS - 1;
 	for (unsigned i = 0; i < count; i++) {
@@ -394,6 +395,7 @@ static void run(struct es_log *log, stop_fn stop, const struct es_script *s)
 	record(OP_FIELDS, encoder->encoder_group, params,
 	       (int64_t)state->groups[0]->num_encoders_started * 1000 + state->groups[1]->num_encoders_started);
 
+	oracle_encoder_callbacks_set(NULL);
 	current_run = NULL;
 	for (unsigned g = 0; g < 2; g++)
 		free(state->groups[g]);

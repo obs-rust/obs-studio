@@ -134,6 +134,12 @@ pub struct delay_data {
 pub type encoded_callback_t =
     Option<unsafe extern "C" fn(*mut c_void, *mut encoder_packet, *mut encoder_packet_time)>;
 
+/// The callback's address, as the encoder's callback list stores it; NULL for
+/// none.
+pub(crate) fn address(callback: encoded_callback_t) -> *const c_void {
+    callback.map_or(::core::ptr::null(), |callback| callback as *const c_void)
+}
+
 /// `struct obs_output_delay_fields` (`obs-internal.h`): pointers into one
 /// `struct obs_output`. `flags` and `name` point at `info.flags` and
 /// `context.name`.

@@ -7,8 +7,8 @@
  * start_ts, the packet's dts, timebase_den, pts, type, dts_usec and
  * sys_dts_usec, pause.mutex and pause.ts_offset, the encoder_packet_times
  * array (read, and the copy and erase of the entry Rust picks), the debug
- * log, callbacks_mutex, the callback count, obs_encoder_send_packet() for
- * one callback, and the frame count. Rust decides which are used, in which
+ * log, obs_encoder_send_packet() for one entry of the callback list (whose
+ * owner is obs-encoder-callbacks-fields.c.h, #7706), and the frame count. Rust decides which are used, in which
  * order, and computes every timestamp. Hidden in libobs: not EXPORT. */
 
 void full_stop(struct obs_encoder *encoder);
@@ -98,32 +98,14 @@ void obs_encoder_send_off_log_no_time(int64_t pts)
 	blog(LOG_DEBUG, "%s: Encoder packet timing for PTS %" PRId64 " not found", "send_off_encoder_packet", pts);
 }
 
-void obs_encoder_send_off_lock_callbacks(struct obs_encoder *encoder);
-void obs_encoder_send_off_lock_callbacks(struct obs_encoder *encoder)
-{
-	pthread_mutex_lock(&encoder->callbacks_mutex);
-}
-
-size_t obs_encoder_send_off_callback_count(const struct obs_encoder *encoder);
-size_t obs_encoder_send_off_callback_count(const struct obs_encoder *encoder)
-{
-	return encoder->callbacks.num;
-}
-
 /* obs_encoder_send_packet() for callback idx (< the count), under
  * callbacks_mutex. */
-void obs_encoder_send_off_send(struct obs_encoder *encoder, size_t idx, struct encoder_packet *pkt,
+void obs_encoder_send_off_send(struct obs_encoder *encoder, struct encoder_callback *cb, struct encoder_packet *pkt,
 			       struct encoder_packet_time *packet_time);
-void obs_encoder_send_off_send(struct obs_encoder *encoder, size_t idx, struct encoder_packet *pkt,
+void obs_encoder_send_off_send(struct obs_encoder *encoder, struct encoder_callback *cb, struct encoder_packet *pkt,
 			       struct encoder_packet_time *packet_time)
 {
-	obs_encoder_send_packet(encoder, encoder->callbacks.array + idx, pkt, packet_time);
-}
-
-void obs_encoder_send_off_unlock_callbacks(struct obs_encoder *encoder);
-void obs_encoder_send_off_unlock_callbacks(struct obs_encoder *encoder)
-{
-	pthread_mutex_unlock(&encoder->callbacks_mutex);
+	obs_encoder_send_packet(encoder, cb, pkt, packet_time);
 }
 
 void obs_encoder_send_off_count_frame(struct obs_encoder *encoder);
