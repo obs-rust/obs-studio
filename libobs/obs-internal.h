@@ -3370,6 +3370,12 @@ struct obs_encoder {
 	volatile long profiler_max_ns;
 };
 
+/* obs-encoder-callbacks-fields.c.h: an encoder's callback list, for its Rust
+ * owner only (obs-core, ffi/encoder_callbacks.rs, #7706). */
+extern struct darray *obs_encoder_callbacks_list(obs_encoder_t *encoder);
+extern void obs_encoder_callbacks_lock(obs_encoder_t *encoder);
+extern void obs_encoder_callbacks_unlock(obs_encoder_t *encoder);
+
 /* One encoder as the source profiler reads it (#6046). The strings are the
  * encoder's own and valid only during the callback. ns and calls are
  * totals that wrap at 2^32; max_ns is the slowest call since the read

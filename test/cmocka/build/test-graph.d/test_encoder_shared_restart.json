@@ -1,0 +1,30 @@
+{
+  "schema": 1,
+  "targets": {
+    "test_encoder_shared_restart": {
+      "sources": [
+        "test/cmocka/test_encoder_shared_restart.c"
+      ],
+      "libraries": [
+        "OBS::libobs",
+        "OBS::caption",
+        "Uthash::Uthash",
+        "SIMDe::SIMDe",
+        "OBS::native-test-cmocka",
+        {
+          "name": "OBS::w32-pthreads",
+          "requires": "OS_WINDOWS"
+        }
+      ]
+    }
+  },
+  "tests": {
+    "test_encoder_shared_restart": {
+      "target": "test_encoder_shared_restart",
+      "command": [
+        "${target}"
+      ],
+      "timeout_seconds": 60
+    }
+  }
+}
