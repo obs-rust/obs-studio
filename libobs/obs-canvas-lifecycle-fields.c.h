@@ -139,6 +139,20 @@ void obs_canvas_lifecycle_clear_mix(obs_canvas_t *canvas)
 	obs_canvas_clear_mix(canvas);
 }
 
+/* #7707: the destroy takes the mix off the canvas's view as obs_view_remove()
+ * does: the outputs and encoders on its video_t are detached here, and the
+ * graphics thread stops the mix's GPU encode thread and frees it
+ * (output_frames()). obs_canvas_clear_mix() freed it at once, under the mix
+ * list's mutex, with those still on it. */
+void obs_canvas_lifecycle_remove_mix(obs_canvas_t *canvas);
+void obs_canvas_lifecycle_remove_mix(obs_canvas_t *canvas)
+{
+	if (!canvas->mix)
+		return;
+	obs_view_remove(&canvas->view);
+	canvas->mix = NULL;
+}
+
 /* Defined in obs.c.h; as in obs-task-queue-fields.c.h. */
 extern THREAD_LOCAL bool is_graphics_thread;
 extern THREAD_LOCAL bool is_audio_thread;

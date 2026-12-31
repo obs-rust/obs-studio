@@ -43,6 +43,7 @@ unsafe extern "C" {
     fn obs_canvas_lifecycle_log_created(canvas: *mut c_void, private: bool);
     fn obs_canvas_lifecycle_signal_destroy(canvas: *mut c_void);
     fn obs_canvas_lifecycle_clear_mix(canvas: *mut c_void);
+    fn obs_canvas_lifecycle_remove_mix(canvas: *mut c_void);
     fn obs_canvas_lifecycle_on_media_thread() -> bool;
     fn obs_canvas_lifecycle_mixes_held() -> bool;
     fn obs_canvas_lifecycle_queue_destroy(canvas: *mut c_void) -> bool;
@@ -172,6 +173,12 @@ impl Host for Live {
     fn clear_mix(&mut self, canvas: *mut c_void) {
         // SAFETY: the live canvas and the core's mix list, as the original.
         unsafe { obs_canvas_lifecycle_clear_mix(canvas) }
+    }
+    fn remove_mix(&mut self, canvas: *mut c_void) {
+        // SAFETY: the live canvas whose destroy is running, on a thread that
+        // holds no mix, output or encoder list mutex (a media thread holding
+        // the mix list queues the destroy instead).
+        unsafe { obs_canvas_lifecycle_remove_mix(canvas) }
     }
     fn lock_sources(&mut self, canvas: *mut c_void) {
         // SAFETY: the live canvas's initialized, recursive sources_mutex.

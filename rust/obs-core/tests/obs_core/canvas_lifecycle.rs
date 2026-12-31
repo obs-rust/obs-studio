@@ -41,6 +41,7 @@ enum Event {
     LogCreated(bool),
     Destroy,
     ClearMix,
+    RemoveMix,
     /// `usize::MAX` for an empty list.
     Take(usize),
     WaitCanvas(usize),
@@ -344,6 +345,15 @@ impl Host for Fixture {
     }
     fn clear_mix(&mut self, canvas: usize) {
         self.events.push(Event::ClearMix);
+        if let Some(mix) = self.canvases[canvas].mix.take() {
+            self.mixes.retain(|entry| *entry != mix);
+        }
+    }
+    /// The mix leaves the canvas at once; in libobs the graphics thread
+    /// unlists and frees it later (#7707), which this fixture folds into the
+    /// call.
+    fn remove_mix(&mut self, canvas: usize) {
+        self.events.push(Event::RemoveMix);
         if let Some(mix) = self.canvases[canvas].mix.take() {
             self.mixes.retain(|entry| *entry != mix);
         }
@@ -817,7 +827,7 @@ fn destroy_clears_mix_and_tables() {
     assert!(
         events
             .windows(2)
-            .any(|pair| pair == [Event::Destroy, Event::ClearMix])
+            .any(|pair| pair == [Event::Destroy, Event::RemoveMix])
     );
     let tail = &events[events.len() - 6..];
     assert_eq!(
