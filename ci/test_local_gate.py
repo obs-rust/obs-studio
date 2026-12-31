@@ -1315,12 +1315,13 @@ class RustWorkspaceFmtTest(unittest.TestCase):
             self.assertIn("--check", cmd)
 
         sent = sorted(arg.replace("\\", "/") for cmd in commands for arg in cmd if arg.endswith(".rs"))
-        # Every tracked .rs file under a workspace member except nested non-workspace packages (obs-codec/fuzz).
+        # Every tracked .rs file under a workspace member except nested non-workspace packages (the fuzz crates).
         expected = sorted(
             f for f in tracked
             if f.endswith(".rs")
             and f.startswith("rust/")
-            and not f.startswith(("rust/tools/", "rust/README.d/", "rust/obs-codec/fuzz/"))
+            and not f.startswith(("rust/tools/", "rust/README.d/", "rust/obs-codec/fuzz/",
+                                  "rust/obs-media-playback/fuzz/"))
         )
         self.assertEqual(sent, expected)
 

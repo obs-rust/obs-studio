@@ -1,0 +1,28 @@
+[package]
+name = "obs-media-playback-fuzz"
+version = "0.0.0"
+edition = "2024"
+license = "GPL-2.0-or-later"
+publish = false
+
+[package.metadata]
+cargo-fuzz = true
+
+[dependencies]
+libfuzzer-sys = "0.4"
+obs-media-playback = { path = ".." }
+
+[build-dependencies]
+cc = "=1.6.0"
+
+# Not part of the main workspace: built only by `soldr cargo fuzz` (nightly),
+# on a host with the FFmpeg development libraries (docs/rust-port/fuzzing.md).
+[workspace]
+members = ["."]
+
+[[bin]]
+name = "media_open"
+path = "fuzz_targets/media_open.rs"
+test = false
+doc = false
+bench = false
