@@ -194,7 +194,7 @@ fn a_flipped_network_preload_after_a_seek_matches_the_c() {
     assert_eq!(c.last(), Some(&Call::Send(Target::Seek)));
 }
 
-fn clock() -> impl Strategy<Value = Clock> {
+fn clock() -> BoxedStrategy<Clock> {
     (
         any::<bool>(),
         -(1_i64 << 40)..(1_i64 << 40),
@@ -208,27 +208,33 @@ fn clock() -> impl Strategy<Value = Clock> {
             play_sys_ts: t[2].into(),
             base_sys_ts: t[3].into(),
         })
+        .boxed()
 }
 
 /// Fake plane addresses, never null (the C moves the first one with pointer
 /// arithmetic): the build only moves them.
-fn data() -> impl Strategy<Value = [*mut u8; MAX_PLANES]> {
-    prop::array::uniform8(0x1000_usize..0x1000_0000).prop_map(|a| a.map(addr))
+fn data() -> BoxedStrategy<[*mut u8; MAX_PLANES]> {
+    prop::array::uniform8(0x1000_usize..0x1000_0000)
+        .prop_map(|a| a.map(addr))
+        .boxed()
 }
 
-fn linesizes() -> impl Strategy<Value = [i32; MAX_PLANES]> {
+fn linesizes() -> BoxedStrategy<[i32; MAX_PLANES]> {
     prop::array::uniform8(prop_oneof![
         3 => Just(0),
         6 => -8192..8192,
         1 => any::<i32>(),
     ])
+    .boxed()
 }
 
-fn src_planes() -> impl Strategy<Value = SrcPlanes> {
-    (data(), linesizes()).prop_map(|(data, linesize)| SrcPlanes { data, linesize })
+fn src_planes() -> BoxedStrategy<SrcPlanes> {
+    (data(), linesizes())
+        .prop_map(|(data, linesize)| SrcPlanes { data, linesize })
+        .boxed()
 }
 
-fn audio_input() -> impl Strategy<Value = AudioInput> {
+fn audio_input() -> BoxedStrategy<AudioInput> {
     (
         clock(),
         any::<bool>(),
@@ -258,6 +264,7 @@ fn audio_input() -> impl Strategy<Value = AudioInput> {
                 nb_samples: n,
             },
         )
+        .boxed()
 }
 
 fn av_format() -> impl Strategy<Value = i32> {
@@ -271,7 +278,7 @@ fn av_format() -> impl Strategy<Value = i32> {
     ]
 }
 
-fn video_input() -> impl Strategy<Value = VideoInput> {
+fn video_input() -> BoxedStrategy<VideoInput> {
     (
         (
             clock(),
@@ -335,9 +342,10 @@ fn video_input() -> impl Strategy<Value = VideoInput> {
                 color_range,
             },
         )
+        .boxed()
 }
 
-fn media() -> impl Strategy<Value = Media> {
+fn media() -> BoxedStrategy<Media> {
     (
         audio_input(),
         video_input(),
@@ -353,6 +361,7 @@ fn media() -> impl Strategy<Value = Media> {
             keyframe: b[2],
             log: Vec::new(),
         })
+        .boxed()
 }
 
 proptest! {
