@@ -1,0 +1,11 @@
+{
+  "reason": "the audio tick uses the Rust owners of the source list and the input buffers (#7708)",
+  "areas": {
+    "core": {
+      "accessor": {
+        "files": 0,
+        "lines": -42
+      }
+    }
+  }
+}

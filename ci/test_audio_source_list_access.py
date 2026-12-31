@@ -12,8 +12,6 @@ below are the other ones that name it:
 
 - REFERENCE: the original C, compiled for `libobs-c-reference` and the Tier 3
   oracle, never in the hybrid build.
-- NOT_MOVED: live C that still reaches the list itself, because its unit has not
-  moved to the owner yet. This list may only get shorter.
 - LIFECYCLE: C that creates or destroys the mutex with the core.
 """
 
@@ -38,8 +36,6 @@ REFERENCE = (
     "libobs/obs-source-destroy.c.h",
     "libobs/obs-source-init-finalize.c.h",
 )
-
-NOT_MOVED = ("libobs/obs-audio-seam.c.h",)  # the walks of the audio tick
 
 LIFECYCLE = (
     "libobs/obs-core-data-init-fields.c.h",
@@ -66,7 +62,7 @@ class AudioSourceListAccess(unittest.TestCase):
             and FIELD.search(strip_comments(path.read_text(encoding="utf-8", errors="replace")))
         )
         self.assertEqual(
-            sorted((OWNER, *REFERENCE, *NOT_MOVED, *LIFECYCLE)),
+            sorted((OWNER, *REFERENCE, *LIFECYCLE)),
             users,
             "the audio source list is Rust-owned: go through "
             "rust/obs-core/src/ffi/source_audio_list.rs (issue #7708)",

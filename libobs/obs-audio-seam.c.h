@@ -167,24 +167,6 @@ void obs_audio_seam_tasks_pop_front(struct obs_task_info *info)
 /* ------------------------------------------------------------------------- */
 /* The core data and video */
 
-/* find_min_ts(), mark_invalid_sources(), audio_callback() */
-obs_source_t *obs_audio_seam_get_first_audio_source(void)
-{
-	return obs->data.first_audio_source;
-}
-
-/* audio_callback(): pthread_mutex_lock(&data->audio_sources_mutex) */
-int obs_audio_seam_lock_audio_sources(void)
-{
-	return pthread_mutex_lock(&obs->data.audio_sources_mutex);
-}
-
-/* audio_callback(): pthread_mutex_unlock(&data->audio_sources_mutex) */
-int obs_audio_seam_unlock_audio_sources(void)
-{
-	return pthread_mutex_unlock(&obs->data.audio_sources_mutex);
-}
-
 /* audio_callback(): pthread_mutex_lock(&obs->video.mixes_mutex) */
 int obs_audio_seam_lock_mixes(void)
 {
@@ -236,25 +218,6 @@ obs_source_t *obs_audio_seam_view_get_channel(const struct obs_view *view, uint3
 /* ------------------------------------------------------------------------- */
 /* A source */
 
-/* find_min_ts(), mark_invalid_sources(), audio_callback():
- * (struct obs_source *)source->next_audio_source */
-obs_source_t *obs_audio_seam_source_get_next(const obs_source_t *source)
-{
-	return (struct obs_source *)source->next_audio_source;
-}
-
-/* pthread_mutex_lock(&source->audio_buf_mutex) */
-int obs_audio_seam_source_lock_buf(obs_source_t *source)
-{
-	return pthread_mutex_lock(&source->audio_buf_mutex);
-}
-
-/* pthread_mutex_unlock(&source->audio_buf_mutex) */
-int obs_audio_seam_source_unlock_buf(obs_source_t *source)
-{
-	return pthread_mutex_unlock(&source->audio_buf_mutex);
-}
-
 /* push_audio_tree2(): s->audio_is_duplicated */
 bool obs_audio_seam_source_get_is_duplicated(const obs_source_t *source)
 {
@@ -277,32 +240,6 @@ bool obs_audio_seam_source_get_pending(const obs_source_t *source)
 void obs_audio_seam_source_set_pending(obs_source_t *source, bool value)
 {
 	source->audio_pending = value;
-}
-
-/* audio_buffer_insufficient_locked(), find_min_ts(), audio_callback() */
-uint64_t obs_audio_seam_source_get_audio_ts(const obs_source_t *source)
-{
-	return source->audio_ts;
-}
-
-/* audio_buffer_insufficient_locked(): source->audio_input_buf[0].size */
-size_t obs_audio_seam_source_get_input_size(const obs_source_t *source)
-{
-	return source->audio_input_buf[0].size;
-}
-
-/* audio_input() */
-struct obs_audio_input obs_audio_seam_source_get_input(obs_source_t *source)
-{
-	struct obs_audio_input in = {
-		.buf = source->audio_input_buf,
-		.audio_ts = &source->audio_ts,
-		.last_size = &source->last_audio_input_buf_size,
-		.pending = &source->audio_pending,
-		.pending_stop = &source->pending_stop,
-		.timing_set = &source->timing_set,
-	};
-	return in;
 }
 
 /* push_audio_tree2(): s->info.type */

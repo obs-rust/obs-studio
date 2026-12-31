@@ -1,0 +1,64 @@
+{
+  "rows": [
+    {
+      "file": "test/cmocka/test_audio_seam.c",
+      "case": "test_audio_sources",
+      "kind": "private-function",
+      "checks": [
+        {
+          "check": "the first source is the head of the list, NULL for an empty one, and each source leads to the next, the last to NULL",
+          "rust_tests": [
+            "rust/obs-core/tests/obs_core/source_audio_list.rs::the_walk_follows_the_links_of_c"
+          ]
+        },
+        {
+          "check": "the lock holds audio_sources_mutex and the unlock lets it go",
+          "rust_tests": [
+            "rust/obs-core/tests/obs_core/source_audio_list.rs::the_mutex_is_held_as_long_as_the_value_lives"
+          ]
+        }
+      ],
+      "guards": "#4046"
+    },
+    {
+      "file": "test/cmocka/test_audio_seam.c",
+      "case": "test_source_lock",
+      "kind": "private-function",
+      "checks": [
+        {
+          "check": "the lock holds audio_buf_mutex and the unlock lets it go",
+          "rust_tests": [
+            "rust/obs-core/tests/obs_core/source_audio_buffers.rs::the_mutex_is_held_for_as_long_as_the_value_lives"
+          ]
+        }
+      ],
+      "guards": "#4046"
+    },
+    {
+      "file": "test/cmocka/test_audio_seam.c",
+      "case": "test_source_input",
+      "kind": "private-function",
+      "checks": [
+        {
+          "check": "audio_ts is the source's",
+          "rust_tests": [
+            "rust/obs-core/tests/obs_core/source_audio_buffers.rs::each_getter_reads_its_field"
+          ]
+        },
+        {
+          "check": "the input size is that of channel 0",
+          "rust_tests": [
+            "rust/obs-core/tests/obs_core/source_audio_buffers.rs::each_channel_has_its_own_buffer"
+          ]
+        },
+        {
+          "check": "the discard steps get the six fields of the source",
+          "rust_tests": [
+            "rust/obs-core/tests/obs_core/source_audio_buffers.rs::the_discard_steps_get_the_fields_of_the_source"
+          ]
+        }
+      ],
+      "guards": "#4046"
+    }
+  ]
+}
