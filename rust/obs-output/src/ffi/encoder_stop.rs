@@ -1,25 +1,19 @@
 //! The hidden `obs_encoder_stop()` (#6277) over the live adapter
 //! `libobs/obs-encoder-stop-fields.c.h`, which keeps the validity checks,
-//! the init, callbacks and group mutexes, the callback search and erase,
-//! `remove_connection()`, the group's fields and its destruction in C.
+//! the init and group mutexes, `remove_connection()`, the group's fields and
+//! its destruction in C. The callback list goes through its owner
+//! ([`EncoderCallbacks`]), whose guard is the callbacks mutex.
 use crate::encoder_stop::{self as core, Encoder};
-use crate::ffi::output_delay::encoded_callback_t;
+use crate::ffi::output_delay::{address, encoded_callback_t};
 use ::core::ffi::c_void;
+use ::core::ptr::NonNull;
+use obs_core::ffi::encoder_callbacks::EncoderCallbacks;
 
 unsafe extern "C" {
     fn obs_encoder_stop_entry_valid(encoder: *const c_void) -> bool;
     fn obs_encoder_stop_entry_callback_valid(new_packet: encoded_callback_t) -> bool;
     fn obs_encoder_stop_entry_lock_init(encoder: *mut c_void);
     fn obs_encoder_stop_entry_unlock_init(encoder: *mut c_void);
-    fn obs_encoder_stop_entry_lock_callbacks(encoder: *mut c_void);
-    fn obs_encoder_stop_entry_unlock_callbacks(encoder: *mut c_void);
-    fn obs_encoder_stop_entry_callback_idx(
-        encoder: *const c_void,
-        new_packet: encoded_callback_t,
-        param: *mut c_void,
-    ) -> usize;
-    fn obs_encoder_stop_entry_erase_callback(encoder: *mut c_void, idx: usize);
-    fn obs_encoder_stop_entry_callback_count(encoder: *const c_void) -> usize;
     fn obs_encoder_stop_entry_remove_connection(encoder: *mut c_void, shutdown: bool);
     fn obs_encoder_stop_entry_group(encoder: *const c_void) -> *mut c_void;
     fn obs_encoder_stop_entry_lock_group(group: *mut c_void);
@@ -35,15 +29,15 @@ struct Live {
     encoder: *mut c_void,
     new_packet: encoded_callback_t,
     param: *mut c_void,
+    /// The callback list, while the core holds its mutex.
+    callbacks: Option<EncoderCallbacks>,
     group: *mut c_void,
 }
 
 // SAFETY (every method below but valid() and callback_valid()): the core
 // calls them only after both checks passed, so the encoder is the caller's
 // live one, which stays alive for the call. The mutex calls pair as the
-// core makes them (each unlock after its lock, on this thread). The callback
-// index is the one callback_idx() just returned under the callbacks mutex,
-// found, so below the count. The group steps run only after load_group()
+// core makes them (each unlock after its lock, on this thread). The group steps run only after load_group()
 // returned true, on the group it loaded, which the encoder still belongs to
 // and which only the destruction below frees.
 impl Encoder for Live {
@@ -64,25 +58,28 @@ impl Encoder for Live {
         unsafe { obs_encoder_stop_entry_unlock_init(self.encoder) }
     }
     fn lock_callbacks(&mut self) {
-        // SAFETY: see the impl.
-        unsafe { obs_encoder_stop_entry_lock_callbacks(self.encoder) }
+        // SAFETY: see the impl; the encoder outlives the value, which
+        // unlock_callbacks() drops.
+        self.callbacks =
+            NonNull::new(self.encoder).map(|encoder| unsafe { EncoderCallbacks::lock(encoder) });
     }
     fn unlock_callbacks(&mut self) {
-        // SAFETY: see the impl.
-        unsafe { obs_encoder_stop_entry_unlock_callbacks(self.encoder) }
+        self.callbacks = None;
     }
     fn callback_idx(&mut self) -> usize {
-        // SAFETY: see the impl; the callback and parameter are only
-        // compared.
-        unsafe { obs_encoder_stop_entry_callback_idx(self.encoder, self.new_packet, self.param) }
+        let found = self
+            .callbacks
+            .as_ref()
+            .and_then(|list| list.position(address(self.new_packet), self.param));
+        found.unwrap_or(crate::encoder_lifecycle::NOT_FOUND)
     }
     fn erase_callback(&mut self, idx: usize) {
-        // SAFETY: see the impl.
-        unsafe { obs_encoder_stop_entry_erase_callback(self.encoder, idx) }
+        if let Some(list) = &self.callbacks {
+            list.remove(idx);
+        }
     }
     fn callback_count(&mut self) -> usize {
-        // SAFETY: see the impl.
-        unsafe { obs_encoder_stop_entry_callback_count(self.encoder) }
+        self.callbacks.as_ref().map_or(0, EncoderCallbacks::len)
     }
     fn remove_connection(&mut self) {
         // SAFETY: see the impl; the init mutex is held, as the original
@@ -133,6 +130,7 @@ pub unsafe extern "C" fn obs_encoder_stop(
         encoder,
         new_packet,
         param,
+        callbacks: None,
         group: ::core::ptr::null_mut(),
     });
     crate::ffi::audio_encoder_worker::reap_pending_joins();

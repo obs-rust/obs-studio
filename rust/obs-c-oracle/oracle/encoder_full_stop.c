@@ -5,16 +5,17 @@
  * Both run on the same real-layout encoder and outputs, through the same
  * recording stand-ins for gpu_encode_available(), the failure flag's atomic
  * store, the mutexes, obs_output_active(), obs_output_force_stop(), each
- * output's packet callback, the callbacks' free and remove_connection(); the
- * export reaches them through the production adapter
+ * output's packet callback and remove_connection(); the export reaches them through the production adapter
  * (libobs/obs-encoder-full-stop-fields.c.h, compiled here under its own
- * names, the one definition of each step in the oracle library). Each
+ * names, the one definition of each step in the oracle library), and frees the
+ * callback list through its owner, which locks through the same recorder
+ * (oracle/encoder_callbacks.c). Each
  * stand-in call is logged with its arguments and the encoder's output count,
  * callback count and failure flag at that moment; after the call the log gets
  * the encoder's output list, callbacks and flag. Planted mutants of the
  * original run through the same probe. No intentional differences. */
 #define _NO_CRT_STDIO_INLINE
-#include "libobs/build/libobs.pch.h"
+#include "encoder_callbacks.h"
 #include <stdlib.h>
 #include <string.h>
 
@@ -35,7 +36,6 @@ enum fs_op {
 	OP_ACTIVE,
 	OP_FORCE_STOP,
 	OP_PACKET,
-	OP_FREE,
 	OP_REMOVE,
 	OP_FIELDS,
 };
@@ -78,7 +78,6 @@ struct fs_run {
 	struct obs_output *outputs[FS_OUTPUTS];
 	char data[FS_OUTPUTS];
 	struct obs_output *list[FS_OUTPUTS + 1];
-	struct encoder_callback callbacks[2];
 	const struct fs_script *script;
 	bool appended;
 };
@@ -199,26 +198,14 @@ static void fs_remove_connection(struct obs_encoder *encoder, bool shutdown)
 	record(OP_REMOVE, encoder, shutdown);
 }
 
-/* As da_free(): the list is emptied; the log gets its length. */
-#define FS_FREE(v)                                \
-	do {                                      \
-		record(OP_FREE, NULL, (int64_t)(v).num); \
-		(v).array = NULL;                 \
-		(v).num = 0;                      \
-		(v).capacity = 0;                 \
-	} while (false)
-
 /* The production adapter the Rust export calls, under its real names. */
 #pragma push_macro("pthread_mutex_lock")
 #pragma push_macro("pthread_mutex_unlock")
-#pragma push_macro("da_free")
 #undef pthread_mutex_lock
 #undef pthread_mutex_unlock
-#undef da_free
 #undef os_atomic_set_bool
 #define pthread_mutex_lock fs_lock
 #define pthread_mutex_unlock fs_unlock
-#define da_free FS_FREE
 #define gpu_encode_available fs_gpu
 #define remove_connection fs_remove_connection
 #define os_atomic_set_bool fs_set_bool
@@ -257,7 +244,7 @@ static void mutant_free(struct obs_encoder *encoder, const struct mutant_shape *
 		fs_remove_connection(encoder, m->remove_with_shutdown);
 	if (!m->free_unlocked)
 		fs_lock(&encoder->callbacks_mutex);
-	FS_FREE(encoder->callbacks);
+	da_free(encoder->callbacks);
 	if (!m->free_unlocked)
 		fs_unlock(&encoder->callbacks_mutex);
 }
@@ -341,6 +328,9 @@ static const struct mutant_shape shapes[FS_MUTANTS] = {
 
 typedef void (*full_stop_fn)(struct obs_encoder *encoder);
 
+/* The Rust owner of the callback list locks through the same recorder. */
+static const struct oracle_encoder_callbacks_hooks callbacks_hooks = {fs_lock, fs_unlock};
+
 static void run(struct fs_log *log, full_stop_fn stop, const struct fs_script *s)
 {
 	struct obs_encoder *encoder = calloc(1, sizeof(*encoder));
@@ -358,6 +348,7 @@ static void run(struct fs_log *log, full_stop_fn stop, const struct fs_script *s
 	state->encoder = encoder;
 	state->script = s;
 	current_run = state;
+	oracle_encoder_callbacks_set(&callbacks_hooks);
 
 	unsigned count = s->outputs < FS_OUTPUTS ? s->outputs : FS_OUTPUTS - 1;
 	for (unsigned i = 0; i < count; i++)
@@ -367,9 +358,7 @@ static void run(struct fs_log *log, full_stop_fn stop, const struct fs_script *s
 	encoder->outputs.capacity = FS_OUTPUTS + 1;
 
 	unsigned callbacks = s->callbacks < 2 ? s->callbacks : 2;
-	encoder->callbacks.array = callbacks ? state->callbacks : NULL;
-	encoder->callbacks.num = callbacks;
-	encoder->callbacks.capacity = callbacks ? 2 : 0;
+	da_resize(encoder->callbacks, callbacks);
 
 	stop(s->encoder_null ? NULL : encoder);
 
@@ -378,10 +367,12 @@ static void run(struct fs_log *log, full_stop_fn stop, const struct fs_script *s
 		list = list * 10 + which(encoder->outputs.array[i]) - 9;
 	record(OP_FIELDS, encoder->callbacks.array, list);
 
+	oracle_encoder_callbacks_set(NULL);
 	current_run = NULL;
 	for (unsigned i = 0; i < FS_OUTPUTS; i++)
 		free(state->outputs[i]);
 	free(state);
+	da_free(encoder->callbacks);
 	free(encoder);
 }
 
@@ -449,6 +440,5 @@ size_t oracle_encoder_full_stop_script_size(void)
 	return sizeof(struct fs_script);
 }
 
-#pragma pop_macro("da_free")
 #pragma pop_macro("pthread_mutex_unlock")
 #pragma pop_macro("pthread_mutex_lock")

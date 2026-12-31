@@ -133,18 +133,6 @@ void group_reconfig_set(struct obs_encoder_group *group, const struct obs_encode
 	group->reconfigure_again = reconfig->reconfigure_again;
 }
 
-static inline size_t get_callback_idx(const struct obs_encoder *encoder, encoded_callback_t new_packet, void *param)
-{
-	for (size_t i = 0; i < encoder->callbacks.num; i++) {
-		struct encoder_callback *cb = encoder->callbacks.array + i;
-
-		if (cb->new_packet == new_packet && cb->param == param)
-			return i;
-	}
-
-	return DARRAY_INVALID;
-}
-
 /* File-local macros (BUILD.md): out of the next file in the unity group. */
 #undef encoder_active
 #undef set_encoder_active

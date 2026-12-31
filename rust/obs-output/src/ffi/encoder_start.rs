@@ -1,10 +1,13 @@
 //! The hidden `obs_encoder_start()` (#6282) over the live adapter
 //! `libobs/obs-encoder-start-fields.c.h`, which keeps the validity checks,
-//! the init and callbacks mutexes, the callback search and push, the pause
-//! reset, `add_connection()` and the plugin's `request_keyframe()` in C.
+//! the init mutex, the pause reset, `add_connection()` and the plugin's
+//! `request_keyframe()` in C. The callback list goes through its owner
+//! ([`EncoderCallbacks`]), whose guard is the callbacks mutex.
 use crate::encoder_start::{self as core, Encoder};
-use crate::ffi::output_delay::encoded_callback_t;
+use crate::ffi::output_delay::{address, encoded_callback_t};
 use ::core::ffi::c_void;
+use ::core::ptr::NonNull;
+use obs_core::ffi::encoder_callbacks::EncoderCallbacks;
 
 unsafe extern "C" {
     fn obs_encoder_start_entry_valid(encoder: *const c_void) -> bool;
@@ -13,19 +16,6 @@ unsafe extern "C" {
     fn obs_encoder_start_entry_unlock_init(encoder: *mut c_void);
     fn obs_encoder_start_entry_has_data(encoder: *const c_void) -> bool;
     fn obs_encoder_start_entry_has_media(encoder: *const c_void) -> bool;
-    fn obs_encoder_start_entry_lock_callbacks(encoder: *mut c_void);
-    fn obs_encoder_start_entry_unlock_callbacks(encoder: *mut c_void);
-    fn obs_encoder_start_entry_callback_count(encoder: *const c_void) -> usize;
-    fn obs_encoder_start_entry_callback_idx(
-        encoder: *const c_void,
-        new_packet: encoded_callback_t,
-        param: *mut c_void,
-    ) -> usize;
-    fn obs_encoder_start_entry_push_callback(
-        encoder: *mut c_void,
-        new_packet: encoded_callback_t,
-        param: *mut c_void,
-    );
     fn obs_encoder_start_entry_unpause(encoder: *mut c_void);
     fn obs_encoder_start_entry_pause_reset(encoder: *mut c_void);
     fn obs_encoder_start_entry_clear_packet_times(encoder: *mut c_void);
@@ -41,13 +31,14 @@ struct Live {
     encoder: *mut c_void,
     new_packet: encoded_callback_t,
     param: *mut c_void,
+    /// The callback list, while the core holds its mutex.
+    callbacks: Option<EncoderCallbacks>,
 }
 
 // SAFETY (every method below but valid() and callback_valid()): the core
 // calls them only after both checks passed, so the encoder is the caller's
 // live one, which stays alive for the call. The mutex calls pair as the
-// core makes them (each unlock after its lock, on this thread), and the
-// callback list is read and pushed only under the callbacks mutex. The
+// core makes them (each unlock after its lock, on this thread). The
 // keyframe request runs only after has_request_keyframe() returned true, on
 // an encoder with plugin data (has_data() returned true).
 impl Encoder for Live {
@@ -76,25 +67,28 @@ impl Encoder for Live {
         unsafe { obs_encoder_start_entry_has_media(self.encoder) }
     }
     fn lock_callbacks(&mut self) {
-        // SAFETY: see the impl.
-        unsafe { obs_encoder_start_entry_lock_callbacks(self.encoder) }
+        // SAFETY: see the impl; the encoder outlives the value, which
+        // unlock_callbacks() drops.
+        self.callbacks =
+            NonNull::new(self.encoder).map(|encoder| unsafe { EncoderCallbacks::lock(encoder) });
     }
     fn unlock_callbacks(&mut self) {
-        // SAFETY: see the impl.
-        unsafe { obs_encoder_start_entry_unlock_callbacks(self.encoder) }
+        self.callbacks = None;
     }
     fn callback_count(&mut self) -> usize {
-        // SAFETY: see the impl.
-        unsafe { obs_encoder_start_entry_callback_count(self.encoder) }
+        self.callbacks.as_ref().map_or(0, EncoderCallbacks::len)
     }
     fn callback_idx(&mut self) -> usize {
-        // SAFETY: see the impl; the callback and parameter are only
-        // compared.
-        unsafe { obs_encoder_start_entry_callback_idx(self.encoder, self.new_packet, self.param) }
+        let found = self
+            .callbacks
+            .as_ref()
+            .and_then(|list| list.position(address(self.new_packet), self.param));
+        found.unwrap_or(crate::encoder_lifecycle::NOT_FOUND)
     }
     fn push_callback(&mut self) {
-        // SAFETY: see the impl; the callback and parameter are only stored.
-        unsafe { obs_encoder_start_entry_push_callback(self.encoder, self.new_packet, self.param) }
+        if let Some(list) = &self.callbacks {
+            list.push(address(self.new_packet), self.param);
+        }
     }
     fn unpause(&mut self) {
         // SAFETY: see the impl.
@@ -149,5 +143,6 @@ pub unsafe extern "C" fn obs_encoder_start(
         encoder,
         new_packet,
         param,
+        callbacks: None,
     });
 }

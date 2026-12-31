@@ -1,0 +1,15 @@
+{
+  "reason": "an encoder's callback list has one Rust owner (#7706)",
+  "areas": {
+    "core": {
+      "accessor": {
+        "files": 1,
+        "lines": -66
+      },
+      "other": {
+        "files": 0,
+        "lines": -9
+      }
+    }
+  }
+}

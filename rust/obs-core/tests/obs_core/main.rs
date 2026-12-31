@@ -111,6 +111,7 @@ mod display_size;
 mod display_size_parity;
 mod display_state;
 mod display_state_parity;
+mod encoder_callbacks;
 mod enter_leave_graphics;
 mod enter_leave_graphics_parity;
 mod enum_contexts;

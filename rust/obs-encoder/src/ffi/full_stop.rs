@@ -1,11 +1,14 @@
 //! `full_stop()` (hidden, #6293) over the live adapter
 //! `libobs/obs-encoder-full-stop-fields.c.h`, which keeps
-//! `gpu_encode_available()`, the failure flag, the outputs, callbacks and
-//! interleaved mutexes, the output list, `obs_output_active()`,
-//! `obs_output_force_stop()`, the output's packet callback, the callbacks'
-//! free and `remove_connection()` in C.
+//! `gpu_encode_available()`, the failure flag, the outputs and interleaved
+//! mutexes, the output list, `obs_output_active()`,
+//! `obs_output_force_stop()`, the output's packet callback and
+//! `remove_connection()` in C. The callback list goes through its owner
+//! ([`EncoderCallbacks`]), whose guard is the callbacks mutex.
 use crate::full_stop::{Encoder, full_stop as stop};
 use ::core::ffi::c_void;
+use ::core::ptr::NonNull;
+use obs_core::ffi::encoder_callbacks::EncoderCallbacks;
 
 unsafe extern "C" {
     fn obs_encoder_full_stop_entry_gpu_encode(encoder: *const c_void) -> bool;
@@ -19,14 +22,15 @@ unsafe extern "C" {
     fn obs_encoder_full_stop_entry_lock_interleaved(output: *mut c_void);
     fn obs_encoder_full_stop_entry_send_null_packet(output: *mut c_void);
     fn obs_encoder_full_stop_entry_unlock_interleaved(output: *mut c_void);
-    fn obs_encoder_full_stop_entry_lock_callbacks(encoder: *mut c_void);
-    fn obs_encoder_full_stop_entry_free_callbacks(encoder: *mut c_void);
-    fn obs_encoder_full_stop_entry_unlock_callbacks(encoder: *mut c_void);
     fn obs_encoder_full_stop_entry_remove_connection(encoder: *mut c_void, shutdown: bool);
 }
 
 /// The caller's live encoder, as the C requires.
-struct Live(*mut c_void);
+struct Live {
+    encoder: *mut c_void,
+    /// The callback list, while the core holds its mutex.
+    callbacks: Option<EncoderCallbacks>,
+}
 
 /// One of the encoder's outputs, read from its list under the outputs mutex.
 #[derive(Clone, Copy)]
@@ -41,23 +45,23 @@ impl Encoder for Live {
     type Output = Output;
     fn gpu_encode_available(&mut self) -> bool {
         // SAFETY: see the impl.
-        unsafe { obs_encoder_full_stop_entry_gpu_encode(self.0) }
+        unsafe { obs_encoder_full_stop_entry_gpu_encode(self.encoder) }
     }
     fn set_gpu_encode_failed(&mut self) {
         // SAFETY: see the impl.
-        unsafe { obs_encoder_full_stop_entry_set_gpu_failed(self.0) }
+        unsafe { obs_encoder_full_stop_entry_set_gpu_failed(self.encoder) }
     }
     fn lock_outputs(&mut self) {
         // SAFETY: see the impl.
-        unsafe { obs_encoder_full_stop_entry_lock_outputs(self.0) }
+        unsafe { obs_encoder_full_stop_entry_lock_outputs(self.encoder) }
     }
     fn output_count(&mut self) -> usize {
         // SAFETY: see the impl; lock_outputs() took the mutex.
-        unsafe { obs_encoder_full_stop_entry_output_count(self.0) }
+        unsafe { obs_encoder_full_stop_entry_output_count(self.encoder) }
     }
     fn output(&mut self, idx: usize) -> Output {
         // SAFETY: see the impl; idx is below output_count().
-        Output(unsafe { obs_encoder_full_stop_entry_output(self.0, idx) })
+        Output(unsafe { obs_encoder_full_stop_entry_output(self.encoder, idx) })
     }
     fn output_active(&mut self, output: Output) -> bool {
         // SAFETY: see the impl.
@@ -82,23 +86,25 @@ impl Encoder for Live {
     }
     fn unlock_outputs(&mut self) {
         // SAFETY: see the impl; lock_outputs() took the mutex.
-        unsafe { obs_encoder_full_stop_entry_unlock_outputs(self.0) }
+        unsafe { obs_encoder_full_stop_entry_unlock_outputs(self.encoder) }
     }
     fn lock_callbacks(&mut self) {
-        // SAFETY: see the impl.
-        unsafe { obs_encoder_full_stop_entry_lock_callbacks(self.0) }
+        // SAFETY: see the impl; the encoder outlives the value, which
+        // unlock_callbacks() drops.
+        self.callbacks =
+            NonNull::new(self.encoder).map(|encoder| unsafe { EncoderCallbacks::lock(encoder) });
     }
     fn free_callbacks(&mut self) {
-        // SAFETY: see the impl; lock_callbacks() took the mutex.
-        unsafe { obs_encoder_full_stop_entry_free_callbacks(self.0) }
+        if let Some(list) = &self.callbacks {
+            list.free();
+        }
     }
     fn unlock_callbacks(&mut self) {
-        // SAFETY: see the impl; lock_callbacks() took the mutex.
-        unsafe { obs_encoder_full_stop_entry_unlock_callbacks(self.0) }
+        self.callbacks = None;
     }
     fn remove_connection(&mut self) {
         // SAFETY: see the impl.
-        unsafe { obs_encoder_full_stop_entry_remove_connection(self.0, false) }
+        unsafe { obs_encoder_full_stop_entry_remove_connection(self.encoder, false) }
     }
 }
 
@@ -111,5 +117,8 @@ pub unsafe extern "C" fn full_stop(encoder: *mut c_void) {
     if encoder.is_null() {
         return;
     }
-    stop(&mut Live(encoder));
+    stop(&mut Live {
+        encoder,
+        callbacks: None,
+    });
 }
