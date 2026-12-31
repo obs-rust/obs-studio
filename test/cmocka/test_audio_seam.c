@@ -5,10 +5,9 @@
  * - the core audio: the output, render_order and root_nodes, the
  *   buffered timestamps, the buffering fields, the monitoring duplicate and
  *   the task queue;
- * - the core data and video: the audio source list and its lock, the mixes
- *   and their lock, and a view's channels and their lock;
- * - a source: the next audio source, its buffer lock, the duplicate and
- *   pending flags, its audio timestamp and input, its type, flags and
+ * - the core data and video: the mixes and their lock, and a view's channels
+ *   and their lock;
+ * - a source: the duplicate and pending flags, its type, flags and
  *   audio_render, its output buffers, and its mute, volume, mixers and
  *   monitoring state.
  *
@@ -49,8 +48,6 @@ static obs_source_t *new_source(void)
 
 static void free_source(obs_source_t *source)
 {
-	for (size_t ch = 0; ch < MAX_AUDIO_CHANNELS; ch++)
-		deque_free(&source->audio_input_buf[ch]);
 	pthread_mutex_destroy(&source->audio_buf_mutex);
 	bfree(source);
 }
@@ -264,27 +261,6 @@ static void test_tasks(void **state)
 	assert_int_equal(second_param, 0);
 }
 
-static void test_audio_sources(void **state)
-{
-	(void)state;
-	obs_source_t *a = new_source();
-	obs_source_t *b = new_source();
-
-	assert_null(obs_audio_seam_get_first_audio_source());
-	obs->data.first_audio_source = a;
-	a->next_audio_source = b;
-	assert_ptr_equal(obs_audio_seam_get_first_audio_source(), a);
-	assert_ptr_equal(obs_audio_seam_source_get_next(a), b);
-	assert_null(obs_audio_seam_source_get_next(b));
-
-	check_held(&obs->data.audio_sources_mutex, obs_audio_seam_lock_audio_sources());
-	check_released(&obs->data.audio_sources_mutex, obs_audio_seam_unlock_audio_sources());
-
-	obs->data.first_audio_source = NULL;
-	free_source(a);
-	free_source(b);
-}
-
 static struct obs_core_video_mix *add_mix(struct obs_view *view, bool mix_audio)
 {
 	struct obs_core_video_mix *mix = bzalloc(sizeof(*mix));
@@ -340,17 +316,6 @@ static void test_view_channels(void **state)
 	bfree(view);
 }
 
-static void test_source_lock(void **state)
-{
-	(void)state;
-	obs_source_t *source = new_source();
-
-	check_held(&source->audio_buf_mutex, obs_audio_seam_source_lock_buf(source));
-	check_released(&source->audio_buf_mutex, obs_audio_seam_source_unlock_buf(source));
-
-	free_source(source);
-}
-
 static void test_source_flags(void **state)
 {
 	(void)state;
@@ -372,32 +337,6 @@ static void test_source_flags(void **state)
 
 	/* Each write changes only its own field. */
 	assert_false(source->audio_is_duplicated);
-
-	free_source(source);
-}
-
-static void test_source_input(void **state)
-{
-	(void)state;
-	obs_source_t *source = new_source();
-	float samples[16] = {0};
-
-	source->audio_ts = 123456789;
-	assert_int_equal(obs_audio_seam_source_get_audio_ts(source), 123456789);
-
-	assert_int_equal(obs_audio_seam_source_get_input_size(source), 0);
-	deque_push_back(&source->audio_input_buf[0], samples, sizeof(samples));
-	/* Only channel 0's size is read. */
-	deque_push_back(&source->audio_input_buf[1], samples, sizeof(float));
-	assert_int_equal(obs_audio_seam_source_get_input_size(source), sizeof(samples));
-
-	struct obs_audio_input in = obs_audio_seam_source_get_input(source);
-	assert_ptr_equal(in.buf, source->audio_input_buf);
-	assert_ptr_equal(in.audio_ts, &source->audio_ts);
-	assert_ptr_equal(in.last_size, &source->last_audio_input_buf_size);
-	assert_ptr_equal(in.pending, &source->audio_pending);
-	assert_ptr_equal(in.pending_stop, &source->pending_stop);
-	assert_ptr_equal(in.timing_set, &source->timing_set);
 
 	free_source(source);
 }
@@ -487,12 +426,9 @@ int main(void)
 		cmocka_unit_test_setup_teardown(test_buffering, setup, teardown),
 		cmocka_unit_test_setup_teardown(test_monitoring_duplicating_source, setup, teardown),
 		cmocka_unit_test_setup_teardown(test_tasks, setup, teardown),
-		cmocka_unit_test_setup_teardown(test_audio_sources, setup, teardown),
 		cmocka_unit_test_setup_teardown(test_mixes, setup, teardown),
 		cmocka_unit_test_setup_teardown(test_view_channels, setup, teardown),
-		cmocka_unit_test_setup_teardown(test_source_lock, setup, teardown),
 		cmocka_unit_test_setup_teardown(test_source_flags, setup, teardown),
-		cmocka_unit_test_setup_teardown(test_source_input, setup, teardown),
 		cmocka_unit_test_setup_teardown(test_source_info, setup, teardown),
 		cmocka_unit_test_setup_teardown(test_source_output_buf, setup, teardown),
 		cmocka_unit_test_setup_teardown(test_source_mix_controls, setup, teardown),

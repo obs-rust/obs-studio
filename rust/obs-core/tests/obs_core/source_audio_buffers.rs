@@ -221,3 +221,52 @@ fn the_own_clock_flag_is_read_without_the_mutex() {
         assert!(source.free());
     }
 }
+
+/// What a discard step writes through each address arrives in the field of that
+/// name, as C reads it.
+#[test]
+fn the_discard_steps_get_the_fields_of_the_source() {
+    use obs_c_oracle::audio_callback as tick;
+
+    let core = tick::CoreInit::default();
+    let init = tick::SourceInit {
+        audio_ts: 0x11,
+        frames: 3,
+        ..tick::SourceInit::default()
+    };
+    let state = |world: *mut c_void| {
+        let mut out = vec![0u8; 65_536];
+        // SAFETY: a live world and a buffer of `out.len()` bytes.
+        let len = unsafe { tick::oracle_tick_state(world, out.as_mut_ptr().cast(), out.len()) };
+        out.truncate(len);
+        let all = String::from_utf8(out).unwrap();
+        all.split("|src ").nth(1).unwrap().to_owned()
+    };
+    // SAFETY: a world of this test's own with one source of two channels.
+    unsafe {
+        let world = tick::oracle_tick_new(48_000, 2, &raw const core);
+        let id = tick::oracle_tick_add_source(world, &raw const init);
+        let source = NonNull::new(tick::oracle_tick_source(world, id)).unwrap();
+        let before = state(world);
+        assert!(before.contains(" ready nostop untimed "), "{before}");
+
+        let buffers = AudioBuffers::lock(source);
+        let input = buffers.discard_input();
+        assert_eq!(input.buf, buffers.input(0));
+        assert_eq!((*input.buf).size, 12);
+        assert_eq!(*input.audio_ts, 0x11);
+        assert_eq!(*input.last_size, 7);
+        drop(buffers);
+
+        // one flag at a time: two of them swapped would show
+        *input.pending = true;
+        assert!(state(world).contains(" pending nostop untimed "));
+        *input.pending = false;
+        *input.pending_stop = true;
+        assert!(state(world).contains(" ready stop untimed "));
+        *input.pending_stop = false;
+        *input.timing_set = true;
+        assert!(state(world).contains(" ready nostop timed "));
+        tick::oracle_tick_free(world);
+    }
+}

@@ -34,28 +34,27 @@
  *   get and set; monitoring_duplicating_source; and the task queue (lock and
  *   unlock of task_mutex, the queue size in bytes and pop front of one struct
  *   obs_task_info).
- * - The core data and video: first_audio_source with lock and unlock of
- *   obs->data.audio_sources_mutex; lock and unlock of
+ * - The core data and video: lock and unlock of
  *   obs->video.mixes_mutex, the mix count and a mix's view and mix_audio; and
  *   lock and unlock of a view's channels_mutex with a channel (a source
  *   channel, 0 to MAX_CHANNELS - 1, not an audio channel).
- * - A source: next_audio_source; lock and unlock of audio_buf_mutex;
- *   audio_is_duplicated and audio_pending, get and set; audio_ts; the size of
- *   audio_input_buf[0]; obs_audio_seam_source_get_input(), the struct
- *   obs_audio_input obs-audio.c's audio_input() fills; info.type,
+ * - A source: audio_is_duplicated and audio_pending, get and set; info.type,
  *   info.output_flags and whether info.audio_render is set; audio_output_buf
  *   (the array itself, MAX_AUDIO_MIXES rows of MAX_AUDIO_CHANNELS
  *   buffers: the type obs_audio_mix_add() takes); muted, volume and
  *   audio_mixers; and monitoring_enabled, an atomic load.
  *
+ * The audio source list and a source's input buffers have owners in Rust, which
+ * the tick uses instead (obs-core, ffi/source_audio_list.rs and
+ * ffi/source_audio_buffers.rs, #7708).
+ *
  * Each is a single read, write, lock or container call, copied from the line
  * of obs-audio.c it wraps. Each lock and unlock is one pthread_mutex_*()
  * call returning its result. None checks its arguments or takes a lock of
  * its own: a caller takes the same locks around them as obs-audio.c does
- * today. That is audio_sources_mutex around the walks of the audio source
- * list, mixes_mutex around the mixes and channels_mutex inside it around a
- * view's channels, audio_buf_mutex (inside audio_sources_mutex when both are
- * held) around a source's audio state, and task_mutex around the task queue.
+ * today. That is mixes_mutex around the mixes and channels_mutex inside it
+ * around a view's channels, audio_buf_mutex around a source's audio state, and
+ * task_mutex around the task queue.
  * render_order, root_nodes, buffered_timestamps and the buffering fields
  * belong to the audio thread and take no lock.
  *
@@ -90,9 +89,6 @@ size_t obs_audio_seam_tasks_size(void);
 void obs_audio_seam_tasks_pop_front(struct obs_task_info *info);
 
 /* The core data and video. */
-obs_source_t *obs_audio_seam_get_first_audio_source(void);
-int obs_audio_seam_lock_audio_sources(void);
-int obs_audio_seam_unlock_audio_sources(void);
 int obs_audio_seam_lock_mixes(void);
 int obs_audio_seam_unlock_mixes(void);
 size_t obs_audio_seam_mixes_num(void);
@@ -103,16 +99,10 @@ int obs_audio_seam_view_unlock_channels(struct obs_view *view);
 obs_source_t *obs_audio_seam_view_get_channel(const struct obs_view *view, uint32_t idx);
 
 /* A source. */
-obs_source_t *obs_audio_seam_source_get_next(const obs_source_t *source);
-int obs_audio_seam_source_lock_buf(obs_source_t *source);
-int obs_audio_seam_source_unlock_buf(obs_source_t *source);
 bool obs_audio_seam_source_get_is_duplicated(const obs_source_t *source);
 void obs_audio_seam_source_set_is_duplicated(obs_source_t *source, bool value);
 bool obs_audio_seam_source_get_pending(const obs_source_t *source);
 void obs_audio_seam_source_set_pending(obs_source_t *source, bool value);
-uint64_t obs_audio_seam_source_get_audio_ts(const obs_source_t *source);
-size_t obs_audio_seam_source_get_input_size(const obs_source_t *source);
-struct obs_audio_input obs_audio_seam_source_get_input(obs_source_t *source);
 enum obs_source_type obs_audio_seam_source_get_type(const obs_source_t *source);
 uint32_t obs_audio_seam_source_get_output_flags(const obs_source_t *source);
 bool obs_audio_seam_source_has_audio_render(const obs_source_t *source);

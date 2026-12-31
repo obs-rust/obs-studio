@@ -2599,6 +2599,8 @@ struct obs_source_audio_buffers_offsets {
 	size_t own_clock_timing_set;
 	size_t own_clock_compensation;
 	size_t own_clock_drift;
+	size_t pending;      /* audio_pending */
+	size_t pending_stop; /* pending_stop */
 };
 
 /* obs-source-audio-buffers-fields.c.h: used by the Rust owner only. */

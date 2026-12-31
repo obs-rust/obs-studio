@@ -27,6 +27,7 @@ use core::mem::ManuallyDrop;
 use core::ptr::NonNull;
 use core::sync::atomic::{AtomicBool, Ordering};
 
+use super::audio_discard::obs_audio_input;
 use obs_util::ffi::deque::{deque, deque_place, deque_pop_back, deque_pop_front, deque_push_back};
 
 /// `MAX_AUDIO_CHANNELS`: the length of `audio_input_buf`.
@@ -50,6 +51,8 @@ struct Offsets {
     own_clock_timing_set: usize,
     own_clock_compensation: usize,
     own_clock_drift: usize,
+    pending: usize,
+    pending_stop: usize,
 }
 
 unsafe extern "C" {
@@ -269,6 +272,21 @@ impl AudioBuffers {
     #[inline]
     pub fn input(&self, channel: usize) -> *mut deque {
         self.channel(channel)
+    }
+    /// The fields the discard steps of the audio tick
+    /// (`super::audio_discard`) read and change, by address. Valid while the
+    /// value lives. `audio_pending` and `pending_stop` are the tick's and the
+    /// render's, which hold this mutex too when they write them there.
+    #[inline]
+    pub fn discard_input(&self) -> obs_audio_input {
+        obs_audio_input {
+            buf: self.at(OFFSETS.input),
+            audio_ts: self.at(OFFSETS.audio_ts),
+            last_size: self.at(OFFSETS.last_input_size),
+            pending: self.at(OFFSETS.pending),
+            pending_stop: self.at(OFFSETS.pending_stop),
+            timing_set: self.at(OFFSETS.timing_set),
+        }
     }
     /// `audio_input_buf[channel].size`, in bytes.
     #[inline]

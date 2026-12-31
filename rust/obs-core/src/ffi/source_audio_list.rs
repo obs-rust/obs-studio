@@ -4,8 +4,7 @@
 //!
 //! The links stay in the C structs, with no copy here: the unchanged C tests
 //! read them ("C-stored" in the ownership rules of
-//! `docs/rust-port/testing-policy.md`). The audio tick still walks them
-//! through the functions of `obs-audio-seam.c.h`.
+//! `docs/rust-port/testing-policy.md`).
 //!
 //! [`AudioSources::lock`] takes `audio_sources_mutex` and dropping the value
 //! unlocks it. The audio thread takes the `audio_buf_mutex` of a source while
@@ -37,7 +36,8 @@ unsafe extern "C" {
     fn obs_source_audio_list_unlock();
 }
 
-type Source = NonNull<c_void>;
+/// A non-NULL `obs_source_t *`.
+pub type Source = NonNull<c_void>;
 type Slot = NonNull<*mut c_void>;
 
 /// The links in the C structs.
@@ -122,6 +122,22 @@ impl AudioSources {
             obs_source_audio_list_lock();
             Self(RawLinks::unguarded())
         }
+    }
+
+    /// The first source, `None` for an empty list. It stays alive for as long
+    /// as this value lives.
+    #[must_use]
+    pub fn first(&self) -> Option<Source> {
+        self.0.read(self.0.head())
+    }
+
+    /// The source after `source`, `None` for the last one.
+    ///
+    /// # Safety
+    /// `source` came from this value ([`Self::first`], `next`).
+    #[must_use]
+    pub unsafe fn next(&self, source: Source) -> Option<Source> {
+        self.0.read(self.0.next_slot(source))
     }
 
     /// Puts a source at the front.

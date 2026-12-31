@@ -5,9 +5,11 @@
 //! The tick is the safe core's ([`crate::audio_callback`]), run on
 //! [`Seam`], which implements its [`Tick`] over the core-audio seam
 //! (`libobs/obs-audio-seam.h`, still C in `libobs.core-output`): one seam
-//! call per field, lock and container call. `struct obs_core` and `struct
-//! obs_source` are never mirrored: the fields stay in C, so ThreadSanitizer
-//! keeps seeing their reads and writes. The decisions that change a
+//! call per field, lock and container call. The audio source list and a
+//! source's input buffers go through their owners
+//! ([`AudioSources`], [`AudioBuffers`]), whose guards are the locks. `struct
+//! obs_core` and `struct obs_source` are never mirrored: the other fields are
+//! read and written in C, so ThreadSanitizer keeps seeing that. The decisions that change a
 //! source's input or the core's buffering run through the C ABI of their
 //! own ports (`obs_audio_discard_*`, `obs_audio_buffering_*`,
 //! `obs_audio_mix_add_mixers`) on the pointers the seam gives, as the C
@@ -22,17 +24,17 @@
 use std::cell::Cell;
 use std::ffi::{c_char, c_int, c_void};
 use std::marker::PhantomData;
-use std::ptr;
+use std::ptr::{self, NonNull};
 
 use crate::audio_callback::{self as core, Ignored, Tick};
 use crate::audio_mix::{AUDIO_OUTPUT_FRAMES, MAX_AUDIO_CHANNELS, MAX_AUDIO_MIXES, Step, TsInfo};
-use crate::ffi::audio_discard::{
-    obs_audio_discard_ignore, obs_audio_discard_tick, obs_audio_input,
-};
+use crate::ffi::audio_discard::{obs_audio_discard_ignore, obs_audio_discard_tick};
 use crate::ffi::audio_mix::{
     audio_output_data, obs_audio_buffering, obs_audio_buffering_add, obs_audio_buffering_fixed,
     obs_audio_buffering_maxed, obs_audio_buffering_step, obs_audio_mix_add_mixers, ts_info,
 };
+use crate::ffi::source_audio_buffers::AudioBuffers;
+use crate::ffi::source_audio_list::AudioSources;
 
 /// `LOG_WARNING`, `LOG_INFO` and `LOG_DEBUG` in `util/base.h`.
 const LOG_WARNING: c_int = 200;
@@ -87,9 +89,6 @@ unsafe extern "C" {
     fn obs_audio_seam_tasks_size() -> usize;
     fn obs_audio_seam_tasks_pop_front(info: *mut obs_task_info);
 
-    fn obs_audio_seam_get_first_audio_source() -> *mut c_void;
-    fn obs_audio_seam_lock_audio_sources() -> c_int;
-    fn obs_audio_seam_unlock_audio_sources() -> c_int;
     fn obs_audio_seam_lock_mixes() -> c_int;
     fn obs_audio_seam_unlock_mixes() -> c_int;
     fn obs_audio_seam_mixes_num() -> usize;
@@ -99,17 +98,11 @@ unsafe extern "C" {
     fn obs_audio_seam_view_unlock_channels(view: *mut c_void) -> c_int;
     fn obs_audio_seam_view_get_channel(view: *const c_void, idx: u32) -> *mut c_void;
 
-    fn obs_audio_seam_source_get_next(source: *const c_void) -> *mut c_void;
-    fn obs_audio_seam_source_lock_buf(source: *mut c_void) -> c_int;
-    fn obs_audio_seam_source_unlock_buf(source: *mut c_void) -> c_int;
     fn obs_audio_seam_source_get_is_duplicated(source: *const c_void) -> bool;
     fn obs_audio_seam_source_set_is_duplicated(source: *mut c_void, value: bool);
     fn obs_audio_seam_source_get_pending(source: *const c_void) -> bool;
     fn obs_audio_seam_source_set_pending(source: *mut c_void, value: bool);
-    fn obs_audio_seam_source_get_audio_ts(source: *const c_void) -> u64;
-    fn obs_audio_seam_source_get_input_size(source: *const c_void) -> usize;
-    fn obs_audio_seam_source_get_input(source: *mut c_void) -> obs_audio_input;
-    fn obs_audio_seam_count_queue(source: *mut c_void);
+    fn obs_audio_seam_count_queue(source: *mut c_void, frames: usize);
     fn obs_audio_seam_count_buffering(source: *mut c_void, ms: usize);
     fn obs_audio_seam_count_ignored(source: *mut c_void, dropped: usize, restart: bool);
     fn obs_audio_seam_source_get_type(source: *const c_void) -> c_int;
@@ -308,7 +301,20 @@ pub struct Seam<L> {
     out_ts: *mut u64,
     /// O(1) `da_find()` over the render order this tick pushes (#6569).
     order: core::RenderOrderIndex<Source>,
+    /// The audio source list, while the core holds its mutex.
+    sources: Option<AudioSources>,
+    /// The input buffers of the one source whose mutex the core holds.
+    buffers: Option<AudioBuffers>,
     calls: PhantomData<L>,
+}
+
+impl<L> Seam<L> {
+    /// The input buffers of a source whose mutex the core holds.
+    fn buffers(&self) -> &AudioBuffers {
+        self.buffers
+            .as_ref()
+            .expect("the core holds audio_buf_mutex")
+    }
 }
 
 /// `push_audio_tree2`, as `obs_source_enum_active_tree()` calls it, with
@@ -484,16 +490,15 @@ impl<L: Calls> Tick for Seam<L> {
         }
     }
     fn first_audio_source(&mut self) -> Option<Source> {
-        // SAFETY: see the impl; under audio_sources_mutex.
-        source(unsafe { obs_audio_seam_get_first_audio_source() })
+        let first = self.sources.as_ref()?.first()?;
+        Some(Source(first.as_ptr()))
     }
     fn lock_audio_sources(&mut self) {
-        // SAFETY: see the impl.
-        unsafe { obs_audio_seam_lock_audio_sources() };
+        // SAFETY: see the impl; the live core outlives the tick.
+        self.sources = Some(unsafe { AudioSources::lock() });
     }
     fn unlock_audio_sources(&mut self) {
-        // SAFETY: see the impl; the core locked it.
-        unsafe { obs_audio_seam_unlock_audio_sources() };
+        self.sources = None;
     }
     fn lock_mixes(&mut self) {
         // SAFETY: see the impl.
@@ -530,16 +535,19 @@ impl<L: Calls> Tick for Seam<L> {
         source(unsafe { obs_audio_seam_view_get_channel(view.0, idx) })
     }
     fn next_audio_source(&mut self, source: Source) -> Option<Source> {
-        // SAFETY: see the impl; under audio_sources_mutex.
-        self::source(unsafe { obs_audio_seam_source_get_next(source.0) })
+        let source = NonNull::new(source.0)?;
+        // SAFETY: the core walks from `first_audio_source`, under the mutex.
+        let next = unsafe { self.sources.as_ref()?.next(source) }?;
+        Some(Source(next.as_ptr()))
     }
     fn lock_buf(&mut self, source: Source) {
-        // SAFETY: see the impl.
-        unsafe { obs_audio_seam_source_lock_buf(source.0) };
+        // SAFETY: see the impl; a non-NULL source that the list, the render
+        // order or the root nodes keep alive until the core unlocks it. The
+        // core holds one source's buffers at a time.
+        self.buffers = Some(unsafe { AudioBuffers::lock(NonNull::new_unchecked(source.0)) });
     }
-    fn unlock_buf(&mut self, source: Source) {
-        // SAFETY: see the impl; the core locked it.
-        unsafe { obs_audio_seam_source_unlock_buf(source.0) };
+    fn unlock_buf(&mut self, _source: Source) {
+        self.buffers = None;
     }
     fn is_duplicated(&mut self, source: Source) -> bool {
         // SAFETY: see the impl.
@@ -557,13 +565,11 @@ impl<L: Calls> Tick for Seam<L> {
         // SAFETY: see the impl.
         unsafe { obs_audio_seam_source_set_pending(source.0, value) }
     }
-    fn audio_ts(&mut self, source: Source) -> u64 {
-        // SAFETY: see the impl.
-        unsafe { obs_audio_seam_source_get_audio_ts(source.0) }
+    fn audio_ts(&mut self, _source: Source) -> u64 {
+        self.buffers().audio_ts()
     }
-    fn input_size(&mut self, source: Source) -> usize {
-        // SAFETY: see the impl.
-        unsafe { obs_audio_seam_source_get_input_size(source.0) }
+    fn input_size(&mut self, _source: Source) -> usize {
+        self.buffers().input_size(0)
     }
     fn kind(&mut self, source: Source) -> u32 {
         // SAFETY: see the impl.
@@ -617,17 +623,15 @@ impl<L: Calls> Tick for Seam<L> {
     }
     fn ignore(
         &mut self,
-        source: Source,
+        _source: Source,
         channels: usize,
         sample_rate: usize,
         start_ts: u64,
     ) -> Ignored {
-        // SAFETY: see the impl; the input fields of the source, under its
-        // audio_buf_mutex.
-        let step = unsafe {
-            let input = obs_audio_seam_source_get_input(source.0);
-            obs_audio_discard_ignore(&raw const input, channels, sample_rate, start_ts)
-        };
+        let input = self.buffers().discard_input();
+        // SAFETY: the input fields of the source, under its audio_buf_mutex.
+        let step =
+            unsafe { obs_audio_discard_ignore(&raw const input, channels, sample_rate, start_ts) };
         Ignored {
             rerender: step.rerender,
             no_timestamp: step.no_timestamp,
@@ -640,16 +644,16 @@ impl<L: Calls> Tick for Seam<L> {
     }
     fn discard_tick(
         &mut self,
-        source: Source,
+        _source: Source,
         audio_render: bool,
         channels: usize,
         sample_rate: usize,
         ts: TsInfo,
     ) {
         let ts = ts_info::from(ts);
+        let input = self.buffers().discard_input();
         // SAFETY: as above.
         unsafe {
-            let input = obs_audio_seam_source_get_input(source.0);
             obs_audio_discard_tick(
                 &raw const input,
                 audio_render,
@@ -672,7 +676,7 @@ impl<L: Calls> Tick for Seam<L> {
         // under its audio_buf_mutex.
         unsafe {
             let buf = obs_audio_seam_source_get_output_buf(source.0);
-            let audio_ts = obs_audio_seam_source_get_audio_ts(source.0);
+            let audio_ts = self.buffers().audio_ts();
             obs_audio_mix_add_mixers(
                 self.mixes,
                 buf,
@@ -706,9 +710,10 @@ impl<L: Calls> Tick for Seam<L> {
         Name(unsafe { L::get_name(source.0) })
     }
     fn count_queue(&mut self, source: Source) {
+        let frames = self.buffers().input_size(0) / size_of::<f32>();
         // SAFETY: see the impl; under the source's audio_buf_mutex, the
         // counters are atomic.
-        unsafe { obs_audio_seam_count_queue(source.0) }
+        unsafe { obs_audio_seam_count_queue(source.0, frames) }
     }
     fn count_buffering(&mut self, source: Source, ms: usize) {
         // SAFETY: see the impl; the counters are atomic.
@@ -825,6 +830,8 @@ pub unsafe fn audio_callback_with<L: Calls>(
         mixes,
         out_ts,
         order,
+        sources: None,
+        buffers: None,
         calls: PhantomData,
     };
     // The core writes `*out_ts` through the seam where the C does.
