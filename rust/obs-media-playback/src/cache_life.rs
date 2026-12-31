@@ -17,8 +17,11 @@
 //! requests and the preload gates are those of the media
 //! ([`crate::media_life`]).
 
-use crate::cursor::Next;
-use crate::media_life::{LifeCommand, LifePreload};
+use crate::cursor::{Next, Send};
+use crate::decode::NO_PTS;
+use crate::media_life::{
+    KILL, LifeCommand, LifePreload, NO_MUTEX, NO_SEMAPHORE, NO_THREAD, NO_WAKE, PRELOAD, STOP,
+};
 
 /// `struct mp_cache_inner`: what the inner media is given in place of the
 /// caller's info.
@@ -168,61 +171,200 @@ pub trait CacheLifeHost {
     fn log_invalid_seek(&mut self);
 }
 
-/// Not ported yet (RED, #7691 step 6c).
+/// `mp_cache_init_internal()`: the mutex, the semaphore, the wake event, the
+/// source, then the thread.
+fn init_internal<H: CacheLifeHost>(host: &mut H) -> bool {
+    if !host.init_mutex() {
+        host.log_failed(NO_MUTEX);
+        return false;
+    }
+    if !host.init_sem() {
+        host.log_failed(NO_SEMAPHORE);
+        return false;
+    }
+    if !host.init_wake() {
+        host.log_failed(NO_WAKE);
+        return false;
+    }
+
+    host.copy_source();
+
+    if !host.create_thread() {
+        host.log_failed(NO_THREAD);
+        return false;
+    }
+
+    host.set_thread_valid();
+    true
+}
+
+/// `mp_cache_life_init()` (`mp_cache_init()`): opens the inner media with
+/// [`INNER`], keeps the caller's callbacks and what the media has (no
+/// duration in the header is 0), then starts the clock and the thread; on
+/// any failure releases the cache again ([`free`]) and gives `false`.
 pub fn init<H: CacheLifeHost>(host: &mut H) -> bool {
-    let _ = host;
-    false
+    host.init_mutex_value();
+
+    if !host.init_media(INNER) {
+        free(host);
+        return false;
+    }
+    if !host.open_media() {
+        free(host);
+        return false;
+    }
+
+    host.keep_callbacks();
+
+    let mut media = host.media();
+    if media.duration == NO_PTS {
+        media.duration = 0;
+    }
+    host.keep_media(media);
+
+    host.start_clock();
+
+    if !init_internal(host) {
+        free(host);
+        return false;
+    }
+
+    true
 }
 
-/// Not ported yet (RED, #7691 step 6c).
+/// `mp_cache_life_command()`: the request under the mutex, then the wake.
 pub fn command<H: CacheLifeHost>(host: &mut H, command: LifeCommand) {
-    let _ = (host, command);
+    host.lock();
+    host.control(command);
+    host.unlock();
+
+    host.wake();
 }
 
-/// Not ported yet (RED, #7691 step 6c).
+/// `mp_cache_life_free()` (`mp_cache_free()`): stops and ends the cache
+/// thread (only a thread that was started is joined), then releases the
+/// inner media, every cached frame and segment, and the cache.
 pub fn free<H: CacheLifeHost>(host: &mut H) {
-    let _ = host;
+    command(host, LifeCommand::of(STOP));
+
+    if host.thread_valid() {
+        command(host, LifeCommand::of(KILL));
+        host.join();
+    }
+
+    host.free_media();
+
+    for i in 0..host.video_count() {
+        host.free_video_frame(i);
+    }
+    for i in 0..host.audio_count() {
+        host.free_audio_segment(i);
+    }
+    host.free_arrays();
+
+    host.free_strings();
+    host.destroy_mutex();
+    host.destroy_sem();
+    if host.has_wake() {
+        host.destroy_wake();
+    }
+    host.clear();
 }
 
-/// Not ported yet (RED, #7691 step 6c).
+/// `mp_cache_life_preload_frame()`: the request only with a preload
+/// request, a thread and a preload callback.
 pub fn preload_frame<H: CacheLifeHost>(host: &mut H) {
-    let _ = host;
+    let gates = host.preload();
+
+    if gates.request_preload && gates.thread_valid && gates.has_preload_cb {
+        command(host, LifeCommand::of(PRELOAD));
+    }
 }
 
-/// Not ported yet (RED, #7691 step 6c).
+/// `mp_cache_life_current_time()`: in milliseconds of the media, the base
+/// pts (nanoseconds, scaled by the speed) unscaled.
 pub fn current_time<H: CacheLifeHost>(host: &mut H) -> i64 {
-    let _ = host;
-    0
+    host.lock();
+    let p = host.position();
+    let t = p.base_pts.wrapping_mul(i64::from(p.speed)) / 100_000_000;
+    host.unlock();
+    t
 }
 
-/// Not ported yet (RED, #7691 step 6c).
+/// `mp_cache_life_frames()`: the cached frames so far.
 pub fn frames<H: CacheLifeHost>(host: &mut H) -> i64 {
-    let _ = host;
-    0
+    host.lock();
+    let n = host.frames();
+    host.unlock();
+    n
 }
 
-/// Not ported yet (RED, #7691 step 6c).
+/// `mp_cache_life_duration()`.
 pub fn duration<H: CacheLifeHost>(host: &mut H) -> i64 {
-    let _ = host;
-    0
+    host.lock();
+    let d = host.duration();
+    host.unlock();
+    d
 }
 
-/// Not ported yet (RED, #7691 step 6c).
+/// `mp_cache_life_send_video()`: the next video frame, if the cursor has
+/// one due, to the video callback (when there is one, and then the cursor
+/// moves on under the mutex), or a preloaded frame to the seek or the
+/// preload callback.
 pub fn send_video<H: CacheLifeHost>(host: &mut H, preload: bool) {
-    let _ = (host, preload);
+    let next = host.next_video(preload);
+
+    match next.send {
+        Send::Frame => {
+            if host.has_video_cb() {
+                host.send_video(next);
+            }
+
+            host.lock();
+            host.video_sent();
+            host.unlock();
+        }
+        Send::Seek | Send::Preload => host.send_video(next),
+        Send::None => {}
+    }
 }
 
-/// Not ported yet (RED, #7691 step 6c).
+/// `mp_cache_life_send_audio()`: the next audio segment, if the cursor has
+/// one due, to the audio callback (when there is one), then the cursor moves
+/// on under the mutex.
 pub fn send_audio<H: CacheLifeHost>(host: &mut H) {
-    let _ = host;
+    let next = host.next_audio();
+
+    if next.send != Send::Frame {
+        return;
+    }
+
+    if host.has_audio_cb() {
+        host.send_audio(next);
+    }
+
+    host.lock();
+    host.audio_sent();
+    host.unlock();
 }
 
-/// Not ported yet (RED, #7691 step 6c).
+/// `mp_cache_life_seek_to()`: the cursor's seek under the mutex, and the
+/// warning after the unlock when `pos` is past the end.
 pub fn seek_to<H: CacheLifeHost>(host: &mut H, pos: i64) {
-    let _ = (host, pos);
+    host.lock();
+    let valid = host.seek(pos);
+    host.unlock();
+
+    if !valid {
+        host.log_invalid_seek();
+    }
 }
 
-/// Not ported yet (RED, #7691 step 6c).
+/// `mp_cache_life_audio_layout()` (`fill_audio()`): where the `planes`
+/// planes of a segment of `frames` frames go in one allocation of `total`
+/// bytes. Planar audio (more than one plane): each plane after the one
+/// before, `bytes_per_channel * frames` bytes each, at most
+/// [`AUDIO_PLANES`]; else all `total` bytes in one copy.
 #[must_use]
 pub const fn audio_layout(
     planes: usize,
@@ -230,10 +372,31 @@ pub const fn audio_layout(
     bytes_per_channel: usize,
     frames: u32,
 ) -> AudioLayout {
-    let _ = (planes, total, bytes_per_channel, frames);
-    AudioLayout {
-        planes: 0,
+    let mut layout = AudioLayout {
+        planes: 1,
         offset: [0; AUDIO_PLANES],
         size: [0; AUDIO_PLANES],
+    };
+
+    if planes > 1 {
+        let size = bytes_per_channel.wrapping_mul(frames as usize);
+        let planes = if planes > AUDIO_PLANES {
+            AUDIO_PLANES
+        } else {
+            planes
+        };
+        let mut out = 0_usize;
+        let mut i = 0;
+        while i < planes {
+            layout.offset[i] = out;
+            layout.size[i] = size;
+            out = out.wrapping_add(size);
+            i += 1;
+        }
+        layout.planes = planes;
+    } else {
+        layout.size[0] = total;
     }
+
+    layout
 }
