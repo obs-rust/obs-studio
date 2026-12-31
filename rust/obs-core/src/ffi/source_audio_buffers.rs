@@ -273,7 +273,7 @@ impl AudioBuffers {
     pub fn input(&self, channel: usize) -> *mut deque {
         self.channel(channel)
     }
-    /// Stub: both flags are `timing_set`. The fields the discard steps of the audio tick
+    /// The fields the discard steps of the audio tick
     /// (`super::audio_discard`) read and change, by address. Valid while the
     /// value lives. `audio_pending` and `pending_stop` are the tick's and the
     /// render's, which hold this mutex too when they write them there.
@@ -283,8 +283,8 @@ impl AudioBuffers {
             buf: self.at(OFFSETS.input),
             audio_ts: self.at(OFFSETS.audio_ts),
             last_size: self.at(OFFSETS.last_input_size),
-            pending: self.at(OFFSETS.timing_set),
-            pending_stop: self.at(OFFSETS.timing_set),
+            pending: self.at(OFFSETS.pending),
+            pending_stop: self.at(OFFSETS.pending_stop),
             timing_set: self.at(OFFSETS.timing_set),
         }
     }

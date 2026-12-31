@@ -124,11 +124,11 @@ impl AudioSources {
         }
     }
 
-    /// Stub: always `None`. The first source, `None` for an empty list. It stays alive for as long
+    /// The first source, `None` for an empty list. It stays alive for as long
     /// as this value lives.
     #[must_use]
     pub fn first(&self) -> Option<Source> {
-        None
+        self.0.read(self.0.head())
     }
 
     /// The source after `source`, `None` for the last one.
@@ -137,8 +137,7 @@ impl AudioSources {
     /// `source` came from this value ([`Self::first`], `next`).
     #[must_use]
     pub unsafe fn next(&self, source: Source) -> Option<Source> {
-        let _ = source;
-        None
+        self.0.read(self.0.next_slot(source))
     }
 
     /// Puts a source at the front.
