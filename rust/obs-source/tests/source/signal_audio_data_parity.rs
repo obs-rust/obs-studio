@@ -3,7 +3,11 @@
 //! and mutex of `source_audio_capture_callbacks.c`, the production field
 //! adapters). Both walks record every call: which callback, its param, the
 //! source, packet and muted flag it got and whether the list mutex was
-//! held. No intentional differences or exclusions.
+//! held.
+//!
+//! One intentional difference: a callback that adds or removes callbacks of
+//! its own source waits for ever in the C. The Rust walk is compared with a
+//! model of the list for that (`callbacks_change_the_list`).
 use core::ffi::c_void;
 use obs_source::ffi::source_audio_capture_callbacks::{
     Callback, obs_source_add_audio_capture_callback as add,
@@ -242,5 +246,186 @@ proptest! {
         grow in 0usize..40,
     ) {
         check(&Case { entries: &entries, removed: &removed, muted, grow });
+    }
+}
+
+/// What a callback does to the source it is called for.
+#[derive(Debug, Clone, Copy)]
+enum Edit {
+    Add(usize),
+    Remove(usize),
+    /// Another packet of the same source, from inside the callback.
+    Walk,
+}
+
+/// The entries of a model list by param; each has its own edits, done the
+/// first time it is called.
+struct Script {
+    source: *mut c_void,
+    edits: Vec<Vec<Edit>>,
+    calls: Vec<usize>,
+}
+
+thread_local! {
+    static SCRIPT: RefCell<Option<Script>> = const { RefCell::new(None) };
+}
+
+unsafe extern "C" fn callback_edit(
+    param: *mut c_void,
+    source: *mut c_void,
+    audio: *const c_void,
+    muted: bool,
+) {
+    // SAFETY: the walked source is a live fixture.
+    assert!(!unsafe { oracle_audio_capture_unlocked(source) }, "held");
+    let edits = SCRIPT.with(|script| {
+        let mut script = script.borrow_mut();
+        let script = script.as_mut().expect("a script");
+        assert_eq!(source, script.source);
+        script.calls.push(param.addr());
+        std::mem::take(&mut script.edits[param.addr()])
+    });
+    for edit in edits {
+        // SAFETY: a live fixture, on the thread that walks it.
+        unsafe {
+            match edit {
+                Edit::Add(id) => add(source, Some(callback_edit), id_param(id)),
+                Edit::Remove(id) => remove(source, Some(callback_edit), id_param(id)),
+                Edit::Walk => rust_signal(source, audio, muted),
+            }
+        }
+    }
+}
+
+const fn id_param(id: usize) -> *mut c_void {
+    core::ptr::without_provenance_mut(id)
+}
+
+/// The same on a `Vec`: each entry has a number of its own, so a walk is "the
+/// entries of its start, the newest first, that are still there".
+#[derive(Default)]
+struct List {
+    entries: Vec<(u64, usize)>,
+    next: u64,
+    edits: Vec<Vec<Edit>>,
+    calls: Vec<usize>,
+}
+
+impl List {
+    fn add(&mut self, id: usize) {
+        self.entries.push((self.next, id));
+        self.next += 1;
+    }
+    fn walk(&mut self) {
+        for entry in self.entries.clone().into_iter().rev() {
+            if !self.entries.contains(&entry) {
+                continue;
+            }
+            self.calls.push(entry.1);
+            for edit in std::mem::take(&mut self.edits[entry.1]) {
+                match edit {
+                    Edit::Add(id) => self.add(id),
+                    Edit::Remove(id) => {
+                        if let Some(index) = self.entries.iter().position(|e| e.1 == id) {
+                            self.entries.remove(index);
+                        }
+                    }
+                    Edit::Walk => self.walk(),
+                }
+            }
+        }
+    }
+}
+
+const IDS: usize = 8;
+
+fn check_edits(entries: &[usize], edits: &[Vec<Edit>]) {
+    let fixture = Fixture::new();
+    let mut list = List {
+        edits: edits.to_vec(),
+        ..List::default()
+    };
+    for &id in entries {
+        list.add(id);
+        // SAFETY: a live fixture.
+        unsafe { add(fixture.0, Some(callback_edit), id_param(id)) };
+    }
+    SCRIPT.with(|script| {
+        *script.borrow_mut() = Some(Script {
+            source: fixture.0,
+            edits: edits.to_vec(),
+            calls: Vec::new(),
+        });
+    });
+    // The second walk shows the list the first one left.
+    for _ in 0..2 {
+        list.walk();
+        // SAFETY: a live fixture.
+        unsafe {
+            rust_signal(fixture.0, core::ptr::null(), false);
+            assert!(oracle_audio_capture_unlocked(fixture.0));
+            assert_eq!(oracle_audio_capture_count(fixture.0), list.entries.len());
+        }
+    }
+    let calls = SCRIPT.with(|script| script.borrow_mut().take().expect("a script").calls);
+    assert_eq!(calls, list.calls);
+}
+
+#[test]
+fn a_nested_walk_and_its_outer_one_follow_a_removal() {
+    // 3 walks again; in that walk 2 removes 1 and 3: neither walk calls 1
+    let mut edits = vec![Vec::new(); IDS];
+    edits[3] = vec![Edit::Walk];
+    edits[2] = vec![Edit::Remove(1), Edit::Remove(3), Edit::Add(4)];
+    check_edits(&[0, 1, 2, 3], &edits);
+}
+
+/// A callback that changes another source's list takes that one's mutex.
+#[test]
+fn a_callback_changes_another_source() {
+    static OTHER: std::sync::atomic::AtomicPtr<c_void> =
+        std::sync::atomic::AtomicPtr::new(core::ptr::null_mut());
+    unsafe extern "C" fn change_other(
+        param: *mut c_void,
+        source: *mut c_void,
+        _: *const c_void,
+        _: bool,
+    ) {
+        let other = OTHER.load(std::sync::atomic::Ordering::Relaxed);
+        // SAFETY: two live fixtures.
+        unsafe {
+            add(other, Some(callback_a), param);
+            assert!(oracle_audio_capture_unlocked(other));
+            assert!(!oracle_audio_capture_unlocked(source));
+        }
+    }
+    let (fixture, other) = (Fixture::new(), Fixture::new());
+    OTHER.store(other.0, std::sync::atomic::Ordering::Relaxed);
+    // SAFETY: live fixtures.
+    unsafe {
+        add(fixture.0, Some(change_other), core::ptr::null_mut());
+        rust_signal(fixture.0, core::ptr::null(), false);
+        assert_eq!(oracle_audio_capture_count(other.0), 1);
+        assert_eq!(oracle_audio_capture_count(fixture.0), 1);
+        assert!(oracle_audio_capture_unlocked(fixture.0));
+    }
+}
+
+fn any_edit() -> impl Strategy<Value = Edit> {
+    prop_oneof![
+        2 => (0..IDS).prop_map(Edit::Add),
+        4 => (0..IDS).prop_map(Edit::Remove),
+        1 => Just(Edit::Walk),
+    ]
+}
+
+proptest! {
+    #![proptest_config(ProptestConfig { cases: obs_c_oracle::parity::cases(512), failure_persistence: None, ..ProptestConfig::default() })]
+    #[test]
+    fn callbacks_change_the_list(
+        entries in prop::collection::vec(0..IDS, 0..12),
+        edits in prop::collection::vec(prop::collection::vec(any_edit(), 0..5), IDS),
+    ) {
+        check_edits(&entries, &edits);
     }
 }
