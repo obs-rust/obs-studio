@@ -20,8 +20,9 @@
 //!   `obs_canvas_get_weak_canvas(canvas)` in `source->canvas`;
 //! - every source goes into the UUID list under `sources_mutex`, last.
 //!
-//! The field stores and reads, the mutex, the list links and the calls
-//! stay C, reached through [`SourceInitFinalize`] one access at a time.
+//! The list is [`obs_core::source_audio_list`]'s. The other field stores and
+//! reads and the calls stay C, reached through [`SourceInitFinalize`] one
+//! access at a time.
 //!
 //! No intentional differences from C.
 
@@ -48,21 +49,9 @@ pub const OBS_SOURCE_REQUIRES_CANVAS: u32 = 1 << 17;
 pub trait SourceInitFinalize {
     /// `source->info.output_flags`, read now.
     fn output_flags(&mut self) -> u32;
-    /// `pthread_mutex_lock(&obs->data.audio_sources_mutex)`.
-    fn lock_audio_sources(&mut self);
-    /// `source->next_audio_source = obs->data.first_audio_source`.
-    fn set_next_to_first(&mut self);
-    /// `source->prev_next_audio_source = &obs->data.first_audio_source`.
-    fn set_prev_next_to_head(&mut self);
-    /// `obs->data.first_audio_source != NULL`, read now.
-    fn has_first(&mut self) -> bool;
-    /// `obs->data.first_audio_source->prev_next_audio_source =
-    /// &source->next_audio_source`.
-    fn link_first_back(&mut self);
-    /// `obs->data.first_audio_source = source`.
-    fn set_first(&mut self);
-    /// `pthread_mutex_unlock(&obs->data.audio_sources_mutex)`.
-    fn unlock_audio_sources(&mut self);
+    /// Puts the source at the front of the core's audio source list, under
+    /// `audio_sources_mutex` ([`obs_core::source_audio_list::link_front`]).
+    fn link_audio_source(&mut self);
     /// `source->context.private`, read now.
     fn is_private(&mut self) -> bool;
     /// `obs_canvas_insert_source(canvas, source)`.
@@ -90,16 +79,7 @@ fn requires_canvas<H: SourceInitFinalize>(host: &mut H) -> bool {
 /// `obs_source_init_finalize(source, canvas)`.
 pub fn finalize<H: SourceInitFinalize>(host: &mut H) {
     if is_audio_source(host) {
-        host.lock_audio_sources();
-
-        host.set_next_to_first();
-        host.set_prev_next_to_head();
-        if host.has_first() {
-            host.link_first_back();
-        }
-        host.set_first();
-
-        host.unlock_audio_sources();
+        host.link_audio_source();
     }
 
     if !host.is_private() {

@@ -39,9 +39,27 @@ pub trait Links {
     fn set_slot_of(&mut self, source: Self::Source, slot: Self::Slot);
 }
 
-/// Puts a source that is on no list at the front. Stub: links nothing yet.
-pub fn link_front<L: Links>(_links: &mut L, _source: L::Source) {}
+/// Puts a source that is on no list at the front.
+pub fn link_front<L: Links>(links: &mut L, source: L::Source) {
+    let (head, next) = (links.head(), links.next_slot(source));
+    let first = links.read(head);
+    links.write(next, first);
+    links.set_slot_of(source, head);
+    if let Some(first) = first {
+        links.set_slot_of(first, next);
+    }
+    links.write(head, Some(source));
+}
 
-/// Takes a source off the list; nothing for one that is not on it. Stub: takes
-/// nothing off yet.
-pub fn unlink<L: Links>(_links: &mut L, _source: L::Source) {}
+/// Takes a source off the list; nothing for one that is not on it. As in the
+/// C, the source keeps its own two links.
+pub fn unlink<L: Links>(links: &mut L, source: L::Source) {
+    let Some(slot) = links.slot_of(source) else {
+        return;
+    };
+    let next = links.read(links.next_slot(source));
+    links.write(slot, next);
+    if let Some(next) = next {
+        links.set_slot_of(next, slot);
+    }
+}

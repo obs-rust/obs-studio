@@ -1,21 +1,16 @@
 //! `obs_source_create_internal_finalize()`, the hidden wrapper of the
 //! static `obs_source_init_finalize()` that `obs_source_create_internal()`
-//! calls (no `EXPORT`; hidden through `rust-hidden.d`). Every read, list
-//! link, mutex call and libobs call stays behind the adapters of
-//! `obs-source-init-finalize-fields.c.h`.
+//! calls (no `EXPORT`; hidden through `rust-hidden.d`). Every read and libobs
+//! call stays behind the adapters of `obs-source-init-finalize-fields.c.h`;
+//! the audio source list goes through its owner, [`AudioSources`].
 use core::ffi::c_void;
+use core::ptr::NonNull;
 
 use crate::source_init_finalize::{self, SourceInitFinalize};
+use obs_core::ffi::source_audio_list::AudioSources;
 
 unsafe extern "C" {
     fn obs_source_init_finalize_output_flags(source: *const c_void) -> u32;
-    fn obs_source_init_finalize_lock_audio_sources();
-    fn obs_source_init_finalize_set_next_to_first(source: *mut c_void);
-    fn obs_source_init_finalize_set_prev_next_to_head(source: *mut c_void);
-    fn obs_source_init_finalize_has_first() -> bool;
-    fn obs_source_init_finalize_link_first_back(source: *mut c_void);
-    fn obs_source_init_finalize_set_first(source: *mut c_void);
-    fn obs_source_init_finalize_unlock_audio_sources();
     fn obs_source_init_finalize_is_private(source: *const c_void) -> bool;
     fn obs_source_init_finalize_canvas_insert(source: *mut c_void, canvas: *mut c_void);
     fn obs_source_init_finalize_insert_name(source: *mut c_void);
@@ -31,40 +26,16 @@ struct Live {
 
 // Every adapter call below takes the live source (and canvas) the ABI
 // caller passed, as the original used them; each adapter is one access of
-// them or of the core's audio list, or one call.
+// them or one call.
 impl SourceInitFinalize for Live {
     fn output_flags(&mut self) -> u32 {
         // SAFETY: the live source, through its adapter.
         unsafe { obs_source_init_finalize_output_flags(self.source) }
     }
-    fn lock_audio_sources(&mut self) {
-        // SAFETY: the core's audio_sources_mutex, through its adapter.
-        unsafe { obs_source_init_finalize_lock_audio_sources() }
-    }
-    fn set_next_to_first(&mut self) {
-        // SAFETY: the live source, under audio_sources_mutex.
-        unsafe { obs_source_init_finalize_set_next_to_first(self.source) }
-    }
-    fn set_prev_next_to_head(&mut self) {
-        // SAFETY: the live source, under audio_sources_mutex.
-        unsafe { obs_source_init_finalize_set_prev_next_to_head(self.source) }
-    }
-    fn has_first(&mut self) -> bool {
-        // SAFETY: the core's list head, under audio_sources_mutex.
-        unsafe { obs_source_init_finalize_has_first() }
-    }
-    fn link_first_back(&mut self) {
-        // SAFETY: the live source and the non-NULL head the core just
-        // checked, under audio_sources_mutex.
-        unsafe { obs_source_init_finalize_link_first_back(self.source) }
-    }
-    fn set_first(&mut self) {
-        // SAFETY: the live source, under audio_sources_mutex.
-        unsafe { obs_source_init_finalize_set_first(self.source) }
-    }
-    fn unlock_audio_sources(&mut self) {
-        // SAFETY: the mutex the core locked, through its adapter.
-        unsafe { obs_source_init_finalize_unlock_audio_sources() }
+    fn link_audio_source(&mut self) {
+        // SAFETY: the live core and the live, new source, which is on no list;
+        // `obs_source_destroy()` takes it off.
+        unsafe { AudioSources::lock().link_front(NonNull::new_unchecked(self.source)) };
     }
     fn is_private(&mut self) -> bool {
         // SAFETY: the live source, through its adapter.

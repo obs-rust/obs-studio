@@ -8,6 +8,10 @@ use obs_source::source_destroy::{
     destroy,
 };
 
+use obs_core::source_audio_list::unlink;
+
+use super::source_audio_list::List;
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Event {
     Valid,
@@ -22,12 +26,7 @@ enum Event {
     UnlockCaptionCb,
     Type,
     TransitionClear,
-    LockAudioSources,
-    HasPrevNext,
-    Unlink,
-    HasNext,
-    LinkNextBack,
-    UnlockAudioSources,
+    UnlinkAudio,
     HasFilterParent,
     RemoveFromParent,
     HasFilters,
@@ -44,65 +43,6 @@ enum Event {
 }
 
 use Event::*;
-
-/// Where a `prev_next_audio_source` points: the list head
-/// (`&obs->data.first_audio_source`) or a source's `next_audio_source`.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum PrevNext {
-    Head,
-    NextOf(usize),
-}
-
-/// The core's audio source list over numbered sources.
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
-struct List {
-    first: Option<usize>,
-    next: Vec<Option<usize>>,
-    prev_next: Vec<Option<PrevNext>>,
-}
-
-impl List {
-    /// `count` sources, the first `linked` of them on the list in order
-    /// (0 heads it), linked as `obs_source_init_finalize()` links them.
-    fn linked(count: usize, linked: usize) -> Self {
-        let mut list = Self {
-            first: None,
-            next: vec![None; count],
-            prev_next: vec![None; count],
-        };
-        for source in 0..linked {
-            list.next[source] = (source + 1 < linked).then_some(source + 1);
-            list.prev_next[source] = Some(if source == 0 {
-                PrevNext::Head
-            } else {
-                PrevNext::NextOf(source - 1)
-            });
-        }
-        list.first = (linked > 0).then_some(0);
-        list
-    }
-
-    /// The sources from the head on, following `next_audio_source`.
-    fn order(&self) -> Vec<usize> {
-        let mut order = Vec::new();
-        let mut at = self.first;
-        while let Some(source) = at {
-            order.push(source);
-            at = self.next[source];
-        }
-        order
-    }
-
-    /// Each linked source's `prev_next_audio_source` points at the link
-    /// that names it.
-    fn assert_consistent(&self) {
-        let mut link = PrevNext::Head;
-        for source in self.order() {
-            assert_eq!(self.prev_next[source], Some(link), "{self:?}");
-            link = PrevNext::NextOf(source);
-        }
-    }
-}
 
 /// A change the n-th event (from 1) makes to what the source reads.
 #[derive(Clone, Copy, Debug, Default)]
@@ -133,7 +73,6 @@ struct Model {
     changes: Vec<Change>,
     audio_cb_locked: bool,
     caption_cb_locked: bool,
-    audio_sources_locked: bool,
     audio_cb_freed: bool,
     caption_cb_freed: bool,
     events: Vec<Event>,
@@ -155,7 +94,6 @@ impl Model {
             changes: Vec::new(),
             audio_cb_locked: false,
             caption_cb_locked: false,
-            audio_sources_locked: false,
             audio_cb_freed: false,
             caption_cb_freed: false,
             events: Vec::new(),
@@ -193,17 +131,8 @@ impl Model {
     /// No mutex held: the calls into libobs happen outside the locks.
     fn unlocked(&mut self, event: Event) {
         assert!(
-            !self.audio_cb_locked && !self.caption_cb_locked && !self.audio_sources_locked,
+            !self.audio_cb_locked && !self.caption_cb_locked,
             "{event:?} under a lock"
-        );
-        self.push(event);
-    }
-
-    /// A list access: only under `audio_sources_mutex`.
-    fn list_event(&mut self, event: Event) {
-        assert!(
-            self.audio_sources_locked,
-            "{event:?} outside audio_sources_mutex"
         );
         self.push(event);
     }
@@ -272,35 +201,9 @@ impl SourceDestroy for Model {
     fn transition_clear(&mut self) {
         self.unlocked(TransitionClear);
     }
-    fn lock_audio_sources(&mut self) {
-        self.unlocked(LockAudioSources);
-        self.audio_sources_locked = true;
-    }
-    fn has_prev_next(&mut self) -> bool {
-        self.list_event(HasPrevNext);
-        self.list.prev_next[self.me].is_some()
-    }
-    fn unlink(&mut self) {
-        self.list_event(Unlink);
-        let next = self.list.next[self.me];
-        match self.list.prev_next[self.me].expect("a link to unlink from") {
-            PrevNext::Head => self.list.first = next,
-            PrevNext::NextOf(previous) => self.list.next[previous] = next,
-        }
-    }
-    fn has_next(&mut self) -> bool {
-        self.list_event(HasNext);
-        self.list.next[self.me].is_some()
-    }
-    fn link_next_back(&mut self) {
-        self.list_event(LinkNextBack);
-        let next = self.list.next[self.me].expect("a next source");
-        self.list.prev_next[next] = self.list.prev_next[self.me];
-    }
-    fn unlock_audio_sources(&mut self) {
-        assert!(self.audio_sources_locked);
-        self.audio_sources_locked = false;
-        self.push(UnlockAudioSources);
+    fn unlink_audio_source(&mut self) {
+        self.unlocked(UnlinkAudio);
+        unlink(&mut self.list, self.me);
     }
     fn has_filter_parent(&mut self) -> bool {
         self.unlocked(HasFilterParent);
@@ -357,9 +260,7 @@ impl SourceDestroy for Model {
 /// The events of a source that is not audio, not a transition, off the
 /// list, with no parent, filters or canvas, from the type check on.
 const TAIL_PUBLIC: &[Event] = &[
-    LockAudioSources,
-    HasPrevNext,
-    UnlockAudioSources,
+    UnlinkAudio,
     HasFilterParent,
     HasFilters,
     RemoveUuid,
@@ -372,7 +273,7 @@ const TAIL_PUBLIC: &[Event] = &[
 
 fn run(mut model: Model) -> Model {
     destroy(&mut model);
-    assert!(!model.audio_cb_locked && !model.caption_cb_locked && !model.audio_sources_locked);
+    assert!(!model.audio_cb_locked && !model.caption_cb_locked);
     model
 }
 
@@ -446,7 +347,7 @@ fn a_transition_is_cleared() {
     let model = run(model);
     let at = model.events.iter().position(|e| *e == Type).unwrap();
     assert_eq!(model.events[at + 1], TransitionClear);
-    assert_eq!(model.events[at + 2], LockAudioSources);
+    assert_eq!(model.events[at + 2], UnlinkAudio);
     for other in [0, 1, 3, 4, u32::MAX] {
         let mut model = Model::new();
         model.source_type = other;
@@ -467,35 +368,7 @@ fn the_audio_list_is_unlinked_from_anywhere() {
             expected.retain(|source| *source != me);
             assert_eq!(model.list.order(), expected, "{me} of {linked}");
             model.list.assert_consistent();
-            let at = model
-                .events
-                .iter()
-                .position(|e| *e == LockAudioSources)
-                .unwrap();
-            let last = me + 1 == linked;
-            let steps: &[Event] = if last {
-                &[
-                    LockAudioSources,
-                    HasPrevNext,
-                    Unlink,
-                    HasNext,
-                    UnlockAudioSources,
-                ]
-            } else {
-                &[
-                    LockAudioSources,
-                    HasPrevNext,
-                    Unlink,
-                    HasNext,
-                    LinkNextBack,
-                    UnlockAudioSources,
-                ]
-            };
-            assert_eq!(
-                model.events[at..at + steps.len()],
-                *steps,
-                "{me} of {linked}"
-            );
+            assert_eq!(model.count(UnlinkAudio), 1);
         }
     }
 }
@@ -512,8 +385,7 @@ fn a_source_off_the_list_leaves_it_alone() {
         let before = model.list.clone();
         let model = run(model);
         assert_eq!(model.list, before);
-        assert_eq!(model.count(Unlink), 0);
-        assert_eq!(model.count(HasPrevNext), 1);
+        assert_eq!(model.count(UnlinkAudio), 1);
     }
 }
 
@@ -560,11 +432,11 @@ fn the_filter_count_is_read_again_each_time() {
     // releasing one), and one that adds one back.
     let mut model = Model::new();
     model.filters = 3;
-    // The first RemoveFirstFilter is event 13 of a public input with no
-    // parent: Valid, SetDestroying, Flags, 3 caption, Type, 3 list,
+    // The first RemoveFirstFilter is event 11 of a public input with no
+    // parent: Valid, SetDestroying, Flags, 3 caption, Type, UnlinkAudio,
     // HasFilterParent, HasFilters, RemoveFirstFilter.
     model.changes = vec![Change {
-        at: 13,
+        at: 11,
         filters: Some(0),
         ..Change::default()
     }];
@@ -575,7 +447,7 @@ fn the_filter_count_is_read_again_each_time() {
     let mut model = Model::new();
     model.filters = 1;
     model.changes = vec![Change {
-        at: 13,
+        at: 11,
         filters: Some(2),
         ..Change::default()
     }];
@@ -705,7 +577,7 @@ fn the_flags_type_privacy_and_canvas_are_read_when_used() {
             ..Change::default()
         },
         Change {
-            at: 13,
+            at: 11,
             private: Some(true),
             canvas: Some(true),
             ..Change::default()
@@ -735,14 +607,7 @@ fn expected(model: &Model) -> Vec<Event> {
     if model.source_type == OBS_SOURCE_TYPE_TRANSITION {
         events.push(TransitionClear);
     }
-    events.extend([LockAudioSources, HasPrevNext]);
-    if model.list.prev_next[model.me].is_some() {
-        events.extend([Unlink, HasNext]);
-        if model.list.next[model.me].is_some() {
-            events.push(LinkNextBack);
-        }
-    }
-    events.extend([UnlockAudioSources, HasFilterParent]);
+    events.extend([UnlinkAudio, HasFilterParent]);
     if model.filter_parent {
         events.push(RemoveFromParent);
     }
@@ -810,7 +675,7 @@ fn every_combination() {
                 let before = model.list.clone();
                 let after = run(model.clone());
                 assert_eq!(after.events, want, "{model:?}");
-                if want.contains(&Unlink) {
+                if want.contains(&UnlinkAudio) && before.prev_next[model.me].is_some() {
                     assert!(!after.list.order().contains(&model.me));
                     after.list.assert_consistent();
                 } else {

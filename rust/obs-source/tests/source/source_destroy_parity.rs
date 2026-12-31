@@ -8,6 +8,9 @@
 //! filter array and the core data, each pointer to a fixture object
 //! compared as a fixed number.
 use core::ffi::{CStr, c_char, c_void};
+use core::ptr::NonNull;
+use obs_core::ffi::source_audio_list::{AudioSources, RawLinks};
+use obs_core::source_audio_list::Links;
 use obs_source::ffi::source_destroy::obs_source_destroy;
 use obs_source::source_destroy::{
     OBS_SOURCE_AUDIO, OBS_SOURCE_REQUIRES_CANVAS, OBS_SOURCE_TYPE_TRANSITION, SourceDestroy,
@@ -77,12 +80,6 @@ unsafe extern "C" {
     fn obs_source_destroy_unlock_caption_cb(source: *mut c_void);
     fn obs_source_destroy_info_type(source: *const c_void) -> u32;
     fn obs_source_destroy_transition_clear(source: *mut c_void);
-    fn obs_source_destroy_lock_audio_sources();
-    fn obs_source_destroy_has_prev_next(source: *const c_void) -> bool;
-    fn obs_source_destroy_unlink(source: *mut c_void);
-    fn obs_source_destroy_has_next(source: *const c_void) -> bool;
-    fn obs_source_destroy_link_next_back(source: *mut c_void);
-    fn obs_source_destroy_unlock_audio_sources();
     fn obs_source_destroy_has_filter_parent(source: *const c_void) -> bool;
     fn obs_source_destroy_remove_from_parent(source: *mut c_void);
     fn obs_source_destroy_has_filters(source: *const c_void) -> bool;
@@ -445,23 +442,9 @@ impl SourceDestroy for Host {
     fn transition_clear(&mut self) {
         unsafe { obs_source_destroy_transition_clear(self.source) }
     }
-    fn lock_audio_sources(&mut self) {
-        unsafe { obs_source_destroy_lock_audio_sources() }
-    }
-    fn has_prev_next(&mut self) -> bool {
-        unsafe { obs_source_destroy_has_prev_next(self.source) }
-    }
-    fn unlink(&mut self) {
-        unsafe { obs_source_destroy_unlink(self.source) }
-    }
-    fn has_next(&mut self) -> bool {
-        unsafe { obs_source_destroy_has_next(self.source) }
-    }
-    fn link_next_back(&mut self) {
-        unsafe { obs_source_destroy_link_next_back(self.source) }
-    }
-    fn unlock_audio_sources(&mut self) {
-        unsafe { obs_source_destroy_unlock_audio_sources() }
+    fn unlink_audio_source(&mut self) {
+        let source = NonNull::new(self.source).unwrap();
+        unsafe { AudioSources::lock().unlink(source) };
     }
     fn has_filter_parent(&mut self) -> bool {
         unsafe { obs_source_destroy_has_filter_parent(self.source) }
@@ -504,6 +487,27 @@ impl SourceDestroy for Host {
     }
 }
 
+/// The audio list step with the mutant's change.
+fn mutant_unlink(host: &mut Host, mutant: Mutant) {
+    let source = NonNull::new(host.source).unwrap();
+    let mut guard = Some(unsafe { AudioSources::lock() });
+    if mutant == Mutant::UnlinkAfterUnlock {
+        guard = None;
+    }
+    // The fixture is this thread's alone, so the mutex is only logged.
+    let mut links = unsafe { RawLinks::unguarded() };
+    if let Some(slot) = links.slot_of(source) {
+        let next = links.read(links.next_slot(source));
+        links.write(slot, next);
+        if let Some(next) = next
+            && mutant != Mutant::NoLinkBack
+        {
+            links.set_slot_of(next, slot);
+        }
+    }
+    drop(guard);
+}
+
 /// The core's steps with one changed.
 fn mutant_destroy(host: &mut Host, mutant: Mutant) {
     if !host.valid() {
@@ -534,19 +538,7 @@ fn mutant_destroy(host: &mut Host, mutant: Mutant) {
     if host.info_type() == TRANSITION && mutant != Mutant::NoTransitionClear {
         host.transition_clear();
     }
-    host.lock_audio_sources();
-    if mutant == Mutant::UnlinkAfterUnlock {
-        host.unlock_audio_sources();
-    }
-    if host.has_prev_next() {
-        host.unlink();
-        if host.has_next() && mutant != Mutant::NoLinkBack {
-            host.link_next_back();
-        }
-    }
-    if mutant != Mutant::UnlinkAfterUnlock {
-        host.unlock_audio_sources();
-    }
+    mutant_unlink(host, mutant);
     if host.has_filter_parent() && mutant != Mutant::NoParentRemove {
         host.remove_from_parent();
     }

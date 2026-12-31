@@ -1,0 +1,11 @@
+{
+  "reason": "the audio source list has one Rust owner (#7708)",
+  "areas": {
+    "core": {
+      "accessor": {
+        "files": 1,
+        "lines": -48
+      }
+    }
+  }
+}

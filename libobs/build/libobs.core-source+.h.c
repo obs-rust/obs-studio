@@ -118,6 +118,7 @@
 #include "libobs/obs-source-audio-capture-callback-fields.c.h"
 #include "libobs/obs-source-audio-hotkeys-fields.c.h"
 #include "libobs/obs-source-audio-input-path-seam.c.h"
+#include "libobs/obs-source-audio-list-fields.c.h"
 #include "libobs/obs-source-audio-mixers-fields.c.h"
 #include "libobs/obs-source-audio-output-seam.c.h"
 #include "libobs/obs-source-audio-pending-speaker-layout-fields.c.h"

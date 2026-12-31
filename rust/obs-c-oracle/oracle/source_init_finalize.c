@@ -20,6 +20,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include "libobs/build/libobs.pch.h"
+#include "source_audio_list.h"
 
 #define SIF_LOG 1024
 
@@ -253,6 +254,8 @@ bool oracle_sif_run(sif_finalize_fn fn, uint8_t noise, uint32_t output_flags, bo
 	f->overflow = false;
 	sif_current = f;
 	sif_obs = &f->core;
+	static const struct oracle_audio_list_hooks hooks = {sif_lock, sif_unlock};
+	oracle_audio_list_set(&f->core, &hooks);
 
 	obs_canvas_t *canvas = with_canvas ? (obs_canvas_t *)&f->canvas_sentinel : NULL;
 	if (fn)
@@ -262,6 +265,7 @@ bool oracle_sif_run(sif_finalize_fn fn, uint8_t noise, uint32_t output_flags, bo
 
 	sif_current = NULL;
 	sif_obs = NULL;
+	oracle_audio_list_set(NULL, NULL);
 	sif_normalize_source(f, &f->source);
 	sif_normalize_source(f, &f->head);
 	f->core.data.first_audio_source = sif_normalize(f, f->core.data.first_audio_source);
