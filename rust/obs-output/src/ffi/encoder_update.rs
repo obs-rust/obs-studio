@@ -4,7 +4,6 @@
 //! flag, the group mutex and fields and the reconfigure copies in C.
 use crate::encoder_group_reconfig::Group;
 use crate::encoder_update::{Encoder, update as core};
-use crate::ffi::encoder_group_reconfig::obs_encoder_group_reconfig;
 use ::core::ffi::{c_char, c_int, c_void};
 use ::core::ptr;
 use ::core::ptr::NonNull;
@@ -17,14 +16,6 @@ unsafe extern "C" {
     fn obs_encoder_update_entry_active(encoder: *const c_void) -> bool;
     fn obs_encoder_update_entry_call(encoder: *mut c_void);
     fn obs_encoder_update_entry_request_reconfigure(encoder: *mut c_void);
-    fn obs_encoder_update_entry_group_reconfig(
-        group: *const c_void,
-        reconfig: *mut obs_encoder_group_reconfig,
-    );
-    fn obs_encoder_update_entry_set_group_reconfig(
-        group: *mut c_void,
-        reconfig: *const obs_encoder_group_reconfig,
-    );
     fn obs_encoder_update_entry_last_handled(encoder: *const c_void) -> u64;
     fn obs_data_apply(target: *mut c_void, apply_data: *mut c_void);
     fn blog(level: c_int, format: *const c_char, ...);
@@ -89,10 +80,8 @@ impl Encoder for Live {
         self.members = NonNull::new(self.group).map(|group| unsafe { EncoderGroup::lock(group) });
     }
     fn group_reconfig(&mut self) -> Group {
-        let mut reconfig = obs_encoder_group_reconfig::default();
-        // SAFETY: see the impl; the adapter writes the whole struct.
-        unsafe { obs_encoder_update_entry_group_reconfig(self.group, &mut reconfig) };
-        reconfig.into()
+        let reconfig = self.members.as_ref().map(EncoderGroup::reconfig);
+        reconfig.unwrap_or_default().into()
     }
     fn group_encoders(&mut self) -> usize {
         self.members.as_ref().map_or(0, EncoderGroup::len)
@@ -102,9 +91,9 @@ impl Encoder for Live {
         unsafe { obs_encoder_update_entry_last_handled(self.encoder) }
     }
     fn set_group_reconfig(&mut self, reconfig: &Group) {
-        let reconfig = obs_encoder_group_reconfig::from(*reconfig);
-        // SAFETY: see the impl; the adapter only reads the struct.
-        unsafe { obs_encoder_update_entry_set_group_reconfig(self.group, &reconfig) }
+        if let Some(group) = &self.members {
+            group.set_reconfig(&(*reconfig).into());
+        }
     }
     fn unlock_group(&mut self) {
         self.members = None;

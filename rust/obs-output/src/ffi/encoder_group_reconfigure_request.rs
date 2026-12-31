@@ -10,7 +10,7 @@ use crate::encoder_group_reconfig::{Encoder as EncoderReconfig, Group as GroupRe
 use crate::encoder_group_reconfigure_request::{
     GroupReconfigureRequest, handle_encoder_group_reconfigure_request as core_handle,
 };
-use crate::ffi::encoder_group_reconfig::{obs_encoder_group_reconfig, obs_encoder_reconfig};
+use crate::ffi::encoder_group_reconfig::obs_encoder_reconfig;
 use core::ffi::c_void;
 use core::ptr;
 use core::ptr::NonNull;
@@ -20,16 +20,6 @@ use obs_core::ffi::encoder_group::{EncoderGroup, group_of};
 type Encoder = c_void;
 
 unsafe extern "C" {
-    fn obs_encoder_group_reconfigure_request_group_reconfig(
-        group: *const c_void,
-        reconfig: *mut obs_encoder_group_reconfig,
-    );
-    fn obs_encoder_group_reconfigure_request_set_group_reconfig(
-        group: *mut c_void,
-        reconfig: *const obs_encoder_group_reconfig,
-    );
-    fn obs_encoder_group_reconfigure_request_group_started(group: *const c_void) -> u32;
-    fn obs_encoder_group_reconfigure_request_group_lcm(group: *const c_void) -> u32;
     fn obs_encoder_group_reconfigure_request_encoder_reconfig(
         encoder: *const Encoder,
         reconfig: *mut obs_encoder_reconfig,
@@ -71,10 +61,8 @@ impl GroupReconfigureRequest for Live {
         self.members = NonNull::new(self.group).map(|group| unsafe { EncoderGroup::lock(group) });
     }
     fn group_reconfig(&mut self) -> GroupReconfig {
-        let mut reconfig = obs_encoder_group_reconfig::default();
-        // SAFETY: see the impl; the adapter writes the whole struct.
-        unsafe { obs_encoder_group_reconfigure_request_group_reconfig(self.group, &mut reconfig) };
-        reconfig.into()
+        let reconfig = self.members.as_ref().map(EncoderGroup::reconfig);
+        reconfig.unwrap_or_default().into()
     }
     fn encoder_reconfig(&mut self) -> EncoderReconfig {
         let mut reconfig = obs_encoder_reconfig::default();
@@ -88,12 +76,10 @@ impl GroupReconfigureRequest for Live {
         self.members.as_ref().map_or(0, EncoderGroup::len)
     }
     fn group_started(&mut self) -> u32 {
-        // SAFETY: see the impl.
-        unsafe { obs_encoder_group_reconfigure_request_group_started(self.group) }
+        self.members.as_ref().map_or(0, EncoderGroup::started)
     }
     fn group_divisors_lcm(&mut self) -> u32 {
-        // SAFETY: see the impl.
-        unsafe { obs_encoder_group_reconfigure_request_group_lcm(self.group) }
+        self.members.as_ref().map_or(0, EncoderGroup::divisors_lcm)
     }
     fn cur_pts(&mut self) -> i64 {
         // SAFETY: see the impl.
@@ -119,9 +105,9 @@ impl GroupReconfigureRequest for Live {
         }
     }
     fn set_group_reconfig(&mut self, reconfig: &GroupReconfig) {
-        let reconfig = obs_encoder_group_reconfig::from(*reconfig);
-        // SAFETY: see the impl; the adapter only reads the struct.
-        unsafe { obs_encoder_group_reconfigure_request_set_group_reconfig(self.group, &reconfig) }
+        if let Some(group) = &self.members {
+            group.set_reconfig(&(*reconfig).into());
+        }
     }
     fn unlock_group(&mut self) {
         self.members = None;

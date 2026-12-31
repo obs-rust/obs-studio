@@ -1,7 +1,7 @@
 //! The C ABI of `obs_encoder_set_group()`.
 //!
-//! A group's members, each member's group and the group mutexes go through their
-//! owner ([`EncoderGroup`]). The started count, the validity check and the
+//! A group's members and started count, each member's group and the group
+//! mutexes go through their owner ([`EncoderGroup`]). The validity check and the
 //! reference pair are one-line C adapters
 //! (`libobs/obs-encoder-set-group-fields.c.h`). The active, name and
 //! destination-count calls are the existing libobs exports. The safe core
@@ -17,7 +17,6 @@ unsafe extern "C" {
     fn obs_encoder_active(encoder: *const c_void) -> bool;
     fn obs_encoder_get_name(encoder: *const c_void) -> *const c_char;
     fn obs_encoder_group_num_started(group: *mut c_void) -> u32;
-    fn obs_encoder_set_group_started(group: *const c_void) -> u32;
     fn obs_encoder_set_group_release(encoder: *mut c_void);
     fn obs_encoder_set_group_get_ref(encoder: *mut c_void) -> *mut c_void;
     fn blog(level: c_int, format: *const c_char, ...);
@@ -89,9 +88,8 @@ impl Host for Native {
         self.0 = Some(unsafe { EncoderGroup::lock(group) });
     }
 
-    fn started(&mut self, group: Self::Group) -> u32 {
-        // SAFETY: the core holds this group's mutex and the group is alive.
-        unsafe { obs_encoder_set_group_started(group.as_ptr()) }
+    fn started(&mut self, _group: Self::Group) -> u32 {
+        self.0.as_ref().map_or(0, EncoderGroup::started)
     }
 
     fn log_old_started(&mut self, encoder: Self::Encoder) {

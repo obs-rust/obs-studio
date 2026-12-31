@@ -1,16 +1,16 @@
 //! Tier 3: the original extracted `obs_encoder_group_num_started()` versus
 //! the shim on two recording fixture groups
-//! (oracle/encoder_group_num_started.c), through the real-named adapters.
+//! (oracle/encoder_group_num_started.c), through the owner of an encoder group.
 //! Compared: the value returned, every lock and unlock of the group mutex
 //! (the queried group's own, never nested, none left held), and both groups
 //! byte for byte afterwards, over any counts, with the count rewritten by
 //! the lock, the unlock, both or neither, so a read outside the pair or a
 //! second read shows.
 //!
-//! The real-header layout check pins the two fields the adapters touch, and
-//! the adapters are checked against the real struct.
+//! The real-header layout check pins the two fields it uses.
 //!
-//! No intentional differences. Mutants show the probe catches a read before
+//! Intentional difference, unreachable: a NULL group, which the C dereferences,
+//! answers 0. Mutants show the probe catches a read before
 //! the lock, a read after the unlock, a missing lock, a missing unlock, and
 //! a count clamped to `i32::MAX` or to 16 bits.
 #![allow(unsafe_code)]
@@ -43,10 +43,9 @@ unsafe extern "C" {
         count: *mut usize,
         count_size: *mut usize,
     );
-    fn oracle_encoder_group_num_started_adapters() -> bool;
-    fn obs_encoder_group_num_started_lock(group: *mut c_void);
-    fn obs_encoder_group_num_started_read(group: *const c_void) -> u32;
-    fn obs_encoder_group_num_started_unlock(group: *mut c_void);
+    fn oracle_encoder_group_num_started_lock(group: *mut c_void);
+    fn oracle_encoder_group_num_started_read(group: *const c_void) -> u32;
+    fn oracle_encoder_group_num_started_unlock(group: *mut c_void);
 }
 
 /// Case flags, as the oracle reads them.
@@ -98,7 +97,7 @@ fn original(
 }
 
 #[test]
-fn real_header_layout_and_adapters() {
+fn real_header_layout() {
     let (mut mutex, mut count, mut count_size) = (usize::MAX, 0, 0);
     // SAFETY: three writable sizes.
     unsafe {
@@ -108,8 +107,6 @@ fn real_header_layout_and_adapters() {
     assert_eq!(mutex, 0);
     assert!(count > mutex);
     assert_eq!(count_size, size_of::<u32>());
-    // SAFETY: the oracle checks the adapters on its own fixture.
-    assert!(unsafe { oracle_encoder_group_num_started_adapters() });
 }
 
 #[test]
@@ -173,15 +170,15 @@ proptest! {
 }
 
 // ---------------------------------------------------------------------------
-// mutants, over the same adapters
+// mutants, over the oracle's steps
 
-/// The unbroken steps, written directly over the adapters.
+/// The unbroken steps, written directly over the oracle's.
 unsafe extern "C" fn unbroken(group: *mut c_void) -> u32 {
     // SAFETY: mutants run only inside the probe, on its fixture groups.
     unsafe {
-        obs_encoder_group_num_started_lock(group);
-        let value = obs_encoder_group_num_started_read(group);
-        obs_encoder_group_num_started_unlock(group);
+        oracle_encoder_group_num_started_lock(group);
+        let value = oracle_encoder_group_num_started_read(group);
+        oracle_encoder_group_num_started_unlock(group);
         value
     }
 }
@@ -189,9 +186,9 @@ unsafe extern "C" fn unbroken(group: *mut c_void) -> u32 {
 unsafe extern "C" fn read_before_lock(group: *mut c_void) -> u32 {
     // SAFETY: as in `unbroken`.
     unsafe {
-        let value = obs_encoder_group_num_started_read(group);
-        obs_encoder_group_num_started_lock(group);
-        obs_encoder_group_num_started_unlock(group);
+        let value = oracle_encoder_group_num_started_read(group);
+        oracle_encoder_group_num_started_lock(group);
+        oracle_encoder_group_num_started_unlock(group);
         value
     }
 }
@@ -199,17 +196,17 @@ unsafe extern "C" fn read_before_lock(group: *mut c_void) -> u32 {
 unsafe extern "C" fn read_after_unlock(group: *mut c_void) -> u32 {
     // SAFETY: as in `unbroken`.
     unsafe {
-        obs_encoder_group_num_started_lock(group);
-        obs_encoder_group_num_started_unlock(group);
-        obs_encoder_group_num_started_read(group)
+        oracle_encoder_group_num_started_lock(group);
+        oracle_encoder_group_num_started_unlock(group);
+        oracle_encoder_group_num_started_read(group)
     }
 }
 
 unsafe extern "C" fn without_lock(group: *mut c_void) -> u32 {
     // SAFETY: as in `unbroken`.
     unsafe {
-        let value = obs_encoder_group_num_started_read(group);
-        obs_encoder_group_num_started_unlock(group);
+        let value = oracle_encoder_group_num_started_read(group);
+        oracle_encoder_group_num_started_unlock(group);
         value
     }
 }
@@ -217,8 +214,8 @@ unsafe extern "C" fn without_lock(group: *mut c_void) -> u32 {
 unsafe extern "C" fn without_unlock(group: *mut c_void) -> u32 {
     // SAFETY: as in `unbroken`; the probe records the mutex left held.
     unsafe {
-        obs_encoder_group_num_started_lock(group);
-        obs_encoder_group_num_started_read(group)
+        oracle_encoder_group_num_started_lock(group);
+        oracle_encoder_group_num_started_read(group)
     }
 }
 

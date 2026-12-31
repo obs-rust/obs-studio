@@ -2,48 +2,10 @@
 
 /* Private adapters for the Rust handle_encoder_group_reconfigure_request()
  * (#6704), the per-frame group reconfigure of a grouped video encoder: the
- * encoder's group, the group mutex, the group's reconfigure copies
- * (group_reconfig_get() and group_reconfig_set() of obs-encoder.c.h),
- * encoders.num, num_encoders_started and frame_rate_divisors_lcm, and the
  * encoder's last_reconfigure_request, last_handled_reconfigure_request,
  * cur_pts, timebase_num, frame_rate_divisor and reconfigure_requested. Rust
- * decides which are used and in which order. The reconfigure copies also
- * serve obs-encoder-group-reconfigure-request-support.c.h, which lets the
- * original run in the C reference's isolated group. Hidden in libobs: not
- * EXPORT.
- * The group's lock and members have their own owner (obs-encoder-group-fields.c.h,
- * #7706). */
-static inline struct obs_encoder_group_reconfig group_reconfig_get(const struct obs_encoder_group *group);
-static inline void group_reconfig_set(struct obs_encoder_group *group,
-				      const struct obs_encoder_group_reconfig *reconfig);
-
-void obs_encoder_group_reconfigure_request_group_reconfig(const struct obs_encoder_group *group,
-							  struct obs_encoder_group_reconfig *reconfig);
-void obs_encoder_group_reconfigure_request_group_reconfig(const struct obs_encoder_group *group,
-							  struct obs_encoder_group_reconfig *reconfig)
-{
-	*reconfig = group_reconfig_get(group);
-}
-
-void obs_encoder_group_reconfigure_request_set_group_reconfig(struct obs_encoder_group *group,
-							      const struct obs_encoder_group_reconfig *reconfig);
-void obs_encoder_group_reconfigure_request_set_group_reconfig(struct obs_encoder_group *group,
-							      const struct obs_encoder_group_reconfig *reconfig)
-{
-	group_reconfig_set(group, reconfig);
-}
-
-uint32_t obs_encoder_group_reconfigure_request_group_started(const struct obs_encoder_group *group);
-uint32_t obs_encoder_group_reconfigure_request_group_started(const struct obs_encoder_group *group)
-{
-	return group->num_encoders_started;
-}
-
-uint32_t obs_encoder_group_reconfigure_request_group_lcm(const struct obs_encoder_group *group);
-uint32_t obs_encoder_group_reconfigure_request_group_lcm(const struct obs_encoder_group *group)
-{
-	return group->frame_rate_divisors_lcm;
-}
+ * decides which are used and in which order. The group has its own owner
+ * (obs-encoder-group-fields.c.h, #7706). Hidden in libobs: not EXPORT. */
 
 void obs_encoder_group_reconfigure_request_encoder_reconfig(const struct obs_encoder *encoder,
 							    struct obs_encoder_reconfig *reconfig);

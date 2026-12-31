@@ -11,9 +11,8 @@ fn canonical_encoder_set_group_swap_is_registered() {
     const ORIGINAL: &str = "libobs/obs-encoder-set-group.c.h";
     const FIELDS: &str = "libobs/obs-encoder-set-group-fields.c.h";
     const SHIM: &str = "obs_encoder_set_group";
-    const ADAPTERS: [&str; 4] = [
+    const ADAPTERS: [&str; 3] = [
         "obs_encoder_set_group_valid",
-        "obs_encoder_set_group_started",
         "obs_encoder_set_group_release",
         "obs_encoder_set_group_get_ref",
     ];

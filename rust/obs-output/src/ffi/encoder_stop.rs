@@ -16,8 +16,6 @@ unsafe extern "C" {
     fn obs_encoder_stop_entry_lock_init(encoder: *mut c_void);
     fn obs_encoder_stop_entry_unlock_init(encoder: *mut c_void);
     fn obs_encoder_stop_entry_remove_connection(encoder: *mut c_void, shutdown: bool);
-    fn obs_encoder_stop_entry_destroy_on_stop(group: *const c_void) -> bool;
-    fn obs_encoder_stop_entry_group_started(group: *const c_void) -> u32;
     fn obs_encoder_stop_entry_destroy_group(group: *mut c_void);
 }
 
@@ -100,15 +98,12 @@ impl Encoder for Live {
         self.members = None;
     }
     fn destroy_on_stop(&mut self) -> bool {
-        // SAFETY: see the impl; the group's mutex is held.
-        self.group
-            .is_some_and(|group| unsafe { obs_encoder_stop_entry_destroy_on_stop(group.as_ptr()) })
+        self.members
+            .as_ref()
+            .is_some_and(EncoderGroup::destroy_on_stop)
     }
     fn group_started(&mut self) -> u32 {
-        // SAFETY: see the impl; the group's mutex is held.
-        self.group.map_or(0, |group| unsafe {
-            obs_encoder_stop_entry_group_started(group.as_ptr())
-        })
+        self.members.as_ref().map_or(0, EncoderGroup::started)
     }
     fn destroy_group(&mut self) {
         if let Some(members) = self.members.take() {

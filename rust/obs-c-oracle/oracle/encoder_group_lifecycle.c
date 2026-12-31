@@ -216,12 +216,3 @@ size_t oracle_encoder_group_lifecycle_run(group_create_fn create, group_destroy_
 	memcpy(events, group_observer.events, group_observer.length * sizeof(uint32_t));
 	return group_observer.valid ? group_observer.length : SIZE_MAX;
 }
-
-void oracle_encoder_group_lifecycle_layout(size_t *layout);
-void oracle_encoder_group_lifecycle_layout(size_t *layout)
-{
-	layout[0] = sizeof(struct obs_encoder_group_lifecycle_fields);
-	layout[1] = _Alignof(struct obs_encoder_group_lifecycle_fields);
-	layout[2] = offsetof(struct obs_encoder_group_lifecycle_fields, started);
-	layout[3] = offsetof(struct obs_encoder_group_lifecycle_fields, destroy_on_stop);
-}

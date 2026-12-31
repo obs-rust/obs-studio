@@ -9,8 +9,7 @@
  * compiled here under its own names, the one definition of each adapter in
  * the oracle library); the original asks the C decision of
  * oracle/encoder_group_reconfig.c, the export the Rust one. Recording
- * stand-ins take the place of the group mutex's lock and unlock and of the
- * group reconfigure copies (group_reconfig_get() and group_reconfig_set()).
+ * stand-ins take the place of the group mutex's lock and unlock.
  *
  * Every field the function reads or writes under the mutex holds a decoy
  * outside it: the lock stand-in puts the script's values in, the unlock
@@ -34,8 +33,6 @@
 enum gr_op {
 	OP_LOCK = 1,
 	OP_UNLOCK,
-	OP_GET,
-	OP_SET,
 	OP_RESULT,
 };
 
@@ -157,8 +154,6 @@ static int gr_unlock(pthread_mutex_t *mutex)
 static inline struct obs_encoder_group_reconfig gr_reconfig_get(const struct obs_encoder_group *group)
 {
 	struct obs_encoder_group_reconfig reconfig;
-	int64_t v[6] = {group == current_run->group, current_run->locks, 0, 0, 0, 0};
-	record(OP_GET, v);
 	reconfig.reconfigure_request = group->reconfigure_request;
 	reconfig.next_pts = group->next_pts;
 	reconfig.encoders_updated_next_pts = group->encoders_updated_next_pts;
@@ -169,15 +164,6 @@ static inline struct obs_encoder_group_reconfig gr_reconfig_get(const struct obs
 
 static inline void gr_reconfig_set(struct obs_encoder_group *group, const struct obs_encoder_group_reconfig *reconfig)
 {
-	int64_t v[6] = {
-		group == current_run->group,
-		current_run->locks,
-		(int64_t)reconfig->reconfigure_request,
-		reconfig->next_pts,
-		(int64_t)((uint64_t)reconfig->encoders_updated_next_pts << 32 | reconfig->encoders_reconfigured),
-		reconfig->reconfigure_again,
-	};
-	record(OP_SET, v);
 	group->reconfigure_request = reconfig->reconfigure_request;
 	group->next_pts = reconfig->next_pts;
 	group->encoders_updated_next_pts = reconfig->encoders_updated_next_pts;

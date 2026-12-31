@@ -106,33 +106,6 @@ static inline bool gpu_encode_available(const struct obs_encoder *encoder)
 	       (video->using_p010_tex || video->using_nv12_tex);
 }
 
-/* The reconfigure fields of the group and the encoder, copied in and out
- * around the obs-encoder-group-reconfig.h calls under the group mutex. */
-/* Private seams shared with the extracted update operation. */
-struct obs_encoder_group_reconfig group_reconfig_get(const struct obs_encoder_group *group);
-void group_reconfig_set(struct obs_encoder_group *group, const struct obs_encoder_group_reconfig *reconfig);
-
-struct obs_encoder_group_reconfig group_reconfig_get(const struct obs_encoder_group *group)
-{
-	struct obs_encoder_group_reconfig reconfig;
-
-	reconfig.reconfigure_request = group->reconfigure_request;
-	reconfig.next_pts = group->next_pts;
-	reconfig.encoders_updated_next_pts = group->encoders_updated_next_pts;
-	reconfig.encoders_reconfigured = group->encoders_reconfigured;
-	reconfig.reconfigure_again = group->reconfigure_again;
-	return reconfig;
-}
-
-void group_reconfig_set(struct obs_encoder_group *group, const struct obs_encoder_group_reconfig *reconfig)
-{
-	group->reconfigure_request = reconfig->reconfigure_request;
-	group->next_pts = reconfig->next_pts;
-	group->encoders_updated_next_pts = reconfig->encoders_updated_next_pts;
-	group->encoders_reconfigured = reconfig->encoders_reconfigured;
-	group->reconfigure_again = reconfig->reconfigure_again;
-}
-
 /* File-local macros (BUILD.md): out of the next file in the unity group. */
 #undef encoder_active
 #undef set_encoder_active

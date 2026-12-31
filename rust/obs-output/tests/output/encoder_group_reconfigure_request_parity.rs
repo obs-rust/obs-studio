@@ -39,9 +39,7 @@ struct Script {
 const LOG_MAX: usize = 16;
 const OP_LOCK: i64 = 1;
 const OP_UNLOCK: i64 = 2;
-const OP_GET: i64 = 3;
-const OP_SET: i64 = 4;
-const OP_RESULT: i64 = 5;
+const OP_RESULT: i64 = 3;
 
 unsafe extern "C" {
     fn oracle_encoder_group_reconfigure_request_probe(
@@ -166,20 +164,16 @@ fn apply_is_what_the_probe_sees() {
     let rust = log(Some(export()), &script);
     assert_eq!(rust, log(None, &script));
     let ops: Vec<i64> = rust.iter().map(|e| e[0]).collect();
-    assert_eq!(
-        ops,
-        [OP_LOCK, OP_GET, OP_SET, OP_UNLOCK, OP_UNLOCK, OP_RESULT]
-    );
-    // The group's mutex, taken once; the copies under it.
+    assert_eq!(ops, [OP_LOCK, OP_UNLOCK, OP_UNLOCK, OP_RESULT]);
+    // The group's mutex, taken once.
     assert_eq!(&rust[0][1..3], &[1, 0]);
-    assert_eq!(&rust[1][1..3], &[1, 1]);
-    // group_reconfig_set() gets one more encoder reconfigured.
-    assert_eq!(&rust[2][1..7], &[1, 1, 4, 10, (2 << 32) | 1, 0]);
-    // At the unlock: reconfigure_requested set, the request handled.
-    assert_eq!(rust[3][4], 0b10);
-    assert_eq!(&rust[3][5..7], &[4, 4]);
+    // At the unlock: one more encoder reconfigured, reconfigure_requested set,
+    // the request handled.
+    assert_eq!(&rust[1][1..4], &[4, 10, (2 << 32) | 1]);
+    assert_eq!(rust[1][4], 0b10);
+    assert_eq!(&rust[1][5..7], &[4, 4]);
     // The decoys are back after the unlock.
-    assert_ne!(rust[5][1], 4);
+    assert_ne!(rust[3][1], 4);
 }
 
 #[test]

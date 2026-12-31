@@ -27,7 +27,22 @@ use obs_util::ffi::darray::{darray, darray_erase, darray_free, darray_push_back}
 /// The size of a member, a `struct obs_encoder *`.
 const MEMBER: usize = size_of::<*mut c_void>();
 
+/// `struct obs_encoder_group_state`: where the group's state is.
+#[repr(C)]
+struct State {
+    destroy_on_stop: *mut bool,
+    num_encoders_started: *mut u32,
+    start_timestamp: *mut u64,
+    frame_rate_divisors_lcm: *mut u32,
+    reconfigure_request: *mut u64,
+    next_pts: *mut i64,
+    encoders_updated_next_pts: *mut u32,
+    encoders_reconfigured: *mut u32,
+    reconfigure_again: *mut bool,
+}
+
 unsafe extern "C" {
+    fn obs_encoder_group_state_of(group: *mut c_void) -> State;
     fn obs_encoder_group_members(group: *mut c_void) -> *mut darray;
     fn obs_encoder_group_link(encoder: *mut c_void) -> *mut *mut c_void;
     // C locks its own mutex: on Windows, Rust can link another pthread library.
@@ -78,9 +93,9 @@ impl Drop for EncoderGroup {
     }
 }
 
-// SAFETY (every method): the list of the live group, which this thread has to
-// itself until the value is dropped. Its array has `num` valid pointers,
-// allocated by bmem. No method keeps a reference or calls out.
+// SAFETY (every method): the list and the state of the live group, which this
+// thread has to itself until the value is dropped. The list's array has `num`
+// valid pointers, allocated by bmem. No method keeps a reference or calls out.
 impl EncoderGroup {
     #[inline]
     fn list(&self) -> *mut darray {
@@ -118,6 +133,12 @@ impl EncoderGroup {
     #[must_use]
     pub fn into_locked(self) -> NonNull<c_void> {
         ManuallyDrop::new(self).group
+    }
+
+    #[inline]
+    fn state(&self) -> State {
+        // SAFETY: a live group.
+        unsafe { obs_encoder_group_state_of(self.group.as_ptr()) }
     }
 
     /// `encoders.num`.
@@ -188,55 +209,81 @@ impl EncoderGroup {
     /// `num_encoders_started`: how many members run.
     #[must_use]
     pub fn started(&self) -> u32 {
-        todo!()
+        // SAFETY: see the impl.
+        unsafe { *self.state().num_encoders_started }
     }
 
     /// Sets [`EncoderGroup::started`].
-    pub fn set_started(&self, _value: u32) {
-        todo!()
+    pub fn set_started(&self, value: u32) {
+        // SAFETY: see the impl.
+        unsafe { *self.state().num_encoders_started = value };
     }
 
     /// The frame on which the members start, 0 before that is known.
     #[must_use]
     pub fn start_timestamp(&self) -> u64 {
-        todo!()
+        // SAFETY: see the impl.
+        unsafe { *self.state().start_timestamp }
     }
 
     /// Sets [`EncoderGroup::start_timestamp`].
-    pub fn set_start_timestamp(&self, _value: u64) {
-        todo!()
+    pub fn set_start_timestamp(&self, value: u64) {
+        // SAFETY: see the impl.
+        unsafe { *self.state().start_timestamp = value };
     }
 
     /// The least common multiple of the members' frame rate divisors.
     #[must_use]
     pub fn divisors_lcm(&self) -> u32 {
-        todo!()
+        // SAFETY: see the impl.
+        unsafe { *self.state().frame_rate_divisors_lcm }
     }
 
     /// Sets [`EncoderGroup::divisors_lcm`].
-    pub fn set_divisors_lcm(&self, _value: u32) {
-        todo!()
+    pub fn set_divisors_lcm(&self, value: u32) {
+        // SAFETY: see the impl.
+        unsafe { *self.state().frame_rate_divisors_lcm = value };
     }
 
     /// Whether the last stop destroys the group.
     #[must_use]
     pub fn destroy_on_stop(&self) -> bool {
-        todo!()
+        // SAFETY: see the impl.
+        unsafe { *self.state().destroy_on_stop }
     }
 
     /// Sets [`EncoderGroup::destroy_on_stop`].
-    pub fn set_destroy_on_stop(&self, _value: bool) {
-        todo!()
+    pub fn set_destroy_on_stop(&self, value: bool) {
+        // SAFETY: see the impl.
+        unsafe { *self.state().destroy_on_stop = value };
     }
 
     /// A copy of the reconfigure fields.
     #[must_use]
     pub fn reconfig(&self) -> Reconfig {
-        todo!()
+        let state = self.state();
+        // SAFETY: see the impl.
+        unsafe {
+            Reconfig {
+                request: *state.reconfigure_request,
+                next_pts: *state.next_pts,
+                updated_next_pts: *state.encoders_updated_next_pts,
+                reconfigured: *state.encoders_reconfigured,
+                again: *state.reconfigure_again,
+            }
+        }
     }
 
     /// Stores the reconfigure fields.
-    pub fn set_reconfig(&self, _value: &Reconfig) {
-        todo!()
+    pub fn set_reconfig(&self, value: &Reconfig) {
+        let state = self.state();
+        // SAFETY: see the impl.
+        unsafe {
+            *state.reconfigure_request = value.request;
+            *state.next_pts = value.next_pts;
+            *state.encoders_updated_next_pts = value.updated_next_pts;
+            *state.encoders_reconfigured = value.reconfigured;
+            *state.reconfigure_again = value.again;
+        }
     }
 }

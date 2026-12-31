@@ -36,9 +36,6 @@ unsafe extern "C" {
     fn obs_video_start_ready_encoder_groups_count(video: *const c_void) -> usize;
     fn obs_video_start_ready_encoder_groups_at(video: *const c_void, index: usize) -> *mut c_void;
     fn obs_video_start_ready_encoder_groups_clear(video: *mut c_void);
-    fn obs_video_start_ready_encoder_groups_group_started(group: *const c_void) -> u32;
-    fn obs_video_start_ready_encoder_groups_group_start(group: *const c_void) -> u64;
-    fn obs_video_start_ready_encoder_groups_set_group_start(group: *mut c_void, start: u64);
     fn obs_weak_encoder_get_encoder(weak: *mut c_void) -> *mut c_void;
     fn obs_weak_encoder_release(weak: *mut c_void);
     fn obs_encoder_get_ref(encoder: *mut c_void) -> *mut c_void;
@@ -250,19 +247,14 @@ unsafe fn run(video: *mut c_void, frame_time: u64, b: Breaks) {
                 obs_encoder_release(encoder);
             }
             if let Some(owner) = NonNull::new(encoder).and_then(|encoder| group_of(encoder)) {
-                let group = owner.as_ptr();
                 let mut align = Vec::new();
                 let mut start = 0;
                 let members = EncoderGroup::lock(owner);
                 if b.always_start
-                    || group_starts(
-                        obs_video_start_ready_encoder_groups_group_started(group),
-                        members.len(),
-                        obs_video_start_ready_encoder_groups_group_start(group),
-                    )
+                    || group_starts(members.started(), members.len(), members.start_timestamp())
                 {
                     if !b.no_start_write {
-                        obs_video_start_ready_encoder_groups_set_group_start(group, frame_time);
+                        members.set_start_timestamp(frame_time);
                     }
                     start = if b.zero_timestamp { 0 } else { frame_time };
                     let mut j = 0;

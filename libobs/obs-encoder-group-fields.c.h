@@ -1,13 +1,11 @@
 #include "libobs/build/libobs.pch.h"
 
-/* What the Rust owner of an encoder group (obs-core,
- * ffi/encoder_group.rs, #7706) needs from C: where the member list,
- * an encoder's pointer to its group and the group's state are, and the group's
- * mutex. They stay in the C
- * structs, because the unchanged C tests read and write them there.
- *
- * The mutex is locked here, not from Rust: on Windows, C and Rust can link
- * two pthread libraries with different mutex types. */
+/* What the Rust owner of an encoder group (obs-core, ffi/encoder_group.rs,
+ * #7706) needs from C: where the member list, an encoder's pointer to its group
+ * and the group's state are, and the group's mutex. They stay in the C structs,
+ * because the unchanged C tests read and write them there.  * The mutex is
+ * locked here, not from Rust: on Windows, C and Rust can link two pthread
+ * libraries with different mutex types. */
 
 struct darray *obs_encoder_group_members(obs_encoder_group_t *group)
 {
@@ -19,7 +17,7 @@ obs_encoder_group_t **obs_encoder_group_link(obs_encoder_t *encoder)
 	return &encoder->encoder_group;
 }
 
-struct obs_encoder_group_state obs_encoder_group_state(obs_encoder_group_t *group)
+struct obs_encoder_group_state obs_encoder_group_state_of(obs_encoder_group_t *group)
 {
 	return (struct obs_encoder_group_state){
 		.destroy_on_stop = &group->destroy_on_stop,

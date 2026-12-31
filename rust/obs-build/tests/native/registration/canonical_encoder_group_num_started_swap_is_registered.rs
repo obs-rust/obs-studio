@@ -1,12 +1,12 @@
 use super::*;
 
 const ORIGINAL: &str = "libobs/obs-encoder-group-num-started.c.h";
-const FIELDS: &str = "libobs/obs-encoder-group-num-started-fields.c.h";
+const FIELDS: &str = "libobs/obs-encoder-group-fields.c.h";
 const SHIM: &str = "obs_encoder_group_num_started";
 const ADAPTERS: [&str; 3] = [
-    "obs_encoder_group_num_started_lock",
-    "obs_encoder_group_num_started_read",
-    "obs_encoder_group_num_started_unlock",
+    "obs_encoder_group_lock",
+    "obs_encoder_group_state_of",
+    "obs_encoder_group_unlock",
 ];
 const DEFINITIONS: [&str; 2] = [
     "pthread_mutex_lock=encoder_group_count_record_lock",
@@ -153,10 +153,6 @@ fn canonical_encoder_group_num_started_names_stay_private() {
     assert!(!fields.contains("EXPORT"));
     for name in ADAPTERS {
         assert!(fields.contains(name), "{name} missing from {FIELDS}");
-        assert!(
-            !internal.contains(name),
-            "{name} declared in obs-internal.h"
-        );
     }
 }
 

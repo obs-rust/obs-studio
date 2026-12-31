@@ -1,12 +1,7 @@
 #include "libobs/build/libobs.pch.h"
 
-/* Native primitives only; Rust owns the lifecycle ordering. The members and the
- * lock have their own owner (obs-encoder-group-fields.c.h, #7706). */
-struct obs_encoder_group_lifecycle_fields obs_encoder_group_lifecycle_fields(obs_encoder_group_t *group)
-{
-	return (struct obs_encoder_group_lifecycle_fields){&group->num_encoders_started, &group->destroy_on_stop};
-}
-
+/* Native primitives only; Rust owns the lifecycle ordering. The group's lock,
+ * members and state have their own owner (obs-encoder-group-fields.c.h, #7706). */
 obs_encoder_group_t *obs_encoder_group_lifecycle_alloc(void)
 {
 	return bzalloc(sizeof(struct obs_encoder_group));

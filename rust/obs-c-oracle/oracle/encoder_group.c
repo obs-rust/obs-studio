@@ -11,6 +11,17 @@ void oracle_encoder_group_set(const struct oracle_encoder_group_hooks *hooks)
 	eg_hooks = hooks;
 }
 
+static THREAD_LOCAL oracle_foreign_group_fn eg_foreign_lock, eg_foreign_unlock;
+static THREAD_LOCAL oracle_foreign_started_fn eg_foreign_started;
+
+void oracle_encoder_group_foreign(oracle_foreign_group_fn lock, oracle_foreign_started_fn started,
+				  oracle_foreign_group_fn unlock)
+{
+	eg_foreign_lock = lock;
+	eg_foreign_started = started;
+	eg_foreign_unlock = unlock;
+}
+
 /* How often this thread holds a test group's mutex, and how often it has
  * locked one. */
 static THREAD_LOCAL int eg_held;
@@ -20,6 +31,10 @@ static int eg_lock(pthread_mutex_t *mutex)
 {
 	if (eg_hooks)
 		return eg_hooks->lock(mutex);
+	if (eg_foreign_lock) {
+		eg_foreign_lock((char *)mutex - offsetof(struct obs_encoder_group, mutex));
+		return 0;
+	}
 	int ret = pthread_mutex_lock(mutex);
 	eg_held++;
 	eg_locks++;
@@ -30,6 +45,10 @@ static int eg_unlock(pthread_mutex_t *mutex)
 {
 	if (eg_hooks)
 		return eg_hooks->unlock(mutex);
+	if (eg_foreign_unlock) {
+		eg_foreign_unlock((char *)mutex - offsetof(struct obs_encoder_group, mutex));
+		return 0;
+	}
 	eg_held--;
 	return pthread_mutex_unlock(mutex);
 }
@@ -53,6 +72,7 @@ struct obs_encoder_group *oracle_encoder_group_new(void)
 		abort();
 	eg_held = 0;
 	eg_locks = 0;
+	oracle_encoder_group_foreign(NULL, NULL, NULL);
 	return group;
 }
 
@@ -139,4 +159,15 @@ void oracle_encoder_group_state(struct obs_encoder_group *group, uint64_t *value
 #undef pthread_mutex_unlock
 #define pthread_mutex_lock eg_lock
 #define pthread_mutex_unlock eg_unlock
+struct obs_encoder_group_state eg_state(obs_encoder_group_t *group);
+#define obs_encoder_group_state_of eg_state
 #include "encoder_group_fields.inc"
+#undef obs_encoder_group_state_of
+
+/* The real name, which the owner asks. */
+struct obs_encoder_group_state obs_encoder_group_state_of(obs_encoder_group_t *group)
+{
+	if (!eg_hooks && eg_foreign_started)
+		return (struct obs_encoder_group_state){.num_encoders_started = eg_foreign_started(group)};
+	return eg_state(group);
+}
