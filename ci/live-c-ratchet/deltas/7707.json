@@ -1,0 +1,11 @@
+{
+  "reason": "bug fix: obs_view_remove() also detaches video encoders from the view's video_t (encoder list walk and media field); the Rust-owned mix of #7707's next slice replaces these accessors",
+  "areas": {
+    "core": {
+      "accessor": {
+        "files": 0,
+        "lines": 30
+      }
+    }
+  }
+}

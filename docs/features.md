@@ -761,6 +761,13 @@ not get a line.
   [#6489](https://github.com/obs-rust/obs-studio/issues/6489),
   [#6487](https://github.com/obs-rust/obs-studio/issues/6487),
   [#4119](https://github.com/obs-rust/obs-studio/issues/4119).
+- **An encoder on a removed view no longer points at freed memory.** When a
+  plugin removes a view (`obs_view_remove()`), a video encoder it had given
+  that view's video is detached as the view's outputs already were: its
+  width and height read 0 instead of freed memory. *Windows, Linux, macOS*,
+  pending merge. Issue
+  [#7707](https://github.com/obs-rust/obs-studio/issues/7707), PR
+  [#8378](https://github.com/obs-rust/obs-studio/pull/8378).
 
 ### Scenes and UI
 

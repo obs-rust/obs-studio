@@ -29,6 +29,9 @@ struct Fake {
     outputs: RefCell<Vec<Handle>>,
     output_videos: RefCell<HashMap<Handle, Handle>>,
     outputs_locked: Cell<bool>,
+    encoders: RefCell<Vec<Handle>>,
+    encoder_media: RefCell<HashMap<Handle, Handle>>,
+    encoders_locked: Cell<bool>,
     mixes_locked: Cell<bool>,
     channel_reads: Cell<usize>,
     fill_on_render: Cell<Option<(Handle, usize, Handle)>>,
@@ -206,6 +209,37 @@ impl Host for Fake {
         assert!(self.outputs_locked.get());
         self.output_videos.borrow_mut().insert(output, video);
         self.push(format!("output_set_video {output:#x} {video:#x}"));
+    }
+    fn encoders_lock(&self) {
+        assert!(!self.encoders_locked.get());
+        assert!(!self.outputs_locked.get());
+        assert!(!self.mixes_locked.get());
+        self.encoders_locked.set(true);
+        self.push("encoders_lock");
+    }
+    fn encoders_unlock(&self) {
+        assert!(self.encoders_locked.get());
+        self.encoders_locked.set(false);
+        self.push("encoders_unlock");
+    }
+    fn encoder_first(&self) -> Handle {
+        assert!(self.encoders_locked.get());
+        self.encoders.borrow().first().copied().unwrap_or(0)
+    }
+    fn encoder_next(&self, encoder: Handle) -> Handle {
+        assert!(self.encoders_locked.get());
+        let encoders = self.encoders.borrow();
+        let i = encoders.iter().position(|&e| e == encoder).unwrap();
+        encoders.get(i + 1).copied().unwrap_or(0)
+    }
+    fn encoder_media(&self, encoder: Handle) -> Handle {
+        assert!(self.encoders_locked.get());
+        *self.encoder_media.borrow().get(&encoder).unwrap_or(&0)
+    }
+    fn encoder_set_media(&self, encoder: Handle, media: Handle) {
+        assert!(self.encoders_locked.get());
+        self.encoder_media.borrow_mut().insert(encoder, media);
+        self.push(format!("encoder_set_media {encoder:#x} {media:#x}"));
     }
     fn mix_info(&self, index: usize) -> Handle {
         self.mixes.borrow()[index].1
@@ -494,6 +528,8 @@ fn detach_outputs_clears_each_matching_output_once() {
             "output_set_video 0x10 0x0",
             "output_set_video 0x30 0x0",
             "outputs_unlock",
+            "encoders_lock",
+            "encoders_unlock",
         ]
     );
     // The cleared outputs no longer hold a video of the view.
@@ -504,7 +540,9 @@ fn detach_outputs_clears_each_matching_output_once() {
             "mixes_lock",
             "mixes_unlock",
             "outputs_lock",
-            "outputs_unlock"
+            "outputs_unlock",
+            "encoders_lock",
+            "encoders_unlock",
         ]
     );
 }
@@ -556,6 +594,8 @@ fn detach_outputs_null_view_matches_null_mixes() {
             "outputs_lock",
             "output_set_video 0x10 0x0",
             "outputs_unlock",
+            "encoders_lock",
+            "encoders_unlock",
         ]
     );
 }
@@ -579,9 +619,47 @@ fn detach_outputs_clears_an_output_once() {
             "outputs_lock",
             "output_set_video 0x10 0x0",
             "outputs_unlock",
+            "encoders_lock",
+            "encoders_unlock",
         ]
     );
     assert_eq!(h.output_videos.borrow()[&0x10], 0);
+}
+
+/// #7707: an encoder on one of the view's videos is detached as the outputs
+/// are, under the encoders lock, after the outputs lock is released; an
+/// encoder on another video keeps it.
+#[test]
+fn detach_outputs_clears_matching_encoders() {
+    let h = Fake::new();
+    let a = h.view();
+    let b = h.view();
+    let va = add2(&h, a, 0x1);
+    let vb = add2(&h, b, 0x2);
+    *h.outputs.borrow_mut() = vec![0x10];
+    h.output_videos.borrow_mut().insert(0x10, va);
+    *h.encoders.borrow_mut() = vec![0x40, 0x50, 0x60];
+    h.encoder_media.borrow_mut().insert(0x40, va);
+    h.encoder_media.borrow_mut().insert(0x50, vb);
+    h.take();
+
+    detach_outputs(&h, a);
+    assert_eq!(
+        h.take(),
+        [
+            "mixes_lock",
+            "mixes_unlock",
+            "outputs_lock",
+            "output_set_video 0x10 0x0",
+            "outputs_unlock",
+            "encoders_lock",
+            "encoder_set_media 0x40 0x0",
+            "encoders_unlock",
+        ]
+    );
+    assert_eq!(h.encoder_media.borrow()[&0x40], 0);
+    assert_eq!(h.encoder_media.borrow()[&0x50], vb);
+    assert!(!h.encoder_media.borrow().contains_key(&0x60));
 }
 
 #[test]
@@ -650,6 +728,8 @@ fn view_remove_and_enum() {
             "mixes_unlock",
             "outputs_lock",
             "outputs_unlock",
+            "encoders_lock",
+            "encoders_unlock",
             "mixes_lock",
             "mix_clear 0",
             "mix_clear 2",
@@ -766,6 +846,8 @@ proptest! {
                 }
             }
             log.push("outputs_unlock".into());
+            log.push("encoders_lock".into());
+            log.push("encoders_unlock".into());
         }
         assert_eq!(h.take(), log);
     }

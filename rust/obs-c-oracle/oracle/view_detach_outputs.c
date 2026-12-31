@@ -5,9 +5,9 @@
  * original run on the same fixture, so a C run and a Rust run give
  * comparable traces, output lists and untouched-bytes reports.
  *
- * The fixture is the core: a mix list, an outputs list, two mutexes with no
- * pthread behind them, and four video pointers plus a foreign one, all
- * distinct addresses never dereferenced. Every lock, unlock, bad lock and
+ * The fixture is the core: a mix list, an outputs list, an encoders list,
+ * three mutexes with no pthread behind them, and four video pointers plus a
+ * foreign one, all distinct addresses never dereferenced. Every lock, unlock, bad lock and
  * bad unlock becomes a trace step through oracle_view_trace, so the trace
  * shows the lock order a side used; the fixture's own lock flags catch a
  * nesting the trace alone would only order differently. `untouched` fails
@@ -28,6 +28,7 @@
 
 #define VD_MIXES 16
 #define VD_OUTPUTS 4
+#define VD_ENCODERS 4
 #define VD_VIDEOS 4
 #define VD_NONE 0xff
 #define VD_FOREIGN 0xfe
@@ -44,10 +45,12 @@ struct vd_fixture {
 	struct obs_core_video_mix mix[VD_MIXES];
 	struct obs_core_video_mix *mix_list[VD_MIXES];
 	struct obs_output output[VD_OUTPUTS];
+	struct obs_encoder encoder[VD_ENCODERS];
 	struct vd_video video[VD_VIDEOS];
 	struct vd_video foreign;
 	bool mixes_locked;
 	bool outputs_locked;
+	bool encoders_locked;
 };
 
 /* oracle/view.c's hook, the mix mirror it calls, and the arm helper. */
@@ -93,7 +96,7 @@ static struct obs_core *vd_core(void)
 static int vd_lock(pthread_mutex_t *mutex)
 {
 	struct vd_fixture *f = vd_fixture();
-	if (f->mixes_locked || f->outputs_locked) {
+	if (f->mixes_locked || f->outputs_locked || f->encoders_locked) {
 		oracle_view_trace("bad_lock", NULL, 0);
 		return 0;
 	}
@@ -103,6 +106,9 @@ static int vd_lock(pthread_mutex_t *mutex)
 	} else if (mutex == &f->core.data.outputs_mutex) {
 		f->outputs_locked = true;
 		oracle_view_trace("outputs_lock", NULL, 0);
+	} else if (mutex == &f->core.data.encoders_mutex) {
+		f->encoders_locked = true;
+		oracle_view_trace("encoders_lock", NULL, 0);
 	} else {
 		oracle_view_trace("bad_lock", NULL, 0);
 	}
@@ -118,6 +124,9 @@ static int vd_unlock(pthread_mutex_t *mutex)
 	} else if (mutex == &f->core.data.outputs_mutex && f->outputs_locked) {
 		f->outputs_locked = false;
 		oracle_view_trace("outputs_unlock", NULL, 0);
+	} else if (mutex == &f->core.data.encoders_mutex && f->encoders_locked) {
+		f->encoders_locked = false;
+		oracle_view_trace("encoders_unlock", NULL, 0);
 	} else {
 		oracle_view_trace("bad_unlock", NULL, 0);
 	}
@@ -191,10 +200,13 @@ struct vd_case {
 	uint8_t outputs;
 	uint8_t output_video[VD_OUTPUTS];
 	uint8_t target;
+	uint8_t encoders;
+	uint8_t encoder_media[VD_ENCODERS];
 };
 
 struct vd_result {
 	uint8_t output_video[VD_OUTPUTS];
+	uint8_t encoder_media[VD_ENCODERS];
 	bool unlocked;
 	bool untouched;
 };
@@ -269,6 +281,15 @@ void oracle_vd_arm(const struct vd_case *c)
 	}
 	f->core.data.first_output = outputs ? &f->output[outputs - 1] : NULL;
 
+	/* Encoders link the same way. Their media is a video code too. */
+	uint8_t encoders = c->encoders > VD_ENCODERS ? VD_ENCODERS : c->encoders;
+	for (uint8_t i = 0; i < encoders; i++) {
+		f->encoder[i].media = vd_video(f, c->encoder_media[i]);
+		f->encoder[i].context.data = (void *)(uintptr_t)(0x8000 + i);
+		f->encoder[i].context.next = i > 0 ? &f->encoder[i - 1].context : NULL;
+	}
+	f->core.data.first_encoder = encoders ? &f->encoder[encoders - 1] : NULL;
+
 	/* The doubles' own mix list (obs_view_mix_count/_view), which the Rust
 	 * shim reads to decide which mixes are the view's, and the spare the
 	 * shim's video adapter reads. */
@@ -283,8 +304,9 @@ void oracle_vd_arm(const struct vd_case *c)
 	memcpy(vd_before, f, sizeof(*vd_before));
 }
 
-/* Closes the armed run: the output video codes, whether both locks were
- * released, and whether nothing but an output's video field changed. */
+/* Closes the armed run: the output video and encoder media codes, whether
+ * every lock was released, and whether nothing but an output's video field
+ * or an encoder's media field changed. */
 void oracle_vd_finish(struct vd_result *out);
 void oracle_vd_finish(struct vd_result *out)
 {
@@ -296,10 +318,14 @@ void oracle_vd_finish(struct vd_result *out)
 	}
 	for (size_t i = 0; i < VD_OUTPUTS; i++)
 		out->output_video[i] = vd_code(f, f->output[i].video);
-	out->unlocked = !f->mixes_locked && !f->outputs_locked;
-	/* The video field is reported above; every other byte must match. */
+	for (size_t i = 0; i < VD_ENCODERS; i++)
+		out->encoder_media[i] = vd_code(f, f->encoder[i].media);
+	out->unlocked = !f->mixes_locked && !f->outputs_locked && !f->encoders_locked;
+	/* The video fields are reported above; every other byte must match. */
 	for (size_t i = 0; i < VD_OUTPUTS; i++)
 		f->output[i].video = vd_before->output[i].video;
+	for (size_t i = 0; i < VD_ENCODERS; i++)
+		f->encoder[i].media = vd_before->encoder[i].media;
 	out->untouched = memcmp(vd_before, f, sizeof(*vd_before)) == 0;
 	free(vd_before);
 	free(f);

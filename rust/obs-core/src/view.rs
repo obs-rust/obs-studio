@@ -141,6 +141,15 @@ pub trait Host {
     /// `output->video`, or 0 for an output without a video.
     fn output_video(&self, output: Handle) -> Handle;
     fn output_set_video(&self, output: Handle, video: Handle);
+    fn encoders_lock(&self);
+    fn encoders_unlock(&self);
+    /// The first encoder in the core's list, or 0 for an empty list.
+    fn encoder_first(&self) -> Handle;
+    /// The encoder after `encoder` in the core's list, or 0 at the end.
+    fn encoder_next(&self, encoder: Handle) -> Handle;
+    /// `encoder->media`, or 0 for an encoder without one.
+    fn encoder_media(&self, encoder: Handle) -> Handle;
+    fn encoder_set_media(&self, encoder: Handle, media: Handle);
     fn mix_info(&self, index: usize) -> Handle;
 }
 
@@ -282,10 +291,11 @@ pub fn add2<H: Host>(host: &H, view: Handle, ovi: Handle) -> Handle {
     host.mix_add(view, ovi)
 }
 
-/// `obs_view_detach_outputs`: detach every output that holds one of the
-/// view's `video_t`s, on the caller's thread (#6487, #7015). The mixes are
-/// collected under the mixes lock, and the matching outputs cleared under
-/// the outputs lock, one lock after the other, never nested.
+/// `obs_view_detach_outputs`: detach every output and every encoder that
+/// holds one of the view's `video_t`s, on the caller's thread (#6487, #7015,
+/// #7707). The mixes are collected under the mixes lock, the matching
+/// outputs cleared under the outputs lock and the matching encoders under
+/// the encoders lock, one lock after the other, never nested.
 pub fn detach_outputs<H: Host>(host: &H, view: Handle) {
     let mut videos = Vec::new();
     host.mixes_lock();
@@ -311,6 +321,16 @@ pub fn detach_outputs<H: Host>(host: &H, view: Handle) {
         output = host.output_next(output);
     }
     host.outputs_unlock();
+
+    host.encoders_lock();
+    let mut encoder = host.encoder_first();
+    while encoder != 0 {
+        if videos.contains(&host.encoder_media(encoder)) {
+            host.encoder_set_media(encoder, 0);
+        }
+        encoder = host.encoder_next(encoder);
+    }
+    host.encoders_unlock();
 }
 
 /// `obs_view_remove`: detaches the outputs on the view's `video_t`s, then
