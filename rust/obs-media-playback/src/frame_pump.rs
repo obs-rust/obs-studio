@@ -107,21 +107,115 @@ pub trait DecodeHost {
     fn free(&mut self);
 }
 
-/// `mp_frame_pump_prepare()`; not ported yet (RED).
+/// `mp_frame_pump_prepare()` (`mp_media_prepare_frames()`): reads and
+/// decodes until every stream has its next frame or reached its end, drops
+/// the frames before an exact seek's target and converts the next video
+/// frame before the thread sleeps (#6564). `false` on a read or decoding
+/// error.
 pub fn prepare<H: FrameHost + ?Sized>(host: &mut H) -> bool {
-    let _ = host;
-    false
+    let facts = host.facts();
+    let seeking_paused = host.seeking_paused();
+
+    while !host.ready() {
+        if !host.eof() {
+            match host.next_packet() {
+                Packet::Read => {}
+                // The end of the file during a paused seek stops the reading
+                // without ending the media.
+                Packet::End if seeking_paused => break,
+                Packet::End => host.set_eof(),
+                Packet::Error => return false,
+            }
+        }
+
+        // A preload request can come while the next frames are prepared
+        // (a Stinger restarting playback): the frame built last is no
+        // longer valid.
+        host.clear_frame();
+
+        if facts.has_video {
+            if !host.video_ready() {
+                host.clear_scaled();
+            }
+            if !host.decode_video() {
+                return false;
+            }
+        }
+        if facts.has_audio && !host.decode_audio() {
+            return false;
+        }
+
+        if host.seek_exact() {
+            if facts.has_video {
+                host.drop_video();
+            }
+            if facts.has_audio {
+                host.drop_audio();
+            }
+        }
+    }
+
+    if host.ready() {
+        host.clear_seek_exact();
+    }
+
+    if facts.has_video && host.video_ready() {
+        if !host.check_scaling() {
+            return false;
+        }
+        // Convert before the sleep, so the frame is ready at its deadline
+        // (#6564).
+        if host.scale_pending() && facts.has_video_cb && (facts.is_local_file || host.keyed()) {
+            host.scale();
+        }
+    }
+    true
 }
 
-/// `mp_frame_pump_decoded_end()`; not ported yet (RED).
+/// `mp_frame_pump_decoded_end()`: the end of what was decoded, in
+/// microseconds; the later of the last video frame's and the last audio
+/// segment's end, 0 without either.
 #[must_use]
 pub fn decoded_end(video: End, audio: End) -> i64 {
-    let _ = (video, audio);
-    0
+    let mut end_ns = 0;
+    if video.present {
+        end_ns = video.timestamp.wrapping_add(video.duration);
+    }
+    if audio.present {
+        end_ns = end_ns.max(audio.timestamp.wrapping_add(audio.duration));
+    }
+    end_ns / 1000
 }
 
-/// `mp_frame_pump_decode_all()`; not ported yet (RED).
+/// `mp_frame_pump_decode_all()` (`mp_cache_decode()`): decodes the whole
+/// media from its start, raises the cache's duration to the end of what was
+/// decoded (a header's duration can be short or missing, and a Stinger
+/// times its transition with it) and frees the media. `false` when a frame
+/// failed.
 pub fn decode_all<H: DecodeHost + ?Sized>(host: &mut H) -> bool {
-    let _ = host;
-    false
+    let facts = host.facts();
+    host.begin();
+    host.reset();
+
+    let mut success = true;
+    while !host.eof() {
+        if facts.has_video {
+            host.next_video();
+        }
+        if facts.has_audio {
+            host.next_audio();
+        }
+        if !host.prepare() {
+            success = false;
+            break;
+        }
+    }
+
+    if success {
+        let video = host.last_video();
+        let audio = host.last_audio();
+        host.raise_duration(decoded_end(video, audio));
+    }
+    host.free();
+    success
 }
