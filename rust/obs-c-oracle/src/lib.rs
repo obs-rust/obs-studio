@@ -142,6 +142,7 @@ pub mod media_control;
 pub mod media_cursor;
 pub mod media_decode;
 pub mod media_frame_format;
+pub mod media_media_thread;
 pub mod media_open_options;
 pub mod media_remux;
 pub mod missing_files;

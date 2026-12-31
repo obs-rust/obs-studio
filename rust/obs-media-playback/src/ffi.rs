@@ -2,8 +2,9 @@
 //! the playback clock (`clock.h`), the frame description (`frame-format.h`),
 //! the requests to the media thread (`control.h`), what it asks of FFmpeg
 //! when it opens and seeks (`open-options.h`), the preload cache's
-//! playback cursor (`cursor.h`) and its thread's loop (`cache-thread.h`),
-//! which `media.c.h` and `cache.c.h` call in the hybrid build.
+//! playback cursor (`cursor.h`), its thread's loop (`cache-thread.h`) and
+//! the media thread's loop (`media-thread.h`), which `media.c.h` and
+//! `cache.c.h` call in the hybrid build.
 
 pub mod cache_thread;
 pub mod clock;
@@ -12,4 +13,5 @@ pub mod cursor;
 pub mod decode;
 pub mod ffmpeg;
 pub mod frame_format;
+pub mod media_thread;
 pub mod open_options;
