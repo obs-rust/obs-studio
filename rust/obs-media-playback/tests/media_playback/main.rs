@@ -13,6 +13,8 @@ mod decode;
 mod decode_layout;
 mod decode_parity;
 mod fake_host;
+mod frame_build;
+mod frame_build_parity;
 mod frame_format;
 mod frame_format_parity;
 mod frame_pump;
