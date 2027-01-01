@@ -143,6 +143,8 @@ mod get_video_frame_counts_parity;
 mod get_video_parity;
 mod global_getters;
 mod global_getters_parity;
+mod gpu_encode_pool;
+mod gpu_encode_pool_parity;
 mod gpu_encode_start_stop;
 mod gpu_encode_start_stop_parity;
 mod gpu_owner;

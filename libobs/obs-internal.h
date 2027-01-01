@@ -716,6 +716,17 @@ struct obs_video_output_plan obs_video_output_plan(enum video_format format, enu
 						   uint32_t width, uint32_t height);
 extern void obs_free_video_mix(struct obs_core_video_mix *video);
 
+/* The worker threads of a mix's GPU encode thread (#6573, #7707). run()
+ * calls job(param, 0) on the calling thread and job(param, i) on worker
+ * i - 1, and returns when every job has returned; ensure() must have given
+ * it count - 1 workers. */
+struct gpu_encode_pool;
+typedef void (*gpu_encode_pool_job_t)(void *param, size_t index);
+extern struct gpu_encode_pool *obs_gpu_encode_pool_create(void);
+extern bool obs_gpu_encode_pool_ensure(struct gpu_encode_pool *pool, size_t workers);
+extern void obs_gpu_encode_pool_run(struct gpu_encode_pool *pool, size_t count, gpu_encode_pool_job_t job, void *param);
+extern void obs_gpu_encode_pool_destroy(struct gpu_encode_pool *pool);
+
 /* Only installed while drawing a canvas view, on the graphics thread. */
 struct obs_backdrop_pass {
 	struct obs_core_video_mix *mix;

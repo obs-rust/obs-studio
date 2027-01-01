@@ -1,0 +1,7 @@
+# obs-video-gpu-encode-pool.c.h: the GPU encode thread runs its worker
+# threads through them inside libobs; declared in obs-internal.h without
+# EXPORT, so the shims stay hidden (#7707).
+obs_gpu_encode_pool_create
+obs_gpu_encode_pool_ensure
+obs_gpu_encode_pool_run
+obs_gpu_encode_pool_destroy

@@ -56,21 +56,6 @@ struct gpu_encode_frame_sync {
 	bool active;
 };
 
-struct gpu_encode_worker {
-	pthread_t thread;
-	os_sem_t *start_sem;
-	os_sem_t *done_sem;
-	struct gpu_encode_job *job;
-	struct gpu_encode_frame_sync *sync;
-	size_t job_index;
-	volatile bool stop;
-	bool started;
-};
-
-struct gpu_encode_pool {
-	DARRAY(struct gpu_encode_worker *) workers;
-};
-
 /* The key an encoder hands on, never its own lock key: an encoder that leaves
  * the lock key in place has discarded its input. The two would both be 0 for
  * the only encoder of a repeated frame. */
@@ -181,66 +166,20 @@ static void gpu_encode_run_job(struct gpu_encode_job *job, struct gpu_encode_fra
 	}
 }
 
-static void *gpu_encode_worker_thread(void *data)
+/* A frame's jobs and the sync of their keyed mutex, for the pool. */
+struct gpu_encode_frame_jobs {
+	struct gpu_encode_job *jobs;
+	struct gpu_encode_frame_sync *sync;
+};
+
+static void gpu_encode_pool_job(void *param, size_t index)
 {
-	struct gpu_encode_worker *worker = data;
+	struct gpu_encode_frame_jobs *frame = param;
 
-	os_set_thread_name("obs gpu encode worker");
-
-	while (os_sem_wait(worker->start_sem) == 0) {
-		if (os_atomic_load_bool(&worker->stop))
-			break;
-
-		gpu_encode_run_job(worker->job, worker->sync, worker->job_index);
+	gpu_encode_run_job(&frame->jobs[index], frame->sync, index);
+	/* A worker thread, as each worker did after its job */
+	if (index != 0)
 		profile_reenable_thread();
-
-		os_sem_post(worker->done_sem);
-	}
-
-	return NULL;
-}
-
-static bool gpu_encode_pool_ensure(struct gpu_encode_pool *pool, size_t needed)
-{
-	while (pool->workers.num < needed) {
-		struct gpu_encode_worker *w = bzalloc(sizeof(*w));
-		if (os_sem_init(&w->start_sem, 0) != 0) {
-			bfree(w);
-			return false;
-		}
-		if (os_sem_init(&w->done_sem, 0) != 0) {
-			os_sem_destroy(w->start_sem);
-			bfree(w);
-			return false;
-		}
-		if (pthread_create(&w->thread, NULL, gpu_encode_worker_thread, w) != 0) {
-			os_sem_destroy(w->done_sem);
-			os_sem_destroy(w->start_sem);
-			bfree(w);
-			return false;
-		}
-		w->started = true;
-		da_push_back(pool->workers, &w);
-	}
-	return true;
-}
-
-static void gpu_encode_pool_destroy(struct gpu_encode_pool *pool)
-{
-	for (size_t i = 0; i < pool->workers.num; i++) {
-		struct gpu_encode_worker *w = pool->workers.array[i];
-		if (w->started) {
-			os_atomic_set_bool(&w->stop, true);
-			os_sem_post(w->start_sem);
-			pthread_join(w->thread, NULL);
-		}
-		if (w->done_sem)
-			os_sem_destroy(w->done_sem);
-		if (w->start_sem)
-			os_sem_destroy(w->start_sem);
-		bfree(w);
-	}
-	da_free(pool->workers);
 }
 
 static void gpu_encode_mark_shared_outputs(struct darray *output_refs_da, struct gpu_encode_job *jobs, size_t num_jobs)
@@ -291,7 +230,7 @@ static void *gpu_encode_thread(void *data)
 	DARRAY(struct gpu_encode_job) jobs;
 	DARRAY(struct gpu_encode_output_ref) output_refs;
 	DARRAY(bool) encode_done;
-	struct gpu_encode_pool pool = {0};
+	struct gpu_encode_pool *pool = obs_gpu_encode_pool_create();
 	struct gpu_encode_frame_sync sync = {0};
 	bool sync_initialized = false;
 	int wait_frames = NUM_ENCODE_TEXTURE_FRAMES_TO_WAIT;
@@ -454,7 +393,7 @@ static void *gpu_encode_thread(void *data)
 			gpu_encode_mark_shared_outputs(&output_refs.da, jobs.array, jobs.num);
 
 			bool can_parallel = (sync_initialized || tf.handle == gpu_encode_invalid_handle) &&
-					    gpu_encode_pool_ensure(&pool, jobs.num - 1);
+					    obs_gpu_encode_pool_ensure(pool, jobs.num - 1);
 
 			if (can_parallel) {
 				sync.active = (tf.handle != gpu_encode_invalid_handle);
@@ -467,18 +406,8 @@ static void *gpu_encode_thread(void *data)
 					sync.encode_done = NULL;
 				}
 
-				for (size_t j = 1; j < jobs.num; j++) {
-					struct gpu_encode_worker *w = pool.workers.array[j - 1];
-					w->job = &jobs.array[j];
-					w->sync = &sync;
-					w->job_index = j;
-					os_sem_post(w->start_sem);
-				}
-
-				gpu_encode_run_job(&jobs.array[0], &sync, 0);
-
-				for (size_t j = 1; j < jobs.num; j++)
-					os_sem_wait(pool.workers.array[j - 1]->done_sem);
+				struct gpu_encode_frame_jobs frame = {.jobs = jobs.array, .sync = &sync};
+				obs_gpu_encode_pool_run(pool, jobs.num, gpu_encode_pool_job, &frame);
 
 				for (size_t j = 0; j < jobs.num; j++) {
 					struct gpu_encode_job *job = &jobs.array[j];
@@ -547,7 +476,7 @@ static void *gpu_encode_thread(void *data)
 		profile_reenable_thread();
 	}
 
-	gpu_encode_pool_destroy(&pool);
+	obs_gpu_encode_pool_destroy(pool);
 	if (sync_initialized) {
 		pthread_cond_destroy(&sync.cond);
 		pthread_mutex_destroy(&sync.mutex);
