@@ -45,6 +45,7 @@
 #include "libobs/obs-encoder-properties-fields.c.h"
 #include "libobs/obs-encoder-receive-audio-fields.c.h"
 #include "libobs/obs-encoder-receive-video-fields.c.h"
+#include "libobs/obs-encoder-regions-fields.c.h"
 #include "libobs/obs-encoder-registry-query-fields.c.h"
 #include "libobs/obs-encoder-remove-connection-fields.c.h"
 #include "libobs/obs-encoder-reroute-fields.c.h"

@@ -40,6 +40,7 @@ pub mod encoder_priming_samples;
 pub mod encoder_properties;
 pub mod encoder_receive_audio;
 pub mod encoder_receive_video;
+pub mod encoder_regions;
 pub mod encoder_registry_queries;
 pub mod encoder_remove_connection;
 pub mod encoder_reroute;

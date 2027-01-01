@@ -3660,6 +3660,16 @@ struct obs_encoder_last_error_fields {
 	char *const *message;
 };
 extern struct obs_encoder_last_error_fields obs_encoder_last_error_fields(obs_encoder_t *encoder);
+/* obs-encoder-regions-fields.c.h: an encoder's regions of interest, for their Rust
+ * owner only (obs-output, ffi/encoder_regions.rs, #7706). */
+struct obs_encoder_regions {
+	struct darray *list;
+	uint32_t *changes;
+};
+extern struct obs_encoder_regions obs_encoder_regions_of(obs_encoder_t *encoder);
+extern void obs_encoder_regions_lock(obs_encoder_t *encoder);
+extern void obs_encoder_regions_unlock(obs_encoder_t *encoder);
+
 /* Mutable ROI fields; callbacks lock the real shared ROI mutex. Not public ABI. */
 struct obs_encoder_clear_roi_fields {
 	size_t *count;
