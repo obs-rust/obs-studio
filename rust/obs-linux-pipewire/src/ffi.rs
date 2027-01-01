@@ -1,6 +1,7 @@
 //! The C ABI of `plugins/linux-pipewire` in the hybrid build:
 //! `pipewire-helpers.h`, `frame-pacing.h` and `reconnect-policy.h`.
 
+use crate::audio_layout::{self, Capture, Layout};
 use crate::frame_layout::{self, Block, Frame, MAX_PLANES, Plane};
 use crate::frame_pacing::{FRAME_NONE, FramePacer};
 use crate::reconnect::{self, Step, StreamState};
@@ -39,6 +40,67 @@ pub unsafe extern "C" fn obs_pipewire_frame_layout(
     // SAFETY: not NULL, and the caller guarantees it is valid for the write.
     unsafe { planes.write(found) };
     true
+}
+
+/// `bool obs_pipewire_audio_capture_layout(const struct
+/// obs_pipewire_audio_capture *capture, const struct obs_pipewire_block
+/// *blocks, uint32_t n_blocks, struct obs_pipewire_audio_layout *layout)`.
+///
+/// `layout` changes only when it returns true. With a NULL argument it returns
+/// false.
+///
+/// # Safety
+///
+/// Each pointer is NULL or valid: `capture` for a read, `blocks` for
+/// `n_blocks` reads, `layout` for a write that overlaps nothing else.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn obs_pipewire_audio_capture_layout(
+    capture: *const Capture,
+    blocks: *const Block,
+    n_blocks: u32,
+    layout: *mut Layout,
+) -> bool {
+    if capture.is_null() || blocks.is_null() || layout.is_null() {
+        return false;
+    }
+    // SAFETY: not NULL, and the caller guarantees both are valid.
+    let (capture, blocks) = unsafe {
+        (
+            &*capture,
+            core::slice::from_raw_parts(blocks, n_blocks as usize),
+        )
+    };
+    let Some(found) = audio_layout::capture(capture, blocks) else {
+        return false;
+    };
+    // SAFETY: not NULL, and the caller guarantees it is valid for the write.
+    unsafe { layout.write(found) };
+    true
+}
+
+/// `uint32_t obs_pipewire_audio_output_frames(uint32_t channels, uint32_t
+/// quantum, uint64_t requested, const struct obs_pipewire_block *blocks,
+/// uint32_t n_blocks)`.
+///
+/// With NULL `blocks` it returns 0.
+///
+/// # Safety
+///
+/// `blocks` is NULL or valid for `n_blocks` reads.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn obs_pipewire_audio_output_frames(
+    channels: u32,
+    quantum: u32,
+    requested: u64,
+    blocks: *const Block,
+    n_blocks: u32,
+) -> u32 {
+    if blocks.is_null() {
+        return 0;
+    }
+    // SAFETY: not NULL, and the caller guarantees it is valid.
+    let blocks = unsafe { core::slice::from_raw_parts(blocks, n_blocks as usize) };
+    audio_layout::output_frames(channels, quantum, requested, blocks)
 }
 
 /// `void obs_pw_frame_pacer_init(struct obs_pw_frame_pacer *pacer)`.
