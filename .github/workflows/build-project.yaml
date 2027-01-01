@@ -185,6 +185,9 @@ jobs:
       config: ${{ steps.setup.outputs.config }}
       commitHash: ${{ steps.setup.outputs.commitHash }}
       full: ${{ steps.native.outputs.full }}
+      # macOS and Windows jobs, and Linux jobs that cross-build for them, run
+      # only here: nightly, dispatch, tags, release branches and the release gate.
+      platform: ${{ steps.native.outputs.platform }}
       core: ${{ steps.native.outputs.core }}
       macos: ${{ steps.native.outputs.macos }}
       windows: ${{ steps.native.outputs.windows }}
@@ -423,6 +426,7 @@ jobs:
           [[ "${windows}" == true ]] && os+=('"windows-2025-vs2026"')
           {
             echo "full=${full}"
+            echo "platform=${event_full}"
             echo "deferred=${deferred}"
             echo "core=${core}"
             echo "macos=${macos}"
@@ -451,7 +455,7 @@ jobs:
     # The arm64 leg is cross-built on Linux (#7123); the x86_64 leg builds with Xcode.
     # OBS app builds are release-gating (#436): release gate, tags, schedule,
     # dispatch and path-triggered full PRs only.
-    if: ${{ !inputs.flatpak-measurement-only && fromJSON(needs.check-event.outputs.full) }}
+    if: ${{ !inputs.flatpak-measurement-only && needs.check-event.outputs.platform == 'true' && fromJSON(needs.check-event.outputs.full) }}
     strategy:
       fail-fast: false
       matrix:
@@ -1442,7 +1446,7 @@ jobs:
     needs: check-event
     # OBS app builds are release-gating (#436): release gate, tags, schedule,
     # dispatch and path-triggered full PRs only.
-    if: ${{ !inputs.flatpak-measurement-only && fromJSON(needs.check-event.outputs.full) }}
+    if: ${{ !inputs.flatpak-measurement-only && needs.check-event.outputs.platform == 'true' && fromJSON(needs.check-event.outputs.full) }}
     defaults:
       run:
         shell: pwsh
@@ -2163,7 +2167,7 @@ jobs:
     name: Cross Compile 🧰 (${{ needs.check-event.outputs.cross_targets }})
     runs-on: ${{ inputs.mq-heavy-labels != '' && fromJSON(inputs.mq-heavy-labels) || 'ubuntu-26.04' }}
     needs: [check-event, ci-mode]
-    if: ${{ (github.event_name != 'pull_request' || needs.ci-mode.outputs.fast_path != 'true') && !inputs.flatpak-measurement-only && needs.check-event.outputs.cross_targets != '' }}
+    if: ${{ !inputs.flatpak-measurement-only && needs.check-event.outputs.platform == 'true' && needs.check-event.outputs.cross_targets != '' }}
     env:
       SOLDR_CACHE_LIFECYCLE: ${{ inputs.mq-heavy-labels != '' && 'job' || 'command' }}
       ZCCACHE_STAGED_REFLINK_DIR: ${{ inputs.mq-heavy-labels != '' && '/var/cache/obs-runner/zccache-staged-reflinks' || '' }}
@@ -2266,20 +2270,16 @@ jobs:
   # attested for the same gates (the `cross` local-gate lane).
   rust-cross-lint:
     timeout-minutes: 45
-    name: ${{ github.event_name == 'merge_group' && 'Rust Cross Test Link 🔗' || 'Rust Cross Lint 🦀' }} (${{ matrix.target }})
+    name: Rust Cross Lint 🦀 (${{ matrix.target }})
     # Each target gets a fresh disk; two linked test graphs exhaust one runner.
     strategy:
       fail-fast: false
       matrix:
         target: [x86_64-pc-windows-msvc, aarch64-apple-darwin]
-        # On the queue the macOS producer links the locked workspace, and
-        # Windows Link Check covers MSVC. Exclude at most one target here.
-        # When both run, skip the job before expanding the matrix.
-        exclude: ${{ fromJSON(github.event_name == 'merge_group' && needs.check-event.outputs.macos == 'true' && '[{"target":"aarch64-apple-darwin"}]' || github.event_name == 'merge_group' && needs.check-event.outputs.deferred == 'true' && needs.check-event.outputs.windows_link == 'true' && needs.check-event.outputs.docs_only != 'true' && '[{"target":"x86_64-pc-windows-msvc"}]' || '[]') }}
     runs-on: ${{ inputs.mq-heavy-labels != '' && fromJSON(inputs.mq-heavy-labels) || 'ubuntu-26.04' }}
     # Independent of Fast Gate: no outputs/artifacts consumed (Refs #4990).
     needs: [check-event, ci-mode]
-    if: ${{ !inputs.flatpak-measurement-only && !inputs.native-cache-measurement-only && always() && !cancelled() && ((github.event_name == 'pull_request' && needs.check-event.outputs.docs_only != 'true' && needs.ci-mode.outputs.skip_rust-cross-lint != 'true') || (github.event_name == 'merge_group' && needs.check-event.outputs.cross_lint == 'true' && !(needs.check-event.outputs.macos == 'true' && needs.check-event.outputs.deferred == 'true' && needs.check-event.outputs.windows_link == 'true' && needs.check-event.outputs.docs_only != 'true')) || (github.event_name != 'pull_request' && github.event_name != 'merge_group' && (needs.check-event.outputs.deferred != 'true' || needs.check-event.outputs.macos == 'true' || needs.check-event.outputs.windows == 'true' || needs.check-event.outputs.cross_lint == 'true'))) }}
+    if: ${{ !inputs.flatpak-measurement-only && !inputs.native-cache-measurement-only && always() && !cancelled() && ((github.event_name == 'pull_request' && needs.check-event.outputs.docs_only != 'true' && needs.ci-mode.outputs.skip_rust-cross-lint != 'true') || (github.event_name == 'merge_group' && needs.check-event.outputs.cross_lint == 'true') || (github.event_name != 'pull_request' && github.event_name != 'merge_group' && (needs.check-event.outputs.deferred != 'true' || needs.check-event.outputs.macos == 'true' || needs.check-event.outputs.windows == 'true' || needs.check-event.outputs.cross_lint == 'true'))) }}
     env:
       SOLDR_CACHE_LIFECYCLE: ${{ inputs.mq-heavy-labels != '' && 'job' || 'command' }}
       ZCCACHE_STAGED_REFLINK_DIR: ${{ inputs.mq-heavy-labels != '' && '/var/cache/obs-runner/zccache-staged-reflinks' || '' }}
@@ -2352,12 +2352,7 @@ jobs:
           cache-suffix: ${{ github.event.pull_request.number && format('pr-{0}', github.event.pull_request.number) || '' }}
 
       - name: Local Gate (cross) 🧪
-        if: github.event_name != 'merge_group'
         run: uv run --no-project ci/local_gate.py --lane cross --cross-target ${{ matrix.target }}
-
-      - name: Local Gate (queue cross test link) 🔗
-        if: github.event_name == 'merge_group'
-        run: uv run --no-project ci/local_gate.py --lane cross --cross-target ${{ matrix.target }} --queue-checks
 
   # A proof represents BOTH targets. Never publish it from a single matrix leg.
   rust-cross-proof:
@@ -2393,7 +2388,7 @@ jobs:
     runs-on: ${{ inputs.mq-heavy-labels != '' && fromJSON(inputs.mq-heavy-labels) || 'ubuntu-26.04' }}
     needs: [check-event, ci-mode]
     # Category links retain their existing member-admission policy.
-    if: ${{ (github.event_name != 'pull_request' || needs.ci-mode.outputs.fast_path != 'true') && !inputs.flatpak-measurement-only && !inputs.native-cache-measurement-only && needs.check-event.outputs.deferred == 'true' && needs.check-event.outputs.docs_only != 'true' && needs.check-event.outputs.windows_link == 'true' }}
+    if: ${{ !inputs.flatpak-measurement-only && !inputs.native-cache-measurement-only && needs.check-event.outputs.platform == 'true' && needs.check-event.outputs.windows_link == 'true' }}
     env:
       SOLDR_CACHE_LIFECYCLE: ${{ inputs.mq-heavy-labels != '' && 'job' || 'command' }}
       ZCCACHE_STAGED_REFLINK_DIR: ${{ inputs.mq-heavy-labels != '' && '/var/cache/obs-runner/zccache-staged-reflinks' || '' }}
@@ -2469,11 +2464,11 @@ jobs:
   rust-tests-windows-wine:
     timeout-minutes: 45
     name: Rust Tests 🦀 (windows, wine)
-    # Hosted only, in PRs and the queue (#5867): the Dell root filesystem is 1 GiB, so apt cannot
+    # Hosted only (#5867): the Dell root filesystem is 1 GiB, so apt cannot
     # install Wine there (forge-ci/gh-runner#294: preinstall it in the image).
     runs-on: ubuntu-26.04
     needs: [check-event, ci-mode]
-    if: ${{ (github.event_name != 'pull_request' || needs.ci-mode.outputs.fast_path != 'true') && !inputs.flatpak-measurement-only && !inputs.native-cache-measurement-only && needs.check-event.outputs.deferred == 'true' && needs.check-event.outputs.docs_only != 'true' && needs.check-event.outputs.windows == 'true' }}
+    if: ${{ !inputs.flatpak-measurement-only && !inputs.native-cache-measurement-only && needs.check-event.outputs.platform == 'true' && needs.check-event.outputs.windows == 'true' }}
     defaults:
       run:
         shell: bash
@@ -2546,12 +2541,12 @@ jobs:
     runs-on: ${{ inputs.mq-heavy-labels != '' && fromJSON(inputs.mq-heavy-labels) || 'ubuntu-26.04' }}
     needs: [check-event, ci-mode]
     # Only the queue Wine build also checks the Windows link inventory.
-    if: ${{ (github.event_name != 'pull_request' || needs.ci-mode.outputs.fast_path != 'true') && !inputs.flatpak-measurement-only && !inputs.native-cache-measurement-only && needs.check-event.outputs.deferred == 'true' && needs.check-event.outputs.docs_only != 'true' && needs.check-event.outputs.cmocka_link == 'true' }}
+    if: ${{ !inputs.flatpak-measurement-only && !inputs.native-cache-measurement-only && needs.check-event.outputs.platform == 'true' && needs.check-event.outputs.cmocka_link == 'true' }}
     strategy:
       fail-fast: false
       matrix:
         alias: [win-x64, mac-arm64]
-        exclude: ${{ fromJSON(github.event_name == 'merge_group' && needs.check-event.outputs.windows == 'true' && '[{"alias":"win-x64"}]' || '[]') }}
+        exclude: ${{ fromJSON(needs.check-event.outputs.windows == 'true' && '[{"alias":"win-x64"}]' || '[]') }}
     env:
       SOLDR_CACHE_LIFECYCLE: ${{ inputs.mq-heavy-labels != '' && 'job' || 'command' }}
       ZCCACHE_STAGED_REFLINK_DIR: ${{ inputs.mq-heavy-labels != '' && '/var/cache/obs-runner/zccache-staged-reflinks' || '' }}
@@ -2641,12 +2636,12 @@ jobs:
   # C-reference baseline) runs on master, schedule, dispatch and release.
   rust-tier2-windows-wine:
     timeout-minutes: 45
-    name: Rust Tier 2 (windows, ${{ github.event_name == 'merge_group' && needs.check-event.outputs.cmocka_link == 'true' && 'link + wine' || 'wine' }})
-    # Hosted only, in PRs and the queue (#5867): the Dell root filesystem is 1 GiB, so apt cannot
+    name: Rust Tier 2 (windows, ${{ needs.check-event.outputs.cmocka_link == 'true' && 'link + wine' || 'wine' }})
+    # Hosted only (#5867): the Dell root filesystem is 1 GiB, so apt cannot
     # install Wine there (forge-ci/gh-runner#294: preinstall it in the image).
     runs-on: ubuntu-26.04
     needs: [check-event, ci-mode]
-    if: ${{ (github.event_name != 'pull_request' || needs.ci-mode.outputs.fast_path != 'true') && !inputs.flatpak-measurement-only && !inputs.native-cache-measurement-only && needs.check-event.outputs.deferred == 'true' && needs.check-event.outputs.docs_only != 'true' && needs.check-event.outputs.windows == 'true' }}
+    if: ${{ !inputs.flatpak-measurement-only && !inputs.native-cache-measurement-only && needs.check-event.outputs.platform == 'true' && needs.check-event.outputs.windows == 'true' }}
     defaults:
       run:
         shell: bash
@@ -2716,7 +2711,7 @@ jobs:
           # Ninja embeds absolute tool paths. Keep them out of the shared uv cache (#7497).
           UV_CACHE_DIR: ${{ runner.temp }}/uv-cmocka-tools
           UV_LINK_MODE: copy
-        run: uv run --no-project --with cmake==3.31.10 --with ninja==1.13.0 ci/cmocka_link_check.py --alias win-x64 --all-tests ${{ github.event_name == 'merge_group' && needs.check-event.outputs.cmocka_link == 'true' && '--include-link-checks' || '' }}
+        run: uv run --no-project --with cmake==3.31.10 --with ninja==1.13.0 ci/cmocka_link_check.py --alias win-x64 --all-tests ${{ needs.check-event.outputs.cmocka_link == 'true' && '--include-link-checks' || '' }}
 
       - name: Run Windows Tier 2 Under Wine 🍷
         run: uv run --no-project ci/tier2_wine.py --jobs 4
@@ -2807,25 +2802,24 @@ jobs:
   # Linux. Per-job heavy routing retains the Dell opt-in and hosted fallback.
   rust-tests-macos-build:
     timeout-minutes: 45
-    name: macOS Rust Artifacts 🐧
+    name: macOS Rust Artifacts 🐧 (${{ matrix.target }})
+    # arm64 for the hosted macos-26 consumer, x86_64 for Darling.
+    strategy:
+      fail-fast: false
+      matrix:
+        target: [aarch64-apple-darwin, x86_64-apple-darwin]
     runs-on: ${{ inputs.mq-heavy-labels != '' && fromJSON(inputs.mq-heavy-labels) || 'ubuntu-26.04' }}
     needs: [check-event, ci-mode]
     outputs:
       common-parent: ${{ steps.workspace.outputs.common-parent }}
-      artifact-id: ${{ steps.bundle.outputs.artifact-id }}
-      target: ${{ steps.target.outputs.target }}
-    if: ${{ always() && !cancelled() && (github.event_name == 'merge_group' || needs.ci-mode.outputs.skip_rust-tests-macos != 'true') && needs.check-event.outputs.macos == 'true' }}
+    if: ${{ always() && !cancelled() && needs.check-event.outputs.platform == 'true' && needs.ci-mode.outputs.skip_rust-tests-macos != 'true' && needs.check-event.outputs.macos == 'true' }}
     env:
       COMMON_PARENT: ${{ inputs.mq-heavy-labels != '' && '/opt/soldrix/work' || '/opt' }}/obs-ci-${{ github.run_id }}-${{ github.run_attempt }}
-      MACOS_TEST_TARGET: ${{ (github.event_name == 'push' || github.event_name == 'workflow_dispatch') && 'x86_64-apple-darwin' || 'aarch64-apple-darwin' }}
+      MACOS_TEST_TARGET: ${{ matrix.target }}
       SOLDR_CACHE_LIFECYCLE: ${{ inputs.mq-heavy-labels != '' && 'job' || 'command' }}
       ZCCACHE_STAGED_REFLINK_DIR: ${{ inputs.mq-heavy-labels != '' && '/var/cache/obs-runner/zccache-staged-reflinks' || '' }}
     steps:
       - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
-
-      - name: Record Darwin target
-        id: target
-        run: echo "target=${MACOS_TEST_TARGET}" >> "${GITHUB_OUTPUT}"
 
       - name: Set Up uv 🐍
         uses: astral-sh/setup-uv@bec219d24cd3e171d82865faccec33120bb574f4 # v10.1.0
@@ -2909,7 +2903,7 @@ jobs:
         run: uv run --no-project ci/macos_test_artifact.py build --target "${MACOS_TEST_TARGET}" --output "${RUNNER_TEMP}/macos-bundle"
 
       - name: Prepare published Qt SDK contracts
-        if: needs.check-event.outputs.qt_sdk == 'true' && github.event_name != 'push' && github.event_name != 'workflow_dispatch'
+        if: needs.check-event.outputs.qt_sdk == 'true' && matrix.target == 'aarch64-apple-darwin'
         run: uv run --no-project ci/macos_qt_artifact.py build --work "${RUNNER_TEMP}/macos-qt" --bundle "${RUNNER_TEMP}/macos-bundle"
 
       # Keep pack's manifest check even when rust-tests-macos skips execution.
@@ -2926,7 +2920,7 @@ jobs:
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
         with:
           overwrite: true
-          name: macos-rust-tests-${{ github.run_id }}-${{ github.run_attempt }}
+          name: macos-rust-tests-${{ matrix.target }}-${{ github.run_id }}
           path: |
             ${{ runner.temp }}/macos-tests.tar.gz
             ${{ runner.temp }}/macos-tests.tar.gz.sha256
@@ -2962,7 +2956,7 @@ jobs:
   select-macos-darling:
     name: Select macOS Tier 1 Runner (Darling)
     needs: [check-event, ci-mode, rust-tests-macos-build, rust-tier2-macos-build]
-    if: ${{ always() && !cancelled() && (needs.rust-tests-macos-build.result == 'success' || needs.rust-tier2-macos-build.result == 'success') && (github.event_name == 'push' || github.event_name == 'workflow_dispatch') && (needs.ci-mode.outputs.skip_rust-tests-macos != 'true' || needs.ci-mode.outputs.skip_rust-tier2-macos != 'true') && needs.check-event.outputs.macos == 'true' }}
+    if: ${{ always() && !cancelled() && (needs.rust-tests-macos-build.result == 'success' || needs.rust-tier2-macos-build.result == 'success') && needs.check-event.outputs.platform == 'true' && (needs.ci-mode.outputs.skip_rust-tests-macos != 'true' || needs.ci-mode.outputs.skip_rust-tier2-macos != 'true') && needs.check-event.outputs.macos == 'true' }}
     runs-on: ${{ vars.FORGE_QUICK_LABELS != '' && fromJSON(vars.FORGE_QUICK_LABELS) || 'ubuntu-latest' }}
     timeout-minutes: 3
     permissions:
@@ -2983,7 +2977,7 @@ jobs:
   select-macos-kvm:
     name: Select macOS Tier 2 Runner (KVM)
     needs: [check-event, ci-mode, rust-tier2-macos-build]
-    if: ${{ always() && !cancelled() && needs.rust-tier2-macos-build.result == 'success' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch') && needs.ci-mode.outputs.skip_rust-tier2-macos != 'true' && needs.check-event.outputs.macos == 'true' }}
+    if: ${{ always() && !cancelled() && needs.rust-tier2-macos-build.result == 'success' && needs.check-event.outputs.platform == 'true' && needs.ci-mode.outputs.skip_rust-tier2-macos != 'true' && needs.check-event.outputs.macos == 'true' }}
     runs-on: ${{ vars.FORGE_QUICK_LABELS != '' && fromJSON(vars.FORGE_QUICK_LABELS) || 'ubuntu-latest' }}
     timeout-minutes: 3
     permissions:
@@ -3008,7 +3002,7 @@ jobs:
     # Rosetta runners needed up to 15 minutes; the Intel ones have slow cores (#3221).
     timeout-minutes: 45
     name: macOS Tier 1 Tests 🐧 (Darling)
-    if: ${{ always() && !cancelled() && needs.select-macos-darling.result == 'success' && (needs.rust-tests-macos-build.result == 'success' || needs.rust-tier2-macos-build.result == 'success') && (github.event_name == 'push' || github.event_name == 'workflow_dispatch') && (needs.ci-mode.outputs.skip_rust-tests-macos != 'true' || needs.ci-mode.outputs.skip_rust-tier2-macos != 'true') && needs.check-event.outputs.macos == 'true' }}
+    if: ${{ always() && !cancelled() && needs.select-macos-darling.result == 'success' && (needs.rust-tests-macos-build.result == 'success' || needs.rust-tier2-macos-build.result == 'success') && needs.check-event.outputs.platform == 'true' && (needs.ci-mode.outputs.skip_rust-tests-macos != 'true' || needs.ci-mode.outputs.skip_rust-tier2-macos != 'true') && needs.check-event.outputs.macos == 'true' }}
     runs-on: ${{ fromJSON(needs.select-macos-darling.outputs.runs-on) }}
     needs: [check-event, ci-mode, select-macos-darling, rust-tests-macos-build, rust-tier2-macos-build]
     steps:
@@ -3036,7 +3030,7 @@ jobs:
         if: ${{ needs.rust-tests-macos-build.result == 'success' && needs.ci-mode.outputs.skip_rust-tests-macos != 'true' }}
         uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8.0.1
         with:
-          artifact-ids: ${{ needs.rust-tests-macos-build.outputs.artifact-id }}
+          name: macos-rust-tests-x86_64-apple-darwin-${{ github.run_id }}
           merge-multiple: true
           path: ${{ runner.temp }}/macos-download
 
@@ -3096,7 +3090,7 @@ jobs:
         if: ${{ needs.rust-tier2-macos-build.result == 'success' && needs.ci-mode.outputs.skip_rust-tier2-macos != 'true' }}
         uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8.0.1
         with:
-          artifact-ids: ${{ needs.rust-tier2-macos-build.outputs.artifact-id }}
+          name: macos-tier2-x86_64-${{ github.run_id }}
           merge-multiple: true
           path: ${{ runner.temp }}/macos-tier2-download
 
@@ -3126,7 +3120,7 @@ jobs:
     # on macos-26-intel if Dell pool is down).
     timeout-minutes: 25
     name: macOS Tier 2 Fallout 🖥️ (KVM)
-    if: ${{ always() && !cancelled() && needs.select-macos-kvm.result == 'success' && needs.rust-tier2-macos-build.result == 'success' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch') && needs.ci-mode.outputs.skip_rust-tier2-macos != 'true' && needs.check-event.outputs.macos == 'true' }}
+    if: ${{ always() && !cancelled() && needs.select-macos-kvm.result == 'success' && needs.rust-tier2-macos-build.result == 'success' && needs.check-event.outputs.platform == 'true' && needs.ci-mode.outputs.skip_rust-tier2-macos != 'true' && needs.check-event.outputs.macos == 'true' }}
     runs-on: ${{ fromJSON(needs.select-macos-kvm.outputs.runs-on) }}
     needs: [check-event, ci-mode, select-macos-kvm, rust-tier2-macos-build]
     steps:
@@ -3152,7 +3146,7 @@ jobs:
       - name: Download Darwin Tier 2 bundle
         uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8.0.1
         with:
-          artifact-ids: ${{ needs.rust-tier2-macos-build.outputs.artifact-id }}
+          name: macos-tier2-x86_64-${{ github.run_id }}
           merge-multiple: true
           path: ${{ runner.temp }}/macos-tier2-download
 
@@ -3179,7 +3173,7 @@ jobs:
     # OBS_NATIVE_FIXTURES, libobs-metal Cargo-native, and native-only CTest residue.
     timeout-minutes: 30
     name: Rust Tests & Tier 2 🦀 (macos-26)
-    if: ${{ always() && !cancelled() && (needs.rust-tests-macos-build.result == 'success' || needs.rust-tier2-macos-build.result == 'success') && github.event_name == 'schedule' && (needs.ci-mode.outputs.skip_rust-tests-macos != 'true' || needs.ci-mode.outputs.skip_rust-tier2-macos != 'true') && needs.check-event.outputs.macos == 'true' }}
+    if: ${{ always() && !cancelled() && (needs.rust-tests-macos-build.result == 'success' || needs.rust-tier2-macos-build.result == 'success') && needs.check-event.outputs.platform == 'true' && (needs.ci-mode.outputs.skip_rust-tests-macos != 'true' || needs.ci-mode.outputs.skip_rust-tier2-macos != 'true') && needs.check-event.outputs.macos == 'true' }}
     runs-on: macos-26
     needs: [check-event, ci-mode, rust-tests-macos-build, rust-tier2-macos-build]
     steps:
@@ -3212,7 +3206,7 @@ jobs:
         if: ${{ needs.rust-tests-macos-build.result == 'success' && needs.ci-mode.outputs.skip_rust-tests-macos != 'true' }}
         uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8.0.1
         with:
-          artifact-ids: ${{ needs.rust-tests-macos-build.outputs.artifact-id }}
+          name: macos-rust-tests-aarch64-apple-darwin-${{ github.run_id }}
           merge-multiple: true
           path: ${{ runner.temp }}/macos-download
 
@@ -3278,7 +3272,7 @@ jobs:
         if: ${{ needs.rust-tier2-macos-build.result == 'success' && needs.ci-mode.outputs.skip_rust-tier2-macos != 'true' }}
         uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8.0.1
         with:
-          artifact-ids: ${{ needs.rust-tier2-macos-build.outputs.artifact-id }}
+          name: macos-tier2-arm64-${{ github.run_id }}
           merge-multiple: true
           path: ${{ runner.temp }}/macos-tier2-download
 
@@ -3345,7 +3339,7 @@ jobs:
     name: Rust Tests 🦀 (windows-2025-vs2026)
     # Only the platforms the change touches (#436); Linux is rust-tests-linux.
     # Native only off the queue and PRs (#5845): those run rust-tests-windows-wine.
-    if: ${{ always() && !cancelled() && github.event_name != 'merge_group' && github.event_name != 'pull_request' && needs.ci-mode.outputs.skip_rust-tests-windows != 'true' && needs.check-event.outputs.windows == 'true' }}
+    if: ${{ always() && !cancelled() && needs.check-event.outputs.platform == 'true' && needs.ci-mode.outputs.skip_rust-tests-windows != 'true' && needs.check-event.outputs.windows == 'true' }}
     runs-on: windows-2025-vs2026
     # Starts with Fast Gate (#2985); see rust-tests-macos.
     needs: [check-event, ci-mode]
@@ -4515,17 +4509,22 @@ jobs:
   # LLVM; the macOS consumer below only verifies the seal and runs CTest.
   rust-tier2-macos-build:
     timeout-minutes: 75
-    name: macOS Tier 2 Artifacts 🐧
+    name: macOS Tier 2 Artifacts 🐧 (${{ matrix.arch }})
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - {arch: arm64, alias: mac-arm64}
+          - {arch: x86_64, alias: mac-x64}
     runs-on: ${{ inputs.mq-heavy-labels != '' && fromJSON(inputs.mq-heavy-labels) || 'ubuntu-26.04' }}
     needs: [check-event, ci-mode]
     outputs:
       common-parent: ${{ steps.workspace.outputs.common-parent }}
-      artifact-id: ${{ steps.bundle.outputs.artifact-id }}
-    if: ${{ always() && !cancelled() && github.event_name != 'merge_group' && github.event_name != 'pull_request' && needs.ci-mode.outputs.skip_rust-tier2-macos != 'true' && needs.check-event.outputs.macos == 'true' }}
+    if: ${{ always() && !cancelled() && needs.check-event.outputs.platform == 'true' && needs.ci-mode.outputs.skip_rust-tier2-macos != 'true' && needs.check-event.outputs.macos == 'true' }}
     env:
       COMMON_PARENT: ${{ inputs.mq-heavy-labels != '' && '/opt/soldrix/work' || '/opt' }}/obs-ci-${{ github.run_id }}-${{ github.run_attempt }}
-      MACOS_TIER2_ALIAS: ${{ (github.event_name == 'push' || github.event_name == 'workflow_dispatch') && 'mac-x64' || 'mac-arm64' }}
-      MACOS_TIER2_ARCH: ${{ (github.event_name == 'push' || github.event_name == 'workflow_dispatch') && 'x86_64' || 'arm64' }}
+      MACOS_TIER2_ALIAS: ${{ matrix.alias }}
+      MACOS_TIER2_ARCH: ${{ matrix.arch }}
       SOLDR_CACHE_LIFECYCLE: ${{ inputs.mq-heavy-labels != '' && 'job' || 'command' }}
       ZCCACHE_STAGED_REFLINK_DIR: ${{ inputs.mq-heavy-labels != '' && '/var/cache/obs-runner/zccache-staged-reflinks' || '' }}
     defaults:
@@ -4590,7 +4589,7 @@ jobs:
         run: uv run --no-project --with cmake==3.31.10 --with ninja==1.13.0 ci/cmocka_link_check.py --alias "${MACOS_TIER2_ALIAS}" --build "${GITHUB_WORKSPACE}/build_cmocka_link_${MACOS_TIER2_ALIAS}"
 
       - name: Prepare the Cargo-native contract on Linux 🧱
-        if: github.event_name == 'schedule'
+        if: matrix.arch == 'arm64'
         run: uv run --no-project ci/macos_tier2_prepare.py prepare --work "${GITHUB_WORKSPACE}/build_cmocka_link_mac-arm64"
 
       - name: Seal and pack the run-only bundle 📦
@@ -4602,7 +4601,7 @@ jobs:
         id: bundle
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
         with:
-          name: macos-tier2-${{ github.run_id }}-${{ github.run_attempt }}
+          name: macos-tier2-${{ matrix.arch }}-${{ github.run_id }}
           path: |
             ${{ runner.temp }}/macos-tier2.tar.gz
             ${{ runner.temp }}/macos-tier2.tar.gz.sha256
@@ -4805,7 +4804,7 @@ jobs:
     # Only the platforms the change touches (#436); Linux Tier 2 always runs
     # (rust-linux-tier2).
     # Not in the merge queue or PRs: rust-tier2-windows-wine runs Windows Tier 2 there (#5844).
-    if: ${{ always() && !cancelled() && github.event_name != 'merge_group' && github.event_name != 'pull_request' && needs.ci-mode.outputs.skip_rust-tier2-windows != 'true' && needs.check-event.outputs.windows == 'true' }}
+    if: ${{ always() && !cancelled() && needs.check-event.outputs.platform == 'true' && needs.ci-mode.outputs.skip_rust-tier2-windows != 'true' && needs.check-event.outputs.windows == 'true' }}
     steps:
       # GitHub's Windows runners default to CRLF, and soldr warns that it can cost
       # recompiles and cache misses (ci/test_windows_lf_checkout.py).

@@ -1004,6 +1004,7 @@ jobs:
       && (needs.check.outputs.macos_sign != 'true' || needs.macos_sign.result == 'success')
     runs-on: ubuntu-26.04
     permissions:
+      actions: read
       contents: write
     steps:
       - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
@@ -1029,6 +1030,13 @@ jobs:
         with:
           name: flatpak-bundle
           path: flatpak
+
+      # A reusable gate can report success although a job in it never got a
+      # runner (#1793), so name each macOS and Windows job (PLATFORM_JOBS).
+      - name: Require macOS and Windows at this commit 🚦
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: uv run --no-project ci/gate_jobs.py --require-platform "Release gate 🚦"
 
       - name: Create or repair release 🛫
         env:

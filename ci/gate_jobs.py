@@ -60,31 +60,25 @@ BACKOFF_SECONDS = 2.0
 SETTLE_ATTEMPTS = 6
 SETTLE_DELAY_SECONDS = 4.0
 SCOPE_JOB = "Build 🧱 / Event Data 🔎"
-COMBINED_WINDOWS_TIER2 = "Build 🧱 / Rust Tier 2 (windows, link + wine)"
-
-# Strict superset jobs that build-project.yaml schedules in place of a narrower
-# merge-group job when an ahead PR expands scope at Event Data time and then
-# merges to master before CI Gate recomputes scope (#6579, run 49407228337).
-SUPERSET_SATISFIERS: dict[str, tuple[str, ...]] = {
-    "Build 🧱 / Rust Cross Test Link 🔗 (aarch64-apple-darwin)": (
-        "Build 🧱 / macOS Rust Artifacts 🐧",
-    ),
-    "Build 🧱 / Tier 2 Link Check 🔗 (win-x64)": (
-        COMBINED_WINDOWS_TIER2,
-    ),
-    "Build 🧱 / Rust Tier 2 (windows, wine)": (
-        COMBINED_WINDOWS_TIER2,
-    ),
-    "Build 🧱 / Rust Cross Test Link 🔗 (x86_64-pc-windows-msvc)": (
-        "Build 🧱 / Windows Link Check 🔗 (x86_64-pc-windows-msvc)",
-    ),
-    "Build 🧱 / Cross Compile 🧰 (mac-arm64)": (
-        "Build 🧱 / Cross Compile 🧰 (mac-arm64,win-x64)",
-    ),
-    "Build 🧱 / Cross Compile 🧰 (win-x64)": (
-        "Build 🧱 / Cross Compile 🧰 (mac-arm64,win-x64)",
-    ),
-}
+# The macOS and Windows jobs of build-project.yaml, and the Linux jobs that
+# cross-build for them. They run in the nightly and the release gate only, so no
+# PR or queue run expects them; release requires each one (platform_jobs).
+PLATFORM_JOBS = (
+    "Rust Tests 🦀 (windows, wine)",
+    "Rust Tests 🦀 (windows-2025-vs2026)",
+    "Rust Tier 2 (windows, link + wine)",
+    "Rust Tier 2 (windows-2025-vs2026)",
+    "Windows Link Check 🔗 (x86_64-pc-windows-msvc)",
+    "Tier 2 Link Check 🔗 (mac-arm64)",
+    "Cross Compile 🧰 (mac-arm64,win-x64)",
+    "macOS Rust Artifacts 🐧 (aarch64-apple-darwin)",
+    "macOS Rust Artifacts 🐧 (x86_64-apple-darwin)",
+    "macOS Tier 2 Artifacts 🐧 (arm64)",
+    "macOS Tier 2 Artifacts 🐧 (x86_64)",
+    "macOS Tier 1 Tests 🐧 (Darling)",
+    "macOS Tier 2 Fallout 🖥️ (KVM)",
+    "Rust Tests & Tier 2 🦀 (macos-26)",
+)
 
 
 class JobListError(RuntimeError):
@@ -110,26 +104,16 @@ def _is_settling(record: dict) -> bool:
     )
 
 
-def _satisfied_by(name: str, passed: set[str]) -> bool:
-    return name in passed or any(
-        superset in passed for superset in SUPERSET_SATISFIERS.get(name, ())
-    )
+def platform_jobs(caller: str) -> set[str]:
+    """PLATFORM_JOBS as the caller of build-project.yaml names them."""
+    return {f"{caller} / {name}" for name in PLATFORM_JOBS}
 
 
 def _job_needs_settle(name: str, passed: set[str], by_name: dict[str, dict]) -> bool:
-    if _satisfied_by(name, passed):
+    if name in passed:
         return False
-    active_supersets = [
-        by_name[s]
-        for s in SUPERSET_SATISFIERS.get(name, ())
-        if s in by_name and by_name[s].get("conclusion") != "skipped"
-    ]
-    if any(_is_settling(s) for s in active_supersets):
-        return True
     record = by_name.get(name)
-    if record is None:
-        return not active_supersets
-    return _is_settling(record)
+    return record is None or _is_settling(record)
 
 
 def _exempt(name: str) -> bool:
@@ -155,7 +139,7 @@ def blocking(
     bad.extend(
         name
         for name in sorted(required)
-        if not _satisfied_by(name, passed) and name not in bad
+        if name not in passed and name not in bad
     )
     return bad
 
@@ -241,51 +225,23 @@ def data_selected(files) -> bool:
     )) for path in files)
 
 
-def cmocka_jobs(selected: Scope, *, queue: bool = True) -> set[str]:
-    """Only queue Wine builds include the standalone Windows inventory."""
-    link = getattr(selected, "cmocka_link", False)
-    combined = queue and selected.windows and link
-    jobs = set()
-    if link:
-        jobs.add("Build 🧱 / Tier 2 Link Check 🔗 (mac-arm64)")
-        if not combined:
-            jobs.add("Build 🧱 / Tier 2 Link Check 🔗 (win-x64)")
-    if selected.windows:
-        jobs.add(COMBINED_WINDOWS_TIER2 if combined else "Build 🧱 / Rust Tier 2 (windows, wine)")
-    return jobs
-
-
 def expected_jobs(selected: Scope, files: list[str] | tuple[str, ...] = ()) -> set[str]:
     """The queue execution manifest: exact job names, never proof credit.
 
     Keep names identical to build-project.yaml, including matrix mode/part names.
-    The queue links both cross targets, using the Windows check and macOS producer when selected.
+    The queue lints both cross targets; PLATFORM_JOBS are never expected here.
     """
     expected = {SCOPE_JOB, "Build 🧱 / CI Mode 🛂", "Format 🔍 / checks"}
     if not selected.docs_only:
         expected.add("Build 🧱 / Fast Gate ⚡")
-    if selected.windows_link or selected.cross_lint:
-        expected.add(
-            "Build 🧱 / Windows Link Check 🔗 (x86_64-pc-windows-msvc)" if selected.windows_link
-            else "Build 🧱 / Rust Cross Test Link 🔗 (x86_64-pc-windows-msvc)"
-        )
-    expected.update(cmocka_jobs(selected))
-    if selected.cross_lint and not selected.macos:
-        expected.add("Build 🧱 / Rust Cross Test Link 🔗 (aarch64-apple-darwin)")
-    if selected.cross_targets:
-        expected.add(f"Build 🧱 / Cross Compile 🧰 ({selected.cross_targets})")
+    if selected.cross_lint:
+        expected.update(f"Build 🧱 / Rust Cross Lint 🦀 ({target})" for target in (
+            "x86_64-pc-windows-msvc", "aarch64-apple-darwin"))
     if selected.tier2:
         expected.add("Build 🧱 / Rust Tier 2 Linux 🐧 (build)")
         expected.update(f"Build 🧱 / Rust Tier 2 Linux 🐧 (tests {mode}, all)" for mode in ("OFF", "ON"))
     if selected.qt:
         expected.add("Build 🧱 / Qt Frontend Linux 🐧")
-    # macOS is built and linked on Linux in the queue; native macOS execution
-    # (Rust Tests / Rust Tier 2 on macos-26) runs on schedule, dispatch and
-    # release only (#5843), so it is never an expected PR or queue job.
-    if selected.macos:
-        expected.add("Build 🧱 / macOS Rust Artifacts 🐧")
-    if selected.windows:
-        expected.add("Build 🧱 / Rust Tests 🦀 (windows, wine)")
     if any(path.endswith(".swift") for path in files):
         expected.add("Format 🔍 / swift-format")
     expected.update(("Validate Data 🕵️",) if data_selected(files) else ())
@@ -301,8 +257,6 @@ def pr_expected_jobs(selected: Scope, files: list[str], plan: dict) -> set[str]:
     selected = SimpleNamespace(**vars(selected))
     selected.cross_lint = False
     expected = expected_jobs(selected, files)
-    expected.discard(COMBINED_WINDOWS_TIER2)
-    expected.update(cmocka_jobs(selected, queue=False))
     cross_lint_jobs = {f"Build 🧱 / Rust Cross Lint 🦀 ({target})" for target in (
         "x86_64-pc-windows-msvc", "aarch64-apple-darwin", "release targets"
     )}
@@ -436,7 +390,29 @@ def queue_coverage() -> set[str]:
     return expected_jobs(selected, files)
 
 
-def main() -> int:
+def require_platform(caller: str) -> int:
+    """Release: every macOS and Windows job of this run must have succeeded."""
+    expected = platform_jobs(caller)
+    try:
+        jobs = settle_jobs(expected)
+    except JobListError as error:
+        print(f"::error::cannot read this run's jobs: {error}")
+        return 1
+    bad = blocking(jobs, expected=expected)
+    for name in bad:
+        print(f"::error::{name} did not succeed in this run")
+    if not bad:
+        print("Every macOS and Windows job succeeded for this commit.")
+    return 1 if bad else 0
+
+
+def main(argv: list[str] | None = None) -> int:
+    argv = argv or []
+    if argv[:1] == ["--require-platform"] and len(argv) == 2:
+        return require_platform(argv[1])
+    if argv:
+        print(f"::error::unknown arguments: {argv}")
+        return 2
     queue = os.environ.get("GITHUB_EVENT_NAME") == "merge_group"
     scope_failed = False
     expected = set()
@@ -475,4 +451,4 @@ def main() -> int:
 
 
 if __name__ == "__main__":
-    sys.exit(main())
+    sys.exit(main(sys.argv[1:]))

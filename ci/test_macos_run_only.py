@@ -56,9 +56,8 @@ class WorkflowTest(unittest.TestCase):
         producer = workflow["rust-tests-macos-build"]
         steps = dict(re.findall(r"^      - name: (.+?)\n(.*?)(?=^      - |\Z)", producer, re.M | re.S))
         events = "github.event_name != 'merge_group' && github.event_name != 'pull_request'"
-        self.assertIn("github.event_name == 'schedule'", workflow["rust-tests-macos"])
-        self.assertIn("github.event_name == 'push' || github.event_name == 'workflow_dispatch'",
-                      workflow["rust-tests-macos-darling"])
+        for consumer in ("rust-tests-macos", "rust-tests-macos-darling", "rust-tier2-macos-kvm"):
+            self.assertIn("needs.check-event.outputs.platform == 'true'", workflow[consumer])
         for name in ("Pack complete Darwin bundle", "Upload Darwin bundle"):
             with self.subTest(step=name):
                 self.assertIn(f"        if: {events}\n", steps[name])
@@ -95,11 +94,10 @@ class WorkflowTest(unittest.TestCase):
                 build,
             )
             self.assertIn("common-parent: ${{ steps.workspace.outputs.common-parent }}", build)
-            self.assertIn("artifact-id: ${{ steps.bundle.outputs.artifact-id }}", build)
         self.assertIn("COMMON_PARENT: ${{ needs.rust-tests-macos-build.outputs.common-parent }}", consumer)
-        self.assertIn("artifact-ids: ${{ needs.rust-tests-macos-build.outputs.artifact-id }}", consumer)
+        self.assertIn("name: macos-rust-tests-aarch64-apple-darwin-${{ github.run_id }}\n", consumer)
         self.assertIn("COMMON_PARENT: ${{ needs.rust-tier2-macos-build.outputs.common-parent }}", consumer)
-        self.assertIn("artifact-ids: ${{ needs.rust-tier2-macos-build.outputs.artifact-id }}", consumer)
+        self.assertIn("name: macos-tier2-arm64-${{ github.run_id }}\n", consumer)
         # A consumer attempt 2 still uses producer attempt 1's root and artifact.
         self.assertNotIn("github.run_attempt", consumer)
 
@@ -110,20 +108,18 @@ class WorkflowTest(unittest.TestCase):
         for package in ("uuid-dev", "libglib2.0-dev", "libxkbcommon-dev", "libncurses6"):
             self.assertIn(package, producer)
 
-    def test_gate_requires_the_linux_producer_and_not_native_macos_execution(self):
+    def test_release_requires_the_producer_and_the_queue_does_not(self):
         selected = scope(["rust/obs-util/src/dstr.rs"], event="merge_group")
-        expected = gate_jobs.expected_jobs(selected)
-        producer = "Build 🧱 / macOS Rust Artifacts 🐧"
+        self.assertFalse(any("macOS" in name for name in gate_jobs.expected_jobs(selected)))
+        expected = gate_jobs.platform_jobs("Release gate 🚦")
+        producer = "Release gate 🚦 / macOS Rust Artifacts 🐧 (aarch64-apple-darwin)"
         self.assertIn(producer, expected)
-        self.assertNotIn("Build 🧱 / Rust Tests 🦀 (macos-26)", expected)
         records = [{"name": name, "status": "completed", "conclusion": "success"} for name in expected]
         for conclusion in ("skipped", "failure", "cancelled", None):
             with self.subTest(conclusion=conclusion):
                 broken = [record if record["name"] != producer else record | {"conclusion": conclusion,
                           "status": "completed" if conclusion else "queued"} for record in records]
                 self.assertEqual(gate_jobs.blocking(broken, expected=expected), [producer])
-        self.assertNotIn(producer, gate_jobs.expected_jobs(scope(["docs/features.md"], event="merge_group")))
-
 
 class AppBuildTest(unittest.TestCase):
     """The arm64 app is cross-built on Linux and only started on macOS (#7123)."""
