@@ -1,5 +1,5 @@
 /* Real encoder/header fixture; the original list policy is preserved verbatim. */
-#include "obs-internal.h"
+#include "encoder_regions.h"
 #include <stddef.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -30,6 +30,9 @@ static int roi_list_unlock(pthread_mutex_t *mutex)
 	f->locked = false;
 	return pthread_mutex_unlock(mutex);
 }
+/* The Rust owner of the regions locks through the same probes. */
+static const struct oracle_encoder_regions_hooks roi_list_hooks = {roi_list_lock, roi_list_unlock};
+
 static uint32_t roi_list_width(void *media)
 {
 	struct roi_list_fixture *f = media;
@@ -93,12 +96,14 @@ void *oracle_roi_list_new(uint32_t caps, uint32_t sw, uint32_t sh, uint32_t w, u
 	f->encoder.encoded_frames = 71;
 	f->width = w;
 	f->height = h;
+	oracle_encoder_regions_set(&roi_list_hooks);
 	return f;
 }
 void oracle_roi_list_free(void *ptr);
 void oracle_roi_list_free(void *ptr)
 {
 	struct roi_list_fixture *f = ptr;
+	oracle_encoder_regions_set(NULL);
 	da_free(f->encoder.roi);
 	pthread_mutex_destroy(&f->encoder.roi_mutex);
 	free(f);
@@ -129,16 +134,11 @@ void oracle_roi_list_layout(size_t *out)
 {
 	out[0] = sizeof(struct obs_encoder_roi_list_fields);
 	out[1] = _Alignof(struct obs_encoder_roi_list_fields);
-	out[2] = offsetof(struct obs_encoder_roi_list_fields, rois);
-	out[3] = offsetof(struct obs_encoder_roi_list_fields, increment);
-	out[4] = offsetof(struct obs_encoder_roi_list_fields, caps);
-	out[5] = offsetof(struct obs_encoder_roi_list_fields, scaled_width);
-	out[6] = offsetof(struct obs_encoder_roi_list_fields, scaled_height);
-	out[7] = offsetof(struct obs_encoder_roi_list_fields, media);
-	out[8] = offsetof(struct obs_encoder_roi_list_fields, mutex);
-	out[9] = offsetof(struct obs_encoder_roi_list_fields, lock);
-	out[10] = offsetof(struct obs_encoder_roi_list_fields, unlock);
-	out[11] = offsetof(struct obs_encoder_roi_list_fields, video_size);
+	out[2] = offsetof(struct obs_encoder_roi_list_fields, caps);
+	out[3] = offsetof(struct obs_encoder_roi_list_fields, scaled_width);
+	out[4] = offsetof(struct obs_encoder_roi_list_fields, scaled_height);
+	out[5] = offsetof(struct obs_encoder_roi_list_fields, media);
+	out[6] = offsetof(struct obs_encoder_roi_list_fields, video_size);
 }
 struct roi_list_log {
 	unsigned count;

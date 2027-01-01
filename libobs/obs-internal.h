@@ -3660,37 +3660,25 @@ struct obs_encoder_last_error_fields {
 	char *const *message;
 };
 extern struct obs_encoder_last_error_fields obs_encoder_last_error_fields(obs_encoder_t *encoder);
-/* Mutable ROI fields; callbacks lock the real shared ROI mutex. Not public ABI. */
-struct obs_encoder_clear_roi_fields {
-	size_t *count;
-	uint32_t *increment;
-	void *mutex;
-	void (*lock)(void *mutex);
-	void (*unlock)(void *mutex);
+/* obs-encoder-regions-fields.c.h: an encoder's regions of interest, for their Rust
+ * owner only (obs-output, ffi/encoder_regions.rs, #7706). */
+struct obs_encoder_regions {
+	struct darray *list;
+	uint32_t *changes;
 };
-struct obs_encoder_clear_roi_fields obs_encoder_clear_roi_fields(obs_encoder_t *encoder);
+extern struct obs_encoder_regions obs_encoder_regions_of(obs_encoder_t *encoder);
+extern void obs_encoder_regions_lock(obs_encoder_t *encoder);
+extern void obs_encoder_regions_unlock(obs_encoder_t *encoder);
 
-/* Private ROI list storage and host operations; not public ABI. */
+/* What adding and listing regions of interest read beside the list; not public ABI. */
 struct obs_encoder_roi_list_fields {
-	struct darray *rois;
-	uint32_t *increment;
 	const uint32_t *caps;
 	const uint32_t *scaled_width;
 	const uint32_t *scaled_height;
 	void *const *media;
-	void *mutex;
-	void (*lock)(void *mutex);
-	void (*unlock)(void *mutex);
 	void (*video_size)(void *media, uint32_t *width, uint32_t *height);
 };
 struct obs_encoder_roi_list_fields obs_encoder_roi_list_fields(obs_encoder_t *encoder);
-
-/* Private borrowed field addresses; no encoder layout crosses the C/Rust seam. */
-struct obs_encoder_roi_state_fields {
-	const size_t *count;
-	const uint32_t *increment;
-};
-extern struct obs_encoder_roi_state_fields obs_encoder_roi_state_fields(const obs_encoder_t *encoder);
 
 /* Private encoder context/name view for the name setter; not public ABI. */
 struct obs_encoder_set_name_fields {

@@ -1,4 +1,4 @@
-/* Original getters and the production adapter use the real private header. */
+/* Original getters use the real private header. */
 #include <stddef.h>
 #include <stdlib.h>
 #include <stdio.h>
@@ -8,19 +8,9 @@
 #include "obs-encoder-roi-state.c.h"
 #undef obs_encoder_has_roi
 #undef obs_encoder_get_roi_increment
-#include "encoder_roi_state_fields.inc"
 
 typedef bool (*roi_state_has_getter)(const obs_encoder_t *encoder);
 typedef uint32_t (*roi_state_increment_getter)(const obs_encoder_t *encoder);
-
-void oracle_encoder_roi_state_layout(size_t *layout);
-void oracle_encoder_roi_state_layout(size_t *layout)
-{
-	layout[0] = sizeof(struct obs_encoder_roi_state_fields);
-	layout[1] = _Alignof(struct obs_encoder_roi_state_fields);
-	layout[2] = offsetof(struct obs_encoder_roi_state_fields, count);
-	layout[3] = offsetof(struct obs_encoder_roi_state_fields, increment);
-}
 
 struct roi_state_fixture {
 	struct obs_encoder encoder;

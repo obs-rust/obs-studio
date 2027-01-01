@@ -131,23 +131,18 @@ fn check(caps: u32, dims: [u32; 4], increment: u32, rois: &[Option<Roi>]) {
 }
 #[test]
 fn layout_matches_real_header() {
-    let mut layout = [usize::MAX; 12];
-    // SAFETY: C writes exactly 12 size_t values.
+    let mut layout = [usize::MAX; 7];
+    // SAFETY: C writes exactly 7 size_t values.
     unsafe { oracle_roi_list_layout(layout.as_mut_ptr()) };
     assert_eq!(
         layout,
         [
             size_of::<RoiListFields>(),
             align_of::<RoiListFields>(),
-            offset_of!(RoiListFields, rois),
-            offset_of!(RoiListFields, increment),
             offset_of!(RoiListFields, caps),
             offset_of!(RoiListFields, scaled_width),
             offset_of!(RoiListFields, scaled_height),
             offset_of!(RoiListFields, media),
-            offset_of!(RoiListFields, mutex),
-            offset_of!(RoiListFields, lock),
-            offset_of!(RoiListFields, unlock),
             offset_of!(RoiListFields, video_size)
         ]
     );
