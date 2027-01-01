@@ -30,31 +30,23 @@ static const uint32_t gpu_encode_invalid_handle = UINT32_MAX;
 struct gpu_encode_job {
 	obs_encoder_t *encoder;
 	struct obs_tex_frame tf;
-	uint64_t lock_key;
-	uint64_t expected_next_key;
-	uint64_t actual_next_key;
 	struct encoder_packet pkt;
-	bool received;
-	bool success;
-	bool send_off_done;
-	bool shares_output;
-	bool shares_non_interleaved_output;
-	bool has_successor;
+	struct gpu_encode_job_state state;
 };
 
-/* The key an encoder hands on, never its own lock key: an encoder that leaves
- * the lock key in place has discarded its input. The two would both be 0 for
- * the only encoder of a repeated frame. */
-static uint64_t gpu_encode_next_key(size_t lock_count, size_t num_encoders, uint64_t lock_key)
+static void gpu_encode_send_off(struct gpu_encode_job *job)
 {
-	const uint64_t next_key = obs_encoder_gpu_gates_next_key(lock_count, num_encoders, lock_key);
-	return next_key != lock_key ? next_key : lock_key + 1;
+	obs_encoder_t *encoder = job->encoder;
+
+	send_off_encoder_packet(encoder, job->state.success, job->state.received, &job->pkt);
+	encoder->cur_pts =
+		obs_encoder_audio_start_video_pts(encoder->cur_pts, encoder->timebase_num, encoder->frame_rate_divisor);
 }
 
 static void gpu_encode_run_job(struct gpu_encode_job *job, struct gpu_encode_sync *sync, size_t job_index)
 {
 	obs_encoder_t *encoder = job->encoder;
-	uint64_t next_key = job->expected_next_key;
+	uint64_t next_key = job->state.expected_next_key;
 	bool received = false;
 	bool success = false;
 
@@ -72,18 +64,18 @@ static void gpu_encode_run_job(struct gpu_encode_job *job, struct gpu_encode_syn
 		tex.tex[0] = job->tf.tex;
 		tex.tex[1] = job->tf.tex_uv;
 		tex.tex[2] = NULL;
-		success = encoder->info.encode_texture2(encoder->context.data, &tex, encoder->cur_pts, job->lock_key,
-							&next_key, &job->pkt, &received);
+		success = encoder->info.encode_texture2(encoder->context.data, &tex, encoder->cur_pts,
+							job->state.lock_key, &next_key, &job->pkt, &received);
 	} else {
 		success = encoder->info.encode_texture(encoder->context.data, job->tf.handle, encoder->cur_pts,
-						       job->lock_key, &next_key, &job->pkt, &received);
+						       job->state.lock_key, &next_key, &job->pkt, &received);
 	}
 	obs_encoder_profiler_end(encoder, profiler_start);
 	profile_end(gpu_encode_frame_name);
 
 	/* Read before the key is advanced below. A packet received by the same
 	 * call is an older frame's. */
-	const bool discarded = success && next_key == job->lock_key;
+	const bool discarded = success && next_key == job->state.lock_key;
 
 	/* On keyed-mutex hosts (shared handle valid, sync given), if an encoder
 	 * returns without advancing the keyed mutex while a downstream encoder
@@ -91,24 +83,24 @@ static void gpu_encode_run_job(struct gpu_encode_job *job, struct gpu_encode_syn
 	 * finish their encode calls and advance the keyed mutex so downstream
 	 * encoders cannot deadlock. */
 	if (sync) {
-		if (next_key != job->expected_next_key && job->has_successor) {
+		if (next_key != job->state.expected_next_key && job->state.has_successor) {
 			obs_gpu_encode_sync_wait_predecessor(sync, job_index);
 
 			struct obs_tex_frame advance = job->tf;
-			advance.lock_key = job->lock_key;
+			advance.lock_key = job->state.lock_key;
 			obs_enter_graphics();
 			obs_host_tex_frame_acquire(&advance);
 			obs_host_tex_frame_release(&advance);
 			obs_leave_graphics();
-			next_key = job->expected_next_key;
+			next_key = job->state.expected_next_key;
 		}
 
 		obs_gpu_encode_sync_done(sync, job_index);
 	}
 
-	job->actual_next_key = next_key;
-	job->success = success;
-	job->received = received;
+	job->state.actual_next_key = next_key;
+	job->state.success = success;
+	job->state.received = received;
 
 	/* Generate and enqueue the frame timing metrics, namely
 	 * the CTS (composition time), FER (frame encode request), FERC
@@ -134,30 +126,11 @@ static void gpu_encode_run_job(struct gpu_encode_job *job, struct gpu_encode_syn
 	 * parallel. Shared non-interleaved outputs (default_encoded_callback
 	 * has no mutex) and failures on a shared output (full_stop writes
 	 * output->stop_code) run sequentially on gpu_encode_thread after join. */
-	bool defer_send_off = job->shares_non_interleaved_output || (!success && job->shares_output);
+	bool defer_send_off = job->state.shares_non_interleaved_output || (!success && job->state.shares_output);
 	if (!defer_send_off) {
-		send_off_encoder_packet(encoder, success, received, &job->pkt);
-		job->send_off_done = true;
-		encoder->cur_pts = obs_encoder_audio_start_video_pts(encoder->cur_pts, encoder->timebase_num,
-								     encoder->frame_rate_divisor);
+		gpu_encode_send_off(job);
+		job->state.send_off_done = true;
 	}
-}
-
-/* A frame's jobs and the sync of their keyed mutex (NULL without a shared
- * handle), for the pool. */
-struct gpu_encode_frame_jobs {
-	struct gpu_encode_job *jobs;
-	struct gpu_encode_sync *sync;
-};
-
-static void gpu_encode_pool_job(void *param, size_t index)
-{
-	struct gpu_encode_frame_jobs *frame = param;
-
-	gpu_encode_run_job(&frame->jobs[index], frame->sync, index);
-	/* A worker thread, as each worker did after its job */
-	if (index != 0)
-		profile_reenable_thread();
 }
 
 static void gpu_encode_mark_shared_outputs(struct darray *output_refs_da, struct gpu_encode_job *jobs, size_t num_jobs)
@@ -184,11 +157,45 @@ static void gpu_encode_mark_shared_outputs(struct darray *output_refs_da, struct
 	obs_gpu_encode_mark_shared(refs.array, refs.num);
 	for (size_t r = 0; r < refs.num; r++) {
 		struct gpu_encode_job *job = &jobs[refs.array[r].job_index];
-		job->shares_output |= refs.array[r].shares;
-		job->shares_non_interleaved_output |= refs.array[r].shares_non_interleaved;
+		job->state.shares_output |= refs.array[r].shares;
+		job->state.shares_non_interleaved_output |= refs.array[r].shares_non_interleaved;
 	}
 
 	*output_refs_da = refs.da;
+}
+
+/* A frame's jobs for obs_gpu_encode_dispatch(). */
+struct gpu_encode_frame {
+	struct gpu_encode_job *jobs;
+	size_t num_jobs;
+	struct darray *output_refs;
+};
+
+static struct gpu_encode_job_state *gpu_encode_frame_job(void *param, size_t index)
+{
+	struct gpu_encode_frame *frame = param;
+	return &frame->jobs[index].state;
+}
+
+static void gpu_encode_frame_mark_shared(void *param)
+{
+	struct gpu_encode_frame *frame = param;
+	gpu_encode_mark_shared_outputs(frame->output_refs, frame->jobs, frame->num_jobs);
+}
+
+static void gpu_encode_frame_run_job(void *param, size_t index, struct gpu_encode_sync *sync, bool pooled)
+{
+	struct gpu_encode_frame *frame = param;
+	gpu_encode_run_job(&frame->jobs[index], sync, index);
+	/* A worker thread, as each worker did after its job */
+	if (pooled && index != 0)
+		profile_reenable_thread();
+}
+
+static void gpu_encode_frame_send_off(void *param, size_t index)
+{
+	struct gpu_encode_frame *frame = param;
+	gpu_encode_send_off(&frame->jobs[index]);
 }
 
 static void *gpu_encode_thread(void *data)
@@ -200,7 +207,6 @@ static void *gpu_encode_thread(void *data)
 	DARRAY(struct gpu_encode_output_ref) output_refs;
 	struct gpu_encode_pool *pool = obs_gpu_encode_pool_create();
 	struct gpu_encode_sync *sync = obs_gpu_encode_sync_create();
-	const bool sync_initialized = sync != NULL;
 	int wait_frames = NUM_ENCODE_TEXTURE_FRAMES_TO_WAIT;
 
 	da_init(encoders);
@@ -215,9 +221,7 @@ static void *gpu_encode_thread(void *data)
 	while (os_sem_wait(video->gpu_encode_semaphore) == 0) {
 		struct obs_tex_frame tf;
 		uint64_t timestamp;
-		uint64_t lock_key;
 		uint64_t next_key;
-		size_t lock_count = 0;
 
 		if (os_atomic_load_bool(&video->gpu_encode_stop))
 			break;
@@ -237,8 +241,6 @@ static void *gpu_encode_thread(void *data)
 
 		deque_pop_front(&video->gpu_encoder_queue, &tf, sizeof(tf));
 		timestamp = tf.timestamp;
-		lock_key = tf.lock_key;
-		next_key = tf.lock_key;
 
 		video_output_inc_texture_frames(video->video);
 
@@ -324,79 +326,36 @@ static void *gpu_encode_thread(void *data)
 				os_atomic_set_bool(&encoder->start_ts_set, true);
 			}
 
-			next_key = gpu_encode_next_key(++lock_count, encoders.num, next_key);
-
 			struct obs_encoder_packet_timebase timebase = obs_encoder_packet_ts_timebase(
 				encoder->timebase_num, encoder->timebase_den, encoder->frame_rate_divisor);
 
 			struct gpu_encode_job *job = da_push_back_new(jobs);
 			job->encoder = encoder;
 			job->tf = tf;
-			job->lock_key = lock_key;
-			job->expected_next_key = next_key;
-			job->actual_next_key = next_key;
 			job->pkt.timebase_num = timebase.num;
 			job->pkt.timebase_den = timebase.den;
 			job->pkt.encoder = encoder;
-
-			lock_key = next_key;
 		}
 
-		if (jobs.num == 1) {
-			gpu_encode_run_job(&jobs.array[0], NULL, 0);
-			next_key = jobs.array[0].actual_next_key;
-		} else if (jobs.num > 1) {
-			for (size_t j = 0; j < jobs.num; j++)
-				jobs.array[j].has_successor = (j + 1 < jobs.num);
-
-			gpu_encode_mark_shared_outputs(&output_refs.da, jobs.array, jobs.num);
-
-			bool can_parallel = (sync_initialized || tf.handle == gpu_encode_invalid_handle) &&
-					    obs_gpu_encode_pool_ensure(pool, jobs.num - 1);
-
-			if (can_parallel) {
-				const bool sync_active = (tf.handle != gpu_encode_invalid_handle);
-				if (sync_active)
-					obs_gpu_encode_sync_begin(sync, jobs.num);
-
-				struct gpu_encode_frame_jobs frame = {.jobs = jobs.array,
-								      .sync = sync_active ? sync : NULL};
-				obs_gpu_encode_pool_run(pool, jobs.num, gpu_encode_pool_job, &frame);
-
-				for (size_t j = 0; j < jobs.num; j++) {
-					struct gpu_encode_job *job = &jobs.array[j];
-					if (!job->send_off_done) {
-						send_off_encoder_packet(job->encoder, job->success, job->received,
-									&job->pkt);
-						job->send_off_done = true;
-						job->encoder->cur_pts = obs_encoder_audio_start_video_pts(
-							job->encoder->cur_pts, job->encoder->timebase_num,
-							job->encoder->frame_rate_divisor);
-					}
-				}
-
-				next_key = jobs.array[jobs.num - 1].actual_next_key;
-			} else {
-				/* Fallback when worker creation failed: run sequentially with
-				 * chained keyed-mutex handoff identical to single-threaded path. */
-				uint64_t seq_lock_key = tf.lock_key;
-				uint64_t seq_next_key = tf.lock_key;
-				for (size_t j = 0; j < jobs.num; j++) {
-					struct gpu_encode_job *job = &jobs.array[j];
-					seq_next_key = gpu_encode_next_key(j + 1, encoders.num, seq_next_key);
-					job->lock_key = seq_lock_key;
-					job->expected_next_key = seq_next_key;
-					job->actual_next_key = seq_next_key;
-					job->has_successor = false;
-					job->shares_output = false;
-					job->shares_non_interleaved_output = false;
-					gpu_encode_run_job(job, NULL, j);
-					seq_lock_key = job->actual_next_key;
-					seq_next_key = job->actual_next_key;
-				}
-				next_key = seq_next_key;
-			}
-		}
+		struct gpu_encode_frame frame = {
+			.jobs = jobs.array,
+			.num_jobs = jobs.num,
+			.output_refs = &output_refs.da,
+		};
+		const struct gpu_encode_dispatch dispatch = {
+			.param = &frame,
+			.num_jobs = jobs.num,
+			.num_encoders = encoders.num,
+			.lock_key = tf.lock_key,
+			.shared_handle = tf.handle != gpu_encode_invalid_handle,
+			.pool = pool,
+			.sync = sync,
+			.job = gpu_encode_frame_job,
+			.mark_shared = gpu_encode_frame_mark_shared,
+			.run_job = gpu_encode_frame_run_job,
+			.send_off = gpu_encode_frame_send_off,
+		};
+		next_key = obs_gpu_encode_dispatch(&dispatch);
 
 		/* -------------- */
 
