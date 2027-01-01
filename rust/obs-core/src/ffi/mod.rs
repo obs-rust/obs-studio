@@ -191,3 +191,4 @@ pub mod win_crash_handler;
 pub mod win_crash_report;
 pub mod win_symbol_paths;
 pub mod win_system_info;
+pub mod win_system_log;

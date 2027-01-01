@@ -2,8 +2,8 @@
 //! `obs-windows.c.h`'s system info log, declared in
 //! `libobs/obs-windows-system-info.h` without `EXPORT`.
 //!
-//! `obs-windows.c.h` (still C) makes every Windows call and registry read,
-//! passes the values in and logs what comes back. The shims take and return
+//! The C product walk still uses these labels. The Windows startup log
+//! calls the rules directly in Rust. The shims take and return
 //! integers and `'static` C strings, write only `*label` and `*text` (and
 //! those only when a line is logged), allocate nothing and keep no state.
 //! All ten stay hidden (`rust-hidden.d`).

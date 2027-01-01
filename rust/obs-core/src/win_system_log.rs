@@ -38,6 +38,57 @@ pub trait Host {
     fn emit(&mut self, entry: Entry);
 }
 
-pub fn log_system_info(_host: &mut impl Host) {
-    todo!()
+/// Order matters: support tools read this sequence, and Windows consults
+/// the old Game Mode value only if the first read failed.
+pub fn log_system_info(host: &mut impl Host) {
+    let version = host.version();
+    host.emit(Entry::Processor);
+    let (physical, logical) = host.cores();
+    host.emit(Entry::Cores { physical, logical });
+    let (total, free) = host.memory_bytes();
+    host.emit(Entry::Memory {
+        total_mb: win_system_info::mb(total),
+        free_mb: win_system_info::mb(free),
+    });
+    let current = host.version();
+    host.emit(Entry::Windows(current));
+    if host.emulated() {
+        host.emit(Entry::EmulationWarning);
+    }
+    host.emit(Entry::Administrator);
+    let packed = win_system_info::version(version.major as u32, version.minor as u32);
+    if win_system_info::gaming_logged(packed) {
+        log_gaming_features(host, version.build as u32);
+    }
+    host.emit(Entry::SecurityProducts);
+    host.emit(Entry::ConflictingSoftware);
+}
+
+fn log_gaming_features(host: &mut impl Host, build: u32) {
+    use win_system_info::Feature;
+
+    const BAR: &str = r"Software\Microsoft\Windows\CurrentVersion\GameDVR";
+    const POLICY: &str = r"SOFTWARE\Policies\Microsoft\Windows\GameDVR";
+    const DVR: &str = r"System\GameConfigStore";
+    const MODE: &str = r"Software\Microsoft\GameBar";
+
+    // Complete all the reads before logging, just as the original does.
+    let values = [
+        host.user_dword(BAR, "AppCaptureEnabled"),
+        host.user_dword(POLICY, "AllowGameDVR"),
+        host.user_dword(DVR, "GameDVR_Enabled"),
+        host.user_dword(BAR, "HistoricalCaptureEnabled"),
+        host.user_dword(MODE, "AutoGameModeEnabled")
+            .or_else(|| host.user_dword(MODE, "AllowAutoGameMode")),
+    ];
+    host.emit(Entry::GamingHeading);
+    for (feature, value) in Feature::ALL.into_iter().zip(values) {
+        let line = match value {
+            Some(value) => Some(win_system_info::value_line(feature, value)),
+            None => win_system_info::fallback_line(feature, build),
+        };
+        if let Some(line) = line {
+            host.emit(Entry::Setting(line));
+        }
+    }
 }

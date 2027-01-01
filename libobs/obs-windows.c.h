@@ -45,7 +45,7 @@ char *find_libobs_data_file(const char *file)
 	return NULL;
 }
 
-static void log_processor_info(void)
+void obs_windows_log_processor_info(void)
 {
 	HKEY key;
 	wchar_t data[1024];
@@ -93,14 +93,12 @@ static void log_lenovo_vantage(void)
 	CloseServiceHandle(manager);
 }
 
-static void log_conflicting_software(void)
+void obs_windows_log_conflicting_software(void)
 {
 	log_lenovo_vantage();
 }
 
-extern const char *get_win_release_id(void);
-
-static void log_admin_status(void)
+void obs_windows_log_admin_status(void)
 {
 	SID_IDENTIFIER_AUTHORITY auth = SECURITY_NT_AUTHORITY;
 	PSID admin_group;
@@ -171,7 +169,7 @@ static void log_security_products_by_type(IWSCProductList *prod_list, int type)
 	prod_list->lpVtbl->Release(prod_list);
 }
 
-static void log_security_products(void)
+void obs_windows_log_security_products(void)
 {
 	IWSCProductList *prod_list = NULL;
 	HMODULE h_wsc;

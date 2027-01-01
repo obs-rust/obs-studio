@@ -401,3 +401,4 @@ mod win_symbol_paths_parity;
 mod win_system_info;
 mod win_system_info_parity;
 mod win_system_log;
+mod win_system_log_parity;

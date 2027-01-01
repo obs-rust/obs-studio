@@ -15,7 +15,7 @@
     along with this program.  If not, see <http://www.gnu.org/licenses/>.
 ******************************************************************************/
 
-#include "libobs/build/libobs-windows.pch.h"
+#include "libobs/build/libobs-ported-windows-system-log.pch.h"
 
 static uint32_t win_ver = 0;
 static uint32_t win_build = 0;
@@ -122,15 +122,15 @@ void log_system_info(void)
 	win_ver = obs_windows_system_info_version((uint32_t)ver.major, (uint32_t)ver.minor);
 	win_build = (uint32_t)ver.build;
 
-	log_processor_info();
+	obs_windows_log_processor_info();
 	log_processor_cores();
 	log_available_memory();
 	log_windows_version();
 	log_emulation_status();
-	log_admin_status();
+	obs_windows_log_admin_status();
 	log_gaming_features();
-	log_security_products();
-	log_conflicting_software();
+	obs_windows_log_security_products();
+	obs_windows_log_conflicting_software();
 }
 
 #undef WIN10_GAME_BAR_REG_KEY

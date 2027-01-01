@@ -341,6 +341,8 @@ pub mod win_crash_handler_rules;
 pub mod win_crash_report;
 pub mod win_symbol_paths;
 pub mod win_system_info;
+#[cfg(windows)]
+pub mod win_system_log;
 pub mod window_helpers_list;
 pub mod window_helpers_metadata;
 pub mod window_match;

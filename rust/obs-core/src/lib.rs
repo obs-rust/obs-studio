@@ -66,8 +66,7 @@
 //! [`video_frame_timing`],
 //! [`shutdown_detach`],
 //! [`nix_system_info`], [`nix_system_log`], [`win_crash_report`],
-//! [`win_symbol_paths`] and
-//! [`win_system_info`].
+//! [`win_symbol_paths`], [`win_system_info`] and [`win_system_log`].
 //! [`video_plan`] sizes the conversion textures; [`video_output_step`]
 //! decides, each frame, what is rendered, converted, staged, queued for the
 //! GPU encoders and downloaded; [`video_copy_plan`] plans the copies of a
@@ -95,7 +94,8 @@
 //! listed ones and joins the DbgHelp search path;
 //! [`win_system_info`] packs the Windows version, sizes the memory lines,
 //! gates the gaming features and picks each feature's line and the security
-//! product labels of the Windows startup log; [`module_load_rules`] decides which modules load, are
+//! product labels of the Windows startup log. [`win_system_log`] orders the
+//! probes and reads the gaming settings. [`module_load_rules`] decides which modules load, are
 //! disabled or skipped (the skip ladder `load_all_callback()` walks before it
 //! opens one), and which failures count; [`module_lists`] runs the module
 //! list calls (the loaded module log, the type, search path, safe and
