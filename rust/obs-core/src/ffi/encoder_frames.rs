@@ -101,40 +101,74 @@ impl EncoderFrames {
     /// `offset_usec`: the time of the first packet, 0 before it.
     #[must_use]
     pub fn offset_usec(&self) -> i64 {
-        todo!()
+        // SAFETY: as in `pts`.
+        unsafe { *self.fields().offset_usec }
     }
 
     /// Stores the time of the first packet.
     pub fn set_offset_usec(&mut self, offset_usec: i64) {
-        todo!()
+        // SAFETY: as in `pts`.
+        unsafe { *self.fields().offset_usec = offset_usec };
     }
 
     /// The times of the frames whose packet is not out yet, oldest first.
     #[must_use]
     pub fn packet_times(&self) -> &[PacketTime] {
-        todo!()
+        // SAFETY: a list of the live encoder, which this thread owns.
+        let list = unsafe { &*self.fields().encoder_packet_times };
+        if list.array.is_null() {
+            return &[];
+        }
+        // SAFETY: the array has `num` entries, and changing the list takes the
+        // value mutably.
+        unsafe { slice::from_raw_parts(list.array.cast(), list.num) }
     }
 
     /// The newest of [`EncoderFrames::packet_times`], to write.
     #[must_use]
     pub fn last_packet_time(&mut self) -> Option<&mut PacketTime> {
-        todo!()
+        let last = self.packet_times().len().checked_sub(1)?;
+        // SAFETY: as in `packet_times`; there is such an entry, borrowed from the
+        // value.
+        Some(unsafe {
+            &mut *(*self.fields().encoder_packet_times)
+                .array
+                .cast::<PacketTime>()
+                .add(last)
+        })
     }
 
     /// Adds the time of a frame.
     pub fn push_packet_time(&mut self, time: PacketTime) {
-        todo!()
+        // SAFETY: as in `packet_times`; the entry is copied.
+        unsafe {
+            darray_push_back(
+                size_of::<PacketTime>(),
+                self.fields().encoder_packet_times,
+                (&raw const time).cast(),
+            )
+        };
     }
 
     /// Takes the entry at `index` out of [`EncoderFrames::packet_times`], `None`
     /// when there is none.
     pub fn take_packet_time(&mut self, index: usize) -> Option<PacketTime> {
-        todo!()
+        let time = *self.packet_times().get(index)?;
+        // SAFETY: as in `packet_times`; there is such an entry.
+        unsafe {
+            darray_erase(
+                size_of::<PacketTime>(),
+                self.fields().encoder_packet_times,
+                index,
+            )
+        };
+        Some(time)
     }
 
     /// Forgets the times and keeps their allocation.
     pub fn clear_packet_times(&mut self) {
-        todo!()
+        // SAFETY: as in `packet_times`.
+        unsafe { (*self.fields().encoder_packet_times).num = 0 };
     }
 
     /// How many bytes of plane 0 wait to be encoded.

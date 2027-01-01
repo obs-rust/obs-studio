@@ -20,7 +20,6 @@ unsafe extern "C" {
     fn obs_encoder_start_entry_initialize(encoder: *mut c_void) -> bool;
     fn obs_encoder_start_entry_unpause(encoder: *mut c_void);
     fn obs_encoder_start_entry_pause_reset(encoder: *mut c_void);
-    fn obs_encoder_start_entry_clear_packet_times(encoder: *mut c_void);
     fn obs_encoder_start_entry_add_connection(encoder: *mut c_void);
     fn obs_encoder_start_entry_type(encoder: *const c_void) -> i32;
     fn obs_encoder_start_entry_has_request_keyframe(encoder: *const c_void) -> bool;
@@ -104,9 +103,8 @@ impl Encoder for Live {
         unsafe { obs_encoder_start_entry_pause_reset(self.encoder) }
     }
     fn clear_packet_times(&mut self) {
-        // SAFETY: see the impl; the encoder is not connected yet, so no
-        // thread appends to the array.
-        unsafe { obs_encoder_start_entry_clear_packet_times(self.encoder) }
+        // SAFETY: as in zero_pts().
+        unsafe { EncoderFrames::of(NonNull::new_unchecked(self.encoder)) }.clear_packet_times();
     }
     fn zero_pts(&mut self) {
         // SAFETY: see the impl; under the init mutex, without a connection. The

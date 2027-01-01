@@ -6,6 +6,7 @@
 use crate::shutdown::{Encoder, MixStep, shutdown};
 use ::core::ffi::{c_int, c_void};
 use ::core::ptr::NonNull;
+use obs_core::ffi::encoder_frames::EncoderFrames;
 use obs_core::ffi::encoder_timing::EncoderTiming;
 
 unsafe extern "C" {
@@ -71,6 +72,8 @@ impl Encoder for Live {
     fn reset_timing(&mut self) {
         // SAFETY: see the impl.
         unsafe { obs_encoder_shutdown_entry_reset_timing(self.0) };
+        // SAFETY: see the impl; under the init mutex, without a connection.
+        unsafe { EncoderFrames::of(NonNull::new_unchecked(self.0)) }.set_offset_usec(0);
         self.timing().reset();
     }
     fn lock_mixes(&mut self) {

@@ -1,10 +1,10 @@
 //! `send_off_encoder_packet()` (hidden, #6687) of
 //! `libobs/obs-encoder-send-packets.c.h` over the private adapters of
-//! `libobs/obs-encoder-send-off-packet-fields.c.h`, which keep the encoder,
-//! its timing array and the log in C. The callback list goes
-//! through its owner ([`EncoderCallbacks`]), whose guard is
-//! `callbacks_mutex`. The packet
-//! is read and written through its `#[repr(C)]` mirror. The decisions and
+//! `libobs/obs-encoder-send-off-packet-fields.c.h`, which keep the encoder
+//! and the log in C. The callback list goes through its owner
+//! ([`EncoderCallbacks`]), whose guard is `callbacks_mutex`, and the packet
+//! times and the offset through theirs ([`EncoderFrames`]). The packet is
+//! read and written through its `#[repr(C)]` mirror. The decisions and
 //! every timestamp are the safe core's
 //! ([`crate::encoder_send_off_packet::send_off`]).
 use super::output_delay::{encoder_packet, encoder_packet_time};
@@ -13,6 +13,7 @@ use crate::encoder_send_off_packet::{SendOff, send_off};
 use core::ffi::{c_int, c_void};
 use core::ptr::{self, NonNull};
 use obs_core::ffi::encoder_callbacks::EncoderCallbacks;
+use obs_core::ffi::encoder_frames::EncoderFrames;
 use obs_core::ffi::encoder_timing::EncoderTiming;
 use obs_core::ffi::pause_record::{PausePtr, PauseRecord};
 
@@ -22,17 +23,6 @@ type Encoder = c_void;
 unsafe extern "C" {
     fn obs_encoder_send_off_log_error(encoder: *const Encoder);
     fn obs_encoder_send_off_full_stop(encoder: *mut Encoder);
-    fn obs_encoder_send_off_offset_usec(encoder: *const Encoder) -> i64;
-    fn obs_encoder_send_off_set_offset_usec(encoder: *mut Encoder, offset_usec: i64);
-    fn obs_encoder_send_off_times(
-        encoder: *const Encoder,
-        num: *mut usize,
-    ) -> *const encoder_packet_time;
-    fn obs_encoder_send_off_take_time(
-        encoder: *mut Encoder,
-        idx: usize,
-        out: *mut encoder_packet_time,
-    );
     fn obs_encoder_send_off_log_no_time(pts: i64);
     fn obs_encoder_send_off_send(
         encoder: *mut Encoder,
@@ -46,6 +36,8 @@ unsafe extern "C" {
 struct Live {
     encoder: *mut Encoder,
     pkt: *mut encoder_packet,
+    /// The packet times and the offset.
+    frames: EncoderFrames,
     /// The callback list, while the core holds its mutex.
     callbacks: Option<EncoderCallbacks>,
     /// The pause record, while the core holds its mutex.
@@ -107,12 +99,10 @@ impl SendOff for Live {
         unsafe { (*self.pkt).timebase_den }
     }
     fn offset_usec(&mut self) -> i64 {
-        // SAFETY: see the impl; the encode thread owns it.
-        unsafe { obs_encoder_send_off_offset_usec(self.encoder) }
+        self.frames.offset_usec()
     }
     fn set_offset_usec(&mut self, offset_usec: i64) {
-        // SAFETY: see the impl; the encode thread owns it.
-        unsafe { obs_encoder_send_off_set_offset_usec(self.encoder, offset_usec) }
+        self.frames.set_offset_usec(offset_usec);
     }
     fn start_ts(&mut self) -> u64 {
         self.timing().start_ts()
@@ -149,21 +139,12 @@ impl SendOff for Live {
         unsafe { (*self.pkt).pts }
     }
     fn packet_times(&self) -> &[encoder_packet_time] {
-        let mut num: usize = 0;
-        // SAFETY: see the impl; `num` is this frame's.
-        let times = unsafe { obs_encoder_send_off_times(self.encoder, &raw mut num) };
-        if times.is_null() || num == 0 {
-            &[]
-        } else {
-            // SAFETY: `num` entries at `times`, which only the encode
-            // thread (this one) changes, and not while the slice lives.
-            unsafe { core::slice::from_raw_parts(times, num) }
-        }
+        self.frames.packet_times()
     }
     fn take_packet_time(&mut self, index: usize) {
-        // SAFETY: see the impl; `index` came from `packet_times`, and
-        // `self.time` is this call's.
-        unsafe { obs_encoder_send_off_take_time(self.encoder, index, &raw mut self.time) }
+        if let Some(time) = self.frames.take_packet_time(index) {
+            self.time = time;
+        }
     }
     fn log_no_packet_time(&mut self, pts: i64) {
         // SAFETY: a log line.
@@ -235,6 +216,9 @@ pub unsafe extern "C" fn send_off_encoder_packet(
         &mut Live {
             encoder,
             pkt,
+            // SAFETY: the caller's live encoder, never NULL, on the thread that
+            // encodes for it.
+            frames: unsafe { EncoderFrames::of(NonNull::new_unchecked(encoder.cast())) },
             callbacks: None,
             pause: None,
             time: encoder_packet_time::default(),

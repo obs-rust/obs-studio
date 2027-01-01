@@ -3,14 +3,13 @@
 /* Private adapters for the Rust send_off_encoder_packet() (#6687), the
  * hand-off of one encoded packet that do_encode() (obs-encoder-do-encode.c.h) and the
  * GPU encode thread (obs-video-gpu-encode.c.h) call after each encode: the
- * error log and full_stop(), the encoder's offset_usec, the packet's dts,
- * timebase_den, pts, type, dts_usec and sys_dts_usec, the encoder_packet_times
- * array (read, and the copy and erase of the entry Rust picks), the debug log,
- * obs_encoder_send_packet() for one entry of the callback list, and the frame
- * count. The callback list, the start times and the pause record have their own
+ * error log and full_stop(), the debug log, obs_encoder_send_packet() for one
+ * entry of the callback list, and the frame count. The callback list, the start
+ * times, the packet times with the offset, and the pause record have their own
  * owners (obs-encoder-callbacks-fields.c.h, obs-encoder-timing-fields.c.h,
- * obs-pause-record-fields.c.h, #7706). Rust decides which are used, in which
- * order, and computes every timestamp. Hidden in libobs: not EXPORT. */
+ * obs-encoder-frames-fields.c.h, obs-pause-record-fields.c.h, #7706). Rust
+ * decides which are used, in which order, and computes every timestamp. Hidden in
+ * libobs: not EXPORT. */
 
 void full_stop(struct obs_encoder *encoder);
 void send_off_encoder_packet(obs_encoder_t *encoder, bool success, bool received, struct encoder_packet *pkt);
@@ -27,34 +26,6 @@ void obs_encoder_send_off_full_stop(struct obs_encoder *encoder);
 void obs_encoder_send_off_full_stop(struct obs_encoder *encoder)
 {
 	full_stop(encoder);
-}
-
-int64_t obs_encoder_send_off_offset_usec(const struct obs_encoder *encoder);
-int64_t obs_encoder_send_off_offset_usec(const struct obs_encoder *encoder)
-{
-	return encoder->offset_usec;
-}
-
-void obs_encoder_send_off_set_offset_usec(struct obs_encoder *encoder, int64_t offset_usec);
-void obs_encoder_send_off_set_offset_usec(struct obs_encoder *encoder, int64_t offset_usec)
-{
-	encoder->offset_usec = offset_usec;
-}
-
-/* The array and its count, read only; *num is 0 when the array is NULL. */
-const struct encoder_packet_time *obs_encoder_send_off_times(const struct obs_encoder *encoder, size_t *num);
-const struct encoder_packet_time *obs_encoder_send_off_times(const struct obs_encoder *encoder, size_t *num)
-{
-	*num = encoder->encoder_packet_times.array ? encoder->encoder_packet_times.num : 0;
-	return encoder->encoder_packet_times.array;
-}
-
-/* Copies entry idx (< num) to *out and erases it from the array. */
-void obs_encoder_send_off_take_time(struct obs_encoder *encoder, size_t idx, struct encoder_packet_time *out);
-void obs_encoder_send_off_take_time(struct obs_encoder *encoder, size_t idx, struct encoder_packet_time *out)
-{
-	*out = encoder->encoder_packet_times.array[idx];
-	da_erase(encoder->encoder_packet_times, idx);
 }
 
 void obs_encoder_send_off_log_no_time(int64_t pts);
