@@ -994,7 +994,7 @@ unsafe extern "C" fn encoder_timebase_den(encoder: *const c_void) -> u32 {
     unsafe { (*encoder.cast::<Encoder>()).info.timebase_den }
 }
 
-/// The adapter `obs_encoder_interleave_info_framesize`, over a fixture's
+/// The frame size of `obs_encoder_audio_format_of`, over a fixture's
 /// encoder.
 ///
 /// # Safety

@@ -3,12 +3,12 @@
 /* Private adapters for the Rust receive_audio() (#6696), the raw-audio
  * callback of an audio encoder: the receive_audio and buffer_audio profiler
  * scopes, the call's copy of the packet (its timestamp and frames, and the
- * pause check on it), the encoder's planes, samplerate, blocksize, framesize
- * and framesize_bytes, the strong reference to a paired encoder, the encode
+ * pause check on it), the strong reference to a paired encoder, the encode
  * frame and do_encode() with no timestamp. Rust decides which are used and in
  * which order, and computes the start alignment, the sizes and the pts step.
- * The pairing and start times, and the audio buffers and pts, have their own
- * owners (obs-encoder-timing-fields.c.h, obs-encoder-frames-fields.c.h, #7706).
+ * The pairing and start times, the audio format, and the audio buffers and pts
+ * have their own owners (obs-encoder-timing-fields.c.h,
+ * obs-encoder-audio-format-fields.c.h, obs-encoder-frames-fields.c.h, #7706).
  * Hidden in libobs: not EXPORT. */
 
 static const char *obs_encoder_receive_audio_name = "receive_audio";
@@ -57,29 +57,11 @@ uint32_t obs_encoder_receive_audio_frames(const struct audio_data *audio)
 	return audio->frames;
 }
 
-size_t obs_encoder_receive_audio_planes(const struct obs_encoder *encoder);
-size_t obs_encoder_receive_audio_planes(const struct obs_encoder *encoder)
-{
-	return encoder->planes;
-}
-
-uint32_t obs_encoder_receive_audio_samplerate(const struct obs_encoder *encoder);
-uint32_t obs_encoder_receive_audio_samplerate(const struct obs_encoder *encoder)
-{
-	return encoder->samplerate;
-}
-
 /* audio-io hands encoders planar float. */
 bool obs_encoder_receive_audio_pause_check(struct obs_encoder *encoder, struct audio_data *audio, uint32_t samplerate);
 bool obs_encoder_receive_audio_pause_check(struct obs_encoder *encoder, struct audio_data *audio, uint32_t samplerate)
 {
 	return audio_pause_check(&encoder->pause, audio, samplerate, sizeof(float));
-}
-
-size_t obs_encoder_receive_audio_blocksize(const struct obs_encoder *encoder);
-size_t obs_encoder_receive_audio_blocksize(const struct obs_encoder *encoder)
-{
-	return encoder->blocksize;
 }
 
 /* A strong reference to a paired encoder, or NULL when it is gone. */
@@ -96,22 +78,10 @@ void obs_encoder_receive_audio_paired_release(struct obs_encoder *paired)
 	obs_encoder_release(paired);
 }
 
-size_t obs_encoder_receive_audio_framesize_bytes(const struct obs_encoder *encoder);
-size_t obs_encoder_receive_audio_framesize_bytes(const struct obs_encoder *encoder)
-{
-	return encoder->framesize_bytes;
-}
-
 void obs_encoder_receive_audio_frame_zero(struct encoder_frame *enc_frame);
 void obs_encoder_receive_audio_frame_zero(struct encoder_frame *enc_frame)
 {
 	memset(enc_frame, 0, sizeof(struct encoder_frame));
-}
-
-size_t obs_encoder_receive_audio_framesize(const struct obs_encoder *encoder);
-size_t obs_encoder_receive_audio_framesize(const struct obs_encoder *encoder)
-{
-	return encoder->framesize;
 }
 
 void obs_encoder_receive_audio_frame_set(struct encoder_frame *enc_frame, uint32_t frames, int64_t pts);

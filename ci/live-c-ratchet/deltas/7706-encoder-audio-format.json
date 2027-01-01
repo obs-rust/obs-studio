@@ -1,0 +1,11 @@
+{
+  "reason": "one adapter says where an encoder's audio format is; the accessors of its four users go",
+  "areas": {
+    "core": {
+      "accessor": {
+        "files": 1,
+        "lines": -22
+      }
+    }
+  }
+}

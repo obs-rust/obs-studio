@@ -9,9 +9,10 @@
 //! layout. `struct obs_encoder_interleave_info` is returned by value, the
 //! group pointer as it is (NULL without a group).
 use core::ffi::c_void;
-use core::ptr;
+use core::ptr::{self, NonNull};
 
 use crate::encoder_interleave_info::{Handle, Host};
+use obs_core::ffi::encoder_audio_format::EncoderAudioFormat;
 
 /// `struct obs_encoder_interleave_info` (`obs-internal.h`).
 #[repr(C)]
@@ -28,11 +29,10 @@ pub struct obs_encoder_interleave_info {
 unsafe extern "C" {
     fn obs_encoder_interleave_info_timebase_num(encoder: *const c_void) -> u32;
     fn obs_encoder_interleave_info_timebase_den(encoder: *const c_void) -> u32;
-    fn obs_encoder_interleave_info_framesize(encoder: *const c_void) -> usize;
     fn obs_encoder_interleave_info_group(encoder: *const c_void) -> *mut c_void;
 }
 
-/// The real libobs: the four private readers, with handles as C pointers
+/// The real libobs: the private readers and the format's owner, with handles as C pointers
 /// (0 is NULL).
 struct LibobsHost;
 
@@ -47,7 +47,12 @@ impl Host for LibobsHost {
     }
     fn framesize(&self, encoder: Handle) -> usize {
         // SAFETY: as in `timebase_num`.
-        unsafe { obs_encoder_interleave_info_framesize(ptr::with_exposed_provenance(encoder)) }
+        unsafe {
+            EncoderAudioFormat::of(NonNull::new_unchecked(ptr::with_exposed_provenance_mut(
+                encoder,
+            )))
+        }
+        .frame_size()
     }
     fn group(&self, encoder: Handle) -> Handle {
         // SAFETY: as in `timebase_num`; NULL comes back as 0.

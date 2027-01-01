@@ -19,6 +19,7 @@
  * unrelated test; keep them declarations only. */
 #define _NO_CRT_STDIO_INLINE
 #include "libobs/build/libobs.pch.h"
+#include "encoder_audio_format.h"
 
 #include <stddef.h>
 #include <stdint.h>
@@ -26,7 +27,8 @@
 
 #define EI_TRACE 16
 #define EI_SECOND 0x01
-/* The reads the candidate must make: the four adapters, once each, in the
+/* The reads the candidate must make: the three adapters and the owner of the
+ * audio format (F), once each, in the
  * original's initializer order. The original reads the fields directly, so
  * its own trace is empty. */
 #define EI_EXPECTED_READS "NDFG"
@@ -70,11 +72,9 @@ struct obs_encoder_interleave_info oracle_obs_encoder_interleave_info(const obs_
  * wrappers below can record and forward. */
 #define obs_encoder_interleave_info_timebase_num ei_adapter_timebase_num
 #define obs_encoder_interleave_info_timebase_den ei_adapter_timebase_den
-#define obs_encoder_interleave_info_framesize ei_adapter_framesize
 #define obs_encoder_interleave_info_group ei_adapter_group
 #include "encoder_interleave_info_fields.inc"
 #undef obs_encoder_interleave_info_group
-#undef obs_encoder_interleave_info_framesize
 #undef obs_encoder_interleave_info_timebase_den
 #undef obs_encoder_interleave_info_timebase_num
 
@@ -106,6 +106,22 @@ static bool ei_own(const struct obs_encoder *encoder)
 	return encoder == &ei_encoders[0] || encoder == &ei_encoders[1];
 }
 
+/* The lookup of the audio format: recorded for an encoder of this fixture, whose
+ * real fields are then read; for a foreign one, its frame size alone. */
+static bool ei_audio_format(obs_encoder_t *encoder, struct obs_encoder_audio_format *format)
+{
+	static _Thread_local size_t framesize;
+	if (ei_own(encoder)) {
+		ei_event('F');
+		return false;
+	}
+	if (!ei_foreign_framesize)
+		return false;
+	framesize = ei_foreign_framesize(encoder);
+	format->framesize = &framesize;
+	return true;
+}
+
 /* Arm both fixture encoders: the four fields from the case, unrelated state
  * set, so a read through the wrong member or a write shows; the trace
  * cleared and the queried encoder selected. */
@@ -127,6 +143,7 @@ static void ei_reset(const struct ei_case *c)
 	ei_selected = (c->flags & EI_SECOND) ? 1 : 0;
 	ei_trace_len = 0;
 	ei_trace[0] = '\0';
+	oracle_encoder_audio_format_set_hook(ei_audio_format);
 }
 
 static void ei_run(ei_query_fn query, const struct ei_case *c, struct ei_result *out)
@@ -201,6 +218,7 @@ void oracle_encoder_interleave_info_foreign(ei_foreign_u32_fn timebase_num, ei_f
 	ei_foreign_num = timebase_num;
 	ei_foreign_den = timebase_den;
 	ei_foreign_framesize = framesize;
+	oracle_encoder_audio_format_set_hook(ei_audio_format);
 	ei_foreign_group = group;
 }
 
@@ -224,14 +242,11 @@ uint32_t obs_encoder_interleave_info_timebase_den(const struct obs_encoder *enco
 	return ei_adapter_timebase_den(encoder);
 }
 
-size_t obs_encoder_interleave_info_framesize(const struct obs_encoder *encoder);
-size_t obs_encoder_interleave_info_framesize(const struct obs_encoder *encoder)
+/* The frame size as the Rust shim reads it, for the mutants. */
+size_t oracle_encoder_interleave_info_framesize(struct obs_encoder *encoder);
+size_t oracle_encoder_interleave_info_framesize(struct obs_encoder *encoder)
 {
-	if (!ei_own(encoder) && ei_foreign_framesize)
-		return ei_foreign_framesize(encoder);
-	if (ei_own(encoder))
-		ei_event('F');
-	return ei_adapter_framesize(encoder);
+	return *obs_encoder_audio_format_of(encoder).framesize;
 }
 
 struct obs_encoder_group *obs_encoder_interleave_info_group(const struct obs_encoder *encoder);
@@ -262,7 +277,7 @@ bool oracle_encoder_interleave_info_adapters(void)
 	encoder = &ei_encoders[1];
 	ok = obs_encoder_interleave_info_timebase_num(encoder) == 0xdeadbeefu &&
 	     obs_encoder_interleave_info_timebase_den(encoder) == 0xfeedfaceu &&
-	     obs_encoder_interleave_info_framesize(encoder) == (size_t)0xf0f0f0f0u &&
+	     oracle_encoder_interleave_info_framesize(&ei_encoders[1]) == (size_t)0xf0f0f0f0u &&
 	     obs_encoder_interleave_info_group(encoder) == &ei_groups[1];
 	ok = ok && strcmp(ei_trace, EI_EXPECTED_READS) == 0;
 	ok = ok && memcmp(before, ei_encoders, sizeof(ei_encoders)) == 0;

@@ -1,25 +1,31 @@
 //! Private C view adapter. Storage stays allocated with libobs bmalloc/bfree.
 use crate::encoder_audio_buffers::{self as core, Host};
+use obs_core::ffi::encoder_audio_format::EncoderAudioFormat;
 use obs_util::ffi::{
     darray::{bfree, bmalloc},
     deque::{deque, deque_free},
 };
-use std::ffi::c_void;
+use std::{ffi::c_void, ptr::NonNull};
 
 /// Borrowed pointers into the real private C encoder, valid for one call.
 #[repr(C)]
 pub struct View {
     pub input: *mut deque,
     pub output: *mut *mut u8,
-    pub rate: *mut u32,
-    pub planes: *mut usize,
-    pub blocksize: *mut usize,
-    pub frames: *mut usize,
-    pub bytes: *mut usize,
+    pub encoder: NonNull<c_void>,
     pub frame_size: Option<unsafe extern "C" fn(*mut c_void) -> usize>,
     pub context: *mut c_void,
 }
-struct Borrowed<'a>(&'a mut View);
+struct Borrowed<'a>(&'a mut View, EncoderAudioFormat);
+impl<'a> Borrowed<'a> {
+    /// # Safety
+    /// `view` exclusively borrows a live encoder, whose setup this thread runs.
+    unsafe fn new(view: &'a mut View) -> Self {
+        // SAFETY: the caller's promise.
+        let format = unsafe { EncoderAudioFormat::of(view.encoder) };
+        Self(view, format)
+    }
+}
 impl Host for Borrowed<'_> {
     fn free_plane(&mut self, plane: usize) {
         // SAFETY: the C caller lends MAX_AV_PLANES initialized slots exclusively.
@@ -37,35 +43,23 @@ impl Host for Borrowed<'_> {
         }
     }
     fn planes(&self) -> usize {
-        // SAFETY: the planes pointer borrows the live encoder field.
-        unsafe { *self.0.planes }
+        self.1.planes()
     }
     fn bytes(&self) -> usize {
-        // SAFETY: the bytes pointer borrows the live encoder field.
-        unsafe { *self.0.bytes }
+        self.1.frame_bytes()
     }
     fn set_format(&mut self, rate: u32, planes: usize, blocksize: usize) {
-        // SAFETY: these distinct fields are writable for this exclusive call.
-        unsafe {
-            *self.0.rate = rate;
-            *self.0.planes = planes;
-            *self.0.blocksize = blocksize;
-        }
+        self.1.set_input(rate, planes, blocksize);
     }
     fn frame_size(&mut self) -> usize {
         // SAFETY: C supplies the encoder's valid callback and original context.
         unsafe { (self.0.frame_size.unwrap_unchecked())(self.0.context) }
     }
     fn blocksize(&self) -> usize {
-        // SAFETY: the blocksize pointer borrows the live encoder field.
-        unsafe { *self.0.blocksize }
+        self.1.block_size()
     }
     fn set_frame_size(&mut self, frames: usize, bytes: usize) {
-        // SAFETY: both pointers borrow distinct writable encoder fields.
-        unsafe {
-            *self.0.frames = frames;
-            *self.0.bytes = bytes;
-        }
+        self.1.set_frame(frames, bytes);
     }
 }
 /// Release all audio slots.
@@ -75,7 +69,7 @@ impl Host for Borrowed<'_> {
 pub unsafe extern "C" fn obs_encoder_audio_buffers_free(view: *mut View) {
     crate::ffi::audio_encoder_worker::reap_pending_joins();
     // SAFETY: caller guarantees a valid exclusive view.
-    core::free(&mut Borrowed(unsafe { &mut *view }));
+    core::free(&mut unsafe { Borrowed::new(&mut *view) });
 }
 /// Reset output storage for the active planes.
 /// # Safety
@@ -83,7 +77,7 @@ pub unsafe extern "C" fn obs_encoder_audio_buffers_free(view: *mut View) {
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn obs_encoder_audio_buffers_reset(view: *mut View) {
     // SAFETY: caller guarantees a valid exclusive view.
-    core::reset(&mut Borrowed(unsafe { &mut *view }));
+    core::reset(&mut unsafe { Borrowed::new(&mut *view) });
 }
 /// Initialize from negotiated audio information.
 /// # Safety
@@ -96,5 +90,10 @@ pub unsafe extern "C" fn obs_encoder_audio_buffers_initialize(
     speakers: i32,
 ) {
     // SAFETY: caller guarantees a valid exclusive view.
-    core::initialize(&mut Borrowed(unsafe { &mut *view }), rate, format, speakers);
+    core::initialize(
+        &mut unsafe { Borrowed::new(&mut *view) },
+        rate,
+        format,
+        speakers,
+    );
 }

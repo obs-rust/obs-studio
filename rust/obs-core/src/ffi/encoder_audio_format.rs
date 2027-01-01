@@ -46,40 +46,54 @@ impl EncoderAudioFormat {
     /// `samplerate`: samples per second.
     #[must_use]
     pub fn sample_rate(&self) -> u32 {
-        todo!()
+        // SAFETY: a field of the live encoder, which no thread writes now.
+        unsafe { *self.0.samplerate }
     }
 
     /// `planes`: how many planes carry audio.
     #[must_use]
     pub fn planes(&self) -> usize {
-        todo!()
+        // SAFETY: as in `sample_rate`.
+        unsafe { *self.0.planes }
     }
 
     /// `blocksize`: the bytes of one sample in a plane.
     #[must_use]
     pub fn block_size(&self) -> usize {
-        todo!()
+        // SAFETY: as in `sample_rate`.
+        unsafe { *self.0.blocksize }
     }
 
     /// `framesize`: the samples of one frame.
     #[must_use]
     pub fn frame_size(&self) -> usize {
-        todo!()
+        // SAFETY: as in `sample_rate`.
+        unsafe { *self.0.framesize }
     }
 
     /// `framesize_bytes`: the bytes of one frame in a plane.
     #[must_use]
     pub fn frame_bytes(&self) -> usize {
-        todo!()
+        // SAFETY: as in `sample_rate`.
+        unsafe { *self.0.framesize_bytes }
     }
 
     /// Stores what the audio output delivers.
     pub fn set_input(&mut self, sample_rate: u32, planes: usize, block_size: usize) {
-        todo!()
+        // SAFETY: fields of the live encoder, which only the setup writes.
+        unsafe {
+            *self.0.samplerate = sample_rate;
+            *self.0.planes = planes;
+            *self.0.blocksize = block_size;
+        }
     }
 
     /// Stores how much the plugin takes at once.
     pub fn set_frame(&mut self, frame_size: usize, frame_bytes: usize) {
-        todo!()
+        // SAFETY: as in `set_input`.
+        unsafe {
+            *self.0.framesize = frame_size;
+            *self.0.framesize_bytes = frame_bytes;
+        }
     }
 }

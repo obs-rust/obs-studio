@@ -11,6 +11,7 @@ use crate::ffi::encoder_receive_audio::receive_audio;
 use ::core::ffi::{c_int, c_void};
 use ::core::ptr;
 use ::core::ptr::NonNull;
+use obs_core::ffi::encoder_audio_format::EncoderAudioFormat;
 use obs_core::ffi::encoder_group::{EncoderGroup, group_of};
 use obs_media_io::ffi::audio_io::{audio_data, audio_output_callback_t};
 use obs_media_io::ffi::audio_output::AudioOutput;
@@ -32,8 +33,6 @@ unsafe extern "C" {
     fn obs_encoder_add_connection_entry_frame_rate_divisor(encoder: *const c_void) -> u32;
     fn obs_encoder_add_connection_entry_add_ready_group(encoder: *mut c_void);
     fn obs_encoder_add_connection_entry_set_active(encoder: *mut c_void);
-    fn obs_encoder_receive_audio_planes(encoder: *const c_void) -> usize;
-    fn obs_encoder_receive_audio_blocksize(encoder: *const c_void) -> usize;
     fn obs_encoder_audio_getters_fields(encoder: *const c_void) -> AudioFields;
     fn obs_get_audio() -> *mut c_void;
 }
@@ -78,8 +77,8 @@ impl Encoder for Live {
         // (non-encoder) observer callback registered, stay synchronous so
         // reverse-registration observer ordering is preserved.
         unsafe {
-            let planes = obs_encoder_receive_audio_planes(self.encoder);
-            let blocksize = obs_encoder_receive_audio_blocksize(self.encoder);
+            let format = EncoderAudioFormat::of(NonNull::new_unchecked(self.encoder));
+            let (planes, blocksize) = (format.planes(), format.block_size());
             if planes > 0 && blocksize > 0 {
                 let fields = obs_encoder_audio_getters_fields(self.encoder);
                 let media = fields.media.as_ref().copied().unwrap_or(ptr::null_mut());

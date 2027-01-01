@@ -32,8 +32,8 @@ impl Drop for Fixture {
 }
 #[test]
 fn real_header_layout() {
-    let mut c = [0; 12];
-    // SAFETY: C writes exactly twelve size_t values.
+    let mut c = [0; 8];
+    // SAFETY: C writes exactly eight size_t values.
     unsafe {
         oracle_encoder_buffers_layout(c.as_mut_ptr());
     }
@@ -44,11 +44,7 @@ fn real_header_layout() {
             align_of::<View>(),
             offset_of!(View, input),
             offset_of!(View, output),
-            offset_of!(View, rate),
-            offset_of!(View, planes),
-            offset_of!(View, blocksize),
-            offset_of!(View, frames),
-            offset_of!(View, bytes),
+            offset_of!(View, encoder),
             offset_of!(View, frame_size),
             offset_of!(View, context),
             8

@@ -3644,11 +3644,7 @@ struct obs_encoder_dimensions_fields obs_encoder_dimensions_fields(const obs_enc
 struct obs_encoder_audio_buffers_view {
 	struct deque *input;
 	uint8_t **output;
-	uint32_t *rate;
-	size_t *planes;
-	size_t *blocksize;
-	size_t *frames;
-	size_t *bytes;
+	struct obs_encoder *encoder;
 	size_t (*frame_size)(void *);
 	void *context;
 };
@@ -3661,8 +3657,6 @@ void obs_encoder_audio_buffers_initialize(struct obs_encoder_audio_buffers_view 
 struct obs_encoder_audio_getters_fields {
 	const enum obs_encoder_type *type;
 	void *const *media;
-	const uint32_t *rate;
-	const size_t *frame_size;
 	const size_t *mixer_index;
 	char *const *name;
 };
