@@ -116,6 +116,7 @@ mod encoder_callbacks;
 mod encoder_fps_override;
 mod encoder_frames;
 mod encoder_group;
+mod encoder_media;
 mod encoder_outputs;
 mod encoder_state;
 mod encoder_timebase;
