@@ -5,27 +5,27 @@
  * struct obs_core, struct obs_canvas and struct obs_core_video_mix directly.
  * The Rust side reaches the same fixture through the oracle_vmi_* step
  * exports, which call the same recording doubles, so both runs land in the
- * same log of effects and leave the same state behind: the two mutex marks,
+ * same log of effects and leave the same state behind: the mutex mark,
  * the video info built from the caller's info (and the local struct
  * video_output_info the matrix and the open read, compared by identity), the
  * mix lock, the one count read and the FPS share, the stored conversion flag
  * and the cleared activity flags, the matrix, the video output open and its
- * code, the encoder mutex, lifecycle mutex and teardown condition variable
- * with the scripted answers, the tearing-down reset, the graphics context,
+ * code, the encoder mutex and the GPU encoders' teardown gate (#7707) with
+ * the scripted answers, the graphics context,
  * the conversion and mix textures, and every unwind label with the destroys,
- * marks, close and NULL write it runs.
+ * marks, close and NULL writes it runs.
  *
  * Every read of the core is traced (obs-> in the original, one obs token per
  * read), so the short-circuit of the FPS share is compared too: no main
  * canvas read when the mix list is empty. The fixture is calloc'd once per
- * thread; the mix's own mutexes and condition variable are never really
- * initialized (the doubles only answer and record), while the mix list's
+ * thread; the mix's own mutex and gate are never really created (the
+ * doubles only answer and record), while the mix list's
  * mutex is real and taken, so a lock left held or taken twice is visible
  * instead of deadlocking.
  *
  * Compared: the effect log of both runs, the returned mix (NULL or the
  * fixture's) and the state after the run (the mix's ovi, conversion flag,
- * three activity flags, tearing-down flag and video pointer, the main mix's
+ * three activity flags, gate and video pointer, the main mix's
  * frame rate, and whether the mix lock was left held).
  *
  * Excluded: a NULL allocation (the fixture's bzalloc always answers), an
@@ -38,7 +38,7 @@
 #include "libobs/build/libobs.pch.h"
 
 #define VMI_LOG 16384
-#define VMI_MESSAGES 7
+#define VMI_MESSAGES 6
 
 /* One initialization's script and the values it works on. */
 struct vmi_case {
@@ -46,10 +46,8 @@ struct vmi_case {
 	int32_t open;
 	/* pthread_mutex_init()'s answer for the encoder mutex. */
 	int32_t mutex_init;
-	/* pthread_mutex_init()'s answer for the lifecycle mutex. */
-	int32_t lifecycle_init;
-	/* pthread_cond_init()'s answer for the teardown condition variable. */
-	int32_t cond_init;
+	/* obs_gpu_encode_gate_create(): 0 answers a gate, anything else NULL. */
+	int32_t gate_create;
 	/* obs_init_gpu_conversion()'s answer. */
 	uint32_t gpu_conversion_ok;
 	/* obs_init_textures()'s answer. */
@@ -75,7 +73,8 @@ struct vmi_case {
 	uint32_t gpu_was_active;
 	uint32_t raw_was_active;
 	uint32_t was_active;
-	uint32_t tearing_down;
+	/* The mix already points at a (stale) gate. */
+	uint32_t gate_armed;
 	uint32_t video_armed;
 	uint32_t mix_gpu_conversion;
 	uint32_t mix_fps_num;
@@ -93,7 +92,8 @@ struct vmi_state {
 	uint32_t gpu_was_active;
 	uint32_t raw_was_active;
 	uint32_t was_active;
-	uint32_t gpu_encoder_tearing_down;
+	/* The gate, as the video pointer below. */
+	uint32_t gate;
 	/* 0 NULL, 1 the armed token, 2 the opened token, 3 anything else. */
 	uint32_t video;
 	uint32_t locked;
@@ -112,6 +112,8 @@ struct vmi_fixture {
 	uint64_t graphics_token;
 	uint64_t video_token;
 	uint64_t opened_token;
+	uint64_t gate_token;
+	uint64_t created_gate_token;
 	struct vmi_case c;
 	bool locked;
 	char log[VMI_LOG];
@@ -233,7 +235,6 @@ static struct obs_core *vmi_read_core(void)
 enum vmi_primitive {
 	VMI_PRIMITIVE_OTHER,
 	VMI_PRIMITIVE_ENCODER,
-	VMI_PRIMITIVE_LIFECYCLE,
 };
 
 static enum vmi_primitive vmi_mutex_kind(const pthread_mutex_t *mutex)
@@ -244,8 +245,6 @@ static enum vmi_primitive vmi_mutex_kind(const pthread_mutex_t *mutex)
 		return VMI_PRIMITIVE_OTHER;
 	if (mutex == &f->mix.gpu_encoder_mutex)
 		return VMI_PRIMITIVE_ENCODER;
-	if (mutex == &f->mix.gpu_encoder_lifecycle_mutex)
-		return VMI_PRIMITIVE_LIFECYCLE;
 	return VMI_PRIMITIVE_OTHER;
 }
 
@@ -254,8 +253,6 @@ static const char *vmi_mutex_kind_name(enum vmi_primitive kind)
 	switch (kind) {
 	case VMI_PRIMITIVE_ENCODER:
 		return "encoder";
-	case VMI_PRIMITIVE_LIFECYCLE:
-		return "lifecycle";
 	case VMI_PRIMITIVE_OTHER:
 		break;
 	}
@@ -286,8 +283,6 @@ static int vmi_mutex_init(pthread_mutex_t *mutex, const pthread_mutexattr_t *att
 
 	if (f && kind == VMI_PRIMITIVE_ENCODER)
 		answer = f->c.mutex_init;
-	else if (f && kind == VMI_PRIMITIVE_LIFECYCLE)
-		answer = f->c.lifecycle_init;
 
 	vmi_put("mutex_init");
 	vmi_kv("which", vmi_mutex_kind_name(kind));
@@ -304,31 +299,45 @@ static int vmi_mutex_destroy(pthread_mutex_t *mutex)
 	return 0;
 }
 
-static bool vmi_cond_is_mix(const pthread_cond_t *cond)
+/* 0 NULL, 1 the armed token, 2 the created token, 3 anything else. */
+static uint32_t vmi_gate_kind(const struct gpu_encode_gate *gate)
 {
 	struct vmi_fixture *f = vmi_f();
 
-	return f && cond == &f->mix.gpu_encoder_teardown_cond;
+	if (gate == NULL)
+		return 0u;
+	if (f && gate == (const struct gpu_encode_gate *)(const void *)&f->gate_token)
+		return 1u;
+	if (f && gate == (const struct gpu_encode_gate *)(const void *)&f->created_gate_token)
+		return 2u;
+	return 3u;
 }
 
-static int vmi_cond_init(pthread_cond_t *cond, const pthread_condattr_t *attr)
+static const char *vmi_gate_name(const struct gpu_encode_gate *gate)
+{
+	static const char *const names[] = {"null", "armed", "created", "?"};
+
+	return names[vmi_gate_kind(gate)];
+}
+
+/* The gate is never really created: the scripted answer is the whole
+ * effect, and the destroy only records. */
+static struct gpu_encode_gate *vmi_gate_create(void)
 {
 	struct vmi_fixture *f = vmi_f();
-	int answer = f ? f->c.cond_init : 0;
+	struct gpu_encode_gate *gate = NULL;
 
-	vmi_put("cond_init");
-	vmi_kv("cond", vmi_cond_is_mix(cond) ? "same" : "other");
-	vmi_kv("attr", attr == NULL ? "null" : "set");
-	vmi_kvi("ret", answer);
-	return answer;
+	if (f && f->c.gate_create == 0)
+		gate = (struct gpu_encode_gate *)(void *)&f->created_gate_token;
+	vmi_put("gate_create");
+	vmi_kv("ret", vmi_gate_name(gate));
+	return gate;
 }
 
-static int vmi_cond_destroy(pthread_cond_t *cond)
+static void vmi_gate_destroy(struct gpu_encode_gate *gate)
 {
-	vmi_put("cond_destroy");
-	vmi_kv("cond", vmi_cond_is_mix(cond) ? "same" : "other");
-	vmi_kvi("ret", 0);
-	return 0;
+	vmi_put("gate_destroy");
+	vmi_kv("gate", vmi_gate_name(gate));
 }
 
 /* The mix list's mutex is the one real lock: a second take and a release
@@ -531,6 +540,8 @@ static void vmi_bfree(void *ptr)
 #define obs_free_render_textures vmi_free_render_textures
 #define blog vmi_blog
 #define pthread_mutex_init_value vmi_mutex_init_value
+#define obs_gpu_encode_gate_create vmi_gate_create
+#define obs_gpu_encode_gate_destroy vmi_gate_destroy
 /* Every read of the core's global (`obs->...`) is recorded: the helper
  * answers the fixture's core and puts one `obs` token. */
 #define obs vmi_read_core()
@@ -540,20 +551,14 @@ static void vmi_bfree(void *ptr)
 #pragma push_macro("pthread_mutex_destroy")
 #pragma push_macro("pthread_mutex_lock")
 #pragma push_macro("pthread_mutex_unlock")
-#pragma push_macro("pthread_cond_init")
-#pragma push_macro("pthread_cond_destroy")
 #undef pthread_mutex_init
 #undef pthread_mutex_destroy
 #undef pthread_mutex_lock
 #undef pthread_mutex_unlock
-#undef pthread_cond_init
-#undef pthread_cond_destroy
 #define pthread_mutex_init vmi_mutex_init
 #define pthread_mutex_destroy vmi_mutex_destroy
 #define pthread_mutex_lock vmi_lock
 #define pthread_mutex_unlock vmi_unlock
-#define pthread_cond_init vmi_cond_init
-#define pthread_cond_destroy vmi_cond_destroy
 
 /* The precompiled header above has already read obs-internal.h, so the
  * include below declares nothing: the renamed definition needs its own
@@ -571,18 +576,16 @@ struct obs_core_video_mix *oracle_obs_create_video_mix(struct obs_video_info *ov
 
 #undef obs
 #undef obs_create_video_mix
-#undef pthread_cond_destroy
-#undef pthread_cond_init
 #undef pthread_mutex_unlock
 #undef pthread_mutex_lock
 #undef pthread_mutex_destroy
 #undef pthread_mutex_init
-#pragma pop_macro("pthread_cond_destroy")
-#pragma pop_macro("pthread_cond_init")
 #pragma pop_macro("pthread_mutex_unlock")
 #pragma pop_macro("pthread_mutex_lock")
 #pragma pop_macro("pthread_mutex_destroy")
 #pragma pop_macro("pthread_mutex_init")
+#undef obs_gpu_encode_gate_destroy
+#undef obs_gpu_encode_gate_create
 #undef pthread_mutex_init_value
 #undef blog
 #undef obs_free_render_textures
@@ -608,7 +611,6 @@ const struct obs_video_info *oracle_vmi_info(void);
 void *oracle_vmi_mix_ptr(void);
 void *oracle_vmi_create_c(void);
 void oracle_vmi_mark_encoder(void *mix);
-void oracle_vmi_mark_lifecycle(void *mix);
 void oracle_vmi_make_video_info(void *ovi);
 void oracle_vmi_copy_ovi(void *mix, void *ovi);
 void oracle_vmi_lock_mixes(void);
@@ -620,16 +622,13 @@ void oracle_vmi_clear_activity(void *mix);
 void oracle_vmi_set_video_matrix(void *mix);
 int32_t oracle_vmi_open_video_output(void *mix);
 bool oracle_vmi_init_gpu_encoder_mutex(void *mix);
-bool oracle_vmi_init_gpu_encoder_lifecycle_mutex(void *mix);
-bool oracle_vmi_init_gpu_encoder_teardown_cond(void *mix);
-void oracle_vmi_clear_tearing_down(void *mix);
+bool oracle_vmi_create_gpu_encode_gate(void *mix);
 void oracle_vmi_enter_graphics(void);
 void oracle_vmi_leave_graphics(void);
 bool oracle_vmi_init_gpu_conversion(void *mix);
 bool oracle_vmi_init_textures(void *mix);
 void oracle_vmi_free_render_textures(void *mix);
-void oracle_vmi_destroy_gpu_encoder_teardown_cond(void *mix);
-void oracle_vmi_destroy_gpu_encoder_lifecycle_mutex(void *mix);
+void oracle_vmi_destroy_gpu_encode_gate(void *mix);
 void oracle_vmi_destroy_gpu_encoder_mutex(void *mix);
 void oracle_vmi_close_video_output(void *mix);
 void oracle_vmi_log(int32_t which);
@@ -678,7 +677,7 @@ void oracle_vmi_arm(const struct vmi_case *c)
 	f->mix.gpu_was_active = c->gpu_was_active != 0;
 	f->mix.raw_was_active = c->raw_was_active != 0;
 	f->mix.was_active = c->was_active != 0;
-	f->mix.gpu_encoder_tearing_down = c->tearing_down != 0;
+	f->mix.gpu_encode_gate = c->gate_armed ? (struct gpu_encode_gate *)(void *)&f->gate_token : NULL;
 	f->mix.video = c->video_armed ? (video_t *)(void *)&f->video_token : NULL;
 	f->mix.gpu_conversion = c->mix_gpu_conversion != 0;
 	f->mix.ovi.fps_num = c->mix_fps_num;
@@ -735,7 +734,7 @@ void oracle_vmi_state(struct vmi_state *out)
 	out->gpu_was_active = f->mix.gpu_was_active ? 1u : 0u;
 	out->raw_was_active = f->mix.raw_was_active ? 1u : 0u;
 	out->was_active = f->mix.was_active ? 1u : 0u;
-	out->gpu_encoder_tearing_down = f->mix.gpu_encoder_tearing_down ? 1u : 0u;
+	out->gate = vmi_gate_kind(f->mix.gpu_encode_gate);
 	if (f->mix.video == NULL)
 		out->video = 0u;
 	else if (f->mix.video == (video_t *)(void *)&f->video_token)
@@ -790,13 +789,6 @@ void oracle_vmi_mark_encoder(void *mix)
 	struct obs_core_video_mix *video = (struct obs_core_video_mix *)mix;
 
 	vmi_mutex_init_value(&video->gpu_encoder_mutex);
-}
-
-void oracle_vmi_mark_lifecycle(void *mix)
-{
-	struct obs_core_video_mix *video = (struct obs_core_video_mix *)mix;
-
-	vmi_mutex_init_value(&video->gpu_encoder_lifecycle_mutex);
 }
 
 void oracle_vmi_make_video_info(void *ovi)
@@ -894,25 +886,12 @@ bool oracle_vmi_init_gpu_encoder_mutex(void *mix)
 	return vmi_mutex_init(&video->gpu_encoder_mutex, NULL) == 0;
 }
 
-bool oracle_vmi_init_gpu_encoder_lifecycle_mutex(void *mix)
+bool oracle_vmi_create_gpu_encode_gate(void *mix)
 {
 	struct obs_core_video_mix *video = (struct obs_core_video_mix *)mix;
 
-	return vmi_mutex_init(&video->gpu_encoder_lifecycle_mutex, NULL) == 0;
-}
-
-bool oracle_vmi_init_gpu_encoder_teardown_cond(void *mix)
-{
-	struct obs_core_video_mix *video = (struct obs_core_video_mix *)mix;
-
-	return vmi_cond_init(&video->gpu_encoder_teardown_cond, NULL) == 0;
-}
-
-void oracle_vmi_clear_tearing_down(void *mix)
-{
-	struct obs_core_video_mix *video = (struct obs_core_video_mix *)mix;
-
-	video->gpu_encoder_tearing_down = false;
+	video->gpu_encode_gate = vmi_gate_create();
+	return video->gpu_encode_gate != NULL;
 }
 
 void oracle_vmi_enter_graphics(void)
@@ -943,18 +922,12 @@ void oracle_vmi_free_render_textures(void *mix)
 	vmi_free_render_textures((struct obs_core_video_mix *)mix);
 }
 
-void oracle_vmi_destroy_gpu_encoder_teardown_cond(void *mix)
+void oracle_vmi_destroy_gpu_encode_gate(void *mix)
 {
 	struct obs_core_video_mix *video = (struct obs_core_video_mix *)mix;
 
-	vmi_cond_destroy(&video->gpu_encoder_teardown_cond);
-}
-
-void oracle_vmi_destroy_gpu_encoder_lifecycle_mutex(void *mix)
-{
-	struct obs_core_video_mix *video = (struct obs_core_video_mix *)mix;
-
-	vmi_mutex_destroy(&video->gpu_encoder_lifecycle_mutex);
+	vmi_gate_destroy(video->gpu_encode_gate);
+	video->gpu_encode_gate = NULL;
 }
 
 void oracle_vmi_destroy_gpu_encoder_mutex(void *mix)
@@ -972,13 +945,12 @@ void oracle_vmi_close_video_output(void *mix)
 	video->video = NULL;
 }
 
-/* The module's seven log lines, in the C's order. */
+/* The module's six log lines, in the C's order. */
 static const char *const vmi_messages[VMI_MESSAGES] = {
 	"Invalid video parameters specified",
 	"Could not open video output",
 	"Could not initialize GPU encoder mutex",
-	"Could not initialize GPU encoder lifecycle mutex",
-	"Could not initialize GPU encoder teardown condition variable",
+	"Could not initialize GPU encoder teardown gate",
 	"Could not initialize GPU video conversion textures",
 	"Could not initialize video mix textures",
 };

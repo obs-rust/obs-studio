@@ -1,0 +1,14 @@
+# obs-video-gpu-encode-gate.c.h: a mix's GPU encoder starts and stops take
+# it, and its init and free make and destroy it, inside libobs; declared in
+# obs-internal.h without EXPORT, so the shims stay hidden (#7707).
+obs_gpu_encode_gate_create
+obs_gpu_encode_gate_destroy
+obs_gpu_encode_gate_lock
+obs_gpu_encode_gate_unlock
+obs_gpu_encode_gate_wait
+obs_gpu_encode_gate_wake
+obs_gpu_encode_gate_tearing_down
+obs_gpu_encode_gate_set_tearing_down
+obs_gpu_encode_gate_add_waiter
+obs_gpu_encode_gate_remove_waiter
+obs_gpu_encode_gate_has_waiters

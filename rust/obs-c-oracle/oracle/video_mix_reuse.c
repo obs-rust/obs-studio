@@ -158,7 +158,7 @@ static void vmr_arm(const struct vmr_case *c)
 		mix->using_p010_tex = true;
 		mix->encoder_only_mix = true;
 		mix->mix_audio = true;
-		mix->gpu_encoder_tearing_down = true;
+		mix->gpu_encode_gate = (struct gpu_encode_gate *)(void *)&vmr_token;
 		mix->gpu_encode_pending_posts = 0x5A5A;
 	}
 	for (size_t i = 0; i < count; i++)
@@ -187,7 +187,8 @@ static bool vmr_sentinel_ok(size_t index)
 	       mix->ovi.base_height == vmr_armed_base_height[index] &&
 	       (mix->texture_rendered ? (uint8_t)1u : (uint8_t)0u) == vmr_armed_rendered[index] &&
 	       mix->video == (video_t *)(void *)&vmr_token && mix->gpu_conversion && mix->using_nv12_tex &&
-	       mix->using_p010_tex && mix->encoder_only_mix && mix->mix_audio && mix->gpu_encoder_tearing_down &&
+	       mix->using_p010_tex && mix->encoder_only_mix && mix->mix_audio &&
+	       mix->gpu_encode_gate == (struct gpu_encode_gate *)(void *)&vmr_token &&
 	       mix->gpu_encode_pending_posts == 0x5A5A;
 }
 

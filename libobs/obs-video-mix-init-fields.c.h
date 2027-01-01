@@ -1,23 +1,17 @@
 #include "libobs/build/libobs.pch.h"
 
 /* Private adapters for the Rust obs_create_video_mix() (#7097): the mix's
- * fields, the local video_output_info and the seven log lines stay C while the
+ * fields, the local video_output_info and the six log lines stay C while the
  * order, the gates and the unwind labels are the Rust safe core's
- * (obs-core::video_mix_init). The C reference (obs-video-mix-init.c.h) stays
- * unmodified. The mix lock, the render textures, the graphics context, the
- * mix's close and free and the tearing-down flag reuse the adapters of
- * obs-video-free-fields.c.h and obs-gpu-encode-start-stop-fields.c.h. */
+ * (obs-core::video_mix_init). The C reference (obs-video-mix-init.c.h) keeps
+ * the original order. The mix lock, the render textures, the graphics context, the
+ * mix's close and free reuse the adapters of obs-video-free-fields.c.h; the
+ * teardown gate is Rust's (#7707). */
 
 void obs_video_mix_init_mark_gpu_encoder_mutex(struct obs_core_video_mix *video);
 void obs_video_mix_init_mark_gpu_encoder_mutex(struct obs_core_video_mix *video)
 {
 	pthread_mutex_init_value(&video->gpu_encoder_mutex);
-}
-
-void obs_video_mix_init_mark_gpu_encoder_lifecycle_mutex(struct obs_core_video_mix *video);
-void obs_video_mix_init_mark_gpu_encoder_lifecycle_mutex(struct obs_core_video_mix *video)
-{
-	pthread_mutex_init_value(&video->gpu_encoder_lifecycle_mutex);
 }
 
 void obs_video_mix_init_copy_ovi(struct obs_core_video_mix *video, const struct obs_video_info *ovi);
@@ -63,28 +57,18 @@ bool obs_video_mix_init_gpu_encoder_mutex_init(struct obs_core_video_mix *video)
 	return pthread_mutex_init(&video->gpu_encoder_mutex, NULL) == 0;
 }
 
-bool obs_video_mix_init_gpu_encoder_lifecycle_mutex_init(struct obs_core_video_mix *video);
-bool obs_video_mix_init_gpu_encoder_lifecycle_mutex_init(struct obs_core_video_mix *video)
+bool obs_video_mix_init_gpu_encode_gate_create(struct obs_core_video_mix *video);
+bool obs_video_mix_init_gpu_encode_gate_create(struct obs_core_video_mix *video)
 {
-	return pthread_mutex_init(&video->gpu_encoder_lifecycle_mutex, NULL) == 0;
+	video->gpu_encode_gate = obs_gpu_encode_gate_create();
+	return video->gpu_encode_gate != NULL;
 }
 
-bool obs_video_mix_init_gpu_encoder_teardown_cond_init(struct obs_core_video_mix *video);
-bool obs_video_mix_init_gpu_encoder_teardown_cond_init(struct obs_core_video_mix *video)
+void obs_video_mix_init_destroy_gpu_encode_gate(struct obs_core_video_mix *video);
+void obs_video_mix_init_destroy_gpu_encode_gate(struct obs_core_video_mix *video)
 {
-	return pthread_cond_init(&video->gpu_encoder_teardown_cond, NULL) == 0;
-}
-
-void obs_video_mix_init_destroy_gpu_encoder_teardown_cond(struct obs_core_video_mix *video);
-void obs_video_mix_init_destroy_gpu_encoder_teardown_cond(struct obs_core_video_mix *video)
-{
-	pthread_cond_destroy(&video->gpu_encoder_teardown_cond);
-}
-
-void obs_video_mix_init_destroy_gpu_encoder_lifecycle_mutex(struct obs_core_video_mix *video);
-void obs_video_mix_init_destroy_gpu_encoder_lifecycle_mutex(struct obs_core_video_mix *video)
-{
-	pthread_mutex_destroy(&video->gpu_encoder_lifecycle_mutex);
+	obs_gpu_encode_gate_destroy(video->gpu_encode_gate);
+	video->gpu_encode_gate = NULL;
 }
 
 void obs_video_mix_init_destroy_gpu_encoder_mutex(struct obs_core_video_mix *video);
@@ -111,16 +95,10 @@ void obs_video_mix_init_log_gpu_encoder_mutex_failed(void)
 	blog(LOG_ERROR, "Could not initialize GPU encoder mutex");
 }
 
-void obs_video_mix_init_log_gpu_encoder_lifecycle_mutex_failed(void);
-void obs_video_mix_init_log_gpu_encoder_lifecycle_mutex_failed(void)
+void obs_video_mix_init_log_gpu_encode_gate_failed(void);
+void obs_video_mix_init_log_gpu_encode_gate_failed(void)
 {
-	blog(LOG_ERROR, "Could not initialize GPU encoder lifecycle mutex");
-}
-
-void obs_video_mix_init_log_gpu_encoder_teardown_cond_failed(void);
-void obs_video_mix_init_log_gpu_encoder_teardown_cond_failed(void)
-{
-	blog(LOG_ERROR, "Could not initialize GPU encoder teardown condition variable");
+	blog(LOG_ERROR, "Could not initialize GPU encoder teardown gate");
 }
 
 void obs_video_mix_init_log_gpu_conversion_textures_failed(void);

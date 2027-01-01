@@ -44,23 +44,19 @@ impl Seam {
 
 unsafe extern "C" {
     fn obs_video_mix_init_mark_gpu_encoder_mutex(mix: *mut c_void);
-    fn obs_video_mix_init_mark_gpu_encoder_lifecycle_mutex(mix: *mut c_void);
     fn obs_video_mix_init_copy_ovi(mix: *mut c_void, ovi: *const obs_video_info);
     fn obs_video_mix_init_share_main_fps(mix: *mut c_void);
     fn obs_video_mix_init_set_gpu_conversion(mix: *mut c_void, ovi: *const obs_video_info) -> bool;
     fn obs_video_mix_init_clear_activity(mix: *mut c_void);
     fn obs_video_mix_init_open_video_output(mix: *mut c_void, info: *mut OutputInfo) -> c_int;
     fn obs_video_mix_init_gpu_encoder_mutex_init(mix: *mut c_void) -> bool;
-    fn obs_video_mix_init_gpu_encoder_lifecycle_mutex_init(mix: *mut c_void) -> bool;
-    fn obs_video_mix_init_gpu_encoder_teardown_cond_init(mix: *mut c_void) -> bool;
-    fn obs_video_mix_init_destroy_gpu_encoder_teardown_cond(mix: *mut c_void);
-    fn obs_video_mix_init_destroy_gpu_encoder_lifecycle_mutex(mix: *mut c_void);
+    fn obs_video_mix_init_gpu_encode_gate_create(mix: *mut c_void) -> bool;
+    fn obs_video_mix_init_destroy_gpu_encode_gate(mix: *mut c_void);
     fn obs_video_mix_init_destroy_gpu_encoder_mutex(mix: *mut c_void);
     fn obs_video_mix_init_log_invalid_video_parameters();
     fn obs_video_mix_init_log_video_output_open_failed();
     fn obs_video_mix_init_log_gpu_encoder_mutex_failed();
-    fn obs_video_mix_init_log_gpu_encoder_lifecycle_mutex_failed();
-    fn obs_video_mix_init_log_gpu_encoder_teardown_cond_failed();
+    fn obs_video_mix_init_log_gpu_encode_gate_failed();
     fn obs_video_mix_init_log_gpu_conversion_textures_failed();
     fn obs_video_mix_init_log_video_mix_textures_failed();
     fn obs_video_mix_init_alloc_mix() -> *mut c_void;
@@ -73,7 +69,6 @@ unsafe extern "C" {
     fn obs_video_free_mix_free(mix: *mut c_void);
     fn obs_video_free_graphics_enter();
     fn obs_video_free_graphics_leave();
-    fn obs_gpu_encode_set_tearing_down(mix: *mut c_void, tearing_down: bool);
 }
 
 impl Host for Seam {
@@ -83,10 +78,6 @@ impl Host for Seam {
     fn mark_gpu_encoder_mutex(&mut self, mix: Self::Mix) {
         // SAFETY: `mix` is the live mix being initialized.
         unsafe { obs_video_mix_init_mark_gpu_encoder_mutex(mix) };
-    }
-    fn mark_gpu_encoder_lifecycle_mutex(&mut self, mix: Self::Mix) {
-        // SAFETY: `mix` is the live mix being initialized.
-        unsafe { obs_video_mix_init_mark_gpu_encoder_lifecycle_mutex(mix) };
     }
 
     fn make_video_info(&mut self, ovi: Self::Ovi) {
@@ -145,17 +136,9 @@ impl Host for Seam {
         // SAFETY: `mix` is the live mix being initialized.
         unsafe { obs_video_mix_init_gpu_encoder_mutex_init(mix) }
     }
-    fn init_gpu_encoder_lifecycle_mutex(&mut self, mix: Self::Mix) -> bool {
+    fn create_gpu_encode_gate(&mut self, mix: Self::Mix) -> bool {
         // SAFETY: `mix` is the live mix being initialized.
-        unsafe { obs_video_mix_init_gpu_encoder_lifecycle_mutex_init(mix) }
-    }
-    fn init_gpu_encoder_teardown_cond(&mut self, mix: Self::Mix) -> bool {
-        // SAFETY: `mix` is the live mix being initialized.
-        unsafe { obs_video_mix_init_gpu_encoder_teardown_cond_init(mix) }
-    }
-    fn clear_tearing_down(&mut self, mix: Self::Mix) {
-        // SAFETY: `mix` is the live mix being initialized.
-        unsafe { obs_gpu_encode_set_tearing_down(mix, false) };
+        unsafe { obs_video_mix_init_gpu_encode_gate_create(mix) }
     }
 
     fn enter_graphics(&mut self) {
@@ -180,15 +163,10 @@ impl Host for Seam {
         unsafe { obs_video_free_mix_render_textures(mix) };
     }
 
-    fn destroy_gpu_encoder_teardown_cond(&mut self, mix: Self::Mix) {
-        // SAFETY: `mix` is the live mix being initialized, whose condition
-        // variable the teardown label destroys.
-        unsafe { obs_video_mix_init_destroy_gpu_encoder_teardown_cond(mix) };
-    }
-    fn destroy_gpu_encoder_lifecycle_mutex(&mut self, mix: Self::Mix) {
-        // SAFETY: `mix` is the live mix being initialized, whose lifecycle
-        // mutex the teardown label destroys.
-        unsafe { obs_video_mix_init_destroy_gpu_encoder_lifecycle_mutex(mix) };
+    fn destroy_gpu_encode_gate(&mut self, mix: Self::Mix) {
+        // SAFETY: `mix` is the live mix being initialized, whose gate the
+        // unwind label destroys and clears.
+        unsafe { obs_video_mix_init_destroy_gpu_encode_gate(mix) };
     }
     fn destroy_gpu_encoder_mutex(&mut self, mix: Self::Mix) {
         // SAFETY: `mix` is the live mix being initialized, whose encoder mutex
@@ -213,13 +191,9 @@ impl Host for Seam {
         // SAFETY: the module's own log line.
         unsafe { obs_video_mix_init_log_gpu_encoder_mutex_failed() };
     }
-    fn log_gpu_encoder_lifecycle_mutex_failed(&mut self) {
+    fn log_gpu_encode_gate_failed(&mut self) {
         // SAFETY: the module's own log line.
-        unsafe { obs_video_mix_init_log_gpu_encoder_lifecycle_mutex_failed() };
-    }
-    fn log_gpu_encoder_teardown_cond_failed(&mut self) {
-        // SAFETY: the module's own log line.
-        unsafe { obs_video_mix_init_log_gpu_encoder_teardown_cond_failed() };
+        unsafe { obs_video_mix_init_log_gpu_encode_gate_failed() };
     }
     fn log_gpu_conversion_textures_failed(&mut self) {
         // SAFETY: the module's own log line.

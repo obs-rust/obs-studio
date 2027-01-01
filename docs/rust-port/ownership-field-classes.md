@@ -219,7 +219,7 @@ Most of this struct is private already. Its live C users are `obs-video.c.h`,
 | Frame info queues | `vframe_info_buffer`, `vframe_info_buffer_gpu` | R | none |
 | Previous activity | `gpu_was_active`, `raw_was_active`, `was_active` | R | none |
 | GPU encode thread | `gpu_encode_thread_handle` (Rust, #7707), `gpu_encode_signal` (Rust, #7707), `gpu_encode_pending_posts`, `gpu_encode_frames` (Rust, #7707) | R | none |
-| GPU encode teardown | `gpu_encoder_lifecycle_mutex`, `gpu_encoder_teardown_cond`, `gpu_encoder_tearing_down`, `gpu_encoder_stop_waiters` | R | none |
+| GPU encode teardown | `gpu_encode_gate` (Rust, #7707: the lifecycle mutex, teardown condition, tearing-down flag and stop-waiter count) | R | none |
 | Conversion | `gpu_conversion`, `conversion_techs`, `conversion_needed`, `conversion_width_i`, `conversion_height_i`, `color_matrix` | R | none |
 | Encoder-only mix | `encoder_only_mix`, `encoder_refs` | R | none |
 

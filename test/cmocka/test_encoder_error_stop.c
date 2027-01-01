@@ -28,14 +28,11 @@
  * encoding. The texture cases use libobs-opengl's NV12 textures (software GL
  * is enough) and skip when the core video mix has no texture path.
  *
- * Two further cases cover the last GPU texture encoder stop racing a new start
+ * A further case covers the last GPU texture encoder stop racing a new start
  * on the same video mix. last_gpu_encoder_stop_serializes_same_mix_start
  * reproduces the original bug through public outputs only: the stale stop frees
  * the pool the new start just built, and the new encoder gets no frames or
- * cannot stop. gpu_encoder_teardown_wakes_every_waiting_start is specific to
- * the fix: it requires two starts to be inside the teardown condition wait at
- * once and both to resume. A build without that wait fails it with
- * RESULT_BROADCAST_NO_START_CONDVAR_WAIT, which is not a race reproduction.
+ * cannot stop.
  *
  * Each scenario runs in a child process with a watchdog, so a hang is a
  * deterministic failure. Core video needs a graphics module and libobs needs
@@ -51,10 +48,7 @@
 #include <stdlib.h>
 
 #if !defined(_WIN32) && !defined(__APPLE__)
-#include <dlfcn.h>
-#include <errno.h>
 #include <pthread.h>
-#include <string.h>
 #include <util/threading.h>
 #include "obs-internal.h"
 #endif
@@ -123,18 +117,6 @@ enum result {
 	RESULT_RACE_A_END_CAPTURE_HUNG = 21,
 	RESULT_RACE_B_END_CAPTURE_HUNG = 24,
 	RESULT_LAST_STOP_NOT_REACHED = 28,
-	/* gpu_encoder_teardown_wakes_every_waiting_start only (fix-specific) */
-	RESULT_BROADCAST_NO_START_CONDVAR_WAIT = 30,
-	RESULT_BROADCAST_WAITERS_MISSING = 31,
-	RESULT_BROADCAST_STARTS_STALLED = 32,
-	RESULT_BROADCAST_A_END_CAPTURE_HUNG = 33,
-	RESULT_BROADCAST_B_START_HUNG = 34,
-	RESULT_BROADCAST_C_START_HUNG = 35,
-	RESULT_BROADCAST_START_FAILED = 36,
-	RESULT_BROADCAST_B_FRAME_FAILED = 37,
-	RESULT_BROADCAST_C_FRAME_FAILED = 38,
-	RESULT_BROADCAST_B_STOP_HUNG = 39,
-	RESULT_BROADCAST_C_STOP_HUNG = 40,
 };
 
 static const char *result_name(int r)
@@ -182,31 +164,6 @@ static const char *result_name(int r)
 		return "encoder B did not finish asynchronous end-capture";
 	case RESULT_LAST_STOP_NOT_REACHED:
 		return "encoder A's stop never removed it from the video mix's GPU encoder list";
-	case RESULT_BROADCAST_NO_START_CONDVAR_WAIT:
-		return "no GPU encoder start waited on the video mix's teardown condition variable: a start "
-		       "completed while encoder A's teardown was held (this build has no start-side teardown "
-		       "wait; fix-specific check, not a reproduction of the stop/start race)";
-	case RESULT_BROADCAST_WAITERS_MISSING:
-		return "encoders B and C were not both inside the same teardown condition wait, with its mutex "
-		       "released, before encoder A's teardown was allowed to finish";
-	case RESULT_BROADCAST_STARTS_STALLED:
-		return "neither encoder B nor C reached the teardown condition wait or returned from its start";
-	case RESULT_BROADCAST_A_END_CAPTURE_HUNG:
-		return "encoder A did not finish asynchronous end-capture after its callback was released";
-	case RESULT_BROADCAST_B_START_HUNG:
-		return "encoder B was not woken from the teardown wait (its start never returned)";
-	case RESULT_BROADCAST_C_START_HUNG:
-		return "encoder C was not woken from the teardown wait (its start never returned)";
-	case RESULT_BROADCAST_START_FAILED:
-		return "encoder B or C failed to start after the teardown wait";
-	case RESULT_BROADCAST_B_FRAME_FAILED:
-		return "encoder B did not receive frames after waking from the teardown wait";
-	case RESULT_BROADCAST_C_FRAME_FAILED:
-		return "encoder C did not receive frames after waking from the teardown wait";
-	case RESULT_BROADCAST_B_STOP_HUNG:
-		return "encoder B did not finish asynchronous end-capture";
-	case RESULT_BROADCAST_C_STOP_HUNG:
-		return "encoder C did not finish asynchronous end-capture";
 	default:
 		return "unknown";
 	}
@@ -223,83 +180,6 @@ static volatile long venc_destroys;
 static obs_encoder_t *watched_texture_encoders[2];
 static volatile long watched_texture_encodes[2];
 
-#if !defined(_WIN32) && !defined(__APPLE__)
-enum teardown_wait_role {
-	TEARDOWN_WAIT_NONE,
-	TEARDOWN_WAIT_ENCODER_B,
-	TEARDOWN_WAIT_ENCODER_C,
-};
-
-/* The video mix whose teardown wait is observed. Written by the main thread
- * before it creates the B and C start threads (pthread_create orders it), and
- * read only on those role-tagged threads. */
-static struct obs_core_video_mix *watched_teardown_mix;
-static pthread_cond_t *start_wait_cond_b;
-static pthread_cond_t *start_wait_cond_c;
-static pthread_mutex_t *start_wait_mutex_b;
-static pthread_mutex_t *start_wait_mutex_c;
-static volatile long start_waiters_b;
-static volatile long start_waiters_c;
-static _Thread_local enum teardown_wait_role teardown_wait_role;
-static pthread_once_t resolve_cond_wait_once = PTHREAD_ONCE_INIT;
-static int (*real_pthread_cond_wait)(pthread_cond_t *, pthread_mutex_t *);
-
-static void resolve_pthread_cond_wait(void)
-{
-	void *symbol = dlsym(RTLD_NEXT, "pthread_cond_wait");
-	memcpy(&real_pthread_cond_wait, &symbol, sizeof(real_pthread_cond_wait));
-}
-
-static bool is_member_of_mix(const struct obs_core_video_mix *mix, const void *member, size_t size)
-{
-	uintptr_t begin = (uintptr_t)mix;
-	uintptr_t address = (uintptr_t)member;
-	return address >= begin && size <= sizeof(*mix) && address - begin <= sizeof(*mix) - size;
-}
-
-/* Observe the per-mix GPU encoder teardown wait without a libobs test hook.
- * libobs is built with hidden visibility, so start_gpu_encode() is not in its
- * dynamic symbol table and the caller cannot be named with dladdr(). Instead
- * the wait is identified by its objects: a wait on a pthread_cond_t that is a
- * member of struct obs_core_video_mix. The only such member is the teardown
- * condition variable added by the fix, and its only waiter is
- * start_gpu_encode() in obs.c. That code is C in both ENABLE_RUST_LIBOBS
- * modes and calls pthread_cond_wait() directly, so this wrapper sees it in
- * both. Without the fix the mix has no condition variable, and a start never
- * records a wait here. os_event_wait() (a Rust futex Condvar with Rust ON) is
- * deliberately not observed.
- *
- * The project builds with hidden visibility, which also applies to this
- * executable, so the wrapper must be exported explicitly: otherwise it is a
- * local symbol and libobs binds to the C library's pthread_cond_wait. */
-__attribute__((visibility("default"))) int pthread_cond_wait(pthread_cond_t *cond, pthread_mutex_t *mutex)
-{
-	if (pthread_once(&resolve_cond_wait_once, resolve_pthread_cond_wait) != 0 || !real_pthread_cond_wait)
-		return EINVAL;
-
-	enum teardown_wait_role role = teardown_wait_role;
-	struct obs_core_video_mix *mix = role != TEARDOWN_WAIT_NONE ? watched_teardown_mix : NULL;
-	if (mix && is_member_of_mix(mix, cond, sizeof(*cond)) && is_member_of_mix(mix, mutex, sizeof(*mutex)) &&
-	    mutex != &mix->gpu_encoder_mutex) {
-		/* Each pointer pair has one writer, published by the counter. */
-		if (role == TEARDOWN_WAIT_ENCODER_B) {
-			if (!os_atomic_load_long(&start_waiters_b)) {
-				start_wait_cond_b = cond;
-				start_wait_mutex_b = mutex;
-			}
-			os_atomic_inc_long(&start_waiters_b);
-		} else if (role == TEARDOWN_WAIT_ENCODER_C) {
-			if (!os_atomic_load_long(&start_waiters_c)) {
-				start_wait_cond_c = cond;
-				start_wait_mutex_c = mutex;
-			}
-			os_atomic_inc_long(&start_waiters_c);
-		}
-	}
-
-	return real_pthread_cond_wait(cond, mutex);
-}
-#endif
 /* encode calls left until the one that fails, -1 when not armed */
 static volatile long fail_in = -1;
 static volatile bool block_next_texture_encode;
@@ -625,32 +505,6 @@ static bool wait_for_last_gpu_encoder_removed(struct obs_core_video_mix *mix, in
 	}
 	return false;
 }
-
-static void reset_start_wait_observations(struct obs_core_video_mix *mix)
-{
-	watched_teardown_mix = mix;
-	start_wait_cond_b = NULL;
-	start_wait_cond_c = NULL;
-	start_wait_mutex_b = NULL;
-	start_wait_mutex_c = NULL;
-	os_atomic_set_long(&start_waiters_b, 0);
-	os_atomic_set_long(&start_waiters_c, 0);
-}
-
-static bool wait_for_mutex_release(pthread_mutex_t *mutex, int timeout_ms)
-{
-	for (int i = 0; i < timeout_ms; i++) {
-		int ret = pthread_mutex_trylock(mutex);
-		if (ret == 0) {
-			pthread_mutex_unlock(mutex);
-			return true;
-		}
-		if (ret != EBUSY)
-			return false;
-		os_sleep_ms(1);
-	}
-	return false;
-}
 #endif
 
 /* obs_output_start() on a worker thread, so that a hang is reported */
@@ -863,18 +717,11 @@ static uint64_t monotonic_time_ms(void)
 struct stop_start_race {
 	obs_output_t *output_a;
 	obs_output_t *output_b;
-	obs_output_t *output_c;
 	os_event_t *start_attempted;
-	os_event_t *c_start_attempted;
 	os_event_t *stop_done;
 	os_event_t *start_done;
-	os_event_t *c_start_done;
 	os_event_t *b_stop_done;
-	os_event_t *c_stop_done;
 	bool start_success;
-	bool c_start_success;
-	volatile long start_returned_b;
-	volatile long start_returned_c;
 };
 
 static void *stop_output_thread(void *param)
@@ -889,31 +736,8 @@ static void *start_output_thread(void *param)
 {
 	struct stop_start_race *race = param;
 	os_event_signal(race->start_attempted);
-#if !defined(_WIN32) && !defined(__APPLE__)
-	teardown_wait_role = TEARDOWN_WAIT_ENCODER_B;
-#endif
 	race->start_success = obs_output_start(race->output_b);
-#if !defined(_WIN32) && !defined(__APPLE__)
-	teardown_wait_role = TEARDOWN_WAIT_NONE;
-#endif
-	os_atomic_inc_long(&race->start_returned_b);
 	os_event_signal(race->start_done);
-	return NULL;
-}
-
-static void *start_output_c_thread(void *param)
-{
-	struct stop_start_race *race = param;
-	os_event_signal(race->c_start_attempted);
-#if !defined(_WIN32) && !defined(__APPLE__)
-	teardown_wait_role = TEARDOWN_WAIT_ENCODER_C;
-#endif
-	race->c_start_success = obs_output_start(race->output_c);
-#if !defined(_WIN32) && !defined(__APPLE__)
-	teardown_wait_role = TEARDOWN_WAIT_NONE;
-#endif
-	os_atomic_inc_long(&race->start_returned_c);
-	os_event_signal(race->c_start_done);
 	return NULL;
 }
 
@@ -922,14 +746,6 @@ static void *stop_output_b_thread(void *param)
 	struct stop_start_race *race = param;
 	obs_output_stop(race->output_b);
 	os_event_signal(race->b_stop_done);
-	return NULL;
-}
-
-static void *stop_output_c_thread(void *param)
-{
-	struct stop_start_race *race = param;
-	obs_output_stop(race->output_c);
-	os_event_signal(race->c_stop_done);
 	return NULL;
 }
 
@@ -1062,181 +878,6 @@ static int stop_start_race_child(int unused)
 	 * Release only the outputs, which are inactive: destroy joins their end of
 	 * capture threads, which would otherwise leak (#7020). */
 	release_inactive_outputs(output_a, output_b, NULL);
-	return RESULT_OK;
-}
-
-/* Fix-specific: while one last stop is tearing the pool down, two starts on
- * the same mix must both be inside the teardown condition wait, and the end of
- * teardown must wake both. A notification that wakes only one leaves the other
- * start blocked (RESULT_BROADCAST_B/C_START_HUNG). Without the fix there is no
- * such wait, and this child exits with RESULT_BROADCAST_NO_START_CONDVAR_WAIT
- * before releasing A; it never runs the stale-pool race, which is
- * last_gpu_encoder_stop_serializes_same_mix_start's job. */
-static int gpu_encoder_teardown_wakes_every_waiting_start_child(int unused)
-{
-	UNUSED_PARAMETER(unused);
-	if (!init_core())
-		return RESULT_SETUP_FAILED;
-	register_encoders();
-	register_outputs();
-
-	obs_encoder_t *encoder_a = obs_video_encoder_create(TEX_VENC_ID, "encoder A", NULL, NULL);
-	obs_encoder_t *encoder_b = obs_video_encoder_create(TEX_VENC_ID, "encoder B", NULL, NULL);
-	obs_encoder_t *encoder_c = obs_video_encoder_create(TEX_VENC_ID, "encoder C", NULL, NULL);
-	obs_encoder_t *audio_a = obs_audio_encoder_create(AENC_ID, "audio A", NULL, 0, NULL);
-	obs_encoder_t *audio_b = obs_audio_encoder_create(AENC_ID, "audio B", NULL, 0, NULL);
-	obs_encoder_t *audio_c = obs_audio_encoder_create(AENC_ID, "audio C", NULL, 0, NULL);
-	obs_output_t *output_a = obs_output_create(RECORDING_ID, "output A", NULL, NULL);
-	obs_output_t *output_b = obs_output_create(RECORDING_ID, "output B", NULL, NULL);
-	obs_output_t *output_c = obs_output_create(RECORDING_ID, "output C", NULL, NULL);
-	if (!encoder_a || !encoder_b || !encoder_c || !audio_a || !audio_b || !audio_c || !output_a || !output_b ||
-	    !output_c)
-		return RESULT_SETUP_FAILED;
-
-	obs_encoder_set_video(encoder_a, obs_get_video());
-	obs_encoder_set_video(encoder_b, obs_get_video());
-	obs_encoder_set_video(encoder_c, obs_get_video());
-	obs_encoder_set_audio(audio_a, obs_get_audio());
-	obs_encoder_set_audio(audio_b, obs_get_audio());
-	obs_encoder_set_audio(audio_c, obs_get_audio());
-	obs_output_set_video_encoder(output_a, encoder_a);
-	obs_output_set_video_encoder(output_b, encoder_b);
-	obs_output_set_video_encoder(output_c, encoder_c);
-	obs_output_set_audio_encoder(output_a, audio_a, 0);
-	obs_output_set_audio_encoder(output_b, audio_b, 0);
-	obs_output_set_audio_encoder(output_c, audio_c, 0);
-	/* Publish these before A starts so its callback never races a pointer write. */
-	watched_texture_encoders[0] = encoder_b;
-	watched_texture_encoders[1] = encoder_c;
-
-	struct stop_start_race race = {.output_a = output_a, .output_b = output_b, .output_c = output_c};
-	if (os_event_init(&race.stop_done, OS_EVENT_TYPE_MANUAL) != 0 ||
-	    os_event_init(&race.start_attempted, OS_EVENT_TYPE_MANUAL) != 0 ||
-	    os_event_init(&race.c_start_attempted, OS_EVENT_TYPE_MANUAL) != 0 ||
-	    os_event_init(&race.start_done, OS_EVENT_TYPE_MANUAL) != 0 ||
-	    os_event_init(&race.c_start_done, OS_EVENT_TYPE_MANUAL) != 0 ||
-	    os_event_init(&race.b_stop_done, OS_EVENT_TYPE_MANUAL) != 0 ||
-	    os_event_init(&race.c_stop_done, OS_EVENT_TYPE_MANUAL) != 0 ||
-	    os_event_init(&texture_encode_gate_entered, OS_EVENT_TYPE_MANUAL) != 0 ||
-	    os_event_init(&release_texture_encode_gate, OS_EVENT_TYPE_MANUAL) != 0)
-		return RESULT_SETUP_FAILED;
-
-	if (!obs_output_start(output_a))
-		return RESULT_NO_TEXTURE_PATH;
-	if (!wait_counter(&texture_encodes, 3, STEP_TIMEOUT_MS))
-		return RESULT_NO_TEXTURE_PATH;
-	struct obs_core_video_mix *mix = main_video_mix();
-	if (!mix)
-		return RESULT_SETUP_FAILED;
-
-	os_atomic_set_bool(&block_next_texture_encode, true);
-	os_atomic_set_bool(&fail_blocked_texture_encode, false);
-	if (os_event_timedwait(texture_encode_gate_entered, STEP_TIMEOUT_MS) != 0)
-		return RESULT_NO_TEXTURE_PATH;
-
-	pthread_t stop_thread;
-	if (pthread_create(&stop_thread, NULL, stop_output_thread, &race) != 0)
-		return RESULT_SETUP_FAILED;
-	if (os_event_timedwait(race.stop_done, STEP_TIMEOUT_MS) != 0)
-		return RESULT_SETUP_FAILED;
-	/* Start B and C only once A's last stop has removed it, so a correct start
-	 * cannot legitimately join A's still-live pool instead of waiting. The
-	 * assertion below does not rest on this observation: a start records a wait
-	 * only on the mix's teardown condition, which it waits on only while teardown
-	 * is marked. */
-	if (!wait_for_last_gpu_encoder_removed(mix, STEP_TIMEOUT_MS)) {
-		os_event_signal(release_texture_encode_gate);
-		pthread_join(stop_thread, NULL);
-		return RESULT_LAST_STOP_NOT_REACHED;
-	}
-	reset_start_wait_observations(mix);
-
-	pthread_t start_b_thread;
-	pthread_t start_c_thread;
-	if (pthread_create(&start_b_thread, NULL, start_output_thread, &race) != 0)
-		return RESULT_SETUP_FAILED;
-	if (pthread_create(&start_c_thread, NULL, start_output_c_thread, &race) != 0)
-		return RESULT_SETUP_FAILED;
-
-	/* A stays held in its texture callback, so its teardown cannot finish and
-	 * neither start can leave the wait. Both must be observed inside the same
-	 * condition wait, and the shared mutex must be free: the last start to enter
-	 * holds it until its real wait releases it, so a successful trylock proves
-	 * both waits were entered. A start that returns without having waited
-	 * proves this build has no start-side teardown wait. */
-	enum result admission = RESULT_BROADCAST_STARTS_STALLED;
-	for (int i = 0; i < STEP_TIMEOUT_MS; i++) {
-		long b_waits = os_atomic_load_long(&start_waiters_b);
-		long c_waits = os_atomic_load_long(&start_waiters_c);
-		bool b_returned = os_atomic_load_long(&race.start_returned_b) != 0;
-		bool c_returned = os_atomic_load_long(&race.start_returned_c) != 0;
-		if ((b_returned && !b_waits) || (c_returned && !c_waits)) {
-			admission = RESULT_BROADCAST_NO_START_CONDVAR_WAIT;
-			break;
-		}
-		if (b_waits && c_waits) {
-			bool same_wait = start_wait_cond_b == start_wait_cond_c &&
-					 start_wait_mutex_b == start_wait_mutex_c;
-			bool both_waiting = same_wait && wait_for_mutex_release(start_wait_mutex_b, STEP_TIMEOUT_MS) &&
-					    os_atomic_load_long(&race.start_returned_b) == 0 &&
-					    os_atomic_load_long(&race.start_returned_c) == 0;
-			admission = both_waiting ? RESULT_OK : RESULT_BROADCAST_WAITERS_MISSING;
-			break;
-		}
-		os_sleep_ms(1);
-	}
-	if (admission == RESULT_BROADCAST_STARTS_STALLED &&
-	    (os_atomic_load_long(&start_waiters_b) || os_atomic_load_long(&start_waiters_c)))
-		admission = RESULT_BROADCAST_WAITERS_MISSING;
-	/* On failure, exit with A still held. Releasing it here would let a build
-	 * without the wait run the stale-pool race and report that instead. */
-	if (admission != RESULT_OK)
-		return admission;
-
-	os_event_signal(release_texture_encode_gate);
-	if (!wait_inactive(output_a, STEP_TIMEOUT_MS))
-		return RESULT_BROADCAST_A_END_CAPTURE_HUNG;
-	pthread_join(stop_thread, NULL);
-	if (os_event_timedwait(race.start_done, STEP_TIMEOUT_MS) != 0)
-		return RESULT_BROADCAST_B_START_HUNG;
-	if (os_event_timedwait(race.c_start_done, STEP_TIMEOUT_MS) != 0)
-		return RESULT_BROADCAST_C_START_HUNG;
-	pthread_join(start_b_thread, NULL);
-	pthread_join(start_c_thread, NULL);
-	if (!race.start_success || !race.c_start_success || !obs_output_active(output_b) ||
-	    !obs_output_active(output_c))
-		return RESULT_BROADCAST_START_FAILED;
-
-	long b_encoded_before = os_atomic_load_long(&watched_texture_encodes[0]);
-	long c_encoded_before = os_atomic_load_long(&watched_texture_encodes[1]);
-	if (!wait_counter(&watched_texture_encodes[0], b_encoded_before + 10, STEP_TIMEOUT_MS))
-		return RESULT_BROADCAST_B_FRAME_FAILED;
-	if (!wait_counter(&watched_texture_encodes[1], c_encoded_before + 10, STEP_TIMEOUT_MS))
-		return RESULT_BROADCAST_C_FRAME_FAILED;
-
-	/* Bound both real asynchronous teardowns, including C's last-encoder pool
-	 * drain. The API stop call returning is not the completion condition. */
-	pthread_t stop_b_thread;
-	if (pthread_create(&stop_b_thread, NULL, stop_output_b_thread, &race) != 0)
-		return RESULT_SETUP_FAILED;
-	if (os_event_timedwait(race.b_stop_done, STEP_TIMEOUT_MS) != 0 || !wait_inactive(output_b, STEP_TIMEOUT_MS))
-		return RESULT_BROADCAST_B_STOP_HUNG;
-	pthread_join(stop_b_thread, NULL);
-
-	pthread_t stop_c_thread;
-	if (pthread_create(&stop_c_thread, NULL, stop_output_c_thread, &race) != 0)
-		return RESULT_SETUP_FAILED;
-	if (os_event_timedwait(race.c_stop_done, STEP_TIMEOUT_MS) != 0 || !wait_inactive(output_c, STEP_TIMEOUT_MS))
-		return RESULT_BROADCAST_C_STOP_HUNG;
-	pthread_join(stop_c_thread, NULL);
-
-	fprintf(stderr,
-		"GPU encode teardown broadcast: B and C were both in the teardown wait (%ld, %ld waits), "
-		"then both restarted and encoded frames\n",
-		os_atomic_load_long(&start_waiters_b), os_atomic_load_long(&start_waiters_c));
-	/* All three outputs are inactive: join their end of capture threads, as in
-	 * stop_start_race_child (#7020). */
-	release_inactive_outputs(output_a, output_b, output_c);
 	return RESULT_OK;
 }
 
@@ -1516,40 +1157,6 @@ static void last_gpu_encoder_stop_serializes_same_mix_start(void **state)
 #endif
 }
 
-/* Specific to the fix (see the child). This is not a race reproducer: without
- * the fix it fails with RESULT_BROADCAST_NO_START_CONDVAR_WAIT. */
-static void gpu_encoder_teardown_wakes_every_waiting_start(void **state)
-{
-	UNUSED_PARAMETER(state);
-	if (!obs_up)
-		skip();
-#ifndef SCENARIO_UNSUPPORTED
-	int r = run_in_child_timeout(gpu_encoder_teardown_wakes_every_waiting_start_child, 0,
-				     GPU_STOP_START_RACE_CHILD_TIMEOUT_MS);
-	if (r == RESULT_NO_TEXTURE_PATH) {
-		fprintf(stderr, "GPU encode teardown broadcast: no texture encoding path, skipping\n");
-		skip();
-	}
-	if (r == -1) {
-		fprintf(stderr, "GPU encode teardown broadcast: fork failed\n");
-		fail();
-	}
-	if (r == -2) {
-		fprintf(stderr, "GPU encode teardown broadcast: child timed out within %d ms\n",
-			GPU_STOP_START_RACE_CHILD_TIMEOUT_MS);
-		fail();
-	}
-	if (r <= -100) {
-		fprintf(stderr, "GPU encode teardown broadcast: child crashed with signal %d\n", -100 - r);
-		fail();
-	}
-	if (r != RESULT_OK) {
-		fprintf(stderr, "GPU encode teardown broadcast: %s (result %d)\n", result_name(r), r);
-		fail();
-	}
-#endif
-}
-
 static void gpu_encoder_stop_keeps_mix_active_during_drain(void **state)
 {
 	UNUSED_PARAMETER(state);
@@ -1634,7 +1241,6 @@ int main(void)
 		cmocka_unit_test(texture_error_does_not_deadlock),
 		cmocka_unit_test(texture_error_idle_replay_buffer_starts),
 		cmocka_unit_test(last_gpu_encoder_stop_serializes_same_mix_start),
-		cmocka_unit_test(gpu_encoder_teardown_wakes_every_waiting_start),
 		cmocka_unit_test(gpu_encoder_stop_keeps_mix_active_during_drain),
 		cmocka_unit_test(gpu_encoder_failure_during_last_stop_finishes),
 	};

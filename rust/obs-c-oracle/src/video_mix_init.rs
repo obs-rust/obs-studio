@@ -24,8 +24,6 @@ unsafe extern "C" {
 
     /// `pthread_mutex_init_value(&video->gpu_encoder_mutex)`.
     pub fn oracle_vmi_mark_encoder(mix: *mut c_void);
-    /// `pthread_mutex_init_value(&video->gpu_encoder_lifecycle_mutex)`.
-    pub fn oracle_vmi_mark_lifecycle(mix: *mut c_void);
     /// `make_video_info(&vi, ovi)` into the fixture's `vi`.
     pub fn oracle_vmi_make_video_info(ovi: *mut c_void);
     /// `video->ovi = *ovi`.
@@ -48,12 +46,9 @@ unsafe extern "C" {
     pub fn oracle_vmi_open_video_output(mix: *mut c_void) -> i32;
     /// `pthread_mutex_init(&video->gpu_encoder_mutex, NULL) == 0`.
     pub fn oracle_vmi_init_gpu_encoder_mutex(mix: *mut c_void) -> bool;
-    /// `pthread_mutex_init(&video->gpu_encoder_lifecycle_mutex, NULL) == 0`.
-    pub fn oracle_vmi_init_gpu_encoder_lifecycle_mutex(mix: *mut c_void) -> bool;
-    /// `pthread_cond_init(&video->gpu_encoder_teardown_cond, NULL) == 0`.
-    pub fn oracle_vmi_init_gpu_encoder_teardown_cond(mix: *mut c_void) -> bool;
-    /// `video->gpu_encoder_tearing_down = false`.
-    pub fn oracle_vmi_clear_tearing_down(mix: *mut c_void);
+    /// `video->gpu_encode_gate = obs_gpu_encode_gate_create()`, true when
+    /// it is not NULL.
+    pub fn oracle_vmi_create_gpu_encode_gate(mix: *mut c_void) -> bool;
     /// `gs_enter_context(obs->video.graphics)`.
     pub fn oracle_vmi_enter_graphics();
     /// `gs_leave_context()`.
@@ -64,15 +59,14 @@ unsafe extern "C" {
     pub fn oracle_vmi_init_textures(mix: *mut c_void) -> bool;
     /// `obs_free_render_textures(video)`.
     pub fn oracle_vmi_free_render_textures(mix: *mut c_void);
-    /// `pthread_cond_destroy(&video->gpu_encoder_teardown_cond)`.
-    pub fn oracle_vmi_destroy_gpu_encoder_teardown_cond(mix: *mut c_void);
-    /// `pthread_mutex_destroy(&video->gpu_encoder_lifecycle_mutex)`.
-    pub fn oracle_vmi_destroy_gpu_encoder_lifecycle_mutex(mix: *mut c_void);
+    /// `obs_gpu_encode_gate_destroy(video->gpu_encode_gate)` and
+    /// `video->gpu_encode_gate = NULL`.
+    pub fn oracle_vmi_destroy_gpu_encode_gate(mix: *mut c_void);
     /// `pthread_mutex_destroy(&video->gpu_encoder_mutex)`.
     pub fn oracle_vmi_destroy_gpu_encoder_mutex(mix: *mut c_void);
     /// `video_output_close(video->video)` and `video->video = NULL`.
     pub fn oracle_vmi_close_video_output(mix: *mut c_void);
-    /// `blog(LOG_ERROR, ...)`: `which` picks one of the module's seven lines.
+    /// `blog(LOG_ERROR, ...)`: `which` picks one of the module's six lines.
     pub fn oracle_vmi_log(which: i32);
     /// `bzalloc(sizeof(struct obs_core_video_mix))`.
     pub fn oracle_vmi_alloc_mix() -> *mut c_void;
