@@ -48,6 +48,11 @@ CCACHE_CONF = "sloppiness = pch_defines,time_macros,include_file_mtime\npch_exte
 TARGET_DIR = re.compile(r'CMakeFiles/([^/]+)\.dir/')
 SESSION_KEYS = ('compilations', 'hits', 'misses', 'non_cacheable', 'errors')
 JOURNAL = Path('history') / 'tier2' / 'compile_journal.jsonl'
+# zccache's session log names the input behind each miss. It holds paths, so
+# it stays next to the journal, outside the uploaded artifact.
+SESSION_LOG = 'session.log'
+MISS_SAMPLES = 20
+CHANGED = re.compile(r'headers changed: \[(.*)\]')
 
 
 def session_start(env: dict, journal: Path) -> str | None:
@@ -59,7 +64,8 @@ def session_start(env: dict, journal: Path) -> str | None:
     """
     try:
         journal.parent.mkdir(parents=True, exist_ok=True)
-        started = subprocess.run(['zccache', 'session-start', '--cwd', os.getcwd(), '--stats', '--journal', str(journal)],
+        started = subprocess.run(['zccache', 'session-start', '--cwd', os.getcwd(), '--stats', '--journal', str(journal),
+                                  '--log', str(journal.parent / SESSION_LOG)],
                                  env=env, capture_output=True, text=True, timeout=60, check=False)
         session = json.loads(started.stdout)['session_id'] if started.returncode == 0 else None
     except (OSError, ValueError, KeyError, TypeError, subprocess.TimeoutExpired):
@@ -96,6 +102,31 @@ def journal_by_target(journal: Path) -> tuple[dict[str, Counter], Counter]:
     return targets, reasons
 
 
+def miss_inputs(log: Path) -> list[str]:
+    """Why the backing cache missed: the headers that changed most often and
+    the first miss lines of each kind of reason, for the job log only."""
+    try:
+        lines = log.read_text(encoding='utf-8', errors='replace').splitlines()
+    except OSError:
+        return []
+    changed: Counter = Counter()
+    kinds: dict[str, list[str]] = defaultdict(list)
+    for line in lines:
+        if not line.startswith(('[MISS] ', '[DIAG] ')):
+            continue
+        headers = CHANGED.search(line)
+        if headers:
+            changed.update(headers.group(1).split(', '))
+        reason = line.partition('(reason: ')[2] or line[len('[DIAG] '):]
+        kinds[reason.split(':')[0].split(' (')[0]].append(line[:400])
+    # Take one line of each kind in turn, so a common reason cannot hide a rare one.
+    samples: list[str] = []
+    for turn in range(MISS_SAMPLES):
+        samples += [found[turn] for found in kinds.values() if turn < len(found)]
+    out = [f'   changed input: {path} ({count} misses)' for path, count in changed.most_common(10)]
+    return out + [f'   {line}' for line in samples[:MISS_SAMPLES]]
+
+
 def session_end(env: dict, session: str | None, journal: Path, diag: Path) -> None:
     """Print the backing session's counters and its misses per target."""
     if session is None:
@@ -118,6 +149,9 @@ def session_end(env: dict, session: str | None, journal: Path, diag: Path) -> No
     lines += [f'   {target}: {outcome["hit"]} hits, {outcome["miss"]} misses' for target, outcome in ranked]
     # The log shows the 15 targets with the most misses; the artifact has all.
     print('\n'.join(lines[:17] if reasons else lines[:16]), flush=True)
+    why = miss_inputs(journal.parent / SESSION_LOG)
+    if why:
+        print('\n'.join(['== zccache miss inputs'] + why), flush=True)
     try:
         diag.mkdir(parents=True, exist_ok=True)
         (diag / 'zccache-session.json').write_text(json.dumps(stats, indent=2, sort_keys=True) + '\n', encoding='utf-8')
