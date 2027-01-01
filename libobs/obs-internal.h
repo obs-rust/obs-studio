@@ -656,8 +656,8 @@ struct obs_core_video_mix {
 	struct gpu_encode_signal *gpu_encode_signal;
 	/* frames queued this tick, posted after gs_flush() (#6573) */
 	long gpu_encode_pending_posts;
-	pthread_t gpu_encode_thread;
-	bool gpu_encode_thread_initialized;
+	/* Rust (#7707): the started thread, NULL for none */
+	struct gpu_encode_thread_handle *gpu_encode_thread_handle;
 
 	video_t *video;
 	struct obs_video_info ovi;
@@ -769,6 +769,15 @@ extern void obs_gpu_encode_signal_stop(struct gpu_encode_signal *signal);
 extern void obs_gpu_encode_signal_busy(struct gpu_encode_signal *signal);
 extern void obs_gpu_encode_signal_idle(struct gpu_encode_signal *signal);
 extern void obs_gpu_encode_signal_wait_idle(struct gpu_encode_signal *signal);
+
+/* The thread of a mix's GPU encode loop (#7707). start() runs fn(param) on
+ * a new thread (its return value is dropped) and is NULL when no thread
+ * could be started; join() returns once fn has returned and frees the
+ * handle. NULL joins nothing. */
+struct gpu_encode_thread_handle;
+typedef void *(*gpu_encode_thread_fn)(void *param);
+extern struct gpu_encode_thread_handle *obs_gpu_encode_thread_start(gpu_encode_thread_fn fn, void *param);
+extern void obs_gpu_encode_thread_join(struct gpu_encode_thread_handle *thread);
 
 /* The outputs the GPU encode thread's parallel jobs deliver to (#7707). The
  * thread lists every output of every job's encoder, one ref each, then

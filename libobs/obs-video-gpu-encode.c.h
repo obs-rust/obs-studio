@@ -429,20 +429,17 @@ bool init_gpu_encoding(struct obs_core_video_mix *video)
 	video->gpu_encode_signal = obs_gpu_encode_signal_create();
 	if (!video->gpu_encode_signal)
 		return false;
-	if (pthread_create(&video->gpu_encode_thread, NULL, gpu_encode_thread, video) != 0)
-		return false;
-
-	video->gpu_encode_thread_initialized = true;
-	return true;
+	video->gpu_encode_thread_handle = obs_gpu_encode_thread_start(gpu_encode_thread, video);
+	return video->gpu_encode_thread_handle != NULL;
 }
 
 void stop_gpu_encoding_thread(struct obs_core_video_mix *video);
 void stop_gpu_encoding_thread(struct obs_core_video_mix *video)
 {
-	if (video->gpu_encode_thread_initialized) {
+	if (video->gpu_encode_thread_handle) {
 		obs_gpu_encode_signal_stop(video->gpu_encode_signal);
-		pthread_join(video->gpu_encode_thread, NULL);
-		video->gpu_encode_thread_initialized = false;
+		obs_gpu_encode_thread_join(video->gpu_encode_thread_handle);
+		video->gpu_encode_thread_handle = NULL;
 	}
 }
 

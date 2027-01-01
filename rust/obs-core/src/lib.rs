@@ -191,6 +191,7 @@ pub mod gpu_encode_shared;
 pub mod gpu_encode_signal;
 pub mod gpu_encode_start_stop;
 pub mod gpu_encode_sync;
+pub mod gpu_encode_thread;
 pub mod gpu_owner;
 pub mod hotkeys_background_status;
 pub mod hotkeys_init;

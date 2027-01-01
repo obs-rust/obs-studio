@@ -218,7 +218,7 @@ Most of this struct is private already. Its live C users are `obs-video.c.h`,
 | Textures and surfaces | `active_copy_surfaces`, `copy_surfaces`, `convert_textures`, `convert_textures_encode`, `copy_surfaces_encode`, `backdrop_texture`, `output_texture`, `lanczos_temp_texture`, `render_space`, `texture_requested`, `textures_copied`, `texture_converted`, `cur_texture` | R | none |
 | Frame info queues | `vframe_info_buffer`, `vframe_info_buffer_gpu` | R | none |
 | Previous activity | `gpu_was_active`, `raw_was_active`, `was_active` | R | none |
-| GPU encode thread | `gpu_encode_thread`, `gpu_encode_thread_initialized`, `gpu_encode_signal` (Rust, #7707), `gpu_encode_pending_posts`, `gpu_encode_frames` (Rust, #7707) | R | none |
+| GPU encode thread | `gpu_encode_thread_handle` (Rust, #7707), `gpu_encode_signal` (Rust, #7707), `gpu_encode_pending_posts`, `gpu_encode_frames` (Rust, #7707) | R | none |
 | GPU encode teardown | `gpu_encoder_lifecycle_mutex`, `gpu_encoder_teardown_cond`, `gpu_encoder_tearing_down`, `gpu_encoder_stop_waiters` | R | none |
 | Conversion | `gpu_conversion`, `conversion_techs`, `conversion_needed`, `conversion_width_i`, `conversion_height_i`, `color_matrix` | R | none |
 | Encoder-only mix | `encoder_only_mix`, `encoder_refs` | R | none |
