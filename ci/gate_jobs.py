@@ -406,13 +406,16 @@ def require_platform(caller: str) -> int:
     return 1 if bad else 0
 
 
-def main(argv: list[str] | None = None) -> int:
-    argv = argv or []
-    if argv[:1] == ["--require-platform"] and len(argv) == 2:
+def cli(argv: list[str]) -> int:
+    if not argv:
+        return main()
+    if len(argv) == 2 and argv[0] == "--require-platform":
         return require_platform(argv[1])
-    if argv:
-        print(f"::error::unknown arguments: {argv}")
-        return 2
+    print(f"::error::unknown arguments: {argv}")
+    return 2
+
+
+def main() -> int:
     queue = os.environ.get("GITHUB_EVENT_NAME") == "merge_group"
     scope_failed = False
     expected = set()
@@ -451,4 +454,4 @@ def main(argv: list[str] | None = None) -> int:
 
 
 if __name__ == "__main__":
-    sys.exit(main(sys.argv[1:]))
+    sys.exit(cli(sys.argv[1:]))
