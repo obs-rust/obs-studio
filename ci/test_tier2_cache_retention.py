@@ -57,8 +57,7 @@ class Tier2RetentionTest(unittest.TestCase):
         workflow = (ROOT / ".github/workflows/build-project.yaml").read_text()
         tier2 = re.search(r"^  rust-linux-tier2:\n(.*?)(?=^  [a-z0-9-]+:\n)", workflow, re.M | re.S)[1]
         self.assertIn("fromJSON(needs.check-event.outputs.tier2_matrix)", tier2)
-        for event in ("merge_group", "pull_request", "push", "schedule"):
-            self.assertEqual(matrix(event)["mode"], ["OFF", "ON"])
+        self.assertEqual(matrix()["mode"], ["OFF", "ON"])
 
     def test_reduced_allowances_retain_measured_seeds_with_growth_room(self):
         snapshot = json.loads((FIXTURES / "cache-retention-families.json").read_text())
