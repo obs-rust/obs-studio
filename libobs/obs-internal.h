@@ -752,6 +752,43 @@ struct gpu_encode_output_ref {
 };
 extern void obs_gpu_encode_mark_shared(struct gpu_encode_output_ref *refs, size_t num_refs);
 
+/* The keys and outcome of one of the GPU encode thread's jobs (#7707). */
+struct gpu_encode_job_state {
+	uint64_t lock_key;
+	uint64_t expected_next_key;
+	uint64_t actual_next_key;
+	bool received;
+	bool success;
+	bool send_off_done;
+	bool shares_output;
+	bool shares_non_interleaved_output;
+	bool has_successor;
+};
+
+/* One frame of the GPU encode thread (#7707): obs_gpu_encode_dispatch()
+ * chains the keyed-mutex keys of the frame's `num_jobs` jobs from
+ * `lock_key`, runs the jobs (one alone, several on `pool`, or in order when
+ * the pool has no workers or the frame cannot be synchronised), sends off
+ * what the pooled jobs left, and returns the key the frame hands on.
+ * `num_encoders` counts every encoder of the mix, also those that skip the
+ * frame. `shared_handle` is set when the frame's texture has a shared
+ * handle, which the pooled jobs then hand on through `sync` (NULL: none).
+ * run_job() gets the sync to use (NULL: none) and whether the pool runs it. */
+struct gpu_encode_dispatch {
+	void *param;
+	size_t num_jobs;
+	size_t num_encoders;
+	uint64_t lock_key;
+	bool shared_handle;
+	struct gpu_encode_pool *pool;
+	struct gpu_encode_sync *sync;
+	struct gpu_encode_job_state *(*job)(void *param, size_t index);
+	void (*mark_shared)(void *param);
+	void (*run_job)(void *param, size_t index, struct gpu_encode_sync *sync, bool pooled);
+	void (*send_off)(void *param, size_t index);
+};
+extern uint64_t obs_gpu_encode_dispatch(const struct gpu_encode_dispatch *dispatch);
+
 /* Only installed while drawing a canvas view, on the graphics thread. */
 struct obs_backdrop_pass {
 	struct obs_core_video_mix *mix;
