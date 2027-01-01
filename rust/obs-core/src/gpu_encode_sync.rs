@@ -42,8 +42,7 @@ struct State {
 
 impl State {
     fn predecessor_done(&self, index: usize) -> bool {
-        let _ = self; // RED stub: nobody ever waits
-        true || index
+        index
             .checked_sub(1)
             .is_none_or(|before| self.done.get(before).is_none_or(|&done| done))
     }
@@ -103,8 +102,10 @@ impl FrameSync {
 
     /// Marks job `index` done and wakes the jobs that wait.
     pub fn done(&self, index: usize) {
-        let state = self.lock();
-        let _ = index; // RED stub: nothing is marked done
+        let mut state = self.lock();
+        if let Some(done) = state.done.get_mut(index) {
+            *done = true;
+        }
         if state.waiters > 0 {
             self.cond.notify_all();
         }
