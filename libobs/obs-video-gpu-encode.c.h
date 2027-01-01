@@ -42,12 +42,6 @@ struct gpu_encode_job {
 	bool has_successor;
 };
 
-struct gpu_encode_output_ref {
-	struct obs_output *output;
-	size_t job_index;
-	bool non_interleaved;
-};
-
 /* The key an encoder hands on, never its own lock key: an encoder that leaves
  * the lock key in place has discarded its input. The two would both be 0 for
  * the only encoder of a repeated frame. */
@@ -187,20 +181,11 @@ static void gpu_encode_mark_shared_outputs(struct darray *output_refs_da, struct
 		pthread_mutex_unlock(&encoder->outputs_mutex);
 	}
 
-	for (size_t a = 0; a < refs.num; a++) {
-		for (size_t b = a + 1; b < refs.num; b++) {
-			if (refs.array[a].output == refs.array[b].output &&
-			    refs.array[a].job_index != refs.array[b].job_index) {
-				size_t ja = refs.array[a].job_index;
-				size_t jb = refs.array[b].job_index;
-				jobs[ja].shares_output = true;
-				jobs[jb].shares_output = true;
-				if (refs.array[a].non_interleaved) {
-					jobs[ja].shares_non_interleaved_output = true;
-					jobs[jb].shares_non_interleaved_output = true;
-				}
-			}
-		}
+	obs_gpu_encode_mark_shared(refs.array, refs.num);
+	for (size_t r = 0; r < refs.num; r++) {
+		struct gpu_encode_job *job = &jobs[refs.array[r].job_index];
+		job->shares_output |= refs.array[r].shares;
+		job->shares_non_interleaved_output |= refs.array[r].shares_non_interleaved;
 	}
 
 	*output_refs_da = refs.da;

@@ -738,6 +738,20 @@ extern void obs_gpu_encode_sync_wait_predecessor(struct gpu_encode_sync *sync, s
 extern void obs_gpu_encode_sync_done(struct gpu_encode_sync *sync, size_t job_index);
 extern void obs_gpu_encode_sync_destroy(struct gpu_encode_sync *sync);
 
+/* The outputs the GPU encode thread's parallel jobs deliver to (#7707). The
+ * thread lists every output of every job's encoder, one ref each, then
+ * obs_gpu_encode_mark_shared() sets `shares` on each ref whose output another
+ * job also delivers to, and `shares_non_interleaved` too when that output has
+ * no audio (OBS_OUTPUT_AUDIO unset). */
+struct gpu_encode_output_ref {
+	struct obs_output *output;
+	size_t job_index;
+	bool non_interleaved;
+	bool shares;
+	bool shares_non_interleaved;
+};
+extern void obs_gpu_encode_mark_shared(struct gpu_encode_output_ref *refs, size_t num_refs);
+
 /* Only installed while drawing a canvas view, on the graphics thread. */
 struct obs_backdrop_pass {
 	struct obs_core_video_mix *mix;
