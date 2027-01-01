@@ -15,11 +15,6 @@ class AutoUpdateThread : public QThread {
 	int queryUpdate(bool manualUpdate, const char *text_utf8);
 	bool queryRepair();
 
-private slots:
-	void infoMsg(const QString &title, const QString &text);
-	int queryUpdateSlot(bool manualUpdate, const QString &text);
-	bool queryRepairSlot();
-
 public:
 	AutoUpdateThread(bool manualUpdate_, bool repairMode_ = false)
 		: manualUpdate(manualUpdate_),

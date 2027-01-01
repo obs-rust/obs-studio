@@ -29,17 +29,6 @@ bool GetBranch(std::string &selectedBranch)
 	return found;
 }
 
-void MacUpdateThread::infoMsg(const QString &title, const QString &text)
-{
-	OBSMessageBox::information(App()->GetMainWindow(), title, text);
-}
-
-void MacUpdateThread::info(const QString &title, const QString &text)
-{
-	QMetaObject::invokeMethod(this, "infoMsg", Qt::BlockingQueuedConnection, Q_ARG(QString, title),
-				  Q_ARG(QString, text));
-}
-
 void MacUpdateThread::run()
 try {
 	std::string text;

@@ -14,6 +14,7 @@
 #include <utility/ObsRustUpdateManifest.hpp>
 #include <utility/obs-rust-update.hpp>
 #include <utility/RemoteTextThread.hpp>
+#include <utility/UiThreadDialog.hpp>
 #include <utility/WhatsNewInfoThread.hpp>
 #include <utility/update-helpers.hpp>
 #include <widgets/OBSBasic.hpp>
