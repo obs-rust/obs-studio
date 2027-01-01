@@ -1,0 +1,11 @@
+{
+  "reason": "one adapter for the pause record of encoders and outputs; the adapters of five callers go",
+  "areas": {
+    "core": {
+      "accessor": {
+        "files": 1,
+        "lines": -119
+      }
+    }
+  }
+}

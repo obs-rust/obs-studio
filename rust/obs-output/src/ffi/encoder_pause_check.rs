@@ -1,27 +1,20 @@
 //! `pause_reset()`, `video_pause_check()` and `audio_pause_check()` over
-//! C-owned state: the pause record's mutex and four times, and the audio
-//! buffer's frames, timestamp and planes, behind the private adapters of
+//! C-owned state: the pause record, through its owner
+//! ([`obs_core::ffi::pause_record`], #7706), and the audio buffer's frames,
+//! timestamp and planes, behind the private adapters of
 //! `libobs/obs-encoder-pause-check-fields.c.h`.
 //!
 //! Declared in `obs-internal.h` without `EXPORT`, so the shims stay hidden
 //! (`rust-hidden.d/obs-output-encoder_pause_check.txt`). The lock, every
 //! read and write and the conversions are the safe core's
-//! ([`crate::encoder_pause_check`]); Rust never sees `struct pause_data`,
-//! `struct audio_data` or the pthread mutex.
+//! ([`crate::encoder_pause_check`]).
 use core::ffi::c_void;
+use core::ptr::NonNull;
 
 use crate::encoder_pause_check::{self as check, Buffer, Record};
+use obs_core::ffi::pause_record::{PausePtr, PauseRecord};
 
 unsafe extern "C" {
-    fn obs_encoder_pause_check_lock(pause: *mut c_void);
-    fn obs_encoder_pause_check_unlock(pause: *mut c_void);
-    fn obs_encoder_pause_check_set_last_video_ts(pause: *mut c_void, ts: u64);
-    fn obs_encoder_pause_check_ts_start(pause: *const c_void) -> u64;
-    fn obs_encoder_pause_check_set_ts_start(pause: *mut c_void, ts: u64);
-    fn obs_encoder_pause_check_ts_end(pause: *const c_void) -> u64;
-    fn obs_encoder_pause_check_set_ts_end(pause: *mut c_void, ts: u64);
-    fn obs_encoder_pause_check_ts_offset(pause: *const c_void) -> u64;
-    fn obs_encoder_pause_check_set_ts_offset(pause: *mut c_void, ts: u64);
     fn obs_encoder_pause_check_frames(data: *const c_void) -> u32;
     fn obs_encoder_pause_check_set_frames(data: *mut c_void, frames: u32);
     fn obs_encoder_pause_check_timestamp(data: *const c_void) -> u64;
@@ -30,48 +23,62 @@ unsafe extern "C" {
     fn obs_encoder_pause_check_advance_plane(data: *mut c_void, plane: usize, bytes: u64);
 }
 
-/// A live pause record, never NULL (the C precondition, which this keeps:
-/// the pointer goes to the adapters unchecked, as the original dereferences
-/// it). Its fields are read and written only between `lock` and `unlock`.
-struct Pause(*mut c_void);
+/// A live pause record, never NULL (the C precondition). Its times are read and
+/// written only between `lock` and `unlock`, through the value `lock` keeps.
+struct Pause {
+    record: PausePtr,
+    held: Option<PauseRecord>,
+}
+
+impl Pause {
+    /// # Safety
+    /// `pause` is a live pause record, not NULL, with its mutex initialized and
+    /// not held by this thread, until the value is gone.
+    unsafe fn new(pause: *mut c_void) -> Self {
+        Self {
+            // SAFETY: the caller's.
+            record: unsafe { PausePtr::new(NonNull::new_unchecked(pause)) },
+            held: None,
+        }
+    }
+}
 
 impl Record for Pause {
     fn lock(&mut self) {
-        // SAFETY: the caller's live record, its mutex initialized and not
-        // held by this thread; the core locks once and unlocks once.
-        unsafe { obs_encoder_pause_check_lock(self.0) }
+        // SAFETY: the live record of `new`; the core locks once.
+        self.held = Some(unsafe { PauseRecord::lock(self.record) });
     }
     fn unlock(&mut self) {
-        // SAFETY: called once, after `lock`.
-        unsafe { obs_encoder_pause_check_unlock(self.0) }
+        self.held = None;
     }
     fn set_last_video_ts(&mut self, ts: u64) {
-        // SAFETY: the live record, under its mutex.
-        unsafe { obs_encoder_pause_check_set_last_video_ts(self.0, ts) }
+        if let Some(held) = self.held.as_mut() {
+            held.set_last_video_ts(ts);
+        }
     }
     fn ts_start(&mut self) -> u64 {
-        // SAFETY: as for `set_last_video_ts`.
-        unsafe { obs_encoder_pause_check_ts_start(self.0) }
+        self.held.as_ref().map_or(0, PauseRecord::start)
     }
     fn set_ts_start(&mut self, ts: u64) {
-        // SAFETY: as for `set_last_video_ts`.
-        unsafe { obs_encoder_pause_check_set_ts_start(self.0, ts) }
+        if let Some(held) = self.held.as_mut() {
+            held.set_start(ts);
+        }
     }
     fn ts_end(&mut self) -> u64 {
-        // SAFETY: as for `set_last_video_ts`.
-        unsafe { obs_encoder_pause_check_ts_end(self.0) }
+        self.held.as_ref().map_or(0, PauseRecord::end)
     }
     fn set_ts_end(&mut self, ts: u64) {
-        // SAFETY: as for `set_last_video_ts`.
-        unsafe { obs_encoder_pause_check_set_ts_end(self.0, ts) }
+        if let Some(held) = self.held.as_mut() {
+            held.set_end(ts);
+        }
     }
     fn ts_offset(&mut self) -> u64 {
-        // SAFETY: as for `set_last_video_ts`.
-        unsafe { obs_encoder_pause_check_ts_offset(self.0) }
+        self.held.as_ref().map_or(0, PauseRecord::offset)
     }
     fn set_ts_offset(&mut self, ts: u64) {
-        // SAFETY: as for `set_last_video_ts`.
-        unsafe { obs_encoder_pause_check_set_ts_offset(self.0, ts) }
+        if let Some(held) = self.held.as_mut() {
+            held.set_offset(ts);
+        }
     }
 }
 
@@ -114,7 +121,8 @@ impl Buffer for Audio {
 /// mutex initialized and not held by this thread.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn pause_reset(pause: *mut c_void) {
-    check::reset(&mut Pause(pause));
+    // SAFETY: the caller's live record.
+    check::reset(&mut unsafe { Pause::new(pause) });
 }
 
 /// `bool video_pause_check(struct pause_data *pause, uint64_t timestamp)`.
@@ -123,7 +131,8 @@ pub unsafe extern "C" fn pause_reset(pause: *mut c_void) {
 /// As for [`pause_reset`].
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn video_pause_check(pause: *mut c_void, timestamp: u64) -> bool {
-    check::video_check(&mut Pause(pause), timestamp)
+    // SAFETY: the caller's live record.
+    check::video_check(&mut unsafe { Pause::new(pause) }, timestamp)
 }
 
 /// `bool audio_pause_check(struct pause_data *pause, struct audio_data
@@ -140,8 +149,9 @@ pub unsafe extern "C" fn audio_pause_check(
     sample_rate: usize,
     sample_bytes: usize,
 ) -> bool {
+    // SAFETY: the caller's live record.
     check::audio_check(
-        &mut Pause(pause),
+        &mut unsafe { Pause::new(pause) },
         &mut Audio(data),
         sample_rate,
         sample_bytes,

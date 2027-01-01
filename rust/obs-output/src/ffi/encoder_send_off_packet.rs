@@ -1,7 +1,7 @@
 //! `send_off_encoder_packet()` (hidden, #6687) of
 //! `libobs/obs-encoder-send-packets.c.h` over the private adapters of
 //! `libobs/obs-encoder-send-off-packet-fields.c.h`, which keep the encoder,
-//! its pause lock, its timing array and the log in C. The callback list goes
+//! its timing array and the log in C. The callback list goes
 //! through its owner ([`EncoderCallbacks`]), whose guard is
 //! `callbacks_mutex`. The packet
 //! is read and written through its `#[repr(C)]` mirror. The decisions and
@@ -14,6 +14,7 @@ use core::ffi::{c_int, c_void};
 use core::ptr::{self, NonNull};
 use obs_core::ffi::encoder_callbacks::EncoderCallbacks;
 use obs_core::ffi::encoder_timing::EncoderTiming;
+use obs_core::ffi::pause_record::{PausePtr, PauseRecord};
 
 /// `struct obs_encoder`, opaque here.
 type Encoder = c_void;
@@ -23,9 +24,6 @@ unsafe extern "C" {
     fn obs_encoder_send_off_full_stop(encoder: *mut Encoder);
     fn obs_encoder_send_off_offset_usec(encoder: *const Encoder) -> i64;
     fn obs_encoder_send_off_set_offset_usec(encoder: *mut Encoder, offset_usec: i64);
-    fn obs_encoder_send_off_lock_pause(encoder: *mut Encoder);
-    fn obs_encoder_send_off_pause_ts_offset(encoder: *const Encoder) -> u64;
-    fn obs_encoder_send_off_unlock_pause(encoder: *mut Encoder);
     fn obs_encoder_send_off_times(
         encoder: *const Encoder,
         num: *mut usize,
@@ -50,6 +48,8 @@ struct Live {
     pkt: *mut encoder_packet,
     /// The callback list, while the core holds its mutex.
     callbacks: Option<EncoderCallbacks>,
+    /// The pause record, while the core holds its mutex.
+    pause: Option<PauseRecord>,
     /// The timing entry taken out of the array, which every callback gets.
     time: encoder_packet_time,
     /// Active per-thread shared packet fan-out scope while dispatching.
@@ -126,16 +126,18 @@ impl SendOff for Live {
         unsafe { (*self.pkt).sys_dts_usec = sys_dts_usec }
     }
     fn lock_pause(&mut self) {
-        // SAFETY: see the impl; paired with `unlock_pause`.
-        unsafe { obs_encoder_send_off_lock_pause(self.encoder) }
+        // SAFETY: see the impl; the core locks once, and `unlock_pause` ends it.
+        self.pause = Some(unsafe {
+            PauseRecord::lock(PausePtr::of_encoder(NonNull::new_unchecked(
+                self.encoder.cast(),
+            )))
+        });
     }
     fn pause_ts_offset(&mut self) -> u64 {
-        // SAFETY: see the impl; read under pause.mutex.
-        unsafe { obs_encoder_send_off_pause_ts_offset(self.encoder) }
+        self.pause.as_ref().map_or(0, PauseRecord::offset)
     }
     fn unlock_pause(&mut self) {
-        // SAFETY: see the impl; this thread holds pause.mutex.
-        unsafe { obs_encoder_send_off_unlock_pause(self.encoder) }
+        self.pause = None;
     }
     fn packet_type(&mut self) -> i32 {
         // SAFETY: see the impl.
@@ -234,6 +236,7 @@ pub unsafe extern "C" fn send_off_encoder_packet(
             encoder,
             pkt,
             callbacks: None,
+            pause: None,
             time: encoder_packet_time::default(),
             fanout: None,
             pending_release: None,

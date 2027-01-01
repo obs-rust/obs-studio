@@ -263,6 +263,7 @@ mod object_validity_query;
 mod object_validity_query_parity;
 mod output_protocol_registry;
 mod output_protocol_registry_parity;
+mod pause_record;
 mod private_data;
 mod private_data_parity;
 mod profiler_name_store;

@@ -26,6 +26,7 @@
  * into an unrelated test. */
 #define _NO_CRT_STDIO_INLINE
 #include "libobs/build/libobs.pch.h"
+#include "pause_record.h"
 #include <stdbool.h>
 #include <stdint.h>
 #include <stdlib.h>
@@ -274,6 +275,9 @@ static bool opa_is_sentinel(const struct audio_data *packet)
 	return packet->frames == s.frames && packet->timestamp == s.timestamp;
 }
 
+/* The Rust owner of the pause record locks through the same recorder. */
+static const struct oracle_pause_record_hooks pause_hooks = {opa_lock, opa_unlock};
+
 static void opa_run(opa_fn fn, const struct opa_input *in, struct opa_run *run)
 {
 	struct opa_fixture *f = calloc(1, sizeof(*f));
@@ -299,8 +303,10 @@ static void opa_run(opa_fn fn, const struct opa_input *in, struct opa_run *run)
 	opa_sentinel(&new);
 
 	current = f;
+	oracle_pause_record_set(&pause_hooks);
 	bool kept = fn(&f->output, &old, &new);
 	current = NULL;
+	oracle_pause_record_set(NULL);
 
 	run->kept = kept ? 1 : 0;
 	run->written = opa_is_sentinel(&new) ? 0 : 1;

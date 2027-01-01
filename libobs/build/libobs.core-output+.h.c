@@ -149,6 +149,7 @@
 #include "libobs/obs-output-update-fields.c.h"
 #include "libobs/obs-output-video-encoder-getter-fields.c.h"
 #include "libobs/obs-output.c.h"
+#include "libobs/obs-pause-record-fields.c.h"
 #include "libobs/obs-profiler-enum-fields.c.h"
 #include "libobs/obs-service-context-getter-fields.c.h"
 #include "libobs/obs-service-find-fields.c.h"

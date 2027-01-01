@@ -4,12 +4,12 @@
  * hand-off of one encoded packet that do_encode() (obs-encoder-do-encode.c.h) and the
  * GPU encode thread (obs-video-gpu-encode.c.h) call after each encode: the
  * error log and full_stop(), the encoder's offset_usec, the packet's dts,
- * timebase_den, pts, type, dts_usec and sys_dts_usec, pause.mutex and
- * pause.ts_offset, the encoder_packet_times array (read, and the copy and erase
- * of the entry Rust picks), the debug log, obs_encoder_send_packet() for one
- * entry of the callback list, and the frame count. The callback list and the
- * start times have their own owners (obs-encoder-callbacks-fields.c.h,
- * obs-encoder-timing-fields.c.h, #7706). Rust decides which are used, in which
+ * timebase_den, pts, type, dts_usec and sys_dts_usec, the encoder_packet_times
+ * array (read, and the copy and erase of the entry Rust picks), the debug log,
+ * obs_encoder_send_packet() for one entry of the callback list, and the frame
+ * count. The callback list, the start times and the pause record have their own
+ * owners (obs-encoder-callbacks-fields.c.h, obs-encoder-timing-fields.c.h,
+ * obs-pause-record-fields.c.h, #7706). Rust decides which are used, in which
  * order, and computes every timestamp. Hidden in libobs: not EXPORT. */
 
 void full_stop(struct obs_encoder *encoder);
@@ -39,24 +39,6 @@ void obs_encoder_send_off_set_offset_usec(struct obs_encoder *encoder, int64_t o
 void obs_encoder_send_off_set_offset_usec(struct obs_encoder *encoder, int64_t offset_usec)
 {
 	encoder->offset_usec = offset_usec;
-}
-
-void obs_encoder_send_off_lock_pause(struct obs_encoder *encoder);
-void obs_encoder_send_off_lock_pause(struct obs_encoder *encoder)
-{
-	pthread_mutex_lock(&encoder->pause.mutex);
-}
-
-uint64_t obs_encoder_send_off_pause_ts_offset(const struct obs_encoder *encoder);
-uint64_t obs_encoder_send_off_pause_ts_offset(const struct obs_encoder *encoder)
-{
-	return encoder->pause.ts_offset;
-}
-
-void obs_encoder_send_off_unlock_pause(struct obs_encoder *encoder);
-void obs_encoder_send_off_unlock_pause(struct obs_encoder *encoder)
-{
-	pthread_mutex_unlock(&encoder->pause.mutex);
 }
 
 /* The array and its count, read only; *num is 0 when the array is NULL. */

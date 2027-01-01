@@ -132,6 +132,7 @@ pub mod object_queries;
 pub mod object_ref;
 pub mod object_validity_query;
 pub mod output_protocol_registry;
+pub mod pause_record;
 pub mod private_data;
 pub mod profiler_name_store;
 pub mod raw_audio_add;
