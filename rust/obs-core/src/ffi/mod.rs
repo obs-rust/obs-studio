@@ -60,6 +60,7 @@ pub mod encoder_fps_override;
 pub mod encoder_frames;
 pub mod encoder_group;
 pub mod encoder_outputs;
+pub mod encoder_state;
 pub mod encoder_timebase;
 pub mod encoder_timing;
 pub mod encoder_video_request;
