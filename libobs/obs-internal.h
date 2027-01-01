@@ -3539,6 +3539,20 @@ struct obs_encoder_frames {
 };
 extern struct obs_encoder_frames obs_encoder_frames_of(obs_encoder_t *encoder);
 
+/* obs-pause-record-fields.c.h: the pause record of an encoder or an output, for
+ * its Rust owner only (obs-core, ffi/pause_record.rs, #7706). */
+struct obs_pause_times {
+	uint64_t *last_video_ts;
+	uint64_t *ts_start;
+	uint64_t *ts_end;
+	uint64_t *ts_offset;
+};
+extern struct pause_data *obs_pause_record_of_encoder(obs_encoder_t *encoder);
+extern struct pause_data *obs_pause_record_of_output(obs_output_t *output);
+extern struct obs_pause_times obs_pause_record_times(struct pause_data *pause);
+extern void obs_pause_record_lock(struct pause_data *pause);
+extern void obs_pause_record_unlock(struct pause_data *pause);
+
 /* One encoder as the source profiler reads it (#6046). The strings are the
  * encoder's own and valid only during the callback. ns and calls are
  * totals that wrap at 2^32; max_ns is the slowest call since the read
