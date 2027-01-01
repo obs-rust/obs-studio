@@ -10,20 +10,17 @@
 //! an encoder does it on one thread while the encoder is not active.
 
 use core::ffi::c_void;
-use core::ptr::NonNull;
+use core::ptr::{self, NonNull};
 
 unsafe extern "C" {
     /// The address of `fps_override`.
     fn obs_encoder_fps_override_of(encoder: *mut c_void) -> *mut *mut c_void;
-    #[expect(dead_code, reason = "stub")]
     fn obs_encoder_fps_override_create(video: *mut c_void, divisor: u32) -> *mut c_void;
-    #[expect(dead_code, reason = "stub")]
     fn obs_encoder_fps_override_free(video: *mut c_void);
 }
 
 /// The frame rate override of one encoder.
 #[derive(Debug)]
-#[expect(dead_code, reason = "stub")]
 pub struct EncoderFpsOverride(NonNull<*mut c_void>);
 
 impl EncoderFpsOverride {
@@ -40,7 +37,8 @@ impl EncoderFpsOverride {
     /// The override, which stays the encoder's.
     #[must_use]
     pub fn get(&self) -> Option<NonNull<c_void>> {
-        todo!()
+        // SAFETY: a field of the live encoder, which no thread writes now.
+        NonNull::new(unsafe { self.0.read() })
     }
 
     /// Makes an override that takes one of `divisor` frames of `video`. There is
@@ -49,12 +47,23 @@ impl EncoderFpsOverride {
     /// # Safety
     /// `video` is a live video output that outlives the override, or NULL.
     pub unsafe fn create(&mut self, video: *mut c_void, divisor: u32) {
-        let _ = (video, divisor);
-        todo!()
+        self.free();
+        // SAFETY: the caller's video; the field is this thread's to write.
+        unsafe {
+            self.0
+                .write(obs_encoder_fps_override_create(video, divisor))
+        };
     }
 
     /// Frees the override, if there is one.
     pub fn free(&mut self) {
-        todo!()
+        if let Some(video) = self.get() {
+            // SAFETY: the encoder's own override, which nobody uses now. The field
+            // forgets it at once.
+            unsafe {
+                obs_encoder_fps_override_free(video.as_ptr());
+                self.0.write(ptr::null_mut());
+            }
+        }
     }
 }

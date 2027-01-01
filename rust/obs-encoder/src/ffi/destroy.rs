@@ -6,6 +6,7 @@
 use crate::destroy::{Encoder, destroy};
 use ::core::ffi::c_void;
 use ::core::ptr::NonNull;
+use obs_core::ffi::encoder_fps_override::EncoderFpsOverride;
 use obs_core::ffi::encoder_outputs::EncoderOutputs;
 
 unsafe extern "C" {
@@ -25,8 +26,6 @@ unsafe extern "C" {
     fn obs_encoder_destroy_entry_free_info_id(encoder: *mut c_void);
     fn obs_encoder_destroy_entry_has_last_error(encoder: *const c_void) -> bool;
     fn obs_encoder_destroy_entry_free_last_error(encoder: *mut c_void);
-    fn obs_encoder_destroy_entry_has_fps_override(encoder: *const c_void) -> bool;
-    fn obs_encoder_destroy_entry_free_fps_override(encoder: *mut c_void);
     fn obs_encoder_destroy_entry_free_encoder(encoder: *mut c_void);
 }
 
@@ -129,12 +128,13 @@ impl Encoder for Live {
         unsafe { obs_encoder_destroy_entry_free_last_error(self.encoder) }
     }
     fn has_fps_override(&mut self) -> bool {
-        // SAFETY: see the impl.
-        unsafe { obs_encoder_destroy_entry_has_fps_override(self.encoder) }
+        // SAFETY: see the impl; the encoder's last thread, and it is never NULL.
+        let fps_override = unsafe { EncoderFpsOverride::of(NonNull::new_unchecked(self.encoder)) };
+        fps_override.get().is_some()
     }
     fn free_fps_override(&mut self) {
-        // SAFETY: see the impl; has_fps_override() found the override.
-        unsafe { obs_encoder_destroy_entry_free_fps_override(self.encoder) }
+        // SAFETY: see the impl; the encoder's last thread, and it is never NULL.
+        unsafe { EncoderFpsOverride::of(NonNull::new_unchecked(self.encoder)) }.free();
     }
     fn free_encoder(&mut self) {
         // SAFETY: see the impl; the core's last call, after which the

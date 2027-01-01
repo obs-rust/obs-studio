@@ -3852,13 +3852,10 @@ struct obs_encoder_configuration_fields {
 	volatile bool *active;
 	const bool *initialized;
 	void *media;
-	video_t **fps_override;
 	const char *name;
 };
 struct obs_encoder_configuration_fields obs_encoder_configuration_fields(obs_encoder_t *encoder);
 bool obs_encoder_configuration_output_size(void *media, uint32_t *width, uint32_t *height);
-void obs_encoder_configuration_free_override(void *video);
-void *obs_encoder_configuration_create_override(void *media, uint32_t divisor);
 
 /* What the encoded packet interleaver reads from an encoder, as values: the
  * time base, the frame size and the encoder group (NULL without one). Not

@@ -26,8 +26,6 @@ bool obs_encoder_destroy_entry_owns_info_id(const obs_encoder_t *encoder);
 void obs_encoder_destroy_entry_free_info_id(obs_encoder_t *encoder);
 bool obs_encoder_destroy_entry_has_last_error(const obs_encoder_t *encoder);
 void obs_encoder_destroy_entry_free_last_error(obs_encoder_t *encoder);
-bool obs_encoder_destroy_entry_has_fps_override(const obs_encoder_t *encoder);
-void obs_encoder_destroy_entry_free_fps_override(obs_encoder_t *encoder);
 void obs_encoder_destroy_entry_free_encoder(obs_encoder_t *encoder);
 
 void obs_encoder_destroy_entry_remove_from_output(obs_encoder_t *encoder, obs_output_t *output)
@@ -115,16 +113,6 @@ bool obs_encoder_destroy_entry_has_last_error(const obs_encoder_t *encoder)
 void obs_encoder_destroy_entry_free_last_error(obs_encoder_t *encoder)
 {
 	bfree(encoder->last_error_message);
-}
-
-bool obs_encoder_destroy_entry_has_fps_override(const obs_encoder_t *encoder)
-{
-	return encoder->fps_override != NULL;
-}
-
-void obs_encoder_destroy_entry_free_fps_override(obs_encoder_t *encoder)
-{
-	video_output_free_frame_rate_divisor(encoder->fps_override);
 }
 
 void obs_encoder_destroy_entry_free_encoder(obs_encoder_t *encoder)

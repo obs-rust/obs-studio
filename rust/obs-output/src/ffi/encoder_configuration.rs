@@ -1,10 +1,12 @@
 //! C ABI conversion over borrowed encoder fields; caller retains ownership. The
-//! scaled size, the scale type and the divisor go through their owners
-//! ([`EncoderVideoRequest`] and [`EncoderTimebase`], #7706).
+//! scaled size, the scale type, the divisor and the frame rate override go through
+//! their owners ([`EncoderVideoRequest`], [`EncoderTimebase`] and
+//! [`EncoderFpsOverride`], #7706).
 use crate::encoder_configuration::{self as core, Configuration, Effects, Request};
 use ::core::ffi::{CStr, c_char, c_int, c_void};
 use ::core::ptr::NonNull;
 use ::core::sync::atomic::{AtomicBool, Ordering};
+use obs_core::ffi::encoder_fps_override::EncoderFpsOverride;
 use obs_core::ffi::encoder_timebase::EncoderTimebase;
 use obs_core::ffi::encoder_video_request::EncoderVideoRequest;
 
@@ -14,91 +16,87 @@ pub struct Fields {
     pub active: *mut bool,
     pub initialized: *const bool,
     pub media: *mut c_void,
-    pub fps_override: *mut *mut c_void,
     pub name: *const c_char,
 }
 unsafe extern "C" {
     fn obs_encoder_configuration_fields(encoder: *mut c_void) -> Fields;
     fn obs_encoder_configuration_output_size(media: *mut c_void, w: *mut u32, h: *mut u32) -> bool;
-    fn obs_encoder_configuration_free_override(video: *mut c_void);
-    fn obs_encoder_configuration_create_override(media: *mut c_void, divisor: u32) -> *mut c_void;
     fn blog(level: c_int, format: *const c_char, ...);
 }
-struct Encoder(
-    Option<Fields>,
-    Option<EncoderVideoRequest>,
-    Option<EncoderTimebase>,
-);
+/// The caller's encoder, which it holds exclusively.
+struct Live {
+    fields: Fields,
+    request: EncoderVideoRequest,
+    timebase: EncoderTimebase,
+    fps_override: EncoderFpsOverride,
+}
+/// None for a NULL encoder, for which the core only logs.
+struct Encoder(Option<Live>);
+impl Encoder {
+    fn live(&mut self) -> &mut Live {
+        self.0.as_mut().expect("validated encoder")
+    }
+}
 impl Effects for Encoder {
     fn log(&mut self, level: i32, format: &'static CStr) {
-        let name = self.0.as_ref().map_or(::core::ptr::null(), |f| f.name);
+        let name = self
+            .0
+            .as_ref()
+            .map_or(::core::ptr::null(), |live| live.fields.name);
         // SAFETY: formats are static C strings; name is borrowed for this synchronous call.
         unsafe {
             blog(level, format.as_ptr(), name);
         }
     }
     fn output_size(&mut self) -> Option<(u32, u32)> {
-        let f = self.0.as_ref()?;
+        let media = self.0.as_ref()?.fields.media;
         let (mut w, mut h) = (0, 0);
         // SAFETY: adapter accepts NULL media and writes the two local dimensions.
-        unsafe { obs_encoder_configuration_output_size(f.media, &mut w, &mut h) }.then_some((w, h))
+        unsafe { obs_encoder_configuration_output_size(media, &mut w, &mut h) }.then_some((w, h))
     }
     fn scaled_size(&mut self, width: u32, height: u32) {
-        let request = self.1.as_mut().expect("validated encoder");
-        request.set_scaled_size(width, height);
+        self.live().request.set_scaled_size(width, height);
     }
     fn gpu_scale(&mut self, scale: i32) {
-        let request = self.1.as_mut().expect("validated encoder");
-        request.set_gpu_scale_type(scale);
+        self.live().request.set_gpu_scale_type(scale);
     }
     fn divisor(&mut self, divisor: u32) {
-        let timebase = self.2.as_mut().expect("validated encoder");
-        timebase.set_divisor(divisor);
+        self.live().timebase.set_divisor(divisor);
     }
     fn free_override(&mut self) {
-        let f = self.0.as_ref().expect("validated encoder");
-        // SAFETY: override belongs to this encoder; clear it immediately after freeing.
-        unsafe {
-            obs_encoder_configuration_free_override(*f.fps_override);
-            *f.fps_override = ::core::ptr::null_mut();
-        }
+        self.live().fps_override.free();
     }
     fn create_override(&mut self, divisor: u32) {
-        let f = self.0.as_ref().expect("validated encoder");
-        // SAFETY: media remains live and the resulting override becomes encoder-owned.
-        unsafe {
-            *f.fps_override = obs_encoder_configuration_create_override(f.media, divisor);
-        }
+        let live = self.live();
+        // SAFETY: the encoder's media is a live video output, which outlives the
+        // encoder's use of it, as the C requires.
+        unsafe { live.fps_override.create(live.fields.media, divisor) };
     }
 }
+/// # Safety
+/// A non-null encoder is live and exclusively held for configuration.
 unsafe fn configure(encoder: *mut c_void, request: Request) -> bool {
-    // SAFETY: the caller's live encoder, which it holds exclusively, or NULL.
-    let mut effects = unsafe {
-        Encoder(
-            None,
-            EncoderVideoRequest::of_ptr(encoder),
-            NonNull::new(encoder).map(|encoder| EncoderTimebase::of(encoder)),
-        )
-    };
-    let state = if encoder.is_null() {
-        None
-    } else {
-        // SAFETY: NULL was rejected before any C member address is taken. Caller
-        // retains the encoder and synchronizes non-atomic configuration fields.
-        unsafe {
-            let f = obs_encoder_configuration_fields(encoder);
-            let state = Configuration {
-                kind: *f.kind,
-                active: AtomicBool::from_ptr(f.active).load(Ordering::SeqCst),
-                initialized: *f.initialized,
-                has_override: !(*f.fps_override).is_null(),
-                has_media: !f.media.is_null(),
-            };
-            effects.0 = Some(f);
-            Some(state)
+    // SAFETY: NULL is refused before any C member address is taken. The caller
+    // retains the encoder and synchronizes the non-atomic configuration fields.
+    let live = NonNull::new(encoder).map(|encoder| unsafe {
+        Live {
+            fields: obs_encoder_configuration_fields(encoder.as_ptr()),
+            request: EncoderVideoRequest::of(encoder),
+            timebase: EncoderTimebase::of(encoder),
+            fps_override: EncoderFpsOverride::of(encoder),
         }
-    };
-    core::configure(state, request, &mut effects)
+    });
+    // SAFETY: the addresses are of fields of the live encoder.
+    let state = live.as_ref().map(|live| unsafe {
+        Configuration {
+            kind: *live.fields.kind,
+            active: AtomicBool::from_ptr(live.fields.active).load(Ordering::SeqCst),
+            initialized: *live.fields.initialized,
+            has_override: live.fps_override.get().is_some(),
+            has_media: !live.fields.media.is_null(),
+        }
+    });
+    core::configure(state, request, &mut Encoder(live))
 }
 
 /// # Safety

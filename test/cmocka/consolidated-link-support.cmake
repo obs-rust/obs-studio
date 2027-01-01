@@ -292,6 +292,7 @@ function(_obs_apply_consolidated_link_support)
         "encoder-defaults-link-support.c"
         "encoder-error-ownership-link-support.c"
         "encoder-extra-data-link-support.c"
+        "encoder-fps-override-link-support.c"
         "encoder-media-getters-link-support.c"
         "encoder-module-link-support.c"
         "encoder-priming-samples-link-support.c"
