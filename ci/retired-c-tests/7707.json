@@ -1,0 +1,49 @@
+{
+  "rows": [
+    {
+      "file": "test/cmocka/test_encoder_error_stop.c",
+      "case": "gpu_encoder_teardown_wakes_every_waiting_start",
+      "kind": "private-field",
+      "checks": [
+        {
+          "check": "while the last GPU encoder's stop tears the mix's pool down, two starts on the same mix both wait for the teardown and neither returns",
+          "rust_tests": [
+            "rust/obs-core/tests/obs_core/gpu_encode_gate.rs::a_teardown_lets_every_waiting_start_resume_and_add_its_encoder",
+            "rust/obs-core/tests/obs_core/gpu_encode_start_stop.rs::a_start_waits_out_a_running_teardown_rechecking_after_each_wait",
+            "rust/obs-core/tests/obs_core/gpu_encode_gate.rs::a_wait_lets_the_lock_go_and_returns_after_a_wake_with_the_lock"
+          ]
+        },
+        {
+          "check": "the end of the teardown wakes both starts (a broadcast, not one wake), and both succeed",
+          "rust_tests": [
+            "rust/obs-core/tests/obs_core/gpu_encode_gate.rs::a_teardown_lets_every_waiting_start_resume_and_add_its_encoder",
+            "rust/obs-core/tests/obs_core/gpu_encode_gate.rs::a_wake_releases_every_wait",
+            "rust/obs-core/tests/obs_core/gpu_encode_gate_parity.rs::random_steps_match_the_original"
+          ]
+        },
+        {
+          "check": "after waking, both encoders are on the mix with one new pool and encode frames. That one start after a teardown encodes through public outputs stays checked by last_gpu_encoder_stop_serializes_same_mix_start, and two texture encoders encoding on one mix by test_gpu_encode_parallel",
+          "rust_tests": [
+            "rust/obs-core/tests/obs_core/gpu_encode_gate.rs::a_teardown_lets_every_waiting_start_resume_and_add_its_encoder",
+            "rust/obs-core/tests/obs_core/gpu_encode_start_stop.rs::the_first_start_creates_the_pool_and_adds_the_encoder",
+            "rust/obs-core/tests/obs_core/gpu_encode_start_stop.rs::a_later_start_reuses_the_pool",
+            "rust/obs-core/tests/obs_core/gpu_encode_dispatch.rs::several_jobs_chain_their_keys_and_run_on_the_pool"
+          ]
+        },
+        {
+          "check": "both then stop: the first as a stop that is not the last, the second draining and freeing the pool, with no stop left waiting",
+          "rust_tests": [
+            "rust/obs-core/tests/obs_core/gpu_encode_gate.rs::a_teardown_lets_every_waiting_start_resume_and_add_its_encoder",
+            "rust/obs-core/tests/obs_core/gpu_encode_start_stop.rs::the_last_stop_never_frees_the_pool_under_a_waiting_stop",
+            "rust/obs-core/tests/obs_core/gpu_encode_start_stop.rs::the_last_stop_tears_the_pool_down_and_unpins_last"
+          ]
+        },
+        {
+          "check": "the wait is found by interposing pthread_cond_wait() and matching a condition and mutex that are members of struct obs_core_video_mix",
+          "layout_only": "the teardown condition and lock leave the mix in #7707 for the Rust gate behind gpu_encode_gate; there is no pthread wait in the mix any more to match"
+        }
+      ],
+      "guards": "#736"
+    }
+  ]
+}
