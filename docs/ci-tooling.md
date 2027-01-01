@@ -1294,9 +1294,8 @@ the app build to the transport job as a one-day artifact.
 A branch dispatch of the `asan` pass restores only the archive master saved, so that archive has
 its own family, `zccache-sanitize-asan`. `tsan` and `valgrind` keep no archive.
 Master builds fresh and never restores: a restored archive kept the old entries
-beside the new ones and outgrew the family. The nightly saves one, and a master
-push calls `sanitizers.yaml` with `build_only` when `ci/asan_cache_state.py` finds
-no archive or one older than 6 hours (#3501). A restored archive builds in about
+beside the new ones and outgrew the family. Only the nightly saves one: a master push builds none, because the
+refresh took about 40 minutes of a push run and only a branch dispatch reads it. A restored archive builds in about
 4 minutes under 6 hours old and about 8 at 6-15 hours, against about 24 cold.
 
 Cache cleanup is best-effort maintenance. It has no dependents in the Pull

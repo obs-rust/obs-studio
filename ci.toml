@@ -778,12 +778,6 @@ issue = "https://github.com/obs-rust/obs-studio/issues/2953"
 expires = "2027-04-15"
 [[exceptions]]
 rule = "WF-004"
-path = ".github/workflows/push.yaml"
-reason = "asan-cache-refresh skips with asan-cache-state, which runs only on master in this repository: a release branch, a tag and a fork have no archive to refresh."
-issue = "https://github.com/obs-rust/obs-studio/issues/3501"
-expires = "2027-04-15"
-[[exceptions]]
-rule = "WF-004"
 path = ".github/workflows/ci.yml"
 reason = "tier2-setup-consumer reads the producer's tier2-setup-metadata/-image artifacts, so it must skip when the producer does; the pair is the #1592 measurement probe and only runs on a master workflow_dispatch with tier2-setup-probe."
 issue = "https://github.com/obs-rust/obs-studio/issues/2953"
