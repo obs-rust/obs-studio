@@ -1,8 +1,7 @@
-//! Real-header layout, mutex ordering, retained storage and C parity; no differences.
+//! Mutex ordering, retained storage and C parity; no differences.
 #![allow(unsafe_code)]
 use core::ffi::c_void;
-use core::mem::{align_of, offset_of, size_of};
-use obs_output::ffi::encoder_clear_roi::{ClearRoiFields, obs_encoder_clear_roi};
+use obs_output::ffi::encoder_clear_roi::obs_encoder_clear_roi;
 use proptest::prelude::*;
 
 unsafe extern "C" {
@@ -14,7 +13,6 @@ unsafe extern "C" {
     ) -> *mut c_void;
     fn oracle_encoder_clear_roi_free(encoder: *mut c_void);
     fn oracle_encoder_clear_roi_check(encoder: *mut c_void, before: usize, increment: u32) -> bool;
-    fn oracle_encoder_clear_roi_layout(layout: *mut usize);
     fn oracle_encoder_clear_roi_null_log(clear: unsafe extern "C" fn(*mut c_void)) -> bool;
 }
 struct Fixture(*mut c_void);
@@ -39,24 +37,6 @@ fn check(count: usize, increment: u32, empty_on_lock: bool) {
             assert!(oracle_encoder_clear_roi_check(fixture.0, count, increment));
         }
     }
-}
-#[test]
-fn layout_matches_real_header() {
-    let mut layout = [usize::MAX; 7];
-    // SAFETY: C writes exactly seven size_t values to this array.
-    unsafe { oracle_encoder_clear_roi_layout(layout.as_mut_ptr()) };
-    assert_eq!(
-        layout,
-        [
-            size_of::<ClearRoiFields>(),
-            align_of::<ClearRoiFields>(),
-            offset_of!(ClearRoiFields, count),
-            offset_of!(ClearRoiFields, increment),
-            offset_of!(ClearRoiFields, mutex),
-            offset_of!(ClearRoiFields, lock),
-            offset_of!(ClearRoiFields, unlock)
-        ]
-    );
 }
 #[test]
 fn characterized_edges() {

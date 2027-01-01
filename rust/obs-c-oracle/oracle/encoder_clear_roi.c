@@ -1,5 +1,5 @@
-/* Original extracted C and production adapter, with real-header fixtures. */
-#include "obs-internal.h"
+/* Original extracted C, with real-header fixtures. */
+#include "encoder_regions.h"
 #include <stddef.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -32,6 +32,9 @@ static int clear_roi_unlock(pthread_mutex_t *mutex)
 	fixture->unlocks++;
 	return pthread_mutex_unlock(mutex);
 }
+/* The Rust owner of the regions locks through the same probes. */
+static const struct oracle_encoder_regions_hooks clear_roi_hooks = {clear_roi_lock, clear_roi_unlock};
+
 void oracle_obs_encoder_clear_roi(obs_encoder_t *encoder);
 
 /* The mingw build renames every pthread function on the command line
@@ -46,7 +49,6 @@ void oracle_obs_encoder_clear_roi(obs_encoder_t *encoder);
 #define obs_encoder_clear_roi oracle_obs_encoder_clear_roi
 #include "obs-encoder-clear-roi.c.h"
 #undef obs_encoder_clear_roi
-#include "encoder-clear-roi-fields.inc"
 #undef pthread_mutex_unlock
 #undef pthread_mutex_lock
 #pragma pop_macro("pthread_mutex_unlock")
@@ -71,6 +73,7 @@ void *oracle_encoder_clear_roi_new(size_t count, uint32_t increment, bool empty_
 	fixture->initial_increment = increment;
 	fixture->empty_on_lock = empty_on_lock;
 	fixture->ordering_ok = true;
+	oracle_encoder_regions_set(&clear_roi_hooks);
 	return fixture;
 }
 
@@ -96,19 +99,9 @@ void oracle_encoder_clear_roi_free(void *ptr);
 void oracle_encoder_clear_roi_free(void *ptr)
 {
 	struct clear_roi_fixture *fixture = ptr;
+	oracle_encoder_regions_set(NULL);
 	pthread_mutex_destroy(&fixture->encoder.roi_mutex);
 	free(fixture);
-}
-void oracle_encoder_clear_roi_layout(size_t *layout);
-void oracle_encoder_clear_roi_layout(size_t *layout)
-{
-	layout[0] = sizeof(struct obs_encoder_clear_roi_fields);
-	layout[1] = _Alignof(struct obs_encoder_clear_roi_fields);
-	layout[2] = offsetof(struct obs_encoder_clear_roi_fields, count);
-	layout[3] = offsetof(struct obs_encoder_clear_roi_fields, increment);
-	layout[4] = offsetof(struct obs_encoder_clear_roi_fields, mutex);
-	layout[5] = offsetof(struct obs_encoder_clear_roi_fields, lock);
-	layout[6] = offsetof(struct obs_encoder_clear_roi_fields, unlock);
 }
 struct clear_roi_log {
 	unsigned count;

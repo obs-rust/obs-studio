@@ -72,7 +72,8 @@ unsafe fn changes_of<'a>(encoder: NonNull<c_void>) -> &'a AtomicU32 {
 /// `encoder` is a live encoder.
 #[must_use]
 pub unsafe fn peek_len(encoder: NonNull<c_void>) -> usize {
-    todo!()
+    // SAFETY: a live encoder.
+    unsafe { len_of(encoder) }.load(Relaxed)
 }
 
 /// The count of changes, without the mutex.
@@ -81,7 +82,8 @@ pub unsafe fn peek_len(encoder: NonNull<c_void>) -> usize {
 /// As [`peek_len`].
 #[must_use]
 pub unsafe fn peek_changes(encoder: NonNull<c_void>) -> u32 {
-    todo!()
+    // SAFETY: a live encoder.
+    unsafe { changes_of(encoder) }.load(Relaxed)
 }
 
 impl Drop for EncoderRegions {
@@ -103,7 +105,12 @@ impl EncoderRegions {
     /// not hold its `roi_mutex`.
     #[must_use]
     pub unsafe fn lock(encoder: NonNull<c_void>) -> Self {
-        todo!()
+        // SAFETY: a live encoder whose mutex this thread does not hold.
+        unsafe { obs_encoder_regions_lock(encoder.as_ptr()) };
+        Self {
+            encoder,
+            thread: PhantomData,
+        }
     }
 
     #[inline]
@@ -127,19 +134,33 @@ impl EncoderRegions {
 
     /// Adds a region at the end.
     pub fn push(&mut self, region: &Roi) {
-        todo!()
+        let len = self.len();
+        // SAFETY: see the impl; the array has room for one more after the first
+        // call, and the region is in the list only once its bytes are.
+        unsafe {
+            darray_ensure_capacity(size_of::<Roi>(), self.list(), len + 1);
+            (*self.list()).array.cast::<Roi>().add(len).write(*region);
+            len_of(self.encoder).store(len + 1, Relaxed);
+        }
     }
 
     /// Keeps the first `len` regions, and the allocation.
     pub fn truncate(&mut self, len: usize) {
-        todo!()
+        if len < self.len() {
+            // SAFETY: see the impl.
+            unsafe { len_of(self.encoder) }.store(len, Relaxed);
+        }
     }
 
     /// The region at `index`, `None` when there is none. It moves when the list
     /// changes.
     #[must_use]
     pub fn get(&mut self, index: usize) -> Option<&mut Roi> {
-        todo!()
+        if index >= self.len() {
+            return None;
+        }
+        // SAFETY: see the impl; there is such a region, borrowed from the guard.
+        Some(unsafe { &mut *(*self.list()).array.cast::<Roi>().add(index) })
     }
 
     /// The count of changes.
@@ -151,6 +172,7 @@ impl EncoderRegions {
 
     /// Stores the count of changes.
     pub fn set_changes(&mut self, changes: u32) {
-        todo!()
+        // SAFETY: see the impl.
+        unsafe { changes_of(self.encoder) }.store(changes, Relaxed);
     }
 }

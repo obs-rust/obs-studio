@@ -1,38 +1,27 @@
-//! Real private field addresses and the existing shared C ROI mutex.
+//! C ABI for `libobs/obs-encoder-clear-roi.c.h`. The regions are reached through
+//! their owner ([`super::encoder_regions`], #7706).
+use super::encoder_regions::{EncoderRegions, peek_len};
 use crate::encoder_clear_roi::{self, RoiState};
 use core::ffi::{c_char, c_int, c_void};
+use core::ptr::NonNull;
 
-#[repr(C)]
-pub struct ClearRoiFields {
-    pub count: *mut usize,
-    pub increment: *mut u32,
-    pub mutex: *mut c_void,
-    pub lock: unsafe extern "C" fn(*mut c_void),
-    pub unlock: unsafe extern "C" fn(*mut c_void),
-}
 unsafe extern "C" {
-    fn obs_encoder_clear_roi_fields(encoder: *mut c_void) -> ClearRoiFields;
     fn blog(level: c_int, format: *const c_char, ...);
 }
-struct Borrowed(ClearRoiFields);
-impl RoiState for Borrowed {
+struct Live(NonNull<c_void>);
+impl RoiState for Live {
     fn count(&self) -> usize {
-        // SAFETY: the caller provides the same lifetime/synchronization as C's pre-lock read.
-        unsafe { self.0.count.read() }
+        // SAFETY: a live encoder (caller contract).
+        unsafe { peek_len(self.0) }
     }
     fn with_locked_fields(&mut self, update: impl FnOnce(&mut usize, &mut u32)) {
-        // SAFETY: real C callbacks lock the same live mutex used by add/enum.
-        unsafe { (self.0.lock)(self.0.mutex) };
-        struct Unlock(*mut c_void, unsafe extern "C" fn(*mut c_void));
-        impl Drop for Unlock {
-            fn drop(&mut self) {
-                // SAFETY: the scope owns this mutex lock and drops borrowed fields first.
-                unsafe { (self.1)(self.0) };
-            }
-        }
-        let _guard = Unlock(self.0.mutex, self.0.unlock);
-        // SAFETY: distinct fields of the live encoder are exclusively borrowed under its ROI mutex.
-        unsafe { update(&mut *self.0.count, &mut *self.0.increment) };
+        // SAFETY: a live encoder whose ROI mutex this thread does not hold
+        // (caller contract).
+        let mut regions = unsafe { EncoderRegions::lock(self.0) };
+        let (mut count, mut changes) = (regions.len(), regions.changes());
+        update(&mut count, &mut changes);
+        regions.truncate(count);
+        regions.set_changes(changes);
     }
 }
 /// # Safety
@@ -41,14 +30,8 @@ impl RoiState for Borrowed {
 /// its shared ROI mutex. The call must not occur within an ROI enum callback.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn obs_encoder_clear_roi(encoder: *mut c_void) {
-    // Check NULL before even borrowing field addresses from the private adapter.
-    let mut borrowed = if encoder.is_null() {
-        None
-    } else {
-        // SAFETY: caller guarantees a live encoder; NULL was checked above.
-        Some(Borrowed(unsafe { obs_encoder_clear_roi_fields(encoder) }))
-    };
-    encoder_clear_roi::clear_roi(borrowed.as_mut(), || {
+    let mut live = NonNull::new(encoder).map(Live);
+    encoder_clear_roi::clear_roi(live.as_mut(), || {
         // SAFETY: static NUL-terminated format with no conversion arguments.
         unsafe {
             blog(

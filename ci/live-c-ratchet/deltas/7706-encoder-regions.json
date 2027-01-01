@@ -1,0 +1,11 @@
+{
+  "reason": "one adapter for an encoder's regions of interest; the adapters of the clear and the getters go",
+  "areas": {
+    "core": {
+      "accessor": {
+        "files": -1,
+        "lines": -17
+      }
+    }
+  }
+}
