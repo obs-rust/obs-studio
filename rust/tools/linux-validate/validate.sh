@@ -419,9 +419,13 @@ else
       exit 1
     fi
   fi
+  # Hashing and packing the modules takes 33-56 s: skipped where nothing saves
+  # the result (CI sets OBS_LIBOBS_MODULE_CACHE_STORE=0 on PRs).
   if [ -n "${OBS_LIBOBS_MODULE_CACHE_DIR:-}" ]; then
-    echo "== libobs module cache: store"
-    uv run --script "$SRC/ci/libobs_modules.py" store --prune --build "$build" --cache "$OBS_LIBOBS_MODULE_CACHE_DIR"
+    if [ "${OBS_LIBOBS_MODULE_CACHE_STORE:-1}" != 0 ]; then
+      echo "== libobs module cache: store"
+      uv run --script "$SRC/ci/libobs_modules.py" store --prune --build "$build" --cache "$OBS_LIBOBS_MODULE_CACHE_DIR"
+    fi
   fi
   if [ -n "${OBS_EXTRA_CFLAGS:-}" ]; then
     # Measuring extra flags: show what they report (#516).
