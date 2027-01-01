@@ -239,7 +239,8 @@ def expected_jobs(selected: Scope, files: list[str] | tuple[str, ...] = ()) -> s
             "x86_64-pc-windows-msvc", "aarch64-apple-darwin"))
     if selected.tier2:
         expected.add("Build 🧱 / Rust Tier 2 Linux 🐧 (build)")
-        expected.update(f"Build 🧱 / Rust Tier 2 Linux 🐧 (tests {mode}, all)" for mode in ("OFF", "ON"))
+        expected.update(f"Build 🧱 / Rust Tier 2 Linux 🐧 (tests {mode}{part})" for mode in ("OFF", "ON")
+                        for part in ("", ", serial-1-of-2", ", serial-2-of-2"))
     if selected.qt:
         expected.add("Build 🧱 / Qt Frontend Linux 🐧")
     if any(path.endswith(".swift") for path in files):

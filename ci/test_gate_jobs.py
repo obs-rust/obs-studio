@@ -177,8 +177,8 @@ class GateJobs(unittest.TestCase):
         required = {
             "Build 🧱 / Rust Cross Lint 🦀 (x86_64-pc-windows-msvc)",
             "Build 🧱 / Rust Cross Lint 🦀 (aarch64-apple-darwin)",
-            "Build 🧱 / Rust Tier 2 Linux 🐧 (tests OFF, all)",
-            "Build 🧱 / Rust Tier 2 Linux 🐧 (tests ON, all)",
+            *(f"Build 🧱 / Rust Tier 2 Linux 🐧 (tests {mode}{part})" for mode in ("OFF", "ON")
+              for part in ("", ", serial-1-of-2", ", serial-2-of-2")),
         }
         self.assertTrue(required <= expected, required - expected)
         # Native macOS execution is schedule/dispatch/release only (#5843).

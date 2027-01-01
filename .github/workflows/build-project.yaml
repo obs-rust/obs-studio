@@ -249,8 +249,6 @@ jobs:
 
       - name: Select Tier 2 Scheduling
         id: tier2-matrix
-        env:
-          TIER2_FULL: ${{ inputs.full }}
         run: uv run --no-project ci/tier2_matrix.py
 
       - name: Check Experimental Flatpak Inputs
@@ -4252,8 +4250,7 @@ jobs:
     # remaining lint/Rust work; the caller's required gate still needs both.
     # Failed/skipped builds and workflow cancellation cannot start tests.
     if: ${{ always() && !cancelled() && needs.rust-linux-tier2-build.result == 'success' }}
-    # PR/queue: one complete suite per backend; CTest honors RUN_SERIAL.
-    # Background/release: retain separate serial runners (#2071, #2072).
+    # Each backend: one suite runner and two serial runners (#2071, #2072).
     # Scheduling policy lives in ci/tier2_matrix.py, not YAML expressions.
     strategy:
       fail-fast: false
