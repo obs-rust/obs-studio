@@ -727,6 +727,17 @@ extern bool obs_gpu_encode_pool_ensure(struct gpu_encode_pool *pool, size_t work
 extern void obs_gpu_encode_pool_run(struct gpu_encode_pool *pool, size_t count, gpu_encode_pool_job_t job, void *param);
 extern void obs_gpu_encode_pool_destroy(struct gpu_encode_pool *pool);
 
+/* The keyed-mutex hand-off of the GPU encode thread's parallel jobs (#6573,
+ * #7707). begin() starts a frame of `jobs` jobs, none done;
+ * wait_predecessor() returns once job i - 1 is done (job 0 at once); done()
+ * marks job i done. create() returns NULL when it has no mutex. */
+struct gpu_encode_sync;
+extern struct gpu_encode_sync *obs_gpu_encode_sync_create(void);
+extern void obs_gpu_encode_sync_begin(struct gpu_encode_sync *sync, size_t jobs);
+extern void obs_gpu_encode_sync_wait_predecessor(struct gpu_encode_sync *sync, size_t job_index);
+extern void obs_gpu_encode_sync_done(struct gpu_encode_sync *sync, size_t job_index);
+extern void obs_gpu_encode_sync_destroy(struct gpu_encode_sync *sync);
+
 /* Only installed while drawing a canvas view, on the graphics thread. */
 struct obs_backdrop_pass {
 	struct obs_core_video_mix *mix;

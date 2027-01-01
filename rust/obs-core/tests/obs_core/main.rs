@@ -147,6 +147,8 @@ mod gpu_encode_pool;
 mod gpu_encode_pool_parity;
 mod gpu_encode_start_stop;
 mod gpu_encode_start_stop_parity;
+mod gpu_encode_sync;
+mod gpu_encode_sync_parity;
 mod gpu_owner;
 mod gpu_owner_parity;
 mod hotkeys_background_status;
