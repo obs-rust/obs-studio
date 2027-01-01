@@ -546,6 +546,28 @@ pub const XKB_KEY_Help: u32 = 0xff6a;
 pub const XKB_KEY_Mode_switch: u32 = 0xff7e;
 /// `XKB_KEY_KP_Enter`.
 pub const XKB_KEY_KP_Enter: u32 = 0xff8d;
+/// `XKB_KEY_KP_Home`.
+pub const XKB_KEY_KP_Home: u32 = 0xff95;
+/// `XKB_KEY_KP_Left`.
+pub const XKB_KEY_KP_Left: u32 = 0xff96;
+/// `XKB_KEY_KP_Up`.
+pub const XKB_KEY_KP_Up: u32 = 0xff97;
+/// `XKB_KEY_KP_Right`.
+pub const XKB_KEY_KP_Right: u32 = 0xff98;
+/// `XKB_KEY_KP_Down`.
+pub const XKB_KEY_KP_Down: u32 = 0xff99;
+/// `XKB_KEY_KP_Prior` (`XKB_KEY_KP_Page_Up`).
+pub const XKB_KEY_KP_Prior: u32 = 0xff9a;
+/// `XKB_KEY_KP_Next` (`XKB_KEY_KP_Page_Down`).
+pub const XKB_KEY_KP_Next: u32 = 0xff9b;
+/// `XKB_KEY_KP_End`.
+pub const XKB_KEY_KP_End: u32 = 0xff9c;
+/// `XKB_KEY_KP_Begin`.
+pub const XKB_KEY_KP_Begin: u32 = 0xff9d;
+/// `XKB_KEY_KP_Insert`.
+pub const XKB_KEY_KP_Insert: u32 = 0xff9e;
+/// `XKB_KEY_KP_Delete`.
+pub const XKB_KEY_KP_Delete: u32 = 0xff9f;
 /// `XKB_KEY_KP_Multiply`.
 pub const XKB_KEY_KP_Multiply: u32 = 0xffaa;
 /// `XKB_KEY_KP_Add`.
