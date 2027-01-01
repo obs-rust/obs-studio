@@ -794,6 +794,13 @@ not get a line.
   the new size and start on it, as they already did for a full video reset.
   Before, they kept the freed video. *Windows, Linux, macOS*, pending merge.
   Issue [#7707](https://github.com/obs-rust/obs-studio/issues/7707).
+- **An encoder with a frame rate divisor lets go of a removed view.** When a
+  plugin removes a view or releases a canvas whose video an encoder with a
+  frame rate divisor uses (`obs_encoder_set_frame_rate_divisor()`), the
+  encoder now reports no video instead of the reduced-rate video it had made
+  of the freed one, and can be given another video. *Windows, Linux, macOS*,
+  pending merge. Issue
+  [#7707](https://github.com/obs-rust/obs-studio/issues/7707).
 
 ### Scenes and UI
 

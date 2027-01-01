@@ -50,6 +50,9 @@ pub struct VdCase {
     pub encoders: u8,
     /// Each encoder's media code, as a video code.
     pub encoder_media: [u8; ENCODERS],
+    /// Each encoder's `fps_override` code, as a video code (`NONE` for
+    /// none). The stand-in free traces `free_fps_override` with the code.
+    pub encoder_fps: [u8; ENCODERS],
 }
 
 /// One run's outcome, mirroring `struct vd_result`.
@@ -60,6 +63,8 @@ pub struct VdResult {
     pub output_video: [u8; OUTPUTS],
     /// Each encoder's media code after the run.
     pub encoder_media: [u8; ENCODERS],
+    /// Each encoder's `fps_override` code after the run.
+    pub encoder_fps: [u8; ENCODERS],
     /// Every lock was released when the run ended.
     pub unlocked: bool,
     /// Nothing but an output's video field or an encoder's media field

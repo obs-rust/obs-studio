@@ -31,6 +31,7 @@ struct Fake {
     outputs_locked: Cell<bool>,
     encoders: RefCell<Vec<Handle>>,
     encoder_media: RefCell<HashMap<Handle, Handle>>,
+    encoder_fps_override: RefCell<HashMap<Handle, Handle>>,
     encoders_locked: Cell<bool>,
     mixes_locked: Cell<bool>,
     channel_reads: Cell<usize>,
@@ -240,6 +241,11 @@ impl Host for Fake {
         assert!(self.encoders_locked.get());
         self.encoder_media.borrow_mut().insert(encoder, media);
         self.push(format!("encoder_set_media {encoder:#x} {media:#x}"));
+    }
+    fn encoder_drop_fps_override(&self, encoder: Handle) {
+        assert!(self.encoders_locked.get());
+        self.encoder_fps_override.borrow_mut().remove(&encoder);
+        self.push(format!("encoder_drop_fps_override {encoder:#x}"));
     }
     fn mix_info(&self, index: usize) -> Handle {
         self.mixes.borrow()[index].1
@@ -654,12 +660,48 @@ fn detach_outputs_clears_matching_encoders() {
             "outputs_unlock",
             "encoders_lock",
             "encoder_set_media 0x40 0x0",
+            "encoder_drop_fps_override 0x40",
             "encoders_unlock",
         ]
     );
     assert_eq!(h.encoder_media.borrow()[&0x40], 0);
     assert_eq!(h.encoder_media.borrow()[&0x50], vb);
     assert!(!h.encoder_media.borrow().contains_key(&0x60));
+}
+
+/// #7707: a detached encoder also loses the child `video_t` its frame rate
+/// divisor made of the view's video, right after its media, under the same
+/// lock; an encoder with a divisor on another video keeps its child.
+#[test]
+fn detach_outputs_drops_the_divisor_child_of_matching_encoders() {
+    let h = Fake::new();
+    let a = h.view();
+    let b = h.view();
+    let va = add2(&h, a, 0x1);
+    let vb = add2(&h, b, 0x2);
+    *h.encoders.borrow_mut() = vec![0x40, 0x50];
+    h.encoder_media.borrow_mut().insert(0x40, va);
+    h.encoder_media.borrow_mut().insert(0x50, vb);
+    h.encoder_fps_override.borrow_mut().insert(0x40, 0x4f);
+    h.encoder_fps_override.borrow_mut().insert(0x50, 0x5f);
+    h.take();
+
+    detach_outputs(&h, a);
+    assert_eq!(
+        h.take(),
+        [
+            "mixes_lock",
+            "mixes_unlock",
+            "outputs_lock",
+            "outputs_unlock",
+            "encoders_lock",
+            "encoder_set_media 0x40 0x0",
+            "encoder_drop_fps_override 0x40",
+            "encoders_unlock",
+        ]
+    );
+    assert!(!h.encoder_fps_override.borrow().contains_key(&0x40));
+    assert_eq!(h.encoder_fps_override.borrow()[&0x50], 0x5f);
 }
 
 #[test]

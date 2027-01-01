@@ -21,7 +21,8 @@
  * every encoder that holds one of the view's video_t, on the caller's
  * thread, while the mixes are still listed and alive. The graphics thread
  * frees a view-less mix later; clearing output->video there raced the
- * caller's reads of it, and an encoder kept the freed pointer (#7707). The
+ * caller's reads of it, and an encoder kept the freed pointer, or the child
+ * its frame rate divisor made of it (#7707). The
  * mutexes are taken one after the other, never nested. */
 void obs_view_detach_outputs(struct obs_view *view)
 {
@@ -55,6 +56,12 @@ void obs_view_detach_outputs(struct obs_view *view)
 			for (size_t i = 0; i < videos.num; i++) {
 				if (encoder->media == videos.array[i]) {
 					encoder->media = NULL;
+					/* The divisor's child of that video_t, which
+					 * obs_encoder_video() returns first. */
+					if (encoder->fps_override) {
+						video_output_free_frame_rate_divisor(encoder->fps_override);
+						encoder->fps_override = NULL;
+					}
 					break;
 				}
 			}

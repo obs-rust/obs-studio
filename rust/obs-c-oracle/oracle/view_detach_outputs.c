@@ -167,6 +167,10 @@ void oracle_obs_view_detach_outputs(struct obs_view *view);
 #undef pthread_mutex_unlock
 #define pthread_mutex_unlock vd_unlock
 #define obs vd_core()
+/* A fixture video is never a real child: the stand-in traces which one was
+ * freed. */
+static void vd_free_fps_override(video_t *video);
+#define video_output_free_frame_rate_divisor vd_free_fps_override
 #define obs_view_detach_outputs oracle_obs_view_detach_outputs
 #include "libobs/obs-view-detach-outputs.c.h"
 #undef obs_view_detach_outputs
@@ -186,6 +190,7 @@ struct obs_context_data *vd_canvas_list_walk(bool named_only, uint64_t *place);
 #undef obs_source_registry_walk
 #undef obs_context_registry_next
 #undef obs_context_registry_first
+#undef video_output_free_frame_rate_divisor
 #undef obs
 #undef pthread_mutex_unlock
 #pragma pop_macro("pthread_mutex_unlock")
@@ -202,11 +207,13 @@ struct vd_case {
 	uint8_t target;
 	uint8_t encoders;
 	uint8_t encoder_media[VD_ENCODERS];
+	uint8_t encoder_fps[VD_ENCODERS];
 };
 
 struct vd_result {
 	uint8_t output_video[VD_OUTPUTS];
 	uint8_t encoder_media[VD_ENCODERS];
+	uint8_t encoder_fps[VD_ENCODERS];
 	bool unlocked;
 	bool untouched;
 };
@@ -240,6 +247,11 @@ static uint8_t vd_code(const struct vd_fixture *f, const video_t *video)
 			return (uint8_t)i;
 	}
 	return VD_UNKNOWN;
+}
+
+static void vd_free_fps_override(video_t *video)
+{
+	oracle_view_trace("free_fps_override", NULL, vd_code(vd_fixture(), video));
 }
 
 void *oracle_vd_view(uint8_t code);
@@ -285,6 +297,7 @@ void oracle_vd_arm(const struct vd_case *c)
 	uint8_t encoders = c->encoders > VD_ENCODERS ? VD_ENCODERS : c->encoders;
 	for (uint8_t i = 0; i < encoders; i++) {
 		f->encoder[i].media = vd_video(f, c->encoder_media[i]);
+		f->encoder[i].fps_override = vd_video(f, c->encoder_fps[i]);
 		f->encoder[i].context.data = (void *)(uintptr_t)(0x8000 + i);
 		f->encoder[i].context.next = i > 0 ? &f->encoder[i - 1].context : NULL;
 	}
@@ -304,9 +317,9 @@ void oracle_vd_arm(const struct vd_case *c)
 	memcpy(vd_before, f, sizeof(*vd_before));
 }
 
-/* Closes the armed run: the output video and encoder media codes, whether
- * every lock was released, and whether nothing but an output's video field
- * or an encoder's media field changed. */
+/* Closes the armed run: the output video, encoder media and encoder
+ * fps_override codes, whether every lock was released, and whether nothing
+ * but those fields changed. */
 void oracle_vd_finish(struct vd_result *out);
 void oracle_vd_finish(struct vd_result *out)
 {
@@ -320,12 +333,16 @@ void oracle_vd_finish(struct vd_result *out)
 		out->output_video[i] = vd_code(f, f->output[i].video);
 	for (size_t i = 0; i < VD_ENCODERS; i++)
 		out->encoder_media[i] = vd_code(f, f->encoder[i].media);
+	for (size_t i = 0; i < VD_ENCODERS; i++)
+		out->encoder_fps[i] = vd_code(f, f->encoder[i].fps_override);
 	out->unlocked = !f->mixes_locked && !f->outputs_locked && !f->encoders_locked;
 	/* The video fields are reported above; every other byte must match. */
 	for (size_t i = 0; i < VD_OUTPUTS; i++)
 		f->output[i].video = vd_before->output[i].video;
-	for (size_t i = 0; i < VD_ENCODERS; i++)
+	for (size_t i = 0; i < VD_ENCODERS; i++) {
 		f->encoder[i].media = vd_before->encoder[i].media;
+		f->encoder[i].fps_override = vd_before->encoder[i].fps_override;
+	}
 	out->untouched = memcmp(vd_before, f, sizeof(*vd_before)) == 0;
 	free(vd_before);
 	free(f);

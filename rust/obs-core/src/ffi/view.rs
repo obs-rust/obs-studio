@@ -73,6 +73,7 @@ unsafe extern "C" {
     fn obs_view_detach_outputs_encoder_next(encoder: *mut c_void) -> *mut c_void;
     fn obs_view_detach_outputs_encoder_media(encoder: *const c_void) -> *mut c_void;
     fn obs_view_detach_outputs_encoder_set_media(encoder: *mut c_void, media: *mut c_void);
+    fn obs_view_detach_outputs_encoder_drop_fps_override(encoder: *mut c_void);
 
     fn obs_source_get_ref(source: *mut c_void) -> *mut c_void;
     fn obs_source_release(source: *mut c_void);
@@ -398,6 +399,9 @@ impl Host for LibobsHost {
     }
     fn encoder_set_media(&self, encoder: Handle, media: Handle) {
         unsafe { obs_view_detach_outputs_encoder_set_media(p(encoder), p(media)) }
+    }
+    fn encoder_drop_fps_override(&self, encoder: Handle) {
+        unsafe { obs_view_detach_outputs_encoder_drop_fps_override(p(encoder)) }
     }
     fn mix_info(&self, index: usize) -> Handle {
         unsafe { h(obs_view_mix_info(index)) }
