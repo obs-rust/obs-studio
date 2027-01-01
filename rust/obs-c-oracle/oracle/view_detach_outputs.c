@@ -21,6 +21,7 @@
  */
 #define _NO_CRT_STDIO_INLINE
 #include "libobs/build/libobs.pch.h"
+#include "encoder_fps_override.h"
 #include <stddef.h>
 #include <stdint.h>
 #include <stdlib.h>
@@ -315,6 +316,7 @@ void oracle_vd_arm(const struct vd_case *c)
 	oracle_view_arm_mixes(views, videos, mixes);
 
 	memcpy(vd_before, f, sizeof(*vd_before));
+	oracle_encoder_fps_override_set_calls(NULL, vd_free_fps_override);
 }
 
 /* Closes the armed run: the output video, encoder media and encoder
@@ -325,6 +327,7 @@ void oracle_vd_finish(struct vd_result *out)
 {
 	struct vd_fixture *f = vd_current;
 	memset(out, 0, sizeof(*out));
+	oracle_encoder_fps_override_set_calls(NULL, NULL);
 	if (!f) {
 		out->untouched = true;
 		return;

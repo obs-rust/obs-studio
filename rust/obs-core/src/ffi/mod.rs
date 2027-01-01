@@ -56,6 +56,7 @@ pub mod display_size;
 pub mod display_state;
 pub mod encoder_audio_format;
 pub mod encoder_callbacks;
+pub mod encoder_fps_override;
 pub mod encoder_frames;
 pub mod encoder_group;
 pub mod encoder_outputs;

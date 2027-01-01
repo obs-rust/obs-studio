@@ -113,6 +113,7 @@ mod display_state;
 mod display_state_parity;
 mod encoder_audio_format;
 mod encoder_callbacks;
+mod encoder_fps_override;
 mod encoder_frames;
 mod encoder_group;
 mod encoder_outputs;

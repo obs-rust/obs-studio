@@ -1,0 +1,11 @@
+{
+  "reason": "one adapter says where an encoder's frame rate override is and makes and frees it; the accessors of five callers go",
+  "areas": {
+    "core": {
+      "accessor": {
+        "files": 1,
+        "lines": -31
+      }
+    }
+  }
+}

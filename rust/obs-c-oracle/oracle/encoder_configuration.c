@@ -21,6 +21,7 @@
 #undef obs_encoder_set_gpu_scale_type
 #undef obs_encoder_set_frame_rate_divisor
 #include "encoder_configuration_fields.inc"
+#include "encoder_fps_override.h"
 #undef video_output_get_info
 #undef video_output_free_frame_rate_divisor
 #undef video_output_create_with_frame_rate_divisor
@@ -104,12 +105,14 @@ bool oracle_encoder_configuration_probe(unsigned flags, int operation, uint32_t 
 	base_set_log_handler(configuration_log, NULL);
 	memset(&configuration_trace, 0, sizeof(configuration_trace));
 	bool rust_result = true, c_result = true;
+	oracle_encoder_fps_override_set_calls(oracle_configuration_create, oracle_configuration_free);
 	if (operation == 0)
 		size_fn(r, a, b);
 	else if (operation == 1)
 		gpu_fn(r, (enum obs_scale_type)a);
 	else
 		rust_result = divisor_fn(r, a);
+	oracle_encoder_fps_override_set_calls(NULL, NULL);
 	struct configuration_trace rust_trace;
 	memcpy(&rust_trace, &configuration_trace, sizeof(rust_trace));
 	memset(&configuration_trace, 0, sizeof(configuration_trace));
@@ -133,9 +136,8 @@ void oracle_encoder_configuration_layout(size_t *layout)
 	layout[3] = offsetof(struct obs_encoder_configuration_fields, active);
 	layout[4] = offsetof(struct obs_encoder_configuration_fields, initialized);
 	layout[5] = offsetof(struct obs_encoder_configuration_fields, media);
-	layout[6] = offsetof(struct obs_encoder_configuration_fields, fps_override);
-	layout[7] = offsetof(struct obs_encoder_configuration_fields, name);
-	layout[8] = sizeof(enum obs_encoder_type);
-	layout[9] = sizeof(enum obs_scale_type);
-	layout[10] = sizeof(bool);
+	layout[6] = offsetof(struct obs_encoder_configuration_fields, name);
+	layout[7] = sizeof(enum obs_encoder_type);
+	layout[8] = sizeof(enum obs_scale_type);
+	layout[9] = sizeof(bool);
 }

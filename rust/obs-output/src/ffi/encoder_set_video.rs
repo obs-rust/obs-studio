@@ -5,6 +5,7 @@
 use crate::encoder_set_video::{self as core, Encoder};
 use ::core::ffi::{CStr, c_char, c_int, c_void};
 use ::core::ptr::NonNull;
+use obs_core::ffi::encoder_fps_override::EncoderFpsOverride;
 use obs_core::ffi::encoder_timebase::EncoderTimebase;
 
 /// `LOG_WARNING`.
@@ -16,15 +17,8 @@ unsafe extern "C" {
     fn obs_encoder_set_video_active(encoder: *const c_void) -> bool;
     fn obs_encoder_set_video_initialized(encoder: *const c_void) -> bool;
     fn obs_encoder_set_video_name(encoder: *const c_void) -> *const c_char;
-    fn obs_encoder_set_video_has_override(encoder: *const c_void) -> bool;
-    fn obs_encoder_set_video_free_override(encoder: *mut c_void);
     fn obs_encoder_set_video_fps(video: *mut c_void, fps_num: *mut u32, fps_den: *mut u32);
     fn obs_encoder_set_video_media(encoder: *mut c_void, video: *mut c_void);
-    fn obs_encoder_set_video_create_override(
-        encoder: *mut c_void,
-        video: *mut c_void,
-        divisor: u32,
-    );
     fn blog(level: c_int, format: *const c_char, ...);
 }
 
@@ -36,6 +30,12 @@ pub struct Video(*mut c_void);
 struct Live(*mut c_void);
 
 impl Live {
+    /// The encoder's frame rate override.
+    fn fps_override(&self) -> EncoderFpsOverride {
+        // SAFETY: as in timebase().
+        unsafe { EncoderFpsOverride::of(NonNull::new_unchecked(self.0)) }
+    }
+
     /// The encoder's timebase and frame rate divisor.
     #[inline]
     fn timebase(&self) -> EncoderTimebase {
@@ -73,13 +73,10 @@ impl Encoder for Live {
         }
     }
     fn has_override(&mut self) -> bool {
-        // SAFETY: as in kind().
-        unsafe { obs_encoder_set_video_has_override(self.0) }
+        self.fps_override().get().is_some()
     }
     fn free_override(&mut self) {
-        // SAFETY: the encoder owns its divisor output; the adapter frees it
-        // and clears the field.
-        unsafe { obs_encoder_set_video_free_override(self.0) }
+        self.fps_override().free();
     }
     fn fps(&mut self, video: Video) -> (u32, u32) {
         let (mut fps_num, mut fps_den) = (0, 0);
@@ -99,8 +96,9 @@ impl Encoder for Live {
         self.timebase().divisor()
     }
     fn create_override(&mut self, video: Video, divisor: u32) {
-        // SAFETY: as in set_media(); the new output becomes the encoder's.
-        unsafe { obs_encoder_set_video_create_override(self.0, video.0, divisor) }
+        // SAFETY: the video is the caller's live, non-NULL video_t, which outlives
+        // the encoder's use of it, as the C requires.
+        unsafe { self.fps_override().create(video.0, divisor) }
     }
 }
 

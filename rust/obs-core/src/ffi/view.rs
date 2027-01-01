@@ -24,10 +24,11 @@
 //! stand-ins for those (`obs-c-oracle/oracle/view.c`).
 
 use core::ffi::{c_char, c_int, c_void};
-use core::ptr;
+use core::ptr::{self, NonNull};
 
 use obs_util::ffi::bmem::{bfree, bmalloc};
 
+use crate::ffi::encoder_fps_override::EncoderFpsOverride;
 use crate::view::{self, Handle, Host, State};
 
 /// `LOG_ERROR` in `util/base.h`.
@@ -73,7 +74,6 @@ unsafe extern "C" {
     fn obs_view_detach_outputs_encoder_next(encoder: *mut c_void) -> *mut c_void;
     fn obs_view_detach_outputs_encoder_media(encoder: *const c_void) -> *mut c_void;
     fn obs_view_detach_outputs_encoder_set_media(encoder: *mut c_void, media: *mut c_void);
-    fn obs_view_detach_outputs_encoder_drop_fps_override(encoder: *mut c_void);
 
     fn obs_source_get_ref(source: *mut c_void) -> *mut c_void;
     fn obs_source_release(source: *mut c_void);
@@ -401,7 +401,11 @@ impl Host for LibobsHost {
         unsafe { obs_view_detach_outputs_encoder_set_media(p(encoder), p(media)) }
     }
     fn encoder_drop_fps_override(&self, encoder: Handle) {
-        unsafe { obs_view_detach_outputs_encoder_drop_fps_override(p(encoder)) }
+        // SAFETY: a live encoder of the walk, which is not active: its output was
+        // stopped before the view let go of its video.
+        if let Some(encoder) = NonNull::new(p(encoder)) {
+            unsafe { EncoderFpsOverride::of(encoder) }.free();
+        }
     }
     fn mix_info(&self, index: usize) -> Handle {
         unsafe { h(obs_view_mix_info(index)) }

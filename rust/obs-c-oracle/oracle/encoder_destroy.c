@@ -22,6 +22,7 @@
  * allocations. */
 #define _NO_CRT_STDIO_INLINE
 #include "encoder_outputs_owner.h"
+#include "encoder_fps_override.h"
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -433,7 +434,9 @@ static void run(struct ed_log *log, destroy_fn fn, const struct ed_script *s)
 	base_get_log_handler(&saved_handler, &saved_param);
 	base_set_log_handler(ed_log_handler, NULL);
 	oracle_encoder_outputs_set(&outputs_hooks);
+	oracle_encoder_fps_override_set_calls(NULL, ed_fps_free);
 	fn(s->null ? NULL : encoder);
+	oracle_encoder_fps_override_set_calls(NULL, NULL);
 	oracle_encoder_outputs_set(NULL);
 	base_set_log_handler(saved_handler, saved_param);
 
