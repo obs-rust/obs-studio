@@ -1,5 +1,5 @@
 {
-  "updated": "2026-12-31 16:29 UTC",
+  "updated": "2027-01-01 01:26 UTC",
   "filter": "https://github.com/obs-rust/obs-studio/issues?q=is%3Aissue+is%3Aopen+label%3Aready+label%3AP0%2CP1+no%3Aassignee+sort%3Acreated-asc",
   "issues": [
     {

@@ -1,17 +1,17 @@
 {
   "app": {
     "by_dir": {
-      "frontend": 93660,
-      "libobs": 140515,
+      "frontend": 93706,
+      "libobs": 140077,
       "plugins": 162615,
       "shared": 20753
     },
-    "percent": 22.47,
-    "ported_lines": 93840,
-    "total_lines": 417543
+    "percent": 22.5,
+    "ported_lines": 93875,
+    "total_lines": 417151
   },
-  "commit": "e3659d67",
-  "date": "2026-12-31",
+  "commit": "421c8b9f",
+  "date": "2027-01-01",
   "excluded": [
     "rust/obs-c-oracle/legacy/ (Tier 3 oracle copy of the original C)",
     "test/ and any tests/ or test/ directory (tests, not product code)",
@@ -29,9 +29,9 @@
     "all": {
       "areas": {
         "core": {
-          "percent": 59.68,
-          "ported_lines": 62227,
-          "total_lines": 104263
+          "percent": 59.97,
+          "ported_lines": 62262,
+          "total_lines": 103825
         },
         "graphics": {
           "percent": 77.6,
@@ -49,19 +49,19 @@
           "total_lines": 16203
         }
       },
-      "files": 1627,
-      "hybrid_lines": 46675,
-      "percent": 66.78,
-      "ported_lines": 93840,
-      "total_lines": 140515
+      "files": 1628,
+      "hybrid_lines": 46202,
+      "percent": 67.02,
+      "ported_lines": 93875,
+      "total_lines": 140077
     },
     "hosts": {
       "linux": {
         "areas": {
           "core": {
-            "percent": 60.62,
-            "ported_lines": 58867,
-            "total_lines": 97115
+            "percent": 60.93,
+            "ported_lines": 58902,
+            "total_lines": 96677
           },
           "graphics": {
             "percent": 78.15,
@@ -79,9 +79,9 @@
             "total_lines": 12699
           }
         },
-        "files": 1578,
-        "hybrid_lines": 42576,
-        "percent": 67.16,
+        "files": 1579,
+        "hybrid_lines": 42103,
+        "percent": 67.42,
         "ported_files": [
           "audio-monitoring/monitoring-mix-engine-reference.c.h",
           "audio-monitoring/monitoring-mix-outputs.c.h",
@@ -1096,15 +1096,15 @@
           "util/threading-posix.c.h",
           "util/utf8.c.h"
         ],
-        "ported_lines": 87077,
-        "total_lines": 129653
+        "ported_lines": 87112,
+        "total_lines": 129215
       },
       "macos": {
         "areas": {
           "core": {
-            "percent": 58.79,
-            "ported_lines": 53329,
-            "total_lines": 90707
+            "percent": 59.12,
+            "ported_lines": 53364,
+            "total_lines": 90269
           },
           "graphics": {
             "percent": 78.15,
@@ -1122,9 +1122,9 @@
             "total_lines": 12642
           }
         },
-        "files": 1554,
-        "hybrid_lines": 41706,
-        "percent": 66.14,
+        "files": 1555,
+        "hybrid_lines": 41233,
+        "percent": 66.41,
         "ported_files": [
           "audio-monitoring/monitoring-mix-engine-reference.c.h",
           "audio-monitoring/monitoring-mix-outputs.c.h",
@@ -2118,15 +2118,15 @@
           "util/threading-posix.c.h",
           "util/utf8.c.h"
         ],
-        "ported_lines": 81482,
-        "total_lines": 123188
+        "ported_lines": 81517,
+        "total_lines": 122750
       },
       "windows": {
         "areas": {
           "core": {
-            "percent": 59.48,
-            "ported_lines": 54945,
-            "total_lines": 92371
+            "percent": 59.8,
+            "ported_lines": 54980,
+            "total_lines": 91933
           },
           "graphics": {
             "percent": 77.67,
@@ -2144,9 +2144,9 @@
             "total_lines": 13497
           }
         },
-        "files": 1575,
-        "hybrid_lines": 42050,
-        "percent": 66.6,
+        "files": 1576,
+        "hybrid_lines": 41577,
+        "percent": 66.86,
         "ported_files": [
           "audio-monitoring/monitor-delay.c.h",
           "audio-monitoring/monitor-speaker-layout.c.h",
@@ -3156,12 +3156,12 @@
           "util/windows/window-helpers.c.h",
           "util/windows/window-match.c.h"
         ],
-        "ported_lines": 83852,
-        "total_lines": 125902
+        "ported_lines": 83887,
+        "total_lines": 125464
       }
     }
   },
   "rust": {
-    "lines": 435560
+    "lines": 436318
   }
 }
