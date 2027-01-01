@@ -8,5 +8,5 @@ static void encoder_roi_list_video_size(void *media, uint32_t *width, uint32_t *
 
 struct obs_encoder_roi_list_fields obs_encoder_roi_list_fields(obs_encoder_t *encoder)
 {
-	return (struct obs_encoder_roi_list_fields){&encoder->info.caps, &encoder->media, encoder_roi_list_video_size};
+	return (struct obs_encoder_roi_list_fields){&encoder->info.caps, encoder_roi_list_video_size};
 }

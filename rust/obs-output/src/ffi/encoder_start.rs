@@ -9,6 +9,7 @@ use ::core::ffi::c_void;
 use ::core::ptr::NonNull;
 use obs_core::ffi::encoder_callbacks::EncoderCallbacks;
 use obs_core::ffi::encoder_frames::EncoderFrames;
+use obs_core::ffi::encoder_media::EncoderMedia;
 use obs_core::ffi::encoder_state::EncoderState;
 
 unsafe extern "C" {
@@ -17,7 +18,6 @@ unsafe extern "C" {
     fn obs_encoder_start_entry_lock_init(encoder: *mut c_void);
     fn obs_encoder_start_entry_unlock_init(encoder: *mut c_void);
     fn obs_encoder_start_entry_has_data(encoder: *const c_void) -> bool;
-    fn obs_encoder_start_entry_has_media(encoder: *const c_void) -> bool;
     fn obs_encoder_start_entry_initialize(encoder: *mut c_void) -> bool;
     fn obs_encoder_start_entry_pause_reset(encoder: *mut c_void);
     fn obs_encoder_start_entry_add_connection(encoder: *mut c_void);
@@ -63,8 +63,9 @@ impl Encoder for Live {
         unsafe { obs_encoder_start_entry_has_data(self.encoder) }
     }
     fn has_media(&mut self) -> bool {
-        // SAFETY: see the impl; the init mutex is held.
-        unsafe { obs_encoder_start_entry_has_media(self.encoder) }
+        // SAFETY: see the impl. The core checked that the encoder is not NULL.
+        let own = unsafe { EncoderMedia::of(NonNull::new_unchecked(self.encoder)) };
+        !own.media().is_null()
     }
     fn initialize(&mut self) -> bool {
         // SAFETY: see the impl; the init mutex is held, and it is recursive.

@@ -1,12 +1,12 @@
 //! Borrow the live C encoder and preserve its raw-video callback identity.
 use core::ffi::c_void;
 use core::ptr::NonNull;
+use obs_core::ffi::encoder_media::EncoderMedia;
 use obs_core::ffi::encoder_timebase::EncoderTimebase;
 
 type Callback = unsafe extern "C" fn(*mut c_void, *mut c_void);
 
 unsafe extern "C" {
-    fn obs_encoder_align_media(encoder: *const c_void) -> *mut c_void;
     fn obs_encoder_align_forward(
         media: *mut c_void,
         timestamp: u64,
@@ -27,8 +27,9 @@ pub unsafe extern "C" fn obs_encoder_align_frame_rate_divisor_with_callback(
     if encoder.is_null() {
         return;
     }
-    // SAFETY: NULL was rejected before the real-layout media accessor.
-    let Some(media) = NonNull::new(unsafe { obs_encoder_align_media(encoder) }) else {
+    // SAFETY: the caller's live encoder, or NULL, which was rejected above.
+    let media = unsafe { EncoderMedia::of_ptr(encoder) }.and_then(|own| NonNull::new(own.media()));
+    let Some(media) = media else {
         return;
     };
     // SAFETY: preserve the C short circuit: only a live encoder with media

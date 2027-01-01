@@ -6,6 +6,7 @@ use crate::encoder_configuration::{self as core, Configuration, Effects, Request
 use ::core::ffi::{CStr, c_char, c_int, c_void};
 use ::core::ptr::NonNull;
 use obs_core::ffi::encoder_fps_override::EncoderFpsOverride;
+use obs_core::ffi::encoder_media::EncoderMedia;
 use obs_core::ffi::encoder_state::EncoderState;
 use obs_core::ffi::encoder_timebase::EncoderTimebase;
 use obs_core::ffi::encoder_video_request::EncoderVideoRequest;
@@ -13,7 +14,6 @@ use obs_core::ffi::encoder_video_request::EncoderVideoRequest;
 #[repr(C)]
 pub struct Fields {
     pub kind: *const c_int,
-    pub media: *mut c_void,
     pub name: *const c_char,
 }
 unsafe extern "C" {
@@ -28,6 +28,7 @@ struct Live {
     timebase: EncoderTimebase,
     fps_override: EncoderFpsOverride,
     state: EncoderState,
+    media: EncoderMedia,
 }
 /// None for a NULL encoder, for which the core only logs.
 struct Encoder(Option<Live>);
@@ -48,7 +49,7 @@ impl Effects for Encoder {
         }
     }
     fn output_size(&mut self) -> Option<(u32, u32)> {
-        let media = self.0.as_ref()?.fields.media;
+        let media = self.0.as_ref()?.media.media();
         let (mut w, mut h) = (0, 0);
         // SAFETY: adapter accepts NULL media and writes the two local dimensions.
         unsafe { obs_encoder_configuration_output_size(media, &mut w, &mut h) }.then_some((w, h))
@@ -69,7 +70,7 @@ impl Effects for Encoder {
         let live = self.live();
         // SAFETY: the encoder's media is a live video output, which outlives the
         // encoder's use of it, as the C requires.
-        unsafe { live.fps_override.create(live.fields.media, divisor) };
+        unsafe { live.fps_override.create(live.media.media(), divisor) };
     }
 }
 /// # Safety
@@ -84,6 +85,7 @@ unsafe fn configure(encoder: *mut c_void, request: Request) -> bool {
             timebase: EncoderTimebase::of(encoder),
             fps_override: EncoderFpsOverride::of(encoder),
             state: EncoderState::of(encoder),
+            media: EncoderMedia::of(encoder),
         }
     });
     // SAFETY: the address is of a field of the live encoder.
@@ -93,7 +95,7 @@ unsafe fn configure(encoder: *mut c_void, request: Request) -> bool {
             active: live.state.active(),
             initialized: live.state.initialized(),
             has_override: live.fps_override.get().is_some(),
-            has_media: !live.fields.media.is_null(),
+            has_media: !live.media.media().is_null(),
         }
     });
     core::configure(state, request, &mut Encoder(live))

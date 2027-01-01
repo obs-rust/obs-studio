@@ -1,14 +1,15 @@
 //! Borrowed audio field addresses; the encoder layout remains owned by C. The
-//! sample rate and the frame size go through their owner ([`EncoderAudioFormat`]).
+//! sample rate and the frame size go through their owner ([`EncoderAudioFormat`]), and
+//! so does the media ([`EncoderMedia`], #7706).
 use crate::encoder_audio_getters;
 use core::ffi::{CStr, c_char, c_int, c_void};
 use core::ptr::NonNull;
 use obs_core::ffi::encoder_audio_format::EncoderAudioFormat;
+use obs_core::ffi::encoder_media::EncoderMedia;
 
 #[repr(C)]
 pub struct AudioFields {
     pub kind: *const c_int,
-    pub media: *const *mut c_void,
     pub mixer_index: *const usize,
     pub name: *const *mut c_char,
 }
@@ -26,15 +27,18 @@ unsafe fn format(encoder: *const c_void) -> Option<EncoderAudioFormat> {
     NonNull::new(encoder.cast_mut()).map(|encoder| unsafe { EncoderAudioFormat::of(encoder) })
 }
 impl AudioFields {
-    unsafe fn rate_values(&self, rate: Option<u32>) -> Option<(i32, bool, u32)> {
+    unsafe fn rate_values(
+        &self,
+        media: *mut c_void,
+        rate: Option<u32>,
+    ) -> Option<(i32, bool, u32)> {
         // SAFETY: all pointers borrow readable fields of the live encoder, or are null.
         unsafe {
             self.kind
                 .as_ref()
                 .copied()
-                .zip(self.media.as_ref())
                 .zip(rate)
-                .map(|((kind, media), rate)| (kind, !media.is_null(), rate))
+                .map(|(kind, rate)| (kind, !media.is_null(), rate))
         }
     }
     unsafe fn size_values(&self, size: Option<usize>) -> Option<(i32, usize)> {
@@ -64,11 +68,14 @@ pub unsafe extern "C" fn obs_encoder_get_sample_rate(encoder: *const c_void) -> 
     let fields = unsafe { obs_encoder_audio_getters_fields(encoder) };
     // SAFETY: the caller's live encoder, or NULL.
     let rate = unsafe { format(encoder) }.map(|format| format.sample_rate());
+    // SAFETY: the caller's live encoder, or NULL.
+    let media =
+        unsafe { EncoderMedia::of_ptr(encoder) }.map_or(core::ptr::null_mut(), |own| own.media());
     // SAFETY: fields stay readable; media is accessed only on the audio media route.
     unsafe {
         encoder_audio_getters::sample_rate(
-            fields.rate_values(rate),
-            || audio_output_get_sample_rate(*fields.media),
+            fields.rate_values(media, rate),
+            || audio_output_get_sample_rate(media),
             |l, f| fields.log(l, f),
         )
     }

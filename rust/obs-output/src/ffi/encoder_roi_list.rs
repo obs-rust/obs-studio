@@ -1,17 +1,17 @@
 //! C ABI for `libobs/obs-encoder-roi-list.c.h`; the policy is in the safe core.
-//! The regions and the scaled size are reached through their owners
-//! ([`super::encoder_regions`] and [`EncoderVideoRequest`], #7706).
+//! The regions, the scaled size and the media are reached through their owners
+//! ([`super::encoder_regions`], [`EncoderVideoRequest`] and [`EncoderMedia`], #7706).
 use super::encoder_regions::EncoderRegions;
 use crate::encoder_roi::Roi;
 use crate::encoder_roi_list::{self, Entries, RoiList};
 use core::ffi::{c_char, c_int, c_void};
 use core::ptr::NonNull;
+use obs_core::ffi::encoder_media::EncoderMedia;
 use obs_core::ffi::encoder_video_request::EncoderVideoRequest;
 
 #[repr(C)]
 pub struct RoiListFields {
     pub caps: *const u32,
-    pub media: *const *mut c_void,
     pub video_size: unsafe extern "C" fn(*mut c_void, *mut u32, *mut u32),
 }
 unsafe extern "C" {
@@ -64,9 +64,10 @@ impl RoiList for Live {
     }
     fn video_size(&self) -> (u32, u32) {
         let (mut width, mut height) = (0, 0);
-        // SAFETY: the live media field is read only here, with C's synchronization;
-        // real C video getters accept its current value, including NULL.
-        unsafe { (self.fields.video_size)(self.fields.media.read(), &mut width, &mut height) };
+        // SAFETY: the live encoder.
+        let media = unsafe { EncoderMedia::of(self.encoder) }.media();
+        // SAFETY: the C video getters accept the media, NULL included.
+        unsafe { (self.fields.video_size)(media, &mut width, &mut height) };
         (width, height)
     }
     fn with_locked(&mut self, action: impl FnOnce(&mut dyn Entries)) {

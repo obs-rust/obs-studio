@@ -9,12 +9,6 @@ extern bool init_gpu_encoding(struct obs_core_video_mix *video);
 extern void stop_gpu_encoding_thread(struct obs_core_video_mix *video);
 extern void free_gpu_encoding(struct obs_core_video_mix *video);
 
-void *obs_gpu_encode_encoder_media(obs_encoder_t *encoder);
-void *obs_gpu_encode_encoder_media(obs_encoder_t *encoder)
-{
-	return encoder->media;
-}
-
 void obs_gpu_encode_pin(struct obs_core_video_mix *video);
 void obs_gpu_encode_pin(struct obs_core_video_mix *video)
 {

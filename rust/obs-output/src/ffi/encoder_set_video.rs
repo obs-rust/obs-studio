@@ -6,6 +6,7 @@ use crate::encoder_set_video::{self as core, Encoder};
 use ::core::ffi::{CStr, c_char, c_int, c_void};
 use ::core::ptr::NonNull;
 use obs_core::ffi::encoder_fps_override::EncoderFpsOverride;
+use obs_core::ffi::encoder_media::EncoderMedia;
 use obs_core::ffi::encoder_state::EncoderState;
 use obs_core::ffi::encoder_timebase::EncoderTimebase;
 
@@ -17,7 +18,6 @@ unsafe extern "C" {
     fn obs_encoder_set_video_type(encoder: *const c_void) -> c_int;
     fn obs_encoder_set_video_name(encoder: *const c_void) -> *const c_char;
     fn obs_encoder_set_video_fps(video: *mut c_void, fps_num: *mut u32, fps_den: *mut u32);
-    fn obs_encoder_set_video_media(encoder: *mut c_void, video: *mut c_void);
     fn blog(level: c_int, format: *const c_char, ...);
 }
 
@@ -33,6 +33,12 @@ impl Live {
     fn fps_override(&self) -> EncoderFpsOverride {
         // SAFETY: as in timebase().
         unsafe { EncoderFpsOverride::of(NonNull::new_unchecked(self.0)) }
+    }
+
+    /// The output that the encoder is bound to.
+    fn media_owner(&self) -> EncoderMedia {
+        // SAFETY: the caller's live encoder, which valid() found not to be NULL.
+        unsafe { EncoderMedia::of(NonNull::new_unchecked(self.0)) }
     }
 
     /// The encoder's state flags.
@@ -89,8 +95,7 @@ impl Encoder for Live {
     }
     fn set_media(&mut self, video: Option<Video>) {
         let video = video.map_or(::core::ptr::null_mut(), |video| video.0);
-        // SAFETY: as in kind(); the caller holds the encoder for writing.
-        unsafe { obs_encoder_set_video_media(self.0, video) }
+        self.media_owner().set_media(video);
     }
     fn set_timebase(&mut self, num: u32, den: u32) {
         self.timebase().set(num, den);

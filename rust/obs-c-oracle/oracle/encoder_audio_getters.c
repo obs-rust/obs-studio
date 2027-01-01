@@ -34,13 +34,12 @@ void oracle_encoder_audio_layout(size_t *layout)
 	layout[0] = sizeof(struct obs_encoder_audio_getters_fields);
 	layout[1] = _Alignof(struct obs_encoder_audio_getters_fields);
 	layout[2] = offsetof(struct obs_encoder_audio_getters_fields, type);
-	layout[3] = offsetof(struct obs_encoder_audio_getters_fields, media);
-	layout[4] = offsetof(struct obs_encoder_audio_getters_fields, mixer_index);
-	layout[5] = offsetof(struct obs_encoder_audio_getters_fields, name);
-	layout[6] = sizeof(enum obs_encoder_type);
-	layout[7] = _Alignof(enum obs_encoder_type);
-	layout[8] = OBS_ENCODER_AUDIO;
-	layout[9] = OBS_ENCODER_VIDEO;
+	layout[3] = offsetof(struct obs_encoder_audio_getters_fields, mixer_index);
+	layout[4] = offsetof(struct obs_encoder_audio_getters_fields, name);
+	layout[5] = sizeof(enum obs_encoder_type);
+	layout[6] = _Alignof(enum obs_encoder_type);
+	layout[7] = OBS_ENCODER_AUDIO;
+	layout[8] = OBS_ENCODER_VIDEO;
 }
 struct audio_fixture {
 	struct obs_encoder encoder;

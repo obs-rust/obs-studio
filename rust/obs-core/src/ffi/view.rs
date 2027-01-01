@@ -29,6 +29,7 @@ use core::ptr::{self, NonNull};
 use obs_util::ffi::bmem::{bfree, bmalloc};
 
 use crate::ffi::encoder_fps_override::EncoderFpsOverride;
+use crate::ffi::encoder_media::EncoderMedia;
 use crate::view::{self, Handle, Host, State};
 
 /// `LOG_ERROR` in `util/base.h`.
@@ -72,8 +73,6 @@ unsafe extern "C" {
     fn obs_view_detach_outputs_encoders_unlock();
     fn obs_view_detach_outputs_encoder_first() -> *mut c_void;
     fn obs_view_detach_outputs_encoder_next(encoder: *mut c_void) -> *mut c_void;
-    fn obs_view_detach_outputs_encoder_media(encoder: *const c_void) -> *mut c_void;
-    fn obs_view_detach_outputs_encoder_set_media(encoder: *mut c_void, media: *mut c_void);
 
     fn obs_source_get_ref(source: *mut c_void) -> *mut c_void;
     fn obs_source_release(source: *mut c_void);
@@ -395,10 +394,14 @@ impl Host for LibobsHost {
         unsafe { h(obs_view_detach_outputs_encoder_next(p(encoder))) }
     }
     fn encoder_media(&self, encoder: Handle) -> Handle {
-        unsafe { h(obs_view_detach_outputs_encoder_media(p(encoder))) }
+        // SAFETY: a live encoder of the walk.
+        unsafe { EncoderMedia::of_ptr(p(encoder)) }.map_or(h(ptr::null_mut()), |own| h(own.media()))
     }
     fn encoder_set_media(&self, encoder: Handle, media: Handle) {
-        unsafe { obs_view_detach_outputs_encoder_set_media(p(encoder), p(media)) }
+        // SAFETY: a live encoder of the walk.
+        if let Some(own) = unsafe { EncoderMedia::of_ptr(p(encoder)) } {
+            own.set_media(p(media));
+        }
     }
     fn encoder_drop_fps_override(&self, encoder: Handle) {
         // SAFETY: a live encoder of the walk, which is not active: its output was

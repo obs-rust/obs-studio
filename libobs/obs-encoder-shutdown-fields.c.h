@@ -16,8 +16,8 @@ void obs_encoder_shutdown_entry_clear_data(obs_encoder_t *encoder);
 void obs_encoder_shutdown_entry_reset_timing(obs_encoder_t *encoder);
 void obs_encoder_shutdown_entry_lock_mixes(void);
 size_t obs_encoder_shutdown_entry_mix_count(void);
-int obs_encoder_shutdown_entry_mix_step(const obs_encoder_t *encoder, size_t idx);
-void obs_encoder_shutdown_entry_restore_original_video(obs_encoder_t *encoder);
+int obs_encoder_shutdown_entry_mix_step(const video_t *video, size_t idx);
+void obs_encoder_shutdown_entry_restore_original_video(obs_encoder_t *encoder, video_t *video);
 bool obs_encoder_shutdown_entry_release_mix_ref(size_t idx);
 void obs_encoder_shutdown_entry_erase_mix(size_t idx);
 void obs_encoder_shutdown_entry_unlock_mixes(void);
@@ -61,15 +61,15 @@ size_t obs_encoder_shutdown_entry_mix_count(void)
 	return obs->video.mixes.num;
 }
 
-int obs_encoder_shutdown_entry_mix_step(const obs_encoder_t *encoder, size_t idx)
+int obs_encoder_shutdown_entry_mix_step(const video_t *video, size_t idx)
 {
 	struct obs_core_video_mix *mix = obs->video.mixes.array[idx];
-	return (int)obs_encoder_gpu_rescale_release_step(mix->video == encoder->media, mix->encoder_only_mix);
+	return (int)obs_encoder_gpu_rescale_release_step(mix->video == video, mix->encoder_only_mix);
 }
 
-void obs_encoder_shutdown_entry_restore_original_video(obs_encoder_t *encoder)
+void obs_encoder_shutdown_entry_restore_original_video(obs_encoder_t *encoder, video_t *video)
 {
-	encoder_set_video(encoder, encoder->original_video);
+	encoder_set_video(encoder, video);
 }
 
 bool obs_encoder_shutdown_entry_release_mix_ref(size_t idx)

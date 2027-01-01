@@ -8,7 +8,6 @@
 bool obs_encoder_set_audio_valid(obs_encoder_t *encoder);
 int obs_encoder_set_audio_type(const obs_encoder_t *encoder);
 const char *obs_encoder_set_audio_name(const obs_encoder_t *encoder);
-void obs_encoder_set_audio_media(obs_encoder_t *encoder, audio_t *audio);
 uint32_t obs_encoder_set_audio_sample_rate(const audio_t *audio);
 
 bool obs_encoder_set_audio_valid(obs_encoder_t *encoder)
@@ -24,11 +23,6 @@ int obs_encoder_set_audio_type(const obs_encoder_t *encoder)
 const char *obs_encoder_set_audio_name(const obs_encoder_t *encoder)
 {
 	return obs_encoder_get_name(encoder);
-}
-
-void obs_encoder_set_audio_media(obs_encoder_t *encoder, audio_t *audio)
-{
-	encoder->media = audio;
 }
 
 uint32_t obs_encoder_set_audio_sample_rate(const audio_t *audio)

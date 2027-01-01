@@ -9,14 +9,18 @@ use ::core::ffi::{c_int, c_void};
 use ::core::ptr;
 use ::core::ptr::NonNull;
 use obs_core::ffi::encoder_group::{EncoderGroup, group_of};
+use obs_core::ffi::encoder_media::EncoderMedia;
 use obs_core::ffi::encoder_state::EncoderState;
 
 unsafe extern "C" {
     fn obs_encoder_remove_connection_entry_type(encoder: *const c_void) -> c_int;
-    fn obs_encoder_remove_connection_entry_disconnect_audio(encoder: *mut c_void);
+    fn obs_encoder_remove_connection_entry_disconnect_audio(
+        encoder: *mut c_void,
+        audio: *mut c_void,
+    );
     fn obs_encoder_remove_connection_entry_gpu_encode(encoder: *const c_void) -> bool;
     fn obs_encoder_remove_connection_entry_stop_gpu_encode(encoder: *mut c_void);
-    fn obs_encoder_remove_connection_entry_stop_raw_video(encoder: *mut c_void);
+    fn obs_encoder_remove_connection_entry_stop_raw_video(encoder: *mut c_void, video: *mut c_void);
     fn obs_encoder_remove_connection_entry_shutdown(encoder: *mut c_void);
 }
 
@@ -30,6 +34,12 @@ struct Live {
 }
 
 impl Live {
+    /// The output that the encoder is bound to.
+    fn media_owner(&self) -> EncoderMedia {
+        // SAFETY: the live encoder of the impl below, which is never NULL.
+        unsafe { EncoderMedia::of(NonNull::new_unchecked(self.encoder)) }
+    }
+
     /// The encoder's state flags.
     fn state(&self) -> EncoderState {
         // SAFETY: the live encoder of the impl below, which is never NULL.
@@ -51,7 +61,12 @@ impl Encoder for Live {
         // SAFETY: see the impl. Disconnect from audio-io first so no in-flight
         // or future receive_audio() calls exist, then drain/abort and join the
         // async audio worker before obs_encoder_shutdown() or teardown.
-        unsafe { obs_encoder_remove_connection_entry_disconnect_audio(self.encoder) };
+        unsafe {
+            obs_encoder_remove_connection_entry_disconnect_audio(
+                self.encoder,
+                self.media_owner().media(),
+            )
+        };
         crate::ffi::audio_encoder_worker::detach(self.encoder, self.shutdown);
     }
     fn gpu_encode_available(&mut self) -> bool {
@@ -64,7 +79,12 @@ impl Encoder for Live {
     }
     fn stop_raw_video(&mut self) {
         // SAFETY: see the impl.
-        unsafe { obs_encoder_remove_connection_entry_stop_raw_video(self.encoder) }
+        unsafe {
+            obs_encoder_remove_connection_entry_stop_raw_video(
+                self.encoder,
+                self.media_owner().media(),
+            )
+        }
     }
     fn load_group(&mut self) -> bool {
         // SAFETY: see the impl.

@@ -1,9 +1,10 @@
 //! Borrow opaque C owners; never reproduce the encoder or mix layout in Rust.
 use core::ffi::{c_int, c_void};
 use core::ptr::NonNull;
+use obs_core::ffi::encoder_media::EncoderMedia;
 
 unsafe extern "C" {
-    fn obs_encoder_video_tex_active_mix(encoder: *const c_void) -> *const c_void;
+    fn obs_encoder_video_tex_active_mix(video: *mut c_void) -> *const c_void;
     fn obs_encoder_video_tex_active_nv12(mix: *const c_void) -> bool;
     fn obs_encoder_video_tex_active_p010(mix: *const c_void) -> bool;
 }
@@ -31,14 +32,16 @@ pub unsafe extern "C" fn obs_encoder_video_tex_active_rust(
     encoder: *const c_void,
     format: c_int,
 ) -> bool {
-    // Reject an invalid owner before the C adapter can project encoder->media.
+    // Reject an invalid owner before its media is read.
     let encoder = NonNull::new(encoder.cast_mut()).expect("the C API requires a live encoder");
     crate::video_tex_active::video_tex_active(
         format,
         || {
-            // SAFETY: the owner was checked above; C retains the synchronized
-            // get_mix_for_video walk and reads the real encoder media field.
-            NonNull::new(unsafe { obs_encoder_video_tex_active_mix(encoder.as_ptr()) }.cast_mut())
+            // SAFETY: the caller's live encoder.
+            let video = unsafe { EncoderMedia::of(encoder) }.media();
+            // SAFETY: C retains the synchronized get_mix_for_video walk, which
+            // only compares the pointer.
+            NonNull::new(unsafe { obs_encoder_video_tex_active_mix(video) }.cast_mut())
         },
         |mix| {
             // SAFETY: the safe core selects only a present mix and the NV12 flag.

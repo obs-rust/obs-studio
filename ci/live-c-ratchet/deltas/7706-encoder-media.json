@@ -1,0 +1,11 @@
+{
+  "reason": "one adapter says where an encoder's media and original video are; the accessors of its callers go",
+  "areas": {
+    "core": {
+      "accessor": {
+        "files": 1,
+        "lines": -55
+      }
+    }
+  }
+}

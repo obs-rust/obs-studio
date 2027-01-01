@@ -9,10 +9,8 @@ void encoder_set_video(obs_encoder_t *encoder, video_t *video);
 int obs_encoder_unbind_video_type(const obs_encoder_t *encoder);
 void obs_encoder_unbind_video_lock(obs_encoder_t *encoder);
 void obs_encoder_unbind_video_unlock(obs_encoder_t *encoder);
-video_t *obs_encoder_unbind_video_media(const obs_encoder_t *encoder);
 void obs_encoder_unbind_video_shut_down(obs_encoder_t *encoder);
 void obs_encoder_unbind_video_set(obs_encoder_t *encoder, video_t *video);
-void obs_encoder_unbind_video_clear_original(obs_encoder_t *encoder);
 
 int obs_encoder_unbind_video_type(const obs_encoder_t *encoder)
 {
@@ -29,11 +27,6 @@ void obs_encoder_unbind_video_unlock(obs_encoder_t *encoder)
 	pthread_mutex_unlock(&encoder->init_mutex);
 }
 
-video_t *obs_encoder_unbind_video_media(const obs_encoder_t *encoder)
-{
-	return encoder->media;
-}
-
 void obs_encoder_unbind_video_shut_down(obs_encoder_t *encoder)
 {
 	obs_encoder_shutdown(encoder);
@@ -42,9 +35,4 @@ void obs_encoder_unbind_video_shut_down(obs_encoder_t *encoder)
 void obs_encoder_unbind_video_set(obs_encoder_t *encoder, video_t *video)
 {
 	encoder_set_video(encoder, video);
-}
-
-void obs_encoder_unbind_video_clear_original(obs_encoder_t *encoder)
-{
-	encoder->original_video = NULL;
 }

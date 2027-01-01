@@ -71,15 +71,3 @@ struct obs_encoder *obs_view_detach_outputs_encoder_next(struct obs_encoder *enc
 {
 	return (struct obs_encoder *)obs_context_registry_next(&encoder->context);
 }
-
-void *obs_view_detach_outputs_encoder_media(const struct obs_encoder *encoder);
-void *obs_view_detach_outputs_encoder_media(const struct obs_encoder *encoder)
-{
-	return encoder->media;
-}
-
-void obs_view_detach_outputs_encoder_set_media(struct obs_encoder *encoder, void *media);
-void obs_view_detach_outputs_encoder_set_media(struct obs_encoder *encoder, void *media)
-{
-	encoder->media = media;
-}

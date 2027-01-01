@@ -31,8 +31,8 @@ unsafe extern "C" {
 }
 #[test]
 fn real_header_layout() {
-    let mut layout = [0; 9];
-    // SAFETY: the oracle writes exactly nine size_t values.
+    let mut layout = [0; 8];
+    // SAFETY: the oracle writes exactly eight size_t values.
     unsafe { oracle_encoder_dimensions_layout(layout.as_mut_ptr()) };
     assert_eq!(
         layout,
@@ -40,7 +40,6 @@ fn real_header_layout() {
             size_of::<DimensionFields>(),
             align_of::<DimensionFields>(),
             offset_of!(DimensionFields, kind),
-            offset_of!(DimensionFields, media),
             offset_of!(DimensionFields, name),
             size_of::<c_int>(),
             align_of::<c_int>(),

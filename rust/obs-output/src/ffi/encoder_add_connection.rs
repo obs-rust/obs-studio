@@ -13,6 +13,7 @@ use ::core::ptr;
 use ::core::ptr::NonNull;
 use obs_core::ffi::encoder_audio_format::EncoderAudioFormat;
 use obs_core::ffi::encoder_group::{EncoderGroup, group_of};
+use obs_core::ffi::encoder_media::EncoderMedia;
 use obs_core::ffi::encoder_state::EncoderState;
 use obs_core::ffi::encoder_timebase::EncoderTimebase;
 use obs_media_io::ffi::audio_io::{audio_data, audio_output_callback_t};
@@ -21,7 +22,7 @@ use obs_media_io::ffi::video_io::video_scale_info;
 
 unsafe extern "C" {
     fn obs_encoder_add_connection_entry_type(encoder: *const c_void) -> c_int;
-    fn obs_encoder_add_connection_entry_connect_audio(encoder: *mut c_void);
+    fn obs_encoder_add_connection_entry_connect_audio(encoder: *mut c_void, audio: *mut c_void);
     fn obs_encoder_add_connection_entry_video_info(
         encoder: *mut c_void,
         info: *mut video_scale_info,
@@ -30,6 +31,7 @@ unsafe extern "C" {
     fn obs_encoder_add_connection_entry_start_gpu_encode(encoder: *mut c_void);
     fn obs_encoder_add_connection_entry_start_raw_video(
         encoder: *mut c_void,
+        video: *mut c_void,
         info: *const video_scale_info,
         divisor: u32,
     );
@@ -60,6 +62,12 @@ struct Live {
 }
 
 impl Live {
+    /// The output that the encoder is bound to.
+    fn media_owner(&self) -> EncoderMedia {
+        // SAFETY: the live encoder of the impl below, which is never NULL.
+        unsafe { EncoderMedia::of(NonNull::new_unchecked(self.encoder)) }
+    }
+
     /// The encoder's state flags.
     fn state(&self) -> EncoderState {
         // SAFETY: the live encoder of the impl below, which is never NULL.
@@ -92,11 +100,11 @@ impl Encoder for Live {
         // (non-encoder) observer callback registered, stay synchronous so
         // reverse-registration observer ordering is preserved.
         unsafe {
+            let media = self.media_owner().media();
             let format = EncoderAudioFormat::of(NonNull::new_unchecked(self.encoder));
             let (planes, blocksize) = (format.planes(), format.block_size());
             if planes > 0 && blocksize > 0 {
                 let fields = obs_encoder_audio_getters_fields(self.encoder);
-                let media = fields.media.as_ref().copied().unwrap_or(ptr::null_mut());
                 let mixer_idx = fields.mixer_index.as_ref().copied().unwrap_or(0);
                 let is_core_audio = !media.is_null() && media == obs_get_audio();
                 let has_external_observer = !is_core_audio
@@ -107,7 +115,7 @@ impl Encoder for Live {
                     crate::ffi::audio_encoder_worker::attach(self.encoder, planes, blocksize);
                 }
             }
-            obs_encoder_add_connection_entry_connect_audio(self.encoder);
+            obs_encoder_add_connection_entry_connect_audio(self.encoder, media);
         }
     }
     fn video_info(&mut self) {
@@ -126,7 +134,12 @@ impl Encoder for Live {
         let divisor = self.timebase().divisor();
         // SAFETY: see the impl.
         unsafe {
-            obs_encoder_add_connection_entry_start_raw_video(self.encoder, &self.info, divisor);
+            obs_encoder_add_connection_entry_start_raw_video(
+                self.encoder,
+                self.media_owner().media(),
+                &self.info,
+                divisor,
+            );
         }
     }
     fn load_group(&mut self) -> bool {

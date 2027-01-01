@@ -39,12 +39,11 @@ void oracle_encoder_dimensions_layout(size_t *layout)
 	layout[0] = sizeof(struct obs_encoder_dimensions_fields);
 	layout[1] = _Alignof(struct obs_encoder_dimensions_fields);
 	layout[2] = offsetof(struct obs_encoder_dimensions_fields, type);
-	layout[3] = offsetof(struct obs_encoder_dimensions_fields, media);
-	layout[4] = offsetof(struct obs_encoder_dimensions_fields, name);
-	layout[5] = sizeof(enum obs_encoder_type);
-	layout[6] = _Alignof(enum obs_encoder_type);
-	layout[7] = OBS_ENCODER_AUDIO;
-	layout[8] = OBS_ENCODER_VIDEO;
+	layout[3] = offsetof(struct obs_encoder_dimensions_fields, name);
+	layout[4] = sizeof(enum obs_encoder_type);
+	layout[5] = _Alignof(enum obs_encoder_type);
+	layout[6] = OBS_ENCODER_AUDIO;
+	layout[7] = OBS_ENCODER_VIDEO;
 }
 struct dimensions_fixture {
 	struct obs_encoder encoder;

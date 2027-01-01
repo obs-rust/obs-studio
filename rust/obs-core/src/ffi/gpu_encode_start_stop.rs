@@ -6,7 +6,9 @@
 //! same shim bodies over a recording lookup, with the adapters compiled over
 //! the oracle's recording stand-ins.
 use core::ffi::c_void;
+use core::ptr::NonNull;
 
+use crate::ffi::encoder_media::EncoderMedia;
 use crate::gpu_encode_start_stop::{GpuEncode, start, stop};
 
 /// `struct obs_core_video_mix`, opaque here.
@@ -17,7 +19,6 @@ pub type Encoder = c_void;
 pub type Video = c_void;
 
 unsafe extern "C" {
-    fn obs_gpu_encode_encoder_media(encoder: *mut Encoder) -> *mut Video;
     fn obs_gpu_encode_pin(mix: *mut Mix);
     fn obs_gpu_encode_unpin(mix: *mut Mix);
     fn obs_gpu_encode_lifecycle_lock(mix: *mut Mix);
@@ -79,8 +80,8 @@ impl<C: GpuEncodeCalls> GpuEncode for Call<'_, C> {
     fn mix(&mut self) -> *mut Mix {
         // SAFETY: the caller's live encoder and initialized core.
         unsafe {
-            let video = obs_gpu_encode_encoder_media(self.encoder);
-            self.calls.get_mix(video)
+            let encoder = NonNull::new_unchecked(self.encoder.cast());
+            self.calls.get_mix(EncoderMedia::of(encoder).media().cast())
         }
     }
     fn found(&self, mix: *mut Mix) -> bool {

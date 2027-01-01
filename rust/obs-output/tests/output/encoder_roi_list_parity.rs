@@ -131,8 +131,8 @@ fn check(caps: u32, dims: [u32; 4], increment: u32, rois: &[Option<Roi>]) {
 }
 #[test]
 fn layout_matches_real_header() {
-    let mut layout = [usize::MAX; 5];
-    // SAFETY: C writes exactly 5 size_t values.
+    let mut layout = [usize::MAX; 4];
+    // SAFETY: C writes exactly 4 size_t values.
     unsafe { oracle_roi_list_layout(layout.as_mut_ptr()) };
     assert_eq!(
         layout,
@@ -140,7 +140,6 @@ fn layout_matches_real_header() {
             size_of::<RoiListFields>(),
             align_of::<RoiListFields>(),
             offset_of!(RoiListFields, caps),
-            offset_of!(RoiListFields, media),
             offset_of!(RoiListFields, video_size)
         ]
     );
