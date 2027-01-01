@@ -20,6 +20,7 @@
 #include "libobs/obs-encoder-error-ownership-fields.c.h"
 #include "libobs/obs-encoder-extra-data-fields.c.h"
 #include "libobs/obs-encoder-frame-rate-divisor-fields.c.h"
+#include "libobs/obs-encoder-frames-fields.c.h"
 #include "libobs/obs-encoder-full-stop-fields.c.h"
 #include "libobs/obs-encoder-get-name-fields.c.h"
 #include "libobs/obs-encoder-gpu-rescale-setup-fields.c.h"
