@@ -34,9 +34,8 @@ struct canvas_move_fixture {
 	struct obs_scene_item items[CANVAS_MOVE_ITEMS];
 	bool present[CANVAS_MOVE_ITEMS];
 	bool observer[CANVAS_MOVE_ITEMS];
-	/* The enumeration's snapshot, and the items it asked the removed flag of. */
+	/* The enumeration's snapshot. */
 	bool snapshot[CANVAS_MOVE_ITEMS];
-	bool checked[CANVAS_MOVE_ITEMS];
 	unsigned events[128];
 	unsigned count;
 	unsigned length;
@@ -131,17 +130,12 @@ static void canvas_move_enum_lock(obs_scene_t *scene)
 	f->valid = f->valid && scene == &f->scene;
 	canvas_move_event(3, NULL, 0);
 	memset(f->snapshot, 0, sizeof(f->snapshot));
-	memset(f->checked, 0, sizeof(f->checked));
 }
 
 static void canvas_move_enum_unlock(obs_scene_t *scene)
 {
 	struct canvas_move_fixture *f = canvas_move_current;
 	f->valid = f->valid && scene == &f->scene;
-	for (unsigned i = 0; i < f->length; ++i) {
-		if (f->snapshot[i] && f->present[i] && !f->checked[i])
-			f->valid = false;
-	}
 }
 
 static obs_sceneitem_t *canvas_move_enum_first(obs_scene_t *scene)
@@ -165,12 +159,6 @@ static void canvas_move_enum_release(obs_sceneitem_t *item)
 	(void)item;
 }
 
-static bool canvas_move_enum_removed(obs_sceneitem_t *item)
-{
-	canvas_move_current->checked[canvas_move_item_index(item)] = true;
-	return false;
-}
-
 static const struct oracle_scene_enum_ops canvas_move_enum_ops = {
 	.lock = canvas_move_enum_lock,
 	.unlock = canvas_move_enum_unlock,
@@ -178,7 +166,6 @@ static const struct oracle_scene_enum_ops canvas_move_enum_ops = {
 	.next = canvas_move_enum_next,
 	.addref = canvas_move_enum_addref,
 	.release = canvas_move_enum_release,
-	.removed = canvas_move_enum_removed,
 };
 
 const struct oracle_scene_enum_ops *oracle_canvas_move_enum_ops(void)

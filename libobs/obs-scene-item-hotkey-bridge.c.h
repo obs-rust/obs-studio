@@ -2,7 +2,6 @@
 
 long obs_sceneitem_hotkey_owners(obs_sceneitem_t *item);
 bool obs_sceneitem_hotkey_compare(obs_sceneitem_t *item, long *expected, long next);
-bool obs_sceneitem_user_visible_load(const obs_sceneitem_t *item);
 void obs_sceneitem_hotkey_set_visible(obs_sceneitem_t *item, bool visible);
 void obs_sceneitem_hotkey_release(obs_sceneitem_t *item);
 size_t obs_sceneitem_hotkey_pair(const obs_sceneitem_t *item);
@@ -23,7 +22,7 @@ static bool obs_sceneitem_hotkey_show(void *data, obs_hotkey_pair_id id, obs_hot
 	UNUSED_PARAMETER(id);
 	UNUSED_PARAMETER(hotkey);
 	return obs_sceneitem_hotkey_trigger(data, true, pressed, obs_sceneitem_hotkey_owners,
-					    obs_sceneitem_hotkey_compare, obs_sceneitem_user_visible_load,
+					    obs_sceneitem_hotkey_compare, obs_sceneitem_visible,
 					    obs_sceneitem_hotkey_set_visible, obs_sceneitem_hotkey_release);
 }
 
@@ -32,7 +31,7 @@ static bool obs_sceneitem_hotkey_hide(void *data, obs_hotkey_pair_id id, obs_hot
 	UNUSED_PARAMETER(id);
 	UNUSED_PARAMETER(hotkey);
 	return obs_sceneitem_hotkey_trigger(data, false, pressed, obs_sceneitem_hotkey_owners,
-					    obs_sceneitem_hotkey_compare, obs_sceneitem_user_visible_load,
+					    obs_sceneitem_hotkey_compare, obs_sceneitem_visible,
 					    obs_sceneitem_hotkey_set_visible, obs_sceneitem_hotkey_release);
 }
 

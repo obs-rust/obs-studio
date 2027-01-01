@@ -163,7 +163,11 @@ impl AddInternal for Live {
 
     fn item_alloc(&mut self, scene: Scene, source: Source, id: i64) -> Item {
         // SAFETY: see the impl; the mutex was initialized.
-        Item(unsafe { obs_scene_add_internal_item_alloc(self.ctx, scene.0, source.0, id) })
+        let item = unsafe { obs_scene_add_internal_item_alloc(self.ctx, scene.0, source.0, id) };
+        // SAFETY: a new item no other thread sees yet, its slot NULL; the
+        // state starts it visible with one active reference (#7704).
+        unsafe { super::item_state::create(item) };
+        Item(item)
     }
 
     fn source_kind(&mut self, source: Source) -> (bool, bool) {

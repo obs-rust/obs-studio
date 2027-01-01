@@ -8,7 +8,6 @@ use core::ffi::c_void;
 use core::ptr::NonNull;
 
 unsafe extern "C" {
-    fn obs_sceneitem_remove_removed(item: *mut c_void) -> bool;
     fn obs_sceneitem_remove_lock(scene: *mut c_void);
     fn obs_sceneitem_remove_detach(item: *mut c_void);
     fn obs_sceneitem_remove_unlock(scene: *mut c_void);
@@ -37,7 +36,7 @@ impl Remove for Item {
 
     fn removed(&self) -> bool {
         // SAFETY: see the impl.
-        unsafe { obs_sceneitem_remove_removed(self.ptr()) }
+        unsafe { super::item_state::removed(self.ptr()) }
     }
 
     fn parent(&self) -> Option<Scene> {

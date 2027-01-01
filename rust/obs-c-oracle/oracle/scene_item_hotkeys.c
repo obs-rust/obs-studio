@@ -114,7 +114,6 @@ static void scene_hotkey_dstr_copy(struct dstr *str, const char *text)
 typedef bool (*scene_hotkey_callback)(obs_sceneitem_t *, bool, bool, long (*)(obs_sceneitem_t *),
 				      bool (*)(obs_sceneitem_t *, long *, long), bool (*)(const obs_sceneitem_t *),
 				      void (*)(obs_sceneitem_t *, bool), void (*)(obs_sceneitem_t *));
-bool obs_sceneitem_user_visible_load(const obs_sceneitem_t *item);
 typedef void (*scene_rename_callback)(obs_sceneitem_t *, calldata_t *, const char *(*)(calldata_t *),
 				      const char *(*)(bool), size_t (*)(const obs_sceneitem_t *),
 				      void (*)(size_t, const char *, const char *));
@@ -151,8 +150,7 @@ unsigned oracle_scene_hotkey_probe(long owners, bool visible, bool show, bool pr
 	scene_hotkey_trace = 0;
 	scene_hotkey_race_pending = race;
 	bool result = callback(&actual, show, pressed, obs_sceneitem_hotkey_owners, obs_sceneitem_hotkey_compare,
-			       obs_sceneitem_user_visible_load, obs_sceneitem_hotkey_set_visible,
-			       obs_sceneitem_hotkey_release);
+			       obs_sceneitem_visible, obs_sceneitem_hotkey_set_visible, obs_sceneitem_hotkey_release);
 	return (result != expected ? 1u : 0u) | (scene_hotkey_trace != trace ? 2u : 0u) |
 	       (memcmp(&actual, &original, sizeof(actual)) != 0 ? 4u : 0u);
 }

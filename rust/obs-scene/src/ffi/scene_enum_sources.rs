@@ -18,7 +18,6 @@ unsafe extern "C" {
     fn obs_scene_enum_sources_show(item: *mut c_void) -> *mut c_void;
     fn obs_scene_enum_sources_hide(item: *mut c_void) -> *mut c_void;
     fn obs_scene_enum_sources_running(transition: *mut c_void) -> bool;
-    fn obs_scene_enum_sources_active(item: *mut c_void) -> bool;
     fn obs_scene_enum_sources_source(item: *mut c_void) -> *mut c_void;
     fn obs_scene_enum_sources_parent(scene: *mut c_void) -> *mut c_void;
 }
@@ -100,7 +99,7 @@ impl Walk for Libobs {
 
     fn active(&mut self, item: Item) -> bool {
         // SAFETY: an item the walk holds a reference on.
-        unsafe { obs_scene_enum_sources_active(item.0.as_ptr()) }
+        unsafe { super::item_state::active_refs(item.0.as_ptr()) > 0 }
     }
 
     fn source(&mut self, item: Item) -> Option<Source> {

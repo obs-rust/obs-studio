@@ -23,7 +23,6 @@ void obs_scene_item_data_copy_run(struct obs_scene_item *dst, struct obs_scene_i
 				  bool duplicate_hotkeys);
 
 obs_scene_t *obs_scene_item_data_parent(struct obs_scene_item *item);
-bool obs_scene_item_data_user_visible(struct obs_scene_item *item);
 void obs_scene_item_data_hide(struct obs_scene_item *item);
 void obs_scene_item_data_copy_fields(struct obs_scene_item *dst, struct obs_scene_item *src);
 obs_source_t *obs_scene_item_data_transition(struct obs_scene_item *item, bool show);
@@ -51,11 +50,6 @@ static inline void duplicate_item_data(struct obs_scene_item *dst, struct obs_sc
 obs_scene_t *obs_scene_item_data_parent(struct obs_scene_item *item)
 {
 	return item->parent;
-}
-
-bool obs_scene_item_data_user_visible(struct obs_scene_item *item)
-{
-	return os_atomic_load_bool(&item->user_visible);
 }
 
 void obs_scene_item_data_hide(struct obs_scene_item *item)

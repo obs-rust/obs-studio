@@ -33,7 +33,6 @@ void obs_scene_video_render_blend_reset(void);
 void obs_scene_video_render_blend_pop(void);
 obs_sceneitem_t *obs_scene_video_render_first_item(const obs_scene_t *scene);
 obs_sceneitem_t *obs_scene_video_render_next(const obs_sceneitem_t *item);
-bool obs_scene_video_render_user_visible(obs_sceneitem_t *item);
 bool obs_scene_video_render_hide_transition_active(obs_sceneitem_t *item);
 void obs_scene_video_render_item(obs_sceneitem_t *item);
 void obs_scene_video_render_release_removed(struct obs_scene_video_render_ctx *ctx);
@@ -99,11 +98,6 @@ obs_sceneitem_t *obs_scene_video_render_first_item(const obs_scene_t *scene)
 obs_sceneitem_t *obs_scene_video_render_next(const obs_sceneitem_t *item)
 {
 	return item->next;
-}
-
-bool obs_scene_video_render_user_visible(obs_sceneitem_t *item)
-{
-	return os_atomic_load_bool(&item->user_visible);
 }
 
 bool obs_scene_video_render_hide_transition_active(obs_sceneitem_t *item)

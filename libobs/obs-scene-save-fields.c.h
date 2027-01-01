@@ -46,7 +46,6 @@ void obs_scene_save_item_scale(const obs_sceneitem_t *item, struct vec2 *scale);
 float obs_scene_save_item_rot(const obs_sceneitem_t *item);
 void obs_scene_save_ungrouped_transform(obs_sceneitem_t *group, obs_sceneitem_t *item, struct vec2 *pos,
 					struct vec2 *scale, float *rot);
-bool obs_scene_save_item_visible(const obs_sceneitem_t *item);
 bool obs_scene_save_item_locked(const obs_sceneitem_t *item);
 void obs_scene_save_item_scale_ref(const obs_sceneitem_t *item, struct vec2 *scale_ref);
 int obs_scene_save_item_align(const obs_sceneitem_t *item);
@@ -177,11 +176,6 @@ void obs_scene_save_ungrouped_transform(obs_sceneitem_t *group, obs_sceneitem_t 
 					struct vec2 *scale, float *rot)
 {
 	get_ungrouped_transform(group, item, pos, scale, rot);
-}
-
-bool obs_scene_save_item_visible(const obs_sceneitem_t *item)
-{
-	return os_atomic_load_bool(&item->user_visible);
 }
 
 bool obs_scene_save_item_locked(const obs_sceneitem_t *item)

@@ -11,15 +11,11 @@ void obs_sceneitem_set_visibility(struct obs_scene_item *item, bool vis);
 
 typedef bool (*obs_sceneitem_set_visible_child_fn)(obs_scene_t *scene, obs_sceneitem_t *item, void *param);
 uint64_t obs_sceneitem_set_visible_now(void);
-bool obs_sceneitem_set_visible_user_visible(obs_sceneitem_t *item);
-void obs_sceneitem_set_visible_store_user_visible(obs_sceneitem_t *item, bool visible);
 void obs_sceneitem_set_visible_transition(obs_sceneitem_t *item, bool visible);
 bool obs_sceneitem_set_visible_is_group(obs_sceneitem_t *item);
 void obs_sceneitem_set_visible_enum_group(obs_sceneitem_t *item, obs_sceneitem_set_visible_child_fn callback,
 					  void *param);
 bool obs_sceneitem_set_visible_child_visible(obs_sceneitem_t *item);
-long obs_sceneitem_set_visible_inc_refs(obs_sceneitem_t *item);
-void obs_sceneitem_set_visible_dec_refs(obs_sceneitem_t *item);
 bool obs_sceneitem_set_visible_add_active_child(obs_scene_t *scene, obs_sceneitem_t *item);
 void obs_sceneitem_set_visible_signal(obs_scene_t *scene, obs_sceneitem_t *item, bool visible);
 bool obs_sceneitem_set_visible_source_has_audio(obs_source_t *source);
@@ -29,16 +25,6 @@ void obs_sceneitem_set_visible_apply(obs_sceneitem_t *item, bool visible);
 uint64_t obs_sceneitem_set_visible_now(void)
 {
 	return os_gettime_ns();
-}
-
-bool obs_sceneitem_set_visible_user_visible(obs_sceneitem_t *item)
-{
-	return os_atomic_load_bool(&item->user_visible);
-}
-
-void obs_sceneitem_set_visible_store_user_visible(obs_sceneitem_t *item, bool visible)
-{
-	os_atomic_set_bool(&item->user_visible, visible);
 }
 
 void obs_sceneitem_set_visible_transition(obs_sceneitem_t *item, bool visible)
@@ -60,16 +46,6 @@ void obs_sceneitem_set_visible_enum_group(obs_sceneitem_t *item, obs_sceneitem_s
 bool obs_sceneitem_set_visible_child_visible(obs_sceneitem_t *item)
 {
 	return obs_sceneitem_visible(item);
-}
-
-long obs_sceneitem_set_visible_inc_refs(obs_sceneitem_t *item)
-{
-	return os_atomic_inc_long(&item->active_refs);
-}
-
-void obs_sceneitem_set_visible_dec_refs(obs_sceneitem_t *item)
-{
-	os_atomic_dec_long(&item->active_refs);
 }
 
 bool obs_sceneitem_set_visible_add_active_child(obs_scene_t *scene, obs_sceneitem_t *item)

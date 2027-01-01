@@ -137,7 +137,8 @@ void obs_scene_add_internal_assign_next_id(obs_scene_t *scene, obs_sceneitem_t *
 
 /* The original's plain defaults, in its order; is_group, is_scene, the
  * coordinate mode, the scale reference, the position and the visibility are
- * set by their own steps. */
+ * set by their own steps. The Rust caller gives the item its state (#7704),
+ * which sets user_visible and active_refs. */
 obs_sceneitem_t *obs_scene_add_internal_item_alloc(struct obs_scene_add_internal_ctx *ctx, obs_scene_t *scene,
 						   obs_source_t *source, int64_t id)
 {
@@ -150,11 +151,9 @@ obs_sceneitem_t *obs_scene_add_internal_item_alloc(struct obs_scene_add_internal
 	item->ref = 2;
 	item->align = OBS_ALIGN_TOP | OBS_ALIGN_LEFT;
 	item->actions_mutex = ctx->mutex;
-	os_atomic_set_bool(&item->user_visible, true);
 	item->locked = false;
 	item->private_settings = obs_data_create();
 	item->toggle_visibility = OBS_INVALID_HOTKEY_PAIR_ID;
-	os_atomic_set_long(&item->active_refs, 1);
 	vec2_set(&item->scale, 1.0f, 1.0f);
 	matrix4_identity(&item->draw_transform);
 	matrix4_identity(&item->box_transform);

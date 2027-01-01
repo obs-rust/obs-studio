@@ -18,7 +18,6 @@
 void obs_sceneitem_remove_internal_run(obs_sceneitem_t *item);
 
 obs_scene_t *obs_sceneitem_remove_internal_parent(const obs_sceneitem_t *item);
-void obs_sceneitem_remove_internal_set_removed(obs_sceneitem_t *item);
 void obs_sceneitem_remove_internal_select(obs_sceneitem_t *item, bool select);
 void obs_sceneitem_remove_internal_set_visibility(obs_sceneitem_t *item, bool visible);
 void obs_sceneitem_remove_internal_detach(obs_sceneitem_t *item);
@@ -33,11 +32,6 @@ static inline void obs_sceneitem_remove_internal(obs_sceneitem_t *item)
 obs_scene_t *obs_sceneitem_remove_internal_parent(const obs_sceneitem_t *item)
 {
 	return item->parent;
-}
-
-void obs_sceneitem_remove_internal_set_removed(obs_sceneitem_t *item)
-{
-	os_atomic_store_bool(&item->removed, true);
 }
 
 void obs_sceneitem_remove_internal_select(obs_sceneitem_t *item, bool select)

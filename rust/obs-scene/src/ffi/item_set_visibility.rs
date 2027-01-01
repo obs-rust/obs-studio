@@ -1,4 +1,6 @@
-//! Opaque-item bridge for immediate visibility reconciliation. No C layout is mirrored.
+//! Opaque-item bridge for immediate visibility reconciliation. No C layout is
+//! mirrored; `active_refs` and `user_visible` are the item state's
+//! ([`super::item_state`], #7704).
 use super::item_parent_getter::peek;
 use super::source_getters::obs_scene_get_source;
 use core::ffi::{c_long, c_void};
@@ -10,13 +12,10 @@ unsafe extern "C" {
     fn obs_sceneitem_visibility_lock(item: *mut c_void);
     fn obs_sceneitem_visibility_unlock(item: *mut c_void);
     fn obs_sceneitem_visibility_clear(item: *mut c_void);
-    fn obs_sceneitem_visibility_refs(item: *mut c_void) -> c_long;
     fn obs_sceneitem_visibility_source(item: *mut c_void) -> *mut c_void;
     fn obs_source_add_active_child(parent: *mut c_void, child: *mut c_void) -> bool;
     fn obs_source_remove_active_child(parent: *mut c_void, child: *mut c_void);
-    fn obs_sceneitem_visibility_set_refs(item: *mut c_void, visible: bool);
     fn obs_sceneitem_visibility_set_visible(item: *mut c_void, visible: bool);
-    fn obs_sceneitem_visibility_set_user_visible(item: *mut c_void, visible: bool);
 }
 
 /// The real active-child insertion operation (its return is intentionally ignored).
@@ -47,8 +46,8 @@ impl VisibilityItem for Item {
     }
 
     fn active_refs(&mut self) -> i128 {
-        // SAFETY: a live item; the adapter performs the original atomic load.
-        i128::from(unsafe { obs_sceneitem_visibility_refs(self.item.as_ptr()) })
+        // SAFETY: a live item.
+        i128::from(unsafe { super::item_state::active_refs(self.item.as_ptr()) })
     }
 
     fn add_active_child(&mut self) {
@@ -74,8 +73,8 @@ impl VisibilityItem for Item {
     }
 
     fn set_active_refs(&mut self, visible: bool) {
-        // SAFETY: the live item's refs are normalized with the original atomic store.
-        unsafe { obs_sceneitem_visibility_set_refs(self.item.as_ptr(), visible) }
+        // SAFETY: a live item; the count is normalized to 1 or 0.
+        unsafe { super::item_state::set_active_refs(self.item.as_ptr(), c_long::from(visible)) }
     }
 
     fn set_visible(&mut self, visible: bool) {
@@ -84,8 +83,8 @@ impl VisibilityItem for Item {
     }
 
     fn set_user_visible(&mut self, visible: bool) {
-        // SAFETY: a live item, one original atomic store under the actions mutex.
-        unsafe { obs_sceneitem_visibility_set_user_visible(self.item.as_ptr(), visible) }
+        // SAFETY: a live item, under the actions mutex.
+        unsafe { super::item_state::set_user_visible(self.item.as_ptr(), visible) }
     }
 }
 

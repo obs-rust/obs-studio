@@ -7,16 +7,10 @@
  * group) and the release. The original in the reference-only group reaches
  * the static ones through obs_sceneitem_remove_lock(),
  * obs_sceneitem_remove_unlock() and obs_sceneitem_remove_detach(). */
-bool obs_sceneitem_remove_removed(obs_sceneitem_t *item);
 void obs_sceneitem_remove_lock(obs_scene_t *scene);
 void obs_sceneitem_remove_detach(obs_sceneitem_t *item);
 void obs_sceneitem_remove_unlock(obs_scene_t *scene);
 void obs_sceneitem_remove_release(obs_sceneitem_t *item);
-
-bool obs_sceneitem_remove_removed(obs_sceneitem_t *item)
-{
-	return os_atomic_load_bool(&item->removed);
-}
 
 void obs_sceneitem_remove_lock(obs_scene_t *scene)
 {

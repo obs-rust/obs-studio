@@ -1,11 +1,12 @@
 /* The verbatim extracted obs_sceneitem_set_visible() and the real production
  * adapter, over real headers (#5733). Every operation the original makes is a
- * recorder shared by both: the timestamp, the user_visible and active_refs
- * atomics, the item and child transitions, the group check and enumeration,
- * the active-child insert, the actions mutex, the item_visible signal, the
- * audio check and the immediate visibility (the clock read is not logged; see
- * sv_now). Each event logs its item and the
+ * recorder shared by both: the timestamp, the item and child transitions, the
+ * group check and enumeration, the active-child insert, the actions mutex,
+ * the item_visible signal, the audio check and the immediate visibility (the
+ * clock read is not logged; see sv_now). Each event logs its item and the
  * item's user_visible and active_refs at that moment, so order is compared.
+ * The two values are the Rust item state's (#7704), so the original's atomics
+ * on them are not events: their order shows in those values instead.
  * Each side runs on its own complete native items; the Rust test holds a
  * lock around each probe because the recorders share one current side. */
 #include <stdlib.h>
@@ -102,7 +103,6 @@ static bool sv_load_bool(const volatile bool *field)
 	if (sv_field_owner((uintptr_t)field, offsetof(struct obs_scene_item, user_visible)) != 0)
 		sv_record(SV_INVALID, NULL, 1);
 	bool value = *field;
-	sv_record(SV_LOAD, &sv_side->item, value);
 	return value;
 }
 
@@ -112,7 +112,6 @@ static bool sv_set_bool(volatile bool *field, bool value)
 		sv_record(SV_INVALID, NULL, 2);
 	bool old = *field;
 	*field = value;
-	sv_record(SV_STORE, &sv_side->item, value);
 	return old;
 }
 
@@ -121,7 +120,6 @@ static long sv_inc_long(volatile long *field)
 	if (sv_field_owner((uintptr_t)field, offsetof(struct obs_scene_item, active_refs)) != 0)
 		sv_record(SV_INVALID, NULL, 3);
 	long value = ++*field;
-	sv_record(SV_INC, &sv_side->item, value);
 	return value;
 }
 
@@ -130,7 +128,6 @@ static long sv_dec_long(volatile long *field)
 	if (sv_field_owner((uintptr_t)field, offsetof(struct obs_scene_item, active_refs)) != 0)
 		sv_record(SV_INVALID, NULL, 4);
 	long value = --*field;
-	sv_record(SV_DEC, &sv_side->item, value);
 	return value;
 }
 
@@ -256,12 +253,16 @@ static bool sv_init(struct sv_side *side, unsigned flags, long refs, unsigned ch
 	side->item.user_visible = (flags & 1) != 0;
 	side->item.is_group = (flags & 4) != 0;
 	side->item.active_refs = refs;
+	/* Items a test builds have no Rust state (#7704). */
+	side->item.state = NULL;
 	memset(&side->item.audio_actions, 0, sizeof(side->item.audio_actions));
 	side->audio = (flags & 8) != 0;
 	side->add_fails = (flags & 16) != 0;
 	side->child_count = (flags & 4) ? (children & 3) : 0;
-	for (unsigned i = 0; i < SV_CHILDREN; i++)
+	for (unsigned i = 0; i < SV_CHILDREN; i++) {
 		side->children[i].user_visible = ((children >> (2 + i)) & 1) != 0;
+		side->children[i].state = NULL;
+	}
 	side->clock = 1000;
 	side->count = 0;
 	return pthread_mutex_init(&side->item.actions_mutex, NULL) == 0;
