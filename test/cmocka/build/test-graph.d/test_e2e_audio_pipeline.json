@@ -25,6 +25,7 @@
       },
       "libraries": [
         "OBS::libobs",
+        "OBS::pipewire-helpers",
         "OBS::native-test-cmocka",
         "PipeWire::PipeWire",
         "PulseAudio::PulseAudio",

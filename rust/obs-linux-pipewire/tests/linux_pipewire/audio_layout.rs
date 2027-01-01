@@ -79,13 +79,13 @@ fn a_chunk_past_its_block_is_refused() {
         None
     );
     // The size alone.
-    assert_eq!(capture(&STEREO_PLANAR, &[full(128), block(64, 0, 128)]), None);
-    assert_eq!(capture(&STEREO, &[block(128, 4, 128)]), None);
-    // Sums that overflow 32 bits.
     assert_eq!(
-        capture(&STEREO, &[block(u32::MAX, u32::MAX - 3, 64)]),
+        capture(&STEREO_PLANAR, &[full(128), block(64, 0, 128)]),
         None
     );
+    assert_eq!(capture(&STEREO, &[block(128, 4, 128)]), None);
+    // Sums that overflow 32 bits.
+    assert_eq!(capture(&STEREO, &[block(u32::MAX, u32::MAX - 3, 64)]), None);
     // Exactly to the end is fine.
     assert_eq!(
         capture(&STEREO, &[block(132, 4, 128)]),

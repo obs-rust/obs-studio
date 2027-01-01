@@ -302,3 +302,78 @@ enum obs_pipewire_reconnect_stream_state obs_pipewire_reconnect_check_stream(boo
 	 * source is shown again. */
 	return showing ? OBS_PIPEWIRE_RECONNECT_STREAM_FAILED : OBS_PIPEWIRE_RECONNECT_STREAM_WAIT;
 }
+
+/* The C backend's obs_pipewire_audio_capture_layout and
+ * obs_pipewire_audio_output_frames: the sizes pipewire-audio.c.h read and
+ * wrote before the Rust port (#7694), with every block checked as the Rust
+ * does. */
+
+/* A block the audio reads: mapped, its chunk inside it and starting on a
+ * sample. */
+static bool audio_block_valid(const struct obs_pipewire_block *d)
+{
+	return d->has_data && d->has_chunk && (uint64_t)d->offset + d->size <= d->maxsize &&
+	       d->offset % sizeof(float) == 0;
+}
+
+bool obs_pipewire_audio_capture_layout(const struct obs_pipewire_audio_capture *capture,
+				       const struct obs_pipewire_block *blocks, uint32_t n_blocks,
+				       struct obs_pipewire_audio_layout *layout)
+{
+	if (!capture || !blocks || !layout)
+		return false;
+
+	const uint32_t ch = capture->channels;
+	struct obs_pipewire_audio_layout found = {0};
+
+	if (ch == 0 || ch > OBS_PIPEWIRE_MAX_AUDIO_CHANNELS || capture->src_channels < ch)
+		return false;
+
+	if (capture->planar && n_blocks >= ch) {
+		/* One block per channel, as many frames from each. */
+		found.frames = UINT32_MAX;
+		found.planar = true;
+		for (uint32_t i = 0; i < ch; i++) {
+			if (!audio_block_valid(&blocks[i]))
+				return false;
+			found.offset[i] = blocks[i].offset;
+			if (blocks[i].size / sizeof(float) < found.frames)
+				found.frames = (uint32_t)(blocks[i].size / sizeof(float));
+		}
+	} else {
+		/* All channels interleaved in block 0. */
+		if (n_blocks == 0 || !audio_block_valid(&blocks[0]))
+			return false;
+		found.offset[0] = blocks[0].offset;
+		found.frames = (uint32_t)(blocks[0].size / (sizeof(float) * (uint64_t)capture->src_channels));
+	}
+
+	if (found.frames == 0)
+		return false;
+	*layout = found;
+	return true;
+}
+
+uint32_t obs_pipewire_audio_output_frames(uint32_t channels, uint32_t quantum, uint64_t requested,
+					  const struct obs_pipewire_block *blocks, uint32_t n_blocks)
+{
+	if (!blocks || n_blocks == 0 || !blocks[0].has_data)
+		return 0;
+
+	uint32_t frames = quantum;
+	if (requested > 0 && requested < (uint64_t)frames)
+		frames = (uint32_t)requested;
+
+	const uint32_t ch = channels > OBS_PIPEWIRE_MAX_AUDIO_CHANNELS ? OBS_PIPEWIRE_MAX_AUDIO_CHANNELS : channels;
+	uint32_t holds = (uint32_t)(blocks[0].maxsize / sizeof(float));
+	/* Only the blocks it writes: all channels' when there are enough, and
+	 * only those mapped with a chunk. */
+	if (n_blocks >= ch) {
+		for (uint32_t i = 0; i < ch; i++) {
+			const struct obs_pipewire_block *d = &blocks[i];
+			if (d->has_data && d->has_chunk && d->maxsize / sizeof(float) < holds)
+				holds = (uint32_t)(d->maxsize / sizeof(float));
+		}
+	}
+	return frames < holds ? frames : holds;
+}

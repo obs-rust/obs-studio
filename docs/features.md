@@ -662,7 +662,11 @@ not get a line.
   512-frame chunks instead of reusing one timestamp per callback (fixing fake
   async clock-drift warping on larger quanta), PipeWire capture clamps
   negotiated channels to its initialized ring count, and PipeWire audio output
-  sizes its buffers for server quanta up to 8192 frames. On macOS, CoreAudio
+  sizes its buffers for server quanta up to 8192 frames. PipeWire audio capture
+  and output stay inside the memory the server describes: a capture drops a
+  buffer whose data runs past its block and reads no more from each channel
+  than the smallest holds, and an output writes no more than every channel's
+  block holds (#7694). On macOS, CoreAudio
   capture now stops its AudioUnit cleanly on disconnect or teardown, honors the
   `CoreAudio (Legacy AudioQueue)` override, maps multi-channel layouts via
   `convert_ca_speaker_layout`, and CoreAudio HAL monitoring resamples to the
