@@ -3,12 +3,13 @@
 /* Private adapters for the Rust send_off_encoder_packet() (#6687), the
  * hand-off of one encoded packet that do_encode() (obs-encoder-do-encode.c.h) and the
  * GPU encode thread (obs-video-gpu-encode.c.h) call after each encode: the
- * error log and full_stop(), the encoder's first_received, offset_usec and
- * start_ts, the packet's dts, timebase_den, pts, type, dts_usec and
- * sys_dts_usec, pause.mutex and pause.ts_offset, the encoder_packet_times
- * array (read, and the copy and erase of the entry Rust picks), the debug
- * log, obs_encoder_send_packet() for one entry of the callback list (whose
- * owner is obs-encoder-callbacks-fields.c.h, #7706), and the frame count. Rust decides which are used, in which
+ * error log and full_stop(), the encoder's offset_usec, the packet's dts,
+ * timebase_den, pts, type, dts_usec and sys_dts_usec, pause.mutex and
+ * pause.ts_offset, the encoder_packet_times array (read, and the copy and erase
+ * of the entry Rust picks), the debug log, obs_encoder_send_packet() for one
+ * entry of the callback list, and the frame count. The callback list and the
+ * start times have their own owners (obs-encoder-callbacks-fields.c.h,
+ * obs-encoder-timing-fields.c.h, #7706). Rust decides which are used, in which
  * order, and computes every timestamp. Hidden in libobs: not EXPORT. */
 
 void full_stop(struct obs_encoder *encoder);

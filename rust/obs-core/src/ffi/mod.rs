@@ -55,6 +55,7 @@ pub mod display;
 pub mod display_size;
 pub mod display_state;
 pub mod encoder_callbacks;
+pub mod encoder_frames;
 pub mod encoder_group;
 pub mod encoder_timing;
 pub mod enter_leave_graphics;

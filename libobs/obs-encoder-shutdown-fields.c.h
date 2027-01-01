@@ -2,10 +2,11 @@
 
 /* The encoder steps of obs_encoder_shutdown() (#6274). The Rust core runs
  * them in the original's order and decides which run; C keeps the init and
- * mixes mutexes, the plugin's destroy, the timing fields, the GPU rescale
- * decisions, the mix release and free, the paired encoders' weak releases
- * and the last error, so no layout is mirrored. Hidden in libobs: not
- * EXPORT. */
+ * mixes mutexes, the plugin's destroy, the packet offset and the divisor
+ * counter, the GPU rescale decisions, the mix release and free, the paired
+ * encoders' weak releases and the last error, so no layout is mirrored. The
+ * pairing and start times have their own owner (obs-encoder-timing-fields.c.h,
+ * #7706). Hidden in libobs: not EXPORT. */
 void encoder_set_video(obs_encoder_t *encoder, video_t *video);
 
 void obs_encoder_shutdown_entry_lock_init(obs_encoder_t *encoder);

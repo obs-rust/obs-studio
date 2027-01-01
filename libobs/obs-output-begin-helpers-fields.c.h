@@ -3,10 +3,11 @@
 /* Private adapters for the Rust pair_encoders() and calculate_batch_size()
  * (#6713), the two helpers obs_output_begin_data_capture() runs before it
  * hooks the encoders: the output's encoder slots, the first video encoder
- * index, each encoder's init_mutex, active flag, paired_encoders count and
- * the push of a weak reference onto it, the video info, each encoder's frame
- * rate divisor, sample rate and frame size, the interleaver batch size store
- * and its debug log line. Rust decides which are used and in which order.
+ * index, each encoder's init_mutex, active flag and weak reference, the video
+ * info, each encoder's frame rate divisor, sample rate and frame size, the
+ * interleaver batch size store and its debug log line. The list of paired
+ * encoders has its own owner (obs-encoder-timing-fields.c.h, #7706). Rust
+ * decides which are used and in which order.
  * Hidden in libobs: not EXPORT.
  *
  * Both helpers are static in obs-output.c.h's unity group, where

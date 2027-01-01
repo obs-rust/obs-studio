@@ -3,14 +3,13 @@
 /* Private adapters for the Rust receive_audio() (#6696), the raw-audio
  * callback of an audio encoder: the receive_audio and buffer_audio profiler
  * scopes, the call's copy of the packet (its timestamp and frames, and the
- * pause check on it), the encoder's first_received, first_raw_ts, planes,
- * samplerate, blocksize, start_ts, framesize, framesize_bytes and cur_pts,
- * the strong reference to paired encoder 0 with its start_ts_set and
- * start_ts, the input deques (free, size, push, pop, and the take of their
- * data that start_from_buffer() replays and frees), the output buffers, the
- * encode frame and do_encode() with no timestamp. Rust decides which are
- * used and in which order, and computes the start alignment, the sizes and
- * the pts step. Hidden in libobs: not EXPORT. */
+ * pause check on it), the encoder's planes, samplerate, blocksize, framesize
+ * and framesize_bytes, the strong reference to a paired encoder, the encode
+ * frame and do_encode() with no timestamp. Rust decides which are used and in
+ * which order, and computes the start alignment, the sizes and the pts step.
+ * The pairing and start times, and the audio buffers and pts, have their own
+ * owners (obs-encoder-timing-fields.c.h, obs-encoder-frames-fields.c.h, #7706).
+ * Hidden in libobs: not EXPORT. */
 
 static const char *obs_encoder_receive_audio_name = "receive_audio";
 static const char *obs_encoder_receive_audio_buffer_name = "buffer_audio";
@@ -64,12 +63,6 @@ size_t obs_encoder_receive_audio_planes(const struct obs_encoder *encoder)
 	return encoder->planes;
 }
 
-void obs_encoder_receive_audio_input_free(struct obs_encoder *encoder, size_t plane);
-void obs_encoder_receive_audio_input_free(struct obs_encoder *encoder, size_t plane)
-{
-	deque_free(&encoder->audio_input_buffer[plane]);
-}
-
 uint32_t obs_encoder_receive_audio_samplerate(const struct obs_encoder *encoder);
 uint32_t obs_encoder_receive_audio_samplerate(const struct obs_encoder *encoder)
 {
@@ -103,36 +96,6 @@ void obs_encoder_receive_audio_paired_release(struct obs_encoder *paired)
 	obs_encoder_release(paired);
 }
 
-size_t obs_encoder_receive_audio_input_size(const struct obs_encoder *encoder);
-size_t obs_encoder_receive_audio_input_size(const struct obs_encoder *encoder)
-{
-	return encoder->audio_input_buffer[0].size;
-}
-
-/* start_from_buffer(): input deque plane's data into the buffered audio's
- * plane, the deque zeroed. */
-void obs_encoder_receive_audio_take_input(struct obs_encoder *encoder, struct audio_data *taken, size_t plane);
-void obs_encoder_receive_audio_take_input(struct obs_encoder *encoder, struct audio_data *taken, size_t plane)
-{
-	taken->data[plane] = encoder->audio_input_buffer[plane].data;
-	memset(&encoder->audio_input_buffer[plane], 0, sizeof(struct deque));
-}
-
-/* push_back_audio(): size bytes of the plane of data from offset_size. */
-void obs_encoder_receive_audio_push_back(struct obs_encoder *encoder, const struct audio_data *data, size_t plane,
-					 size_t offset_size, size_t size);
-void obs_encoder_receive_audio_push_back(struct obs_encoder *encoder, const struct audio_data *data, size_t plane,
-					 size_t offset_size, size_t size)
-{
-	deque_push_back(&encoder->audio_input_buffer[plane], data->data[plane] + offset_size, size);
-}
-
-void obs_encoder_receive_audio_free_taken(struct audio_data *taken, size_t plane);
-void obs_encoder_receive_audio_free_taken(struct audio_data *taken, size_t plane)
-{
-	bfree(taken->data[plane]);
-}
-
 size_t obs_encoder_receive_audio_framesize_bytes(const struct obs_encoder *encoder);
 size_t obs_encoder_receive_audio_framesize_bytes(const struct obs_encoder *encoder)
 {
@@ -145,32 +108,10 @@ void obs_encoder_receive_audio_frame_zero(struct encoder_frame *enc_frame)
 	memset(enc_frame, 0, sizeof(struct encoder_frame));
 }
 
-void obs_encoder_receive_audio_pop_front(struct obs_encoder *encoder, size_t plane);
-void obs_encoder_receive_audio_pop_front(struct obs_encoder *encoder, size_t plane)
-{
-	deque_pop_front(&encoder->audio_input_buffer[plane], encoder->audio_output_buffer[plane],
-			encoder->framesize_bytes);
-}
-
-void obs_encoder_receive_audio_frame_plane(struct encoder_frame *enc_frame, const struct obs_encoder *encoder,
-					   size_t plane);
-void obs_encoder_receive_audio_frame_plane(struct encoder_frame *enc_frame, const struct obs_encoder *encoder,
-					   size_t plane)
-{
-	enc_frame->data[plane] = encoder->audio_output_buffer[plane];
-	enc_frame->linesize[plane] = (uint32_t)encoder->framesize_bytes;
-}
-
 size_t obs_encoder_receive_audio_framesize(const struct obs_encoder *encoder);
 size_t obs_encoder_receive_audio_framesize(const struct obs_encoder *encoder)
 {
 	return encoder->framesize;
-}
-
-int64_t obs_encoder_receive_audio_cur_pts(const struct obs_encoder *encoder);
-int64_t obs_encoder_receive_audio_cur_pts(const struct obs_encoder *encoder)
-{
-	return encoder->cur_pts;
 }
 
 void obs_encoder_receive_audio_frame_set(struct encoder_frame *enc_frame, uint32_t frames, int64_t pts);
@@ -185,10 +126,4 @@ bool obs_encoder_receive_audio_encode(struct obs_encoder *encoder, struct encode
 bool obs_encoder_receive_audio_encode(struct obs_encoder *encoder, struct encoder_frame *enc_frame)
 {
 	return do_encode(encoder, enc_frame, NULL);
-}
-
-void obs_encoder_receive_audio_set_cur_pts(struct obs_encoder *encoder, int64_t pts);
-void obs_encoder_receive_audio_set_cur_pts(struct obs_encoder *encoder, int64_t pts)
-{
-	encoder->cur_pts = pts;
 }
