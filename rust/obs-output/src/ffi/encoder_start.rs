@@ -8,6 +8,7 @@ use crate::ffi::output_delay::{address, encoded_callback_t};
 use ::core::ffi::c_void;
 use ::core::ptr::NonNull;
 use obs_core::ffi::encoder_callbacks::EncoderCallbacks;
+use obs_core::ffi::encoder_frames::EncoderFrames;
 
 unsafe extern "C" {
     fn obs_encoder_start_entry_valid(encoder: *const c_void) -> bool;
@@ -20,7 +21,6 @@ unsafe extern "C" {
     fn obs_encoder_start_entry_unpause(encoder: *mut c_void);
     fn obs_encoder_start_entry_pause_reset(encoder: *mut c_void);
     fn obs_encoder_start_entry_clear_packet_times(encoder: *mut c_void);
-    fn obs_encoder_start_entry_zero_pts(encoder: *mut c_void);
     fn obs_encoder_start_entry_add_connection(encoder: *mut c_void);
     fn obs_encoder_start_entry_type(encoder: *const c_void) -> i32;
     fn obs_encoder_start_entry_has_request_keyframe(encoder: *const c_void) -> bool;
@@ -109,8 +109,9 @@ impl Encoder for Live {
         unsafe { obs_encoder_start_entry_clear_packet_times(self.encoder) }
     }
     fn zero_pts(&mut self) {
-        // SAFETY: see the impl.
-        unsafe { obs_encoder_start_entry_zero_pts(self.encoder) }
+        // SAFETY: see the impl; under the init mutex, without a connection. The
+        // core checked that the encoder is not NULL.
+        unsafe { EncoderFrames::of(NonNull::new_unchecked(self.encoder)) }.set_pts(0);
     }
     fn add_connection(&mut self) {
         // SAFETY: see the impl; the init mutex is held, as the original

@@ -14,13 +14,13 @@ use crate::encoder_receive_audio::MAX_AV_PLANES;
 use crate::ffi::encoder_receive_audio::{AudioData, receive_audio_sync};
 use core::ffi::{c_char, c_int, c_ulonglong, c_void};
 use core::ptr::{self, NonNull};
+use obs_core::ffi::encoder_frames::EncoderFrames;
 use obs_core::ffi::encoder_timing::EncoderTiming;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, LazyLock, Mutex, RwLock};
 use std::thread::{self, JoinHandle};
 
 unsafe extern "C" {
-    fn obs_encoder_receive_audio_input_free(encoder: *mut c_void, plane: usize);
     fn obs_encoder_get_name(encoder: *const c_void) -> *const c_char;
     fn blog(level: c_int, format: *const c_char, ...);
 }
@@ -271,9 +271,10 @@ pub(crate) unsafe fn try_enqueue(encoder: *mut c_void, input: *const AudioData) 
     if let Some(timing) = timing.filter(|timing| !timing.first_received()) {
         timing.set_first_raw_ts(timestamp);
         timing.mark_first_received();
+        // SAFETY: as above; the timing has a non-NULL encoder.
+        let frames = unsafe { EncoderFrames::of(NonNull::new_unchecked(encoder)) };
         for p in 0..planes {
-            // SAFETY: as above.
-            unsafe { obs_encoder_receive_audio_input_free(encoder, p) };
+            frames.free_input(p);
         }
     }
 

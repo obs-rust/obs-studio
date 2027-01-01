@@ -14,6 +14,7 @@ use crate::ffi::encoder_group_reconfig::obs_encoder_reconfig;
 use core::ffi::c_void;
 use core::ptr;
 use core::ptr::NonNull;
+use obs_core::ffi::encoder_frames::EncoderFrames;
 use obs_core::ffi::encoder_group::{EncoderGroup, group_of};
 
 /// `struct obs_encoder`, opaque here.
@@ -28,7 +29,6 @@ unsafe extern "C" {
         encoder: *mut Encoder,
         reconfig: *const obs_encoder_reconfig,
     );
-    fn obs_encoder_group_reconfigure_request_cur_pts(encoder: *const Encoder) -> i64;
     fn obs_encoder_group_reconfigure_request_timebase_num(encoder: *const Encoder) -> u32;
     fn obs_encoder_group_reconfigure_request_frame_rate_divisor(encoder: *const Encoder) -> u32;
     fn obs_encoder_group_reconfigure_request_request_reconfigure(encoder: *mut Encoder);
@@ -82,8 +82,8 @@ impl GroupReconfigureRequest for Live {
         self.members.as_ref().map_or(0, EncoderGroup::divisors_lcm)
     }
     fn cur_pts(&mut self) -> i64 {
-        // SAFETY: see the impl.
-        unsafe { obs_encoder_group_reconfigure_request_cur_pts(self.encoder) }
+        // SAFETY: see the impl; the encoder's thread, and it is never NULL.
+        unsafe { EncoderFrames::of(NonNull::new_unchecked(self.encoder)) }.pts()
     }
     fn timebase_num(&mut self) -> u32 {
         // SAFETY: see the impl.

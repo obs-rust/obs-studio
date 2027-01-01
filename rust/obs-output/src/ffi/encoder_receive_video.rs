@@ -10,6 +10,7 @@ use crate::encoder_receive_video::{Paired, ReceiveVideo, receive_video as core_r
 use core::ffi::c_void;
 use core::ptr;
 use core::ptr::NonNull;
+use obs_core::ffi::encoder_frames::EncoderFrames;
 use obs_core::ffi::encoder_group::{EncoderGroup, group_of};
 use obs_core::ffi::encoder_timing::{EncoderTiming, PairedTiming};
 
@@ -58,7 +59,6 @@ unsafe extern "C" {
         enc_frame: *mut EncoderFrame,
         frame: *const VideoData,
     );
-    fn obs_encoder_receive_video_cur_pts(encoder: *const Encoder) -> i64;
     fn obs_encoder_receive_video_frame_pts(enc_frame: *mut EncoderFrame, pts: i64);
     fn obs_encoder_receive_video_encode(
         encoder: *mut Encoder,
@@ -67,7 +67,6 @@ unsafe extern "C" {
     ) -> bool;
     fn obs_encoder_receive_video_timebase_num(encoder: *const Encoder) -> u32;
     fn obs_encoder_receive_video_frame_rate_divisor(encoder: *const Encoder) -> u32;
-    fn obs_encoder_receive_video_set_cur_pts(encoder: *mut Encoder, pts: i64);
 }
 
 struct Live {
@@ -87,6 +86,13 @@ impl Live {
         // SAFETY: the live, connected encoder of the impl below, on its media
         // thread. libobs never calls this with a NULL encoder.
         unsafe { EncoderTiming::of(NonNull::new_unchecked(self.encoder).cast()) }
+    }
+
+    /// The encoder's pts, on its media thread.
+    #[inline]
+    fn frames_state(&self) -> EncoderFrames {
+        // SAFETY: as in `timing`.
+        unsafe { EncoderFrames::of(NonNull::new_unchecked(self.encoder).cast()) }
     }
 
     fn group(&self) -> Option<NonNull<c_void>> {
@@ -178,8 +184,7 @@ impl ReceiveVideo for Live {
         self.timing().mark_start_ts_set();
     }
     fn cur_pts(&mut self) -> i64 {
-        // SAFETY: see the impl.
-        unsafe { obs_encoder_receive_video_cur_pts(self.encoder) }
+        self.frames_state().pts()
     }
     fn frame_pts(&mut self, pts: i64) {
         // SAFETY: the encode frame is this frame's.
@@ -201,8 +206,7 @@ impl ReceiveVideo for Live {
         unsafe { obs_encoder_receive_video_frame_rate_divisor(self.encoder) }
     }
     fn set_cur_pts(&mut self, pts: i64) {
-        // SAFETY: see the impl; the video thread owns cur_pts.
-        unsafe { obs_encoder_receive_video_set_cur_pts(self.encoder, pts) }
+        self.frames_state().set_pts(pts);
     }
     fn profile_end(&mut self) {
         // SAFETY: closes the scope `profile_start` opened.

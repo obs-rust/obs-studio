@@ -302,7 +302,7 @@ fn buffer_audio<R: ReceiveAudio>(audio: &mut R) -> bool {
 }
 
 /// `(uint32_t)framesize`: the low 32 bits.
-fn low_u32(value: usize) -> u32 {
+pub(crate) fn low_u32(value: usize) -> u32 {
     let wide = u64::try_from(value).unwrap_or(u64::MAX);
     u32::try_from(wide & u64::from(u32::MAX)).unwrap_or(u32::MAX)
 }

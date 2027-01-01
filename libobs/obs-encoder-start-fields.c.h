@@ -4,8 +4,8 @@
  * the original's order and asks the ported lifecycle and type decisions; C
  * keeps the validity checks and their debug lines, the init mutex, the pause
  * reset, add_connection() and the plugin's request_keyframe(). The callback
- * list has its own owner (obs-encoder-callbacks-fields.c.h, #7706). Hidden in
- * libobs: not EXPORT. add_connection() (hidden, obs-output::encoder_add_connection,
+ * list and the pts have their own owners (obs-encoder-callbacks-fields.c.h,
+ * obs-encoder-frames-fields.c.h, #7706). Hidden in libobs: not EXPORT. add_connection() (hidden, obs-output::encoder_add_connection,
  * #6307) is called as it is; the entry for it also serves
  * obs-encoder-start-support.c.h, which lets the original run in the C
  * reference's isolated group. */
@@ -21,7 +21,6 @@ bool obs_encoder_start_entry_initialize(obs_encoder_t *encoder);
 void obs_encoder_start_entry_unpause(obs_encoder_t *encoder);
 void obs_encoder_start_entry_pause_reset(obs_encoder_t *encoder);
 void obs_encoder_start_entry_clear_packet_times(obs_encoder_t *encoder);
-void obs_encoder_start_entry_zero_pts(obs_encoder_t *encoder);
 void obs_encoder_start_entry_add_connection(obs_encoder_t *encoder);
 int obs_encoder_start_entry_type(const obs_encoder_t *encoder);
 bool obs_encoder_start_entry_has_request_keyframe(const obs_encoder_t *encoder);
@@ -83,11 +82,6 @@ void obs_encoder_start_entry_pause_reset(obs_encoder_t *encoder)
 void obs_encoder_start_entry_clear_packet_times(obs_encoder_t *encoder)
 {
 	encoder->encoder_packet_times.num = 0;
-}
-
-void obs_encoder_start_entry_zero_pts(obs_encoder_t *encoder)
-{
-	encoder->cur_pts = 0;
 }
 
 void obs_encoder_start_entry_add_connection(obs_encoder_t *encoder)

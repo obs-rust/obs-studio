@@ -2,14 +2,14 @@
 
 /* Private adapters for the Rust receive_video() (#6693), the raw-video callback
  * of a non-texture encoder: the receive_video profiler scope, the frame's
- * timestamp, the encoder's start_ts, start_ts_set, first_received,
- * paired_encoders, cur_pts, timebase_num and frame_rate_divisor, the strong
- * reference and the first_received and first_raw_ts of a paired encoder,
- * video_pause_check(), handle_encoder_group_reconfigure_request(), the encode
- * frame's planes, frames and pts, and do_encode() with the frame's timestamp.
- * Rust decides which are used and in which order, and computes the group wait,
- * the paired wait and the pts step. The group has its own owner
- * (obs-encoder-group-fields.c.h, #7706). Hidden in libobs: not EXPORT. */
+ * timestamp, the encoder's timebase_num and frame_rate_divisor, the strong
+ * reference to a paired encoder, video_pause_check(),
+ * handle_encoder_group_reconfigure_request(), the encode frame's planes, frames
+ * and pts, and do_encode() with the frame's timestamp. Rust decides which are
+ * used and in which order, and computes the group wait, the paired wait and the
+ * pts step. The group, the pairing and start times, and the pts have their own
+ * owners (obs-encoder-group-fields.c.h, obs-encoder-timing-fields.c.h,
+ * obs-encoder-frames-fields.c.h, #7706). Hidden in libobs: not EXPORT. */
 
 void handle_encoder_group_reconfigure_request(obs_encoder_t *encoder);
 
@@ -70,12 +70,6 @@ void obs_encoder_receive_video_frame_planes(struct encoder_frame *enc_frame, con
 	}
 }
 
-int64_t obs_encoder_receive_video_cur_pts(const struct obs_encoder *encoder);
-int64_t obs_encoder_receive_video_cur_pts(const struct obs_encoder *encoder)
-{
-	return encoder->cur_pts;
-}
-
 void obs_encoder_receive_video_frame_pts(struct encoder_frame *enc_frame, int64_t pts);
 void obs_encoder_receive_video_frame_pts(struct encoder_frame *enc_frame, int64_t pts)
 {
@@ -102,10 +96,4 @@ uint32_t obs_encoder_receive_video_frame_rate_divisor(const struct obs_encoder *
 uint32_t obs_encoder_receive_video_frame_rate_divisor(const struct obs_encoder *encoder)
 {
 	return encoder->frame_rate_divisor;
-}
-
-void obs_encoder_receive_video_set_cur_pts(struct obs_encoder *encoder, int64_t pts);
-void obs_encoder_receive_video_set_cur_pts(struct obs_encoder *encoder, int64_t pts)
-{
-	encoder->cur_pts = pts;
 }

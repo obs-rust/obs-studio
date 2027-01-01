@@ -13,10 +13,24 @@
 
 use core::ffi::c_void;
 use core::marker::PhantomData;
-use core::ptr::NonNull;
+use core::ptr::{self, NonNull};
+
+use obs_util::ffi::deque::{deque, deque_free, deque_pop_front, deque_push_back};
 
 /// `MAX_AV_PLANES`.
 pub const PLANES: usize = 8;
+
+/// `struct obs_encoder_frames`: where the fields of an encoder are.
+#[repr(C)]
+struct Fields {
+    audio_input_buffer: *mut deque,
+    audio_output_buffer: *mut *mut u8,
+    cur_pts: *mut i64,
+}
+
+unsafe extern "C" {
+    fn obs_encoder_frames_of(encoder: *mut c_void) -> Fields;
+}
 
 /// An encoder's audio buffers and pts, for the thread that owns them.
 #[derive(Debug)]
@@ -40,54 +54,87 @@ impl EncoderFrames {
         }
     }
 
+    #[inline]
+    fn fields(&self) -> Fields {
+        // SAFETY: a live encoder.
+        unsafe { obs_encoder_frames_of(self.encoder.as_ptr()) }
+    }
+
+    /// The deque of `plane`.
+    #[inline]
+    fn input(&self, plane: usize) -> *mut deque {
+        assert!(plane < PLANES, "no plane {plane}");
+        // SAFETY: the encoder has PLANES deques.
+        unsafe { self.fields().audio_input_buffer.add(plane) }
+    }
+
     /// `cur_pts`: the pts of the next frame.
     #[must_use]
     pub fn pts(&self) -> i64 {
-        todo!("{:?}", self.encoder)
+        // SAFETY: a field of the live encoder, which this thread owns.
+        unsafe { *self.fields().cur_pts }
     }
 
     /// Stores the pts of the next frame.
-    pub fn set_pts(&self, _pts: i64) {
-        todo!()
+    pub fn set_pts(&self, pts: i64) {
+        // SAFETY: as in `pts`.
+        unsafe { *self.fields().cur_pts = pts };
     }
 
     /// How many bytes of plane 0 wait to be encoded.
     #[must_use]
     pub fn buffered(&self) -> usize {
-        todo!()
+        // SAFETY: a deque of the live encoder, which this thread owns.
+        unsafe { (*self.input(0)).size }
     }
 
     /// Frees what waits in `plane`.
-    pub fn free_input(&self, _plane: usize) {
-        todo!()
+    pub fn free_input(&self, plane: usize) {
+        // SAFETY: as in `buffered`.
+        unsafe { deque_free(self.input(plane)) };
     }
 
     /// Takes the block of memory of `plane`'s deque, which is empty then. The
-    /// caller frees it with `bfree()`; NULL when the deque never had one.
+    /// caller frees it with `bfree()`; NULL when the deque never had one. What
+    /// waited starts at the block's start only if nothing was popped before.
     #[must_use]
-    pub fn take_input(&self, _plane: usize) -> *mut u8 {
-        todo!()
+    pub fn take_input(&self, plane: usize) -> *mut u8 {
+        let empty = deque {
+            data: ptr::null_mut(),
+            size: 0,
+            start_pos: 0,
+            end_pos: 0,
+            capacity: 0,
+        };
+        // SAFETY: as in `buffered`; the old block goes to the caller.
+        unsafe { ptr::replace(self.input(plane), empty) }
+            .data
+            .cast()
     }
 
     /// Adds `size` bytes to what waits in `plane`.
     ///
     /// # Safety
     /// `data` has `size` readable bytes, which are not in the deque itself.
-    pub unsafe fn push_input(&self, _plane: usize, _data: *const u8, _size: usize) {
-        todo!()
+    pub unsafe fn push_input(&self, plane: usize, data: *const u8, size: usize) {
+        // SAFETY: as in `buffered`, and the caller's bytes.
+        unsafe { deque_push_back(self.input(plane), data.cast(), size) };
     }
 
     /// Moves the next `bytes` bytes of `plane` into its output buffer.
     ///
     /// # Safety
     /// As many wait in `plane`, and its output buffer holds as many.
-    pub unsafe fn pop_frame(&self, _plane: usize, _bytes: usize) {
-        todo!()
+    pub unsafe fn pop_frame(&self, plane: usize, bytes: usize) {
+        // SAFETY: as in `buffered`, and the caller's sizes.
+        unsafe { deque_pop_front(self.input(plane), self.output(plane).cast(), bytes) };
     }
 
     /// The output buffer of `plane`, NULL for none.
     #[must_use]
-    pub fn output(&self, _plane: usize) -> *mut u8 {
-        todo!()
+    pub fn output(&self, plane: usize) -> *mut u8 {
+        assert!(plane < PLANES, "no plane {plane}");
+        // SAFETY: the encoder has PLANES output buffers.
+        unsafe { *self.fields().audio_output_buffer.add(plane) }
     }
 }
