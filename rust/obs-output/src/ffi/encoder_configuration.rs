@@ -1,16 +1,16 @@
-//! C ABI conversion over borrowed encoder fields; caller retains ownership.
+//! C ABI conversion over borrowed encoder fields; caller retains ownership. The
+//! scaled size and the scale type go through their owner
+//! ([`EncoderVideoRequest`], #7706).
 use crate::encoder_configuration::{self as core, Configuration, Effects, Request};
 use ::core::ffi::{CStr, c_char, c_int, c_void};
 use ::core::sync::atomic::{AtomicBool, Ordering};
+use obs_core::ffi::encoder_video_request::EncoderVideoRequest;
 
 #[repr(C)]
 pub struct Fields {
     pub kind: *const c_int,
     pub active: *mut bool,
     pub initialized: *const bool,
-    pub width: *mut u32,
-    pub height: *mut u32,
-    pub gpu: *mut c_int,
     pub divisor: *mut u32,
     pub media: *mut c_void,
     pub fps_override: *mut *mut c_void,
@@ -23,7 +23,7 @@ unsafe extern "C" {
     fn obs_encoder_configuration_create_override(media: *mut c_void, divisor: u32) -> *mut c_void;
     fn blog(level: c_int, format: *const c_char, ...);
 }
-struct Encoder(Option<Fields>);
+struct Encoder(Option<Fields>, Option<EncoderVideoRequest>);
 impl Effects for Encoder {
     fn log(&mut self, level: i32, format: &'static CStr) {
         let name = self.0.as_ref().map_or(::core::ptr::null(), |f| f.name);
@@ -39,19 +39,12 @@ impl Effects for Encoder {
         unsafe { obs_encoder_configuration_output_size(f.media, &mut w, &mut h) }.then_some((w, h))
     }
     fn scaled_size(&mut self, width: u32, height: u32) {
-        let f = self.0.as_ref().expect("validated encoder");
-        // SAFETY: caller exclusively holds these writable encoder fields.
-        unsafe {
-            *f.width = width;
-            *f.height = height;
-        }
+        let request = self.1.as_mut().expect("validated encoder");
+        request.set_scaled_size(width, height);
     }
     fn gpu_scale(&mut self, scale: i32) {
-        let f = self.0.as_ref().expect("validated encoder");
-        // SAFETY: enum has C int layout and scale came from the C ABI.
-        unsafe {
-            *f.gpu = scale;
-        }
+        let request = self.1.as_mut().expect("validated encoder");
+        request.set_gpu_scale_type(scale);
     }
     fn divisor(&mut self, divisor: u32) {
         let f = self.0.as_ref().expect("validated encoder");
@@ -77,7 +70,8 @@ impl Effects for Encoder {
     }
 }
 unsafe fn configure(encoder: *mut c_void, request: Request) -> bool {
-    let mut effects = Encoder(None);
+    // SAFETY: the caller's live encoder, which it holds exclusively, or NULL.
+    let mut effects = Encoder(None, unsafe { EncoderVideoRequest::of_ptr(encoder) });
     let state = if encoder.is_null() {
         None
     } else {

@@ -5,22 +5,8 @@
 #define obs_encoder_set_preferred_video_format oracle_obs_encoder_set_preferred_video_format
 #include "obs-encoder-set-preferred-format.c.h"
 #undef obs_encoder_set_preferred_video_format
-#include "encoder_set_preferred_format_fields.inc"
 
 extern void obs_encoder_set_preferred_video_format(obs_encoder_t *encoder, enum video_format format);
-
-void oracle_encoder_set_preferred_format_layout(size_t *layout);
-void oracle_encoder_set_preferred_format_layout(size_t *layout)
-{
-	layout[0] = sizeof(struct obs_encoder_set_preferred_format_fields);
-	layout[1] = _Alignof(struct obs_encoder_set_preferred_format_fields);
-	layout[2] = offsetof(struct obs_encoder_set_preferred_format_fields, kind);
-	layout[3] = offsetof(struct obs_encoder_set_preferred_format_fields, format);
-	layout[4] = sizeof(enum obs_encoder_type);
-	layout[5] = _Alignof(enum obs_encoder_type);
-	layout[6] = sizeof(enum video_format);
-	layout[7] = _Alignof(enum video_format);
-}
 
 bool oracle_encoder_set_preferred_format_check(int kind, uint32_t before, uint32_t format);
 bool oracle_encoder_set_preferred_format_check(int kind, uint32_t before, uint32_t format)

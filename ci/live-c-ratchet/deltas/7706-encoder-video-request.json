@@ -1,0 +1,11 @@
+{
+  "reason": "one adapter says where the video that an encoder asks for is; the adapters of six callers go",
+  "areas": {
+    "core": {
+      "accessor": {
+        "files": -5,
+        "lines": -38
+      }
+    }
+  }
+}

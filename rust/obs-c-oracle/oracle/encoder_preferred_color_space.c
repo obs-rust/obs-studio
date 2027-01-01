@@ -5,18 +5,6 @@
 #define obs_encoder_get_preferred_color_space oracle_obs_encoder_get_preferred_color_space
 #include "obs-encoder-preferred-color-space.c.h"
 #undef obs_encoder_get_preferred_color_space
-#include "encoder_preferred_color_space_fields.inc"
-
-void oracle_encoder_preferred_color_space_layout(size_t *layout);
-void oracle_encoder_preferred_color_space_layout(size_t *layout)
-{
-	layout[0] = sizeof(struct obs_encoder_preferred_color_space_fields);
-	layout[1] = _Alignof(struct obs_encoder_preferred_color_space_fields);
-	layout[2] = offsetof(struct obs_encoder_preferred_color_space_fields, kind);
-	layout[3] = offsetof(struct obs_encoder_preferred_color_space_fields, space);
-	layout[4] = sizeof(enum obs_encoder_type);
-	layout[5] = sizeof(enum video_colorspace);
-}
 
 struct preferred_color_space_fixture {
 	struct obs_encoder encoder;

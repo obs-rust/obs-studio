@@ -1,33 +1,11 @@
 //! Exact original-C parity, real-header layout and full encoder mutation checks.
 use core::ffi::c_int;
-use core::mem::{align_of, offset_of, size_of};
-use obs_output::ffi::encoder_set_preferred_format::Fields;
+use obs_output as _;
 use proptest::prelude::*;
 
 unsafe extern "C" {
-    fn oracle_encoder_set_preferred_format_layout(layout: *mut usize);
     fn oracle_encoder_set_preferred_format_check(kind: c_int, before: u32, format: u32) -> bool;
     fn oracle_encoder_set_preferred_format_null_silent(rust: bool) -> bool;
-}
-
-#[test]
-fn real_header_layout() {
-    let mut layout = [0; 8];
-    // SAFETY: the oracle writes exactly eight size_t entries.
-    unsafe { oracle_encoder_set_preferred_format_layout(layout.as_mut_ptr()) };
-    assert_eq!(
-        layout,
-        [
-            size_of::<Fields>(),
-            align_of::<Fields>(),
-            offset_of!(Fields, kind),
-            offset_of!(Fields, format),
-            size_of::<c_int>(),
-            align_of::<c_int>(),
-            size_of::<u32>(),
-            align_of::<u32>()
-        ]
-    );
 }
 
 fn check(kind: i32, before: u32, format: u32) {

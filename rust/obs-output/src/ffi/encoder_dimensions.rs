@@ -1,13 +1,13 @@
 //! Borrowed field addresses from the real private encoder, never a mirrored layout.
+//! The scaled size goes through its owner ([`EncoderVideoRequest`], #7706).
 use crate::encoder_dimensions;
 use core::ffi::{CStr, c_char, c_int, c_void};
+use obs_core::ffi::encoder_video_request::EncoderVideoRequest;
 
 #[repr(C)]
 pub struct DimensionFields {
     pub kind: *const c_int,
     pub media: *const *mut c_void,
-    pub width: *const u32,
-    pub height: *const u32,
     pub name: *const *mut c_char,
 }
 unsafe extern "C" {
@@ -17,14 +17,14 @@ unsafe extern "C" {
     fn video_output_get_height(video: *const c_void) -> u32;
 }
 impl DimensionFields {
-    unsafe fn values(&self, axis: *const u32) -> Option<(i32, bool, u32)> {
+    unsafe fn values(&self, axis: Option<u32>) -> Option<(i32, bool, u32)> {
         // SAFETY: adapter fields are null for NULL, otherwise readable in the live encoder.
         unsafe {
             self.kind
                 .as_ref()
                 .copied()
                 .zip(self.media.as_ref())
-                .zip(axis.as_ref().copied())
+                .zip(axis)
                 .map(|((kind, media), scaled)| (kind, !media.is_null(), scaled))
         }
     }
@@ -51,8 +51,9 @@ pub unsafe extern "C" fn obs_encoder_get_width(encoder: *const c_void) -> u32 {
     let fields = unsafe { obs_encoder_dimensions_fields(encoder) };
     // SAFETY: fields remain readable; the media closure is called only for a present video on the media route.
     unsafe {
+        let scaled = EncoderVideoRequest::of_ptr(encoder).map(|request| request.scaled_size().0);
         encoder_dimensions::width(
-            fields.values(fields.width),
+            fields.values(scaled),
             || video_output_get_width(*fields.media),
             |level, format| fields.log(level, format),
         )
@@ -66,8 +67,9 @@ pub unsafe extern "C" fn obs_encoder_get_height(encoder: *const c_void) -> u32 {
     let fields = unsafe { obs_encoder_dimensions_fields(encoder) };
     // SAFETY: fields remain readable; the media closure is called only for a present video on the media route.
     unsafe {
+        let scaled = EncoderVideoRequest::of_ptr(encoder).map(|request| request.scaled_size().1);
         encoder_dimensions::height(
-            fields.values(fields.height),
+            fields.values(scaled),
             || video_output_get_height(*fields.media),
             |level, format| fields.log(level, format),
         )
