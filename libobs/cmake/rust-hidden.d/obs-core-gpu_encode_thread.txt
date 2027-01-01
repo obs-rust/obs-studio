@@ -1,0 +1,5 @@
+# obs-video-gpu-encode-thread.c.h: a mix's GPU encode start and stop run
+# and join its thread through them inside libobs; declared in
+# obs-internal.h without EXPORT, so the shims stay hidden (#7707).
+obs_gpu_encode_thread_start
+obs_gpu_encode_thread_join

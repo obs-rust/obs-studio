@@ -61,13 +61,14 @@ fn join_returns_once_the_body_has() {
 fn the_thread_has_more_stack_than_rusts_default() {
     let (tx, rx) = mpsc::channel();
     let thread = EncodeThread::start(move || {
-        // 4 MiB, twice std's default thread stack.
-        let frame = black_box([1_u8; 4 * 1024 * 1024]);
+        // 3 MiB on the stack, more than std's 2 MiB default, used in place.
+        let mut frame = [1_u8; 3 * 1024 * 1024];
+        black_box(&mut frame);
         tx.send(frame.iter().map(|&b| usize::from(b)).sum::<usize>())
             .unwrap();
     })
     .unwrap();
-    assert_eq!(rx.recv_timeout(RETURNS).unwrap(), 4 * 1024 * 1024);
+    assert_eq!(rx.recv_timeout(RETURNS).unwrap(), 3 * 1024 * 1024);
     thread.join();
 }
 

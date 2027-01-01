@@ -42,23 +42,24 @@ pub struct EncodeThread {
 }
 
 impl EncodeThread {
-    /// RED stub (#7707): never runs `body`.
+    /// Runs `body` on a new thread. `None` when no thread could be started.
     pub fn start(body: impl FnOnce() + Send + 'static) -> Option<Self> {
-        drop(body);
         thread::Builder::new()
-            .spawn(|| {})
+            .name(THREAD_NAME.to_owned())
+            .stack_size(STACK_BYTES)
+            .spawn(body)
             .ok()
             .map(|thread| Self { thread })
     }
 
-    /// RED stub.
+    /// Whether the body has returned.
     #[must_use]
     pub fn is_finished(&self) -> bool {
-        true
+        self.thread.is_finished()
     }
 
-    /// RED stub: does not wait.
+    /// Returns once the body has returned (or panicked).
     pub fn join(self) {
-        drop(self.thread);
+        let _ = self.thread.join();
     }
 }

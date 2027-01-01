@@ -656,8 +656,8 @@ struct obs_core_video_mix {
 	struct gpu_encode_signal *gpu_encode_signal;
 	/* frames queued this tick, posted after gs_flush() (#6573) */
 	long gpu_encode_pending_posts;
-	pthread_t gpu_encode_thread;
-	bool gpu_encode_thread_initialized;
+	/* Rust (#7707): the started thread, NULL for none */
+	struct gpu_encode_thread_handle *gpu_encode_thread_handle;
 
 	video_t *video;
 	struct obs_video_info ovi;
