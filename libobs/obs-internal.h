@@ -3529,6 +3529,17 @@ struct obs_encoder_timing {
 };
 extern struct obs_encoder_timing obs_encoder_timing_of(obs_encoder_t *encoder);
 
+/* obs-encoder-audio-format-fields.c.h: where an audio encoder's format is, for
+ * its Rust owner only (obs-core, ffi/encoder_audio_format.rs, #7706). */
+struct obs_encoder_audio_format {
+	uint32_t *samplerate;
+	size_t *planes;
+	size_t *blocksize;
+	size_t *framesize;
+	size_t *framesize_bytes;
+};
+extern struct obs_encoder_audio_format obs_encoder_audio_format_of(obs_encoder_t *encoder);
+
 /* obs-encoder-frames-fields.c.h: where an encoder's audio buffers (MAX_AV_PLANES
  * each), pts, packet times and time offset are, for their Rust owner only
  * (obs-core, ffi/encoder_frames.rs, #7706). */
