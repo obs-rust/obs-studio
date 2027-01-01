@@ -3,7 +3,8 @@
 /* The encoder steps of obs_encoder_set_video() and encoder_set_video()
  * (#6153). The Rust core runs them in the original's order; C keeps the
  * NULL check and its diagnostic, the fields, the name lookup and the video
- * output calls, so no layout is mirrored. */
+ * output calls, so no layout is mirrored. The timebase and the
+ * divisor have their own owner (obs-encoder-timebase-fields.c.h, #7706). */
 bool obs_encoder_set_video_valid(obs_encoder_t *encoder);
 int obs_encoder_set_video_type(const obs_encoder_t *encoder);
 bool obs_encoder_set_video_active(const obs_encoder_t *encoder);
@@ -13,8 +14,6 @@ bool obs_encoder_set_video_has_override(const obs_encoder_t *encoder);
 void obs_encoder_set_video_free_override(obs_encoder_t *encoder);
 void obs_encoder_set_video_fps(video_t *video, uint32_t *fps_num, uint32_t *fps_den);
 void obs_encoder_set_video_media(obs_encoder_t *encoder, video_t *video);
-void obs_encoder_set_video_timebase(obs_encoder_t *encoder, uint32_t num, uint32_t den);
-uint32_t obs_encoder_set_video_divisor(const obs_encoder_t *encoder);
 void obs_encoder_set_video_create_override(obs_encoder_t *encoder, video_t *video, uint32_t divisor);
 
 bool obs_encoder_set_video_valid(obs_encoder_t *encoder)
@@ -63,17 +62,6 @@ void obs_encoder_set_video_fps(video_t *video, uint32_t *fps_num, uint32_t *fps_
 void obs_encoder_set_video_media(obs_encoder_t *encoder, video_t *video)
 {
 	encoder->media = video;
-}
-
-void obs_encoder_set_video_timebase(obs_encoder_t *encoder, uint32_t num, uint32_t den)
-{
-	encoder->timebase_num = num;
-	encoder->timebase_den = den;
-}
-
-uint32_t obs_encoder_set_video_divisor(const obs_encoder_t *encoder)
-{
-	return encoder->frame_rate_divisor;
 }
 
 void obs_encoder_set_video_create_override(obs_encoder_t *encoder, video_t *video, uint32_t divisor)

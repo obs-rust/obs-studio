@@ -17,8 +17,8 @@ unsafe extern "C" {
 
 #[test]
 fn real_header_view_and_enum_layout() {
-    let mut c = [0; 9];
-    // SAFETY: the oracle writes exactly nine size_t values.
+    let mut c = [0; 8];
+    // SAFETY: the oracle writes exactly eight size_t values.
     unsafe { oracle_encoder_divisor_layout(c.as_mut_ptr()) };
     assert_eq!(
         c,
@@ -26,7 +26,6 @@ fn real_header_view_and_enum_layout() {
             size_of::<DivisorFields>(),
             align_of::<DivisorFields>(),
             offset_of!(DivisorFields, kind),
-            offset_of!(DivisorFields, divisor),
             offset_of!(DivisorFields, name),
             size_of::<c_int>(),
             align_of::<c_int>(),

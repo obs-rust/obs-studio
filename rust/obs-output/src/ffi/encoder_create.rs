@@ -6,6 +6,7 @@
 use crate::encoder_create::{Create, Kind, admitted, create};
 use ::core::ffi::{c_char, c_void};
 use ::core::ptr;
+use obs_core::ffi::encoder_timebase::EncoderTimebase;
 
 unsafe extern "C" {
     fn obs_encoder_create_entry_find(id: *const c_char) -> *const c_void;
@@ -27,7 +28,6 @@ unsafe extern "C" {
     fn obs_encoder_create_entry_assign_serial(encoder: *mut c_void);
     fn obs_encoder_create_entry_init_control(encoder: *mut c_void);
     fn obs_encoder_create_entry_insert(encoder: *mut c_void);
-    fn obs_encoder_create_entry_set_frame_rate_divisor(encoder: *mut c_void);
     fn obs_encoder_create_entry_log_created(name: *const c_char, id: *const c_char);
     fn obs_encoder_create_entry_log_deprecated(id: *const c_char);
 }
@@ -111,7 +111,7 @@ impl Create for Live {
     }
     fn set_frame_rate_divisor(&mut self) {
         // SAFETY: see the impl.
-        unsafe { obs_encoder_create_entry_set_frame_rate_divisor(self.encoder) }
+        unsafe { EncoderTimebase::of(ptr::NonNull::new_unchecked(self.encoder)) }.set_divisor(1);
     }
     fn log_created(&mut self) {
         // SAFETY: see the impl.

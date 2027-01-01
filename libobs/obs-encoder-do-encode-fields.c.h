@@ -3,11 +3,11 @@
 /* Private adapters for the Rust do_encode() (#6690), one encode of one frame
  * that receive_video() and send_audio_data() in obs-encoder.c.h call: the
  * do_encode profiler scope, the encoder's encode(<name>) profiler name, its
- * reconfigure_requested flag and the timed info.update(), its timebase and
- * frame rate divisor, os_gettime_ns(), the encode call in its own profiler
- * scope and timed for the source profiler, the frame's pts, and
- * send_off_encoder_packet(). The packet times have their own owner
- * (obs-encoder-frames-fields.c.h, #7706). Rust decides which are used, in which
+ * reconfigure_requested flag and the timed info.update(), os_gettime_ns(), the
+ * encode call in its own profiler scope and timed for the source profiler, the
+ * frame's pts, and send_off_encoder_packet(). The packet times, and the timebase
+ * and divisor, have their own owners (obs-encoder-frames-fields.c.h,
+ * obs-encoder-timebase-fields.c.h, #7706). Rust decides which are used, in which
  * order, and computes the packet's timebase. Hidden in libobs: not EXPORT. */
 
 static const char *obs_encoder_do_encode_name = "do_encode";
@@ -56,24 +56,6 @@ void obs_encoder_do_encode_update(struct obs_encoder *encoder)
 	const uint64_t start = obs_settings_profiler_begin();
 	encoder->info.update(encoder->context.data, encoder->context.settings);
 	obs_encoder_settings_profiler_end(encoder, SOURCE_PROFILER_SETTINGS_UPDATE, start);
-}
-
-uint32_t obs_encoder_do_encode_timebase_num(const struct obs_encoder *encoder);
-uint32_t obs_encoder_do_encode_timebase_num(const struct obs_encoder *encoder)
-{
-	return encoder->timebase_num;
-}
-
-uint32_t obs_encoder_do_encode_timebase_den(const struct obs_encoder *encoder);
-uint32_t obs_encoder_do_encode_timebase_den(const struct obs_encoder *encoder)
-{
-	return encoder->timebase_den;
-}
-
-uint32_t obs_encoder_do_encode_frame_rate_divisor(const struct obs_encoder *encoder);
-uint32_t obs_encoder_do_encode_frame_rate_divisor(const struct obs_encoder *encoder)
-{
-	return encoder->frame_rate_divisor;
 }
 
 uint64_t obs_encoder_do_encode_now(void);

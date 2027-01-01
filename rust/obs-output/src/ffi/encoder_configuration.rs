@@ -1,9 +1,11 @@
 //! C ABI conversion over borrowed encoder fields; caller retains ownership. The
-//! scaled size and the scale type go through their owner
-//! ([`EncoderVideoRequest`], #7706).
+//! scaled size, the scale type and the divisor go through their owners
+//! ([`EncoderVideoRequest`] and [`EncoderTimebase`], #7706).
 use crate::encoder_configuration::{self as core, Configuration, Effects, Request};
 use ::core::ffi::{CStr, c_char, c_int, c_void};
+use ::core::ptr::NonNull;
 use ::core::sync::atomic::{AtomicBool, Ordering};
+use obs_core::ffi::encoder_timebase::EncoderTimebase;
 use obs_core::ffi::encoder_video_request::EncoderVideoRequest;
 
 #[repr(C)]
@@ -11,7 +13,6 @@ pub struct Fields {
     pub kind: *const c_int,
     pub active: *mut bool,
     pub initialized: *const bool,
-    pub divisor: *mut u32,
     pub media: *mut c_void,
     pub fps_override: *mut *mut c_void,
     pub name: *const c_char,
@@ -23,7 +24,11 @@ unsafe extern "C" {
     fn obs_encoder_configuration_create_override(media: *mut c_void, divisor: u32) -> *mut c_void;
     fn blog(level: c_int, format: *const c_char, ...);
 }
-struct Encoder(Option<Fields>, Option<EncoderVideoRequest>);
+struct Encoder(
+    Option<Fields>,
+    Option<EncoderVideoRequest>,
+    Option<EncoderTimebase>,
+);
 impl Effects for Encoder {
     fn log(&mut self, level: i32, format: &'static CStr) {
         let name = self.0.as_ref().map_or(::core::ptr::null(), |f| f.name);
@@ -47,11 +52,8 @@ impl Effects for Encoder {
         request.set_gpu_scale_type(scale);
     }
     fn divisor(&mut self, divisor: u32) {
-        let f = self.0.as_ref().expect("validated encoder");
-        // SAFETY: caller exclusively holds the writable divisor field.
-        unsafe {
-            *f.divisor = divisor;
-        }
+        let timebase = self.2.as_mut().expect("validated encoder");
+        timebase.set_divisor(divisor);
     }
     fn free_override(&mut self) {
         let f = self.0.as_ref().expect("validated encoder");
@@ -71,7 +73,13 @@ impl Effects for Encoder {
 }
 unsafe fn configure(encoder: *mut c_void, request: Request) -> bool {
     // SAFETY: the caller's live encoder, which it holds exclusively, or NULL.
-    let mut effects = Encoder(None, unsafe { EncoderVideoRequest::of_ptr(encoder) });
+    let mut effects = unsafe {
+        Encoder(
+            None,
+            EncoderVideoRequest::of_ptr(encoder),
+            NonNull::new(encoder).map(|encoder| EncoderTimebase::of(encoder)),
+        )
+    };
     let state = if encoder.is_null() {
         None
     } else {

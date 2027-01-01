@@ -20,6 +20,7 @@
 #define _NO_CRT_STDIO_INLINE
 #include "libobs/build/libobs.pch.h"
 #include "encoder_audio_format.h"
+#include "encoder_timebase.h"
 
 #include <stddef.h>
 #include <stdint.h>
@@ -27,11 +28,11 @@
 
 #define EI_TRACE 16
 #define EI_SECOND 0x01
-/* The reads the candidate must make: the three adapters and the owner of the
- * audio format (F), once each, in the
- * original's initializer order. The original reads the fields directly, so
- * its own trace is empty. */
-#define EI_EXPECTED_READS "NDFG"
+/* The reads the candidate must make, in the original's initializer order: the
+ * owner of the timebase for each of its two parts (T), the owner of the audio
+ * format (F) and the group's adapter (G). The original reads the fields directly,
+ * so its own trace is empty. */
+#define EI_EXPECTED_READS "TTFG"
 
 typedef struct obs_encoder_interleave_info (*ei_query_fn)(const struct obs_encoder *encoder);
 typedef uint32_t (*ei_foreign_u32_fn)(const struct obs_encoder *encoder);
@@ -70,13 +71,9 @@ struct obs_encoder_interleave_info oracle_obs_encoder_interleave_info(const obs_
 
 /* The real-header adapters, renamed while the fields file is compiled so the
  * wrappers below can record and forward. */
-#define obs_encoder_interleave_info_timebase_num ei_adapter_timebase_num
-#define obs_encoder_interleave_info_timebase_den ei_adapter_timebase_den
 #define obs_encoder_interleave_info_group ei_adapter_group
 #include "encoder_interleave_info_fields.inc"
 #undef obs_encoder_interleave_info_group
-#undef obs_encoder_interleave_info_timebase_den
-#undef obs_encoder_interleave_info_timebase_num
 
 struct ei_case {
 	struct obs_encoder_interleave_info first;
@@ -122,6 +119,23 @@ static bool ei_audio_format(obs_encoder_t *encoder, struct obs_encoder_audio_for
 	return true;
 }
 
+/* The same for the timebase, which the shim looks up for each of its two parts. */
+static bool ei_timebase(obs_encoder_t *encoder, struct obs_encoder_timebase *timebase)
+{
+	static _Thread_local uint32_t num, den;
+	if (ei_own(encoder)) {
+		ei_event('T');
+		return false;
+	}
+	if (!ei_foreign_num || !ei_foreign_den)
+		return false;
+	num = ei_foreign_num(encoder);
+	den = ei_foreign_den(encoder);
+	timebase->timebase_num = &num;
+	timebase->timebase_den = &den;
+	return true;
+}
+
 /* Arm both fixture encoders: the four fields from the case, unrelated state
  * set, so a read through the wrong member or a write shows; the trace
  * cleared and the queried encoder selected. */
@@ -144,6 +158,7 @@ static void ei_reset(const struct ei_case *c)
 	ei_trace_len = 0;
 	ei_trace[0] = '\0';
 	oracle_encoder_audio_format_set_hook(ei_audio_format);
+	oracle_encoder_timebase_set_hook(ei_timebase);
 }
 
 static void ei_run(ei_query_fn query, const struct ei_case *c, struct ei_result *out)
@@ -158,7 +173,7 @@ static void ei_run(ei_query_fn query, const struct ei_case *c, struct ei_result 
 }
 
 /* 0: match. 1: the returned structs differ, 2: the candidate's reads are not
- * the four adapters once each in order ("NDFG"), 4: a fixture encoder
+ * the four adapters once each in order ("TTFG"), 4: a fixture encoder
  * changed, 0x100: bad arguments. */
 unsigned oracle_encoder_interleave_info_probe(ei_query_fn query, const struct ei_case *c);
 unsigned oracle_encoder_interleave_info_probe(ei_query_fn query, const struct ei_case *c)
@@ -219,27 +234,20 @@ void oracle_encoder_interleave_info_foreign(ei_foreign_u32_fn timebase_num, ei_f
 	ei_foreign_den = timebase_den;
 	ei_foreign_framesize = framesize;
 	oracle_encoder_audio_format_set_hook(ei_audio_format);
+	oracle_encoder_timebase_set_hook(ei_timebase);
 	ei_foreign_group = group;
 }
 
-uint32_t obs_encoder_interleave_info_timebase_num(const struct obs_encoder *encoder);
-uint32_t obs_encoder_interleave_info_timebase_num(const struct obs_encoder *encoder)
+uint32_t oracle_encoder_interleave_info_timebase_num(struct obs_encoder *encoder);
+uint32_t oracle_encoder_interleave_info_timebase_num(struct obs_encoder *encoder)
 {
-	if (!ei_own(encoder) && ei_foreign_num)
-		return ei_foreign_num(encoder);
-	if (ei_own(encoder))
-		ei_event('N');
-	return ei_adapter_timebase_num(encoder);
+	return *obs_encoder_timebase_of(encoder).timebase_num;
 }
 
-uint32_t obs_encoder_interleave_info_timebase_den(const struct obs_encoder *encoder);
-uint32_t obs_encoder_interleave_info_timebase_den(const struct obs_encoder *encoder)
+uint32_t oracle_encoder_interleave_info_timebase_den(struct obs_encoder *encoder);
+uint32_t oracle_encoder_interleave_info_timebase_den(struct obs_encoder *encoder)
 {
-	if (!ei_own(encoder) && ei_foreign_den)
-		return ei_foreign_den(encoder);
-	if (ei_own(encoder))
-		ei_event('D');
-	return ei_adapter_timebase_den(encoder);
+	return *obs_encoder_timebase_of(encoder).timebase_den;
 }
 
 /* The frame size as the Rust shim reads it, for the mutants. */
@@ -275,8 +283,8 @@ bool oracle_encoder_interleave_info_adapters(void)
 	ei_reset(&c);
 	memcpy(before, ei_encoders, sizeof(ei_encoders));
 	encoder = &ei_encoders[1];
-	ok = obs_encoder_interleave_info_timebase_num(encoder) == 0xdeadbeefu &&
-	     obs_encoder_interleave_info_timebase_den(encoder) == 0xfeedfaceu &&
+	ok = oracle_encoder_interleave_info_timebase_num(&ei_encoders[1]) == 0xdeadbeefu &&
+	     oracle_encoder_interleave_info_timebase_den(&ei_encoders[1]) == 0xfeedfaceu &&
 	     oracle_encoder_interleave_info_framesize(&ei_encoders[1]) == (size_t)0xf0f0f0f0u &&
 	     obs_encoder_interleave_info_group(encoder) == &ei_groups[1];
 	ok = ok && strcmp(ei_trace, EI_EXPECTED_READS) == 0;

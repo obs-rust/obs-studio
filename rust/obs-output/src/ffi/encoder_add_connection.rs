@@ -13,6 +13,7 @@ use ::core::ptr;
 use ::core::ptr::NonNull;
 use obs_core::ffi::encoder_audio_format::EncoderAudioFormat;
 use obs_core::ffi::encoder_group::{EncoderGroup, group_of};
+use obs_core::ffi::encoder_timebase::EncoderTimebase;
 use obs_media_io::ffi::audio_io::{audio_data, audio_output_callback_t};
 use obs_media_io::ffi::audio_output::AudioOutput;
 use obs_media_io::ffi::video_io::video_scale_info;
@@ -29,8 +30,8 @@ unsafe extern "C" {
     fn obs_encoder_add_connection_entry_start_raw_video(
         encoder: *mut c_void,
         info: *const video_scale_info,
+        divisor: u32,
     );
-    fn obs_encoder_add_connection_entry_frame_rate_divisor(encoder: *const c_void) -> u32;
     fn obs_encoder_add_connection_entry_add_ready_group(encoder: *mut c_void);
     fn obs_encoder_add_connection_entry_set_active(encoder: *mut c_void);
     fn obs_encoder_audio_getters_fields(encoder: *const c_void) -> AudioFields;
@@ -56,6 +57,14 @@ struct Live {
     group: *mut c_void,
     /// The group's members, while the core holds its mutex.
     members: Option<EncoderGroup>,
+}
+
+impl Live {
+    /// The encoder's timebase and frame rate divisor.
+    fn timebase(&self) -> EncoderTimebase {
+        // SAFETY: the live encoder of the impl below, which is never NULL.
+        unsafe { EncoderTimebase::of(NonNull::new_unchecked(self.encoder)) }
+    }
 }
 
 // SAFETY (every method below): the encoder is the caller's live one, which
@@ -108,8 +117,11 @@ impl Encoder for Live {
         unsafe { obs_encoder_add_connection_entry_start_gpu_encode(self.encoder) }
     }
     fn start_raw_video(&mut self) {
+        let divisor = self.timebase().divisor();
         // SAFETY: see the impl.
-        unsafe { obs_encoder_add_connection_entry_start_raw_video(self.encoder, &self.info) }
+        unsafe {
+            obs_encoder_add_connection_entry_start_raw_video(self.encoder, &self.info, divisor);
+        }
     }
     fn load_group(&mut self) -> bool {
         // SAFETY: see the impl.
@@ -131,8 +143,7 @@ impl Encoder for Live {
         }
     }
     fn frame_rate_divisor(&mut self) -> u32 {
-        // SAFETY: see the impl.
-        unsafe { obs_encoder_add_connection_entry_frame_rate_divisor(self.encoder) }
+        self.timebase().divisor()
     }
     fn group_started(&mut self) -> u32 {
         self.members.as_ref().map_or(0, EncoderGroup::started)

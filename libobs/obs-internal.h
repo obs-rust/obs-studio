@@ -3529,6 +3529,16 @@ struct obs_encoder_timing {
 };
 extern struct obs_encoder_timing obs_encoder_timing_of(obs_encoder_t *encoder);
 
+/* obs-encoder-timebase-fields.c.h: where an encoder's timebase and frame rate
+ * divisor are, for their Rust owner only (obs-core, ffi/encoder_timebase.rs,
+ * #7706). */
+struct obs_encoder_timebase {
+	uint32_t *timebase_num;
+	uint32_t *timebase_den;
+	uint32_t *frame_rate_divisor;
+};
+extern struct obs_encoder_timebase obs_encoder_timebase_of(obs_encoder_t *encoder);
+
 /* obs-encoder-video-request-fields.c.h: where an encoder's type and what video it
  * asks for are, for their Rust owner only (obs-core,
  * ffi/encoder_video_request.rs, #7706). */
@@ -3825,7 +3835,6 @@ struct obs_encoder_properties_fields obs_encoder_properties_instance_fields(cons
 /* Borrowed addresses only; C retains the complete encoder layout. */
 struct obs_encoder_frame_rate_divisor_fields {
 	const enum obs_encoder_type *type;
-	const uint32_t *divisor;
 	char *const *name;
 };
 struct obs_encoder_frame_rate_divisor_fields obs_encoder_frame_rate_divisor_fields(const obs_encoder_t *encoder);
@@ -3835,7 +3844,6 @@ struct obs_encoder_configuration_fields {
 	const enum obs_encoder_type *kind;
 	volatile bool *active;
 	const bool *initialized;
-	uint32_t *divisor;
 	void *media;
 	video_t **fps_override;
 	const char *name;

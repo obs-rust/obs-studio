@@ -59,6 +59,7 @@ pub mod encoder_callbacks;
 pub mod encoder_frames;
 pub mod encoder_group;
 pub mod encoder_outputs;
+pub mod encoder_timebase;
 pub mod encoder_timing;
 pub mod encoder_video_request;
 pub mod enter_leave_graphics;

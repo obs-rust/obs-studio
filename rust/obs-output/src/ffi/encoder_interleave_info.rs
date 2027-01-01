@@ -13,6 +13,7 @@ use core::ptr::{self, NonNull};
 
 use crate::encoder_interleave_info::{Handle, Host};
 use obs_core::ffi::encoder_audio_format::EncoderAudioFormat;
+use obs_core::ffi::encoder_timebase::EncoderTimebase;
 
 /// `struct obs_encoder_interleave_info` (`obs-internal.h`).
 #[repr(C)]
@@ -27,8 +28,6 @@ pub struct obs_encoder_interleave_info {
 }
 
 unsafe extern "C" {
-    fn obs_encoder_interleave_info_timebase_num(encoder: *const c_void) -> u32;
-    fn obs_encoder_interleave_info_timebase_den(encoder: *const c_void) -> u32;
     fn obs_encoder_interleave_info_group(encoder: *const c_void) -> *mut c_void;
 }
 
@@ -36,14 +35,21 @@ unsafe extern "C" {
 /// (0 is NULL).
 struct LibobsHost;
 
+fn timebase(encoder: Handle) -> EncoderTimebase {
+    // SAFETY: `encoder` is the caller's live encoder, never NULL.
+    unsafe {
+        EncoderTimebase::of(NonNull::new_unchecked(ptr::with_exposed_provenance_mut(
+            encoder,
+        )))
+    }
+}
+
 impl Host for LibobsHost {
     fn timebase_num(&self, encoder: Handle) -> u32 {
-        // SAFETY: `encoder` is the caller's live encoder, never NULL.
-        unsafe { obs_encoder_interleave_info_timebase_num(ptr::with_exposed_provenance(encoder)) }
+        timebase(encoder).num()
     }
     fn timebase_den(&self, encoder: Handle) -> u32 {
-        // SAFETY: as in `timebase_num`.
-        unsafe { obs_encoder_interleave_info_timebase_den(ptr::with_exposed_provenance(encoder)) }
+        timebase(encoder).den()
     }
     fn framesize(&self, encoder: Handle) -> usize {
         // SAFETY: as in `timebase_num`.

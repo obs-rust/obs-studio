@@ -1,9 +1,11 @@
 //! `obs_encoder_set_video()` (`EXPORT`) and the hidden `encoder_set_video()`
 //! (#6153) over the live adapter `libobs/obs-encoder-set-video-fields.c.h`,
-//! which keeps every field, the NULL diagnostic, the name lookup and the
+//! which keeps the other fields, the NULL diagnostic, the name lookup and the
 //! video output calls in C.
 use crate::encoder_set_video::{self as core, Encoder};
 use ::core::ffi::{CStr, c_char, c_int, c_void};
+use ::core::ptr::NonNull;
+use obs_core::ffi::encoder_timebase::EncoderTimebase;
 
 /// `LOG_WARNING`.
 const LOG_WARNING: c_int = 200;
@@ -18,8 +20,6 @@ unsafe extern "C" {
     fn obs_encoder_set_video_free_override(encoder: *mut c_void);
     fn obs_encoder_set_video_fps(video: *mut c_void, fps_num: *mut u32, fps_den: *mut u32);
     fn obs_encoder_set_video_media(encoder: *mut c_void, video: *mut c_void);
-    fn obs_encoder_set_video_timebase(encoder: *mut c_void, num: u32, den: u32);
-    fn obs_encoder_set_video_divisor(encoder: *const c_void) -> u32;
     fn obs_encoder_set_video_create_override(
         encoder: *mut c_void,
         video: *mut c_void,
@@ -34,6 +34,16 @@ pub struct Video(*mut c_void);
 
 /// The caller's encoder; NULL only before [`Encoder::valid`] refuses it.
 struct Live(*mut c_void);
+
+impl Live {
+    /// The encoder's timebase and frame rate divisor.
+    #[inline]
+    fn timebase(&self) -> EncoderTimebase {
+        // SAFETY: the caller's live encoder, which valid() found not to be NULL,
+        // held for writing.
+        unsafe { EncoderTimebase::of(NonNull::new_unchecked(self.0)) }
+    }
+}
 
 impl Encoder for Live {
     type Video = Video;
@@ -83,12 +93,10 @@ impl Encoder for Live {
         unsafe { obs_encoder_set_video_media(self.0, video) }
     }
     fn set_timebase(&mut self, num: u32, den: u32) {
-        // SAFETY: as in set_media().
-        unsafe { obs_encoder_set_video_timebase(self.0, num, den) }
+        self.timebase().set(num, den);
     }
     fn divisor(&mut self) -> u32 {
-        // SAFETY: as in kind().
-        unsafe { obs_encoder_set_video_divisor(self.0) }
+        self.timebase().divisor()
     }
     fn create_override(&mut self, video: Video, divisor: u32) {
         // SAFETY: as in set_media(); the new output becomes the encoder's.

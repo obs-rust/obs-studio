@@ -116,6 +116,7 @@ mod encoder_callbacks;
 mod encoder_frames;
 mod encoder_group;
 mod encoder_outputs;
+mod encoder_timebase;
 mod encoder_timing;
 mod encoder_video_request;
 mod enter_leave_graphics;
