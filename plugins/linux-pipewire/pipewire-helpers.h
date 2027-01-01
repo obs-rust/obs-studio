@@ -56,6 +56,42 @@ struct obs_pipewire_plane {
 bool obs_pipewire_frame_layout(const struct obs_pipewire_frame *frame, const struct obs_pipewire_block *blocks,
 			       uint32_t n_blocks, struct obs_pipewire_plane planes[OBS_PIPEWIRE_MAX_PLANES]);
 
+/* MAX_AUDIO_CHANNELS of libobs. */
+#define OBS_PIPEWIRE_MAX_AUDIO_CHANNELS 8
+
+/* The audio a capture reads from a buffer (pipewire-audio.c.h): `channels`
+ * rings to fill, of `src_channels` the server sends (at least `channels`),
+ * and whether the negotiated format is planar F32P. */
+struct obs_pipewire_audio_capture {
+	uint32_t channels;
+	uint32_t src_channels;
+	bool planar;
+};
+
+/* Where the samples of a buffer are. `planar`: channel i is `frames` floats at
+ * `offset[i]` bytes into block i. Otherwise the frames are interleaved in
+ * block 0 from `offset[0]`, `src_channels` floats each, and channel i is the
+ * i-th float of each frame. */
+struct obs_pipewire_audio_layout {
+	uint32_t frames;
+	bool planar;
+	uint32_t offset[OBS_PIPEWIRE_MAX_AUDIO_CHANNELS];
+};
+
+/* Finds the samples a capture reads in the first `n_blocks` blocks of a
+ * buffer. Each block it reads is mapped, has a chunk inside the block, and
+ * starts on a float. Returns false, with `layout` unchanged, when there is
+ * nothing to read. */
+bool obs_pipewire_audio_capture_layout(const struct obs_pipewire_audio_capture *capture,
+				       const struct obs_pipewire_block *blocks, uint32_t n_blocks,
+				       struct obs_pipewire_audio_layout *layout);
+
+/* The frames an output writes to each of its first `channels` blocks, from
+ * offset 0: `quantum`, or fewer when the server requested fewer (0: no
+ * request), and no more than any block it writes holds. */
+uint32_t obs_pipewire_audio_output_frames(uint32_t channels, uint32_t quantum, uint64_t requested,
+					  const struct obs_pipewire_block *blocks, uint32_t n_blocks);
+
 #ifdef __cplusplus
 }
 #endif
