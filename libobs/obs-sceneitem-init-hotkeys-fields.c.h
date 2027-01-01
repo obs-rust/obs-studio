@@ -15,6 +15,7 @@
 void obs_sceneitem_init_hotkeys_run(obs_scene_t *scene, obs_sceneitem_t *item, const char *name);
 
 obs_data_t *obs_sceneitem_init_hotkeys_data(const obs_scene_t *scene);
+void obs_sceneitem_init_hotkeys_release_data(obs_data_t *data);
 int64_t obs_sceneitem_init_hotkeys_id(const obs_sceneitem_t *item);
 const char *obs_sceneitem_init_hotkeys_template(bool show);
 obs_data_array_t *obs_sceneitem_init_hotkeys_get_array(obs_data_t *data, const char *key);
@@ -31,9 +32,21 @@ static inline void init_hotkeys(obs_scene_t *scene, obs_sceneitem_t *item, const
 	obs_sceneitem_init_hotkeys_run(scene, item, name);
 }
 
+/* A new reference on the scene source's hotkey data, taken under the hotkey
+ * mutex: obs_save_source() swaps and releases that data under it on another
+ * thread (#8421). */
 obs_data_t *obs_sceneitem_init_hotkeys_data(const obs_scene_t *scene)
 {
-	return scene->source->context.hotkey_data;
+	obs_hotkeys_mutex_lock();
+	obs_data_t *data = scene->source->context.hotkey_data;
+	obs_data_addref(data);
+	obs_hotkeys_mutex_unlock();
+	return data;
+}
+
+void obs_sceneitem_init_hotkeys_release_data(obs_data_t *data)
+{
+	obs_data_release(data);
 }
 
 int64_t obs_sceneitem_init_hotkeys_id(const obs_sceneitem_t *item)

@@ -45,7 +45,7 @@ unsafe extern "C" {
     fn obs_source_save_canvas(source: *const Source) -> *mut Canvas;
     fn obs_source_save_source_save(source: *mut Source);
     fn obs_source_save_hotkeys(source: *mut Source) -> *mut Data;
-    fn obs_source_save_set_hotkey_data(source: *mut Source, data: *mut Data);
+    fn obs_source_save_swap_hotkey_data(source: *mut Source, data: *mut Data) -> *mut Data;
     fn obs_source_save_data_release(data: *mut Data);
     fn obs_source_save_set_int(data: *mut Data, name: *const c_char, value: c_longlong);
     fn obs_source_save_set_string(data: *mut Data, name: *const c_char, value: *const c_char);
@@ -194,10 +194,10 @@ impl Host for Adapters {
         let data = unsafe { obs_source_save_hotkeys(source.0) };
         (!data.is_null()).then_some(DataPtr(data))
     }
-    fn set_hotkey_data(&mut self, source: SourcePtr, data: DataPtr) {
+    fn swap_hotkey_data(&mut self, source: SourcePtr, data: DataPtr) -> DataPtr {
         // SAFETY: as `settings`; the source takes over the new data's
-        // reference, as in the original.
-        unsafe { obs_source_save_set_hotkey_data(source.0, data.0) }
+        // reference and hands back the replaced one's, as in the original.
+        DataPtr(unsafe { obs_source_save_swap_hotkey_data(source.0, data.0) })
     }
     fn data_release(&mut self, data: DataPtr) {
         // SAFETY: a reference this save owns (NULL is ignored by the callee).

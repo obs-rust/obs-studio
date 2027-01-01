@@ -301,7 +301,7 @@ unsafe extern "C" {
     fn obs_source_save_canvas(source: *const c_void) -> *mut c_void;
     fn obs_source_save_source_save(source: *mut c_void);
     fn obs_source_save_hotkeys(source: *mut c_void) -> *mut c_void;
-    fn obs_source_save_set_hotkey_data(source: *mut c_void, data: *mut c_void);
+    fn obs_source_save_swap_hotkey_data(source: *mut c_void, data: *mut c_void) -> *mut c_void;
     fn obs_source_save_data_release(data: *mut c_void);
     fn obs_source_save_set_int(data: *mut c_void, name: *const c_char, value: c_longlong);
     fn obs_source_save_set_string(data: *mut c_void, name: *const c_char, value: *const c_char);
@@ -330,6 +330,9 @@ enum Mutant {
     HotkeyDataLate,
     /// The new hotkey data released instead of the old.
     ReleasesNewHotkeys,
+    /// The hotkey data read before the callbacks released, not the one the
+    /// swap replaced (the original's choice before #8421).
+    ReleasesReadHotkeys,
     /// The ids read after the save callback.
     IdsLate,
     /// Private settings read before the save callback.
@@ -407,12 +410,12 @@ unsafe fn save(mutant: Mutant, source: *mut c_void) -> *mut c_void {
         });
         let hotkeys = obs_source_save_hotkeys(source);
         if !hotkeys.is_null() {
-            obs_source_save_data_release(if mutant == M::ReleasesNewHotkeys {
-                hotkeys
-            } else {
-                hotkey_data
+            let old = obs_source_save_swap_hotkey_data(source, hotkeys);
+            obs_source_save_data_release(match mutant {
+                M::ReleasesNewHotkeys => hotkeys,
+                M::ReleasesReadHotkeys => hotkey_data,
+                _ => old,
             });
-            obs_source_save_set_hotkey_data(source, hotkeys);
             hotkey_data = hotkeys;
         }
         set_int(
@@ -513,6 +516,7 @@ macro_rules! mutant_fns {
 mutant_fns! {
     hotkey_data_late => Mutant::HotkeyDataLate,
     releases_new_hotkeys => Mutant::ReleasesNewHotkeys,
+    releases_read_hotkeys => Mutant::ReleasesReadHotkeys,
     ids_late => Mutant::IdsLate,
     private_early => Mutant::PrivateEarly,
     filters_forward => Mutant::FiltersForward,
@@ -534,6 +538,7 @@ fn mutants_are_caught() {
         for (name, mutant) in [
             ("hotkey_data_late", hotkey_data_late as Save),
             ("releases_new_hotkeys", releases_new_hotkeys),
+            ("releases_read_hotkeys", releases_read_hotkeys),
             ("ids_late", ids_late),
             ("private_early", private_early),
             ("filters_forward", filters_forward),
