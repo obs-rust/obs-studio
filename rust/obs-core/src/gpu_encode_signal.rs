@@ -31,10 +31,10 @@
     clippy::unreachable
 )]
 
-use std::sync::{Condvar, Mutex};
+use obs_util::ffi::tsan;
+use std::sync::{Condvar, Mutex, MutexGuard, PoisonError};
 
 #[derive(Default)]
-#[allow(dead_code)]
 struct State {
     /// Posts no wait has taken yet.
     posts: usize,
@@ -59,44 +59,107 @@ impl EncodeSignal {
         Self::default()
     }
 
-    /// RED stub (#7707): no post is kept.
+    /// The lock, as TSan sees a C mutex: everything before an unlock comes
+    /// before everything after a later lock.
+    fn lock(&self) -> MutexGuard<'_, State> {
+        let guard = self.state.lock().unwrap_or_else(PoisonError::into_inner);
+        tsan::acquire(&self.state);
+        guard
+    }
+
+    fn unlock(&self, guard: MutexGuard<'_, State>) {
+        tsan::release(&self.state);
+        drop(guard);
+    }
+
+    /// One more frame for the thread.
     pub fn post(&self) {
-        drop(&self.state);
+        let mut state = self.lock();
+        state.posts = state.posts.saturating_add(1);
+        self.wake.notify_one();
+        self.unlock(state);
     }
 
-    /// RED stub: never lets the thread encode.
+    /// Returns once a post is there and takes it: true to encode, false once
+    /// the thread is to stop.
     pub fn wait(&self) -> bool {
-        let _ = (&self.wake, &self.idle);
-        false
+        let mut state = self.lock();
+        while state.posts == 0 {
+            tsan::release(&self.state);
+            state = self
+                .wake
+                .wait(state)
+                .unwrap_or_else(PoisonError::into_inner);
+            tsan::acquire(&self.state);
+        }
+        state.posts = state.posts.saturating_sub(1);
+        let go = !state.stop;
+        self.unlock(state);
+        go
     }
 
-    /// RED stub.
-    pub fn stop(&self) {}
+    /// Tells the thread to stop, and wakes it.
+    pub fn stop(&self) {
+        let mut state = self.lock();
+        state.stop = true;
+        state.posts = state.posts.saturating_add(1);
+        self.wake.notify_one();
+        self.unlock(state);
+    }
 
-    /// RED stub.
-    pub fn busy(&self) {}
+    /// The thread encodes a frame.
+    pub fn busy(&self) {
+        let mut state = self.lock();
+        state.busy = true;
+        self.unlock(state);
+    }
 
-    /// RED stub.
-    pub fn idle(&self) {}
+    /// The thread is done with the frame; wakes every idle wait.
+    pub fn idle(&self) {
+        let mut state = self.lock();
+        state.busy = false;
+        self.idle.notify_all();
+        self.unlock(state);
+    }
 
-    /// RED stub: returns at once.
-    pub fn wait_idle(&self) {}
+    /// Returns once the thread is idle.
+    pub fn wait_idle(&self) {
+        let mut state = self.lock();
+        while state.busy {
+            tsan::release(&self.state);
+            state = self
+                .idle
+                .wait(state)
+                .unwrap_or_else(PoisonError::into_inner);
+            tsan::acquire(&self.state);
+        }
+        self.unlock(state);
+    }
 
-    /// RED stub.
+    /// Posts no wait has taken yet.
     #[must_use]
     pub fn posts(&self) -> usize {
-        0
+        let state = self.lock();
+        let posts = state.posts;
+        self.unlock(state);
+        posts
     }
 
-    /// RED stub.
+    /// Whether [`Self::stop`] was called.
     #[must_use]
     pub fn stopped(&self) -> bool {
-        false
+        let state = self.lock();
+        let stop = state.stop;
+        self.unlock(state);
+        stop
     }
 
-    /// RED stub.
+    /// Whether the thread is idle.
     #[must_use]
     pub fn is_idle(&self) -> bool {
-        true
+        let state = self.lock();
+        let idle = !state.busy;
+        self.unlock(state);
+        idle
     }
 }

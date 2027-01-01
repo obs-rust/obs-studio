@@ -174,5 +174,5 @@ bool obs_gpu_encode_has_waiters(struct obs_core_video_mix *video)
 void obs_gpu_encode_wait_inactive(struct obs_core_video_mix *video);
 void obs_gpu_encode_wait_inactive(struct obs_core_video_mix *video)
 {
-	os_event_wait(video->gpu_encode_inactive);
+	obs_gpu_encode_signal_wait_idle(video->gpu_encode_signal);
 }

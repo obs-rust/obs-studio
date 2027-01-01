@@ -1,0 +1,11 @@
+# obs-video-gpu-encode-signal.c.h: a mix's render, GPU encode thread and
+# texture encoder stops signal each other through it inside libobs; declared
+# in obs-internal.h without EXPORT, so the shims stay hidden (#7707).
+obs_gpu_encode_signal_create
+obs_gpu_encode_signal_destroy
+obs_gpu_encode_signal_post
+obs_gpu_encode_signal_wait
+obs_gpu_encode_signal_stop
+obs_gpu_encode_signal_busy
+obs_gpu_encode_signal_idle
+obs_gpu_encode_signal_wait_idle
