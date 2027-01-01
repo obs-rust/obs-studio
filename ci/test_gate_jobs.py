@@ -140,51 +140,28 @@ class GateJobs(unittest.TestCase):
         result = {"trusted": True, "reasons": [],
                   "gates": dict.fromkeys(pr_attestation.CLIENT_GATES, "valid")}
         plan = pr_attestation.admission(result, files, event="pull_request")
-        windows_link = "Build 🧱 / Windows Link Check 🔗 (x86_64-pc-windows-msvc)"
+        cross = "Build 🧱 / Rust Cross Lint 🦀 (x86_64-pc-windows-msvc)"
         expected = gate_jobs.pr_expected_jobs(selected, files, plan)
-        cmocka = {f"Build 🧱 / Tier 2 Link Check 🔗 ({alias})" for alias in ("win-x64", "mac-arm64")}
         self.assertEqual(expected, {gate_jobs.SCOPE_JOB, "Build 🧱 / CI Mode 🛂"})
         expected = gate_jobs.pr_expected_jobs(selected, files, {})
-        for name in cmocka:
-            healthy = [job(n, "success") for n in expected if n != name]
-            for conclusion in ("skipped", "cancelled", "failure"):
-                self.assertEqual(blocking([*healthy, job(name, conclusion)], expected=expected), [name])
-            self.assertEqual(blocking(healthy, expected=expected), [name])
-        healthy = [job(name, "success") for name in expected if name != windows_link]
-        self.assertEqual(blocking(healthy, expected=expected), [windows_link])
-        self.assertEqual(blocking([*healthy, job(windows_link, "skipped")], expected=expected), [windows_link])
-        unrelated = ["frontend/obs-app.cpp"]
-        self.assertNotIn(windows_link, gate_jobs.pr_expected_jobs(
-            scope(unrelated, event="pull_request"), unrelated,
-            pr_attestation.admission(result, unrelated, event="pull_request")))
+        healthy = [job(name, "success") for name in expected if name != cross]
+        self.assertEqual(blocking(healthy, expected=expected), [cross])
+        self.assertEqual(blocking([*healthy, job(cross, "skipped")], expected=expected), [cross])
         for field in ("queue_policy", "gates", "admission_version"):
             invalid = dict(plan)
             invalid.pop(field)
-            self.assertIn("Build 🧱 / Windows Link Check 🔗 (x86_64-pc-windows-msvc)",
-                          gate_jobs.pr_expected_jobs(selected, files, invalid))
+            self.assertIn(cross, gate_jobs.pr_expected_jobs(selected, files, invalid))
 
-    def test_queue_uses_the_dedicated_windows_link_when_selected(self):
-        from ci_scope import scope
-        selected = scope(["libobs/obs.c.h"], event="merge_group")
-        manifest = gate_jobs.expected_jobs(selected)
-        self.assertIn("Build 🧱 / Windows Link Check 🔗 (x86_64-pc-windows-msvc)", manifest)
-        self.assertNotIn("Build 🧱 / Rust Cross Test Link 🔗 (x86_64-pc-windows-msvc)", manifest)
-        self.assertNotIn("Build 🧱 / Rust Cross Test Link 🔗 (aarch64-apple-darwin)", manifest)
-        self.assertIn("Build 🧱 / macOS Rust Artifacts 🐧", manifest)
-
-    def test_queue_requires_exactly_one_real_link_per_target(self):
+    def test_queue_requires_a_real_lint_per_cross_target(self):
         from ci_scope import Scope
-        windows = ("Build 🧱 / Rust Cross Test Link 🔗 (x86_64-pc-windows-msvc)",
-                   "Build 🧱 / Windows Link Check 🔗 (x86_64-pc-windows-msvc)")
-        darwin = ("Build 🧱 / Rust Cross Test Link 🔗 (aarch64-apple-darwin)",
-                  "Build 🧱 / macOS Rust Artifacts 🐧")
+        lint = {f"Build 🧱 / Rust Cross Lint 🦀 ({target})"
+                for target in ("x86_64-pc-windows-msvc", "aarch64-apple-darwin")}
         for mac in (False, True):
             for win in (False, True):
-                selected = Scope(core=True, macos=mac, windows=False, windows_link=win, cross_lint=True)
+                selected = Scope(core=True, macos=mac, windows=win, windows_link=win, cross_lint=True)
                 expected = gate_jobs.expected_jobs(selected)
-                links = {windows[win], darwin[mac]}
-                self.assertEqual(expected.intersection(windows + darwin), links)
-                for missing in links:
+                self.assertLessEqual(lint, expected)
+                for missing in lint:
                     rest = [dict(job(n, "success"), runner_name="linux") for n in expected - {missing}]
                     self.assertEqual(blocking(rest, expected=expected), [missing])
                     for record in (job(missing, "skipped"), job(missing, "cancelled"),
@@ -193,43 +170,13 @@ class GateJobs(unittest.TestCase):
                         record.update(client_attested=True, proof_hit=True)
                         self.assertEqual(blocking([*rest, record], expected=expected), [missing])
 
-    def test_windows_tier2_overlap_only_replaces_the_queue_link(self):
-        from ci_scope import scope
-        win = "Build 🧱 / Tier 2 Link Check 🔗 (win-x64)"
-        mac = "Build 🧱 / Tier 2 Link Check 🔗 (mac-arm64)"
-        wine = "Build 🧱 / Rust Tier 2 (windows, wine)"
-        combined = "Build 🧱 / Rust Tier 2 (windows, link + wine)"
-        for path, link, run in (("docs/features.md", False, False), ("ci/tier2_front_cache.py", True, False),
-                                ("ci/tier2_wine.py", False, True), ("libobs/obs.c.h", True, True)):
-            for event in ("merge_group", "pull_request"):
-                with self.subTest(path=path, event=event):
-                    selected = scope([path], event=event)
-                    queue = event == "merge_group"
-                    jobs = (gate_jobs.expected_jobs(selected, [path]) if queue else
-                            gate_jobs.pr_expected_jobs(selected, [path], {}))
-                    self.assertEqual(mac in jobs, link)
-                    self.assertEqual(win in jobs, link and not (queue and run))
-                    overlap = queue and link and run
-                    self.assertEqual(wine in jobs, run and not overlap)
-                    self.assertEqual(combined in jobs, overlap)
-                    if overlap:
-                        records = [job(n, "success") for n in jobs - {combined}]
-                        # A missing cmocka_link output would run ordinary Wine.
-                        self.assertEqual(blocking([*records, job(wine, "success")], expected=jobs), [combined])
-                        empty = dict(job(combined, "success"), runner_name="", runner_id=0, steps=[])
-                        self.assertEqual(blocking([*records, empty], expected=jobs), [combined])
-
     def test_queue_manifest_requires_each_selected_leg_despite_proofs(self):
         from ci_scope import scope
         selected = scope(["libobs/obs.c.h", ".github/workflows/build-project.yaml"], event="merge_group")
         expected = gate_jobs.expected_jobs(selected)
         required = {
-            "Build 🧱 / Tier 2 Link Check 🔗 (mac-arm64)",
-            "Build 🧱 / Cross Compile 🧰 (mac-arm64,win-x64)",
-            "Build 🧱 / macOS Rust Artifacts 🐧",
-            "Build 🧱 / Rust Tests 🦀 (windows, wine)",
-            "Build 🧱 / Rust Tier 2 (windows, link + wine)",
-            "Build 🧱 / Windows Link Check 🔗 (x86_64-pc-windows-msvc)",
+            "Build 🧱 / Rust Cross Lint 🦀 (x86_64-pc-windows-msvc)",
+            "Build 🧱 / Rust Cross Lint 🦀 (aarch64-apple-darwin)",
             "Build 🧱 / Rust Tier 2 Linux 🐧 (tests OFF, all)",
             "Build 🧱 / Rust Tier 2 Linux 🐧 (tests ON, all)",
         }
@@ -439,8 +386,7 @@ class GateJobs(unittest.TestCase):
         expected = gate_jobs.expected_jobs(scope(["ci/test_rust_scope.py"], event="merge_group"))
         fast_gate = "Build 🧱 / Fast Gate ⚡"
         self.assertIn(fast_gate, expected)
-        self.assertEqual(sum("Rust Cross Test Link" in name for name in expected), 1)
-        self.assertFalse(any("Rust Cross Lint" in name for name in expected))
+        self.assertEqual(sum("Rust Cross Lint" in name for name in expected), 2)
         for conclusion in ("failure", "cancelled"):
             with self.subTest(conclusion=conclusion):
                 records = [job(name, conclusion if name == fast_gate else "success") for name in expected]
@@ -637,226 +583,6 @@ class JobListCall(unittest.TestCase):
         self.assertEqual(calls, 3)
         self.assertEqual(slept, [1.0, 1.0])
         self.assertEqual(blocking(settled, expected=expected), ["Build 🧱 / Rust Tier 2 Linux 🐧 (tests OFF, all)"])
-
-    def test_run_49407228337_midrun_queue_shrink_accepts_passed_supersets(self):
-        """Run 49407228337 (PR #6750): ahead Rust PR #6811 merged mid-run."""
-        from ci_scope import scope
-
-        expected = gate_jobs.expected_jobs(scope(["libobs/obs-nix.c.h"], event="merge_group"))
-        self.assertIn("Build 🧱 / Rust Cross Test Link 🔗 (aarch64-apple-darwin)", expected)
-        self.assertIn("Build 🧱 / Tier 2 Link Check 🔗 (win-x64)", expected)
-
-        def ok(name: str) -> dict:
-            return dict(job(name, "success"), runner_name="linux", runner_id=1, steps=[{"name": "run"}])
-
-        run_49407228337 = [
-            ok("Select Merge Queue Runner"),
-            ok("Cancel Superseded Queue Runs 🧹"),
-            ok("Format 🔍 / checks"),
-            ok("Build 🧱 / CI Mode 🛂"),
-            ok("Build 🧱 / Event Data 🔎"),
-            ok("Build 🧱 / Fast Gate ⚡"),
-            ok("Build 🧱 / Windows Link Check 🔗 (x86_64-pc-windows-msvc)"),
-            ok("Build 🧱 / macOS Rust Artifacts 🐧"),
-            ok("Build 🧱 / Rust Tests 🦀 (windows, wine)"),
-            ok("Build 🧱 / Rust Tier 2 (windows, link + wine)"),
-            ok("Build 🧱 / Tier 2 Link Check 🔗 (mac-arm64)"),
-            ok("Build 🧱 / Rust Tier 2 Linux 🐧 (build)"),
-            ok("Build 🧱 / Rust Tier 2 Linux 🐧 (tests OFF, all)"),
-            ok("Build 🧱 / Rust Tier 2 Linux 🐧 (tests ON, all)"),
-            job("Build 🧱 / ${{ (((github.event_name == 'merge_group') && 'Rust Cross Test Link 🔗') || 'Rust Cross Lint 🦀') }} (${{ matrix.target }})", "skipped"),
-            job("CI Gate ✅", None, "in_progress"),
-        ]
-        self.assertEqual(blocking(run_49407228337, expected=expected), [])
-        slept = []
-        calls = 0
-
-        def fetch():
-            nonlocal calls
-            calls += 1
-            return run_49407228337
-
-        settled = gate_jobs.settle_jobs(expected, fetch=fetch, sleep=slept.append)
-        self.assertEqual(calls, 1)
-        self.assertEqual(slept, [])
-        self.assertEqual(blocking(settled, expected=expected), [])
-
-    def test_midrun_queue_shrink_accepts_all_strict_superset_pairs(self):
-        pairs = (
-            (
-                "Build 🧱 / Rust Cross Test Link 🔗 (aarch64-apple-darwin)",
-                "Build 🧱 / macOS Rust Artifacts 🐧",
-            ),
-            (
-                "Build 🧱 / Tier 2 Link Check 🔗 (win-x64)",
-                "Build 🧱 / Rust Tier 2 (windows, link + wine)",
-            ),
-            (
-                "Build 🧱 / Rust Tier 2 (windows, wine)",
-                "Build 🧱 / Rust Tier 2 (windows, link + wine)",
-            ),
-            (
-                "Build 🧱 / Rust Cross Test Link 🔗 (x86_64-pc-windows-msvc)",
-                "Build 🧱 / Windows Link Check 🔗 (x86_64-pc-windows-msvc)",
-            ),
-            (
-                "Build 🧱 / Cross Compile 🧰 (mac-arm64)",
-                "Build 🧱 / Cross Compile 🧰 (mac-arm64,win-x64)",
-            ),
-            (
-                "Build 🧱 / Cross Compile 🧰 (win-x64)",
-                "Build 🧱 / Cross Compile 🧰 (mac-arm64,win-x64)",
-            ),
-        )
-        for required_name, superset_name in pairs:
-            superset = dict(
-                job(superset_name, "success"),
-                runner_name="linux",
-                runner_id=1,
-                steps=[{"name": "run"}],
-            )
-            for records in ([superset], [superset, job(required_name, "skipped")]):
-                with self.subTest(required=required_name, superset=superset_name, skipped=len(records) > 1):
-                    self.assertEqual(blocking(records, expected={required_name}), [])
-                    self.assertFalse(gate_jobs._needs_settle(records, {required_name}))
-
-    def test_superset_rejects_ordinary_wine_reverse_direction_and_unhealthy_supersets(self):
-        def ok(name: str) -> dict:
-            return dict(job(name, "success"), runner_name="linux", runner_id=1, steps=[{"name": "run"}])
-
-        # Ordinary Wine must never satisfy Tier 2 Link Check (win-x64) or combined link + wine.
-        wine = "Build 🧱 / Rust Tier 2 (windows, wine)"
-        for required_name in (
-            "Build 🧱 / Tier 2 Link Check 🔗 (win-x64)",
-            "Build 🧱 / Rust Tier 2 (windows, link + wine)",
-        ):
-            with self.subTest(required=required_name, candidate=wine):
-                self.assertEqual(blocking([ok(wine)], expected={required_name}), [required_name])
-
-        # Reverse or non-superset substitutions must never pass.
-        disallowed = (
-            (
-                "Build 🧱 / macOS Rust Artifacts 🐧",
-                "Build 🧱 / Rust Cross Test Link 🔗 (aarch64-apple-darwin)",
-            ),
-            (
-                "Build 🧱 / Rust Cross Lint 🦀 (aarch64-apple-darwin)",
-                "Build 🧱 / macOS Rust Artifacts 🐧",
-            ),
-            (
-                "Build 🧱 / Cross Compile 🧰 (mac-arm64,win-x64)",
-                "Build 🧱 / Cross Compile 🧰 (mac-arm64)",
-            ),
-            (
-                "Build 🧱 / Cross Compile 🧰 (mac-arm64,win-x64)",
-                "Build 🧱 / Cross Compile 🧰 (win-x64)",
-            ),
-            (
-                "Build 🧱 / Cross Compile 🧰 (win-x64)",
-                "Build 🧱 / Cross Compile 🧰 (mac-arm64)",
-            ),
-            (
-                "Build 🧱 / Cross Compile 🧰 (mac-arm64)",
-                "Build 🧱 / Cross Compile 🧰 (win-x64)",
-            ),
-        )
-        for required_name, candidate_name in disallowed:
-            with self.subTest(required=required_name, candidate=candidate_name):
-                self.assertEqual(blocking([ok(candidate_name)], expected={required_name}), [required_name])
-
-        # Runnerless or non-success supersets must never satisfy a required job.
-        pairs = (
-            (
-                "Build 🧱 / Rust Cross Test Link 🔗 (aarch64-apple-darwin)",
-                "Build 🧱 / macOS Rust Artifacts 🐧",
-            ),
-            (
-                "Build 🧱 / Tier 2 Link Check 🔗 (win-x64)",
-                "Build 🧱 / Rust Tier 2 (windows, link + wine)",
-            ),
-            (
-                "Build 🧱 / Rust Tier 2 (windows, wine)",
-                "Build 🧱 / Rust Tier 2 (windows, link + wine)",
-            ),
-            (
-                "Build 🧱 / Rust Cross Test Link 🔗 (x86_64-pc-windows-msvc)",
-                "Build 🧱 / Windows Link Check 🔗 (x86_64-pc-windows-msvc)",
-            ),
-            (
-                "Build 🧱 / Cross Compile 🧰 (win-x64)",
-                "Build 🧱 / Cross Compile 🧰 (mac-arm64,win-x64)",
-            ),
-        )
-        for required_name, superset_name in pairs:
-            unhealthy = (
-                dict(job(superset_name, "success"), runner_name="", runner_id=0, steps=[]),
-                job(superset_name, "skipped"),
-                job(superset_name, "failure"),
-                job(superset_name, "cancelled"),
-                job(superset_name, "timed_out"),
-                job(superset_name, None, "in_progress"),
-            )
-            for record in unhealthy:
-                with self.subTest(required=required_name, superset=superset_name, record=record):
-                    self.assertIn(required_name, blocking([record], expected={required_name}))
-
-    def test_settle_jobs_waits_for_settling_superset_and_skips_wait_when_done_or_runnerless(self):
-        required_name = "Build 🧱 / Tier 2 Link Check 🔗 (win-x64)"
-        superset_name = "Build 🧱 / Rust Tier 2 (windows, link + wine)"
-        # Settling superset polls until it completes and succeeds.
-        for extra in ([], [job(required_name, "skipped")]):
-            responses = [
-                [*extra, job(superset_name, None, "in_progress")],
-                [*extra, dict(job(superset_name, "success"), runner_name="linux", runner_id=1, steps=[{"name": "run"}])],
-            ]
-            slept = []
-            calls = 0
-
-            def fetch(seq=responses):
-                nonlocal calls
-                calls += 1
-                return seq[min(calls - 1, len(seq) - 1)]
-
-            settled = gate_jobs.settle_jobs({required_name}, fetch=fetch, sleep=slept.append)
-            self.assertEqual(calls, 2)
-            self.assertEqual(len(slept), 1)
-            self.assertEqual(blocking(settled, expected={required_name}), [])
-
-        # Runnerless superset does not waste settle budget and still fails blocking().
-        runnerless_superset = dict(job(superset_name, "success"), runner_name="", runner_id=0, steps=[])
-        slept = []
-        calls = 0
-
-        def fetch_runnerless():
-            nonlocal calls
-            calls += 1
-            return [runnerless_superset]
-
-        settled = gate_jobs.settle_jobs({required_name}, fetch=fetch_runnerless, sleep=slept.append)
-        self.assertEqual(calls, 1)
-        self.assertEqual(slept, [])
-        self.assertEqual(blocking(settled, expected={required_name}), [required_name])
-
-        # Skipped superset (normal non-superset run) still waits for the required job to appear.
-        darwin_req = "Build 🧱 / Rust Cross Test Link 🔗 (aarch64-apple-darwin)"
-        darwin_sup = "Build 🧱 / macOS Rust Artifacts 🐧"
-        responses = [
-            [job(darwin_sup, "skipped")],
-            [job(darwin_sup, "skipped"), job(darwin_req, "success")],
-        ]
-        slept = []
-        calls = 0
-
-        def fetch_normal():
-            nonlocal calls
-            calls += 1
-            return responses.pop(0)
-
-        settled = gate_jobs.settle_jobs({darwin_req}, fetch=fetch_normal, sleep=slept.append)
-        self.assertEqual(calls, 2)
-        self.assertEqual(len(slept), 1)
-        self.assertEqual(blocking(settled, expected={darwin_req}), [])
-
 
 if __name__ == "__main__":
     unittest.main()

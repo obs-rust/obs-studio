@@ -202,16 +202,13 @@ class WorkflowTest(unittest.TestCase):
         self.assertIn("run: uv run --no-project ci/windows_link_check.py", self.block)
         self.assertIn("OBS_CMOCKA_LINK: 'false'", self.block)
 
-    def test_selected_on_the_deferred_pr_tier(self):
-        self.assertIn("needs.check-event.outputs.deferred == 'true'", self.condition)
+    def test_selected_in_the_nightly_and_release_only(self):
+        self.assertIn("needs.check-event.outputs.platform == 'true'", self.condition)
         self.assertIn("needs.check-event.outputs.windows_link == 'true'", self.condition)
 
     def test_never_stands_down_on_proofs_or_attestation(self):
-        # Only complete verified-member admission can defer the PR link.
-        self.assertIn("github.event_name != 'pull_request' || needs.ci-mode.outputs.fast_path != 'true'", self.condition)
-        for skip in ("cross_hit", "skip_rust-cross-lint", "cross_lint", "outputs.windows =="):
+        for skip in ("cross_hit", "skip_rust-cross-lint", "cross_lint", "outputs.windows ==", "fast_path"):
             self.assertNotIn(skip, self.condition)
-        self.assertIn("needs.check-event.outputs.docs_only != 'true'", self.condition)
         self.assertNotIn("outputs.cmocka_link", self.condition)
         self.assertNotIn("apt-get", self.block)
 

@@ -43,7 +43,7 @@ class ForkCiContractTest(unittest.TestCase):
         if key == "reserve-tier2-linux-build":
             self.assertIn(f"    if: ${{{{ {QUEUE} &&", job)
             return True
-        trusted_push = "(github.event_name == 'push' || github.event_name == 'workflow_dispatch')"
+        trusted_push = "needs.check-event.outputs.platform == 'true'"
         quick_any = "${{ vars.FORGE_QUICK_LABELS != '' && fromJSON(vars.FORGE_QUICK_LABELS) || 'ubuntu-latest' }}"
         if key in {"select-macos-darling", "select-macos-kvm"}:
             self.assertIn(trusted_push, job)

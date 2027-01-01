@@ -33,20 +33,20 @@ class WorkflowTest(unittest.TestCase):
         wine = job_block(BUILD, "rust-tier2-windows-wine")
         self.assertEqual(condition("cmocka-link").replace("outputs.cmocka_link", "outputs.windows"),
                          condition("rust-tier2-windows-wine"))
-        queue = "github.event_name == 'merge_group' && needs.check-event.outputs."
-        self.assertIn("exclude: ${{ fromJSON(" + queue + """windows == 'true' && '[{"alias":"win-x64"}]' || '[]') }}""", link)
-        guard = queue + "cmocka_link == 'true'"
+        scoped = "needs.check-event.outputs."
+        self.assertIn("exclude: ${{ fromJSON(" + scoped + """windows == 'true' && '[{"alias":"win-x64"}]' || '[]') }}""", link)
+        guard = scoped + "cmocka_link == 'true'"
         self.assertIn("name: Rust Tier 2 (windows, ${{ " + guard + " && 'link + wine' || 'wine' }})", wine)
         self.assertIn("--all-tests ${{ " + guard + " && '--include-link-checks' || '' }}", wine)
         self.assertLess(wine.index("--include-link-checks"), wine.index("run: uv run --no-project ci/tier2_wine.py"))
         self.assertNotIn("continue-on-error", wine)
 
-    def test_wine_job_runs_on_prs_and_the_queue_and_runs_the_script(self):
+    def test_wine_job_runs_in_the_nightly_and_release_and_runs_the_script(self):
         block = job_block(BUILD, "rust-tier2-windows-wine")
         self.assertTrue(block)
         wine = condition("rust-tier2-windows-wine")
         self.assertIn("needs.check-event.outputs.windows == 'true'", wine)
-        self.assertIn("fast_path != 'true'", wine)
+        self.assertIn("needs.check-event.outputs.platform == 'true'", wine)
         self.assertNotIn("merge_group", wine)
         self.assertIn("ci/cmocka_link_check.py --alias win-x64 --all-tests", block)
         self.assertIn("ci/tier2_wine.py", block)
@@ -54,9 +54,7 @@ class WorkflowTest(unittest.TestCase):
 
     def test_native_windows_tier2_leaves_the_queue_and_prs(self):
         native = condition("rust-tier2-windows")
-        self.assertIn("github.event_name != 'merge_group'", native)
-        self.assertIn("github.event_name != 'pull_request'", native)
-        self.assertNotIn("github.event_name == 'merge_group'", native)
+        self.assertIn("needs.check-event.outputs.platform == 'true'", native)
 
 
 class ScopeTest(unittest.TestCase):
