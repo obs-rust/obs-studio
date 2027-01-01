@@ -1,7 +1,6 @@
 /* Original obs_encoder_add_output() and obs_encoder_remove_output() and the
- * real-header adapters of obs-encoder-outputs-fields.c.h on one recording
- * fixture encoder. Under cargo test these adapters are the only definitions
- * of their real names, so the Rust shims reach this fixture. Every lock and
+ * real-header adapters of obs-encoder-outputs-fields.c.h
+ * (encoder_outputs_owner.c) on one recording fixture encoder. Every lock and
  * unlock of outputs_mutex is recorded with the list it saw, so a list
  * change outside the lock pair shows; a buffer reallocated by a call is
  * recorded too. The probe runs the original and a candidate pair on the
@@ -11,7 +10,7 @@
  * that includes them, which lets a COFF link pull this member into an
  * unrelated test; keep them declarations only. */
 #define _NO_CRT_STDIO_INLINE
-#include "libobs/build/libobs.pch.h"
+#include "encoder_outputs_owner.h"
 #include <stddef.h>
 #include <string.h>
 
@@ -108,9 +107,11 @@ void oracle_obs_encoder_remove_output(struct obs_encoder *encoder, struct obs_ou
 #include "libobs/obs-encoder-outputs.c.h"
 #undef obs_encoder_remove_output
 #undef obs_encoder_add_output
-#include "encoder_outputs_fields.inc"
 #pragma pop_macro("pthread_mutex_unlock")
 #pragma pop_macro("pthread_mutex_lock")
+
+/* The adapters lock through the same recorders. */
+static const struct oracle_encoder_outputs_hooks eo_hooks = {eo_lock, eo_unlock, NULL};
 
 struct eo_result {
 	char trace[EO_TRACE];
@@ -131,6 +132,7 @@ static void eo_reset(void)
 static void eo_run(eo_change_fn add, eo_change_fn remove, const uint8_t *ops, size_t count, struct eo_result *out)
 {
 	eo_reset();
+	oracle_encoder_outputs_set(&eo_hooks);
 	for (size_t i = 0; i < count; i++) {
 		uint8_t op = ops[i];
 		struct obs_encoder *encoder = (op & EO_NULL_ENCODER) ? NULL : &eo_encoder;
@@ -146,6 +148,7 @@ static void eo_run(eo_change_fn add, eo_change_fn remove, const uint8_t *ops, si
 		if (eo_locked)
 			eo_event('K');
 	}
+	oracle_encoder_outputs_set(NULL);
 	memcpy(out->trace, eo_trace, sizeof(out->trace));
 	size_t n = 0;
 	for (; n < eo_encoder.outputs.num && n + 1 < sizeof(out->list); n++)
@@ -210,30 +213,4 @@ size_t oracle_encoder_outputs_entry_size(void);
 size_t oracle_encoder_outputs_entry_size(void)
 {
 	return sizeof(*eo_encoder.outputs.array);
-}
-
-/* The adapters against the real fields: the lock pair on outputs_mutex,
- * appends (a duplicate too), the count and entries, and an erase that keeps
- * the order of the rest, all through the C darray. */
-bool oracle_encoder_outputs_adapters(void);
-bool oracle_encoder_outputs_adapters(void)
-{
-	eo_reset();
-	struct obs_encoder *encoder = &eo_encoder;
-	bool ok = obs_encoder_outputs_count(encoder) == 0;
-	obs_encoder_outputs_lock(encoder);
-	obs_encoder_outputs_push(encoder, eo_output(0));
-	obs_encoder_outputs_push(encoder, eo_output(1));
-	obs_encoder_outputs_push(encoder, eo_output(0));
-	ok = ok && obs_encoder_outputs_count(encoder) == 3 && eo_encoder.outputs.num == 3;
-	ok = ok && obs_encoder_outputs_at(encoder, 0) == eo_output(0) &&
-	     obs_encoder_outputs_at(encoder, 1) == eo_output(1) && obs_encoder_outputs_at(encoder, 2) == eo_output(0);
-	ok = ok && eo_encoder.outputs.array[2] == eo_output(0);
-	obs_encoder_outputs_erase(encoder, 0);
-	ok = ok && obs_encoder_outputs_count(encoder) == 2 && obs_encoder_outputs_at(encoder, 0) == eo_output(1) &&
-	     obs_encoder_outputs_at(encoder, 1) == eo_output(0);
-	obs_encoder_outputs_unlock(encoder);
-	ok = ok && strcmp(eo_trace, "L]U10]") == 0 && !eo_locked;
-	da_free(eo_encoder.outputs);
-	return ok;
 }

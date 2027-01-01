@@ -16,6 +16,7 @@
  * original run through the same probe. No intentional differences. */
 #define _NO_CRT_STDIO_INLINE
 #include "encoder_callbacks.h"
+#include "encoder_outputs_owner.h"
 #include <stdlib.h>
 #include <string.h>
 
@@ -218,6 +219,9 @@ static void fs_remove_connection(struct obs_encoder *encoder, bool shutdown)
 #include "libobs/obs-encoder-full-stop.c.h"
 #undef full_stop
 
+/* The Rust owner of the output list locks through the same recorder. */
+static const struct oracle_encoder_outputs_hooks outputs_hooks = {fs_lock, fs_unlock, NULL};
+
 /* Planted mutants of the original, each one change. */
 struct mutant_shape {
 	bool no_flag;
@@ -349,6 +353,7 @@ static void run(struct fs_log *log, full_stop_fn stop, const struct fs_script *s
 	state->script = s;
 	current_run = state;
 	oracle_encoder_callbacks_set(&callbacks_hooks);
+	oracle_encoder_outputs_set(&outputs_hooks);
 
 	unsigned count = s->outputs < FS_OUTPUTS ? s->outputs : FS_OUTPUTS - 1;
 	for (unsigned i = 0; i < count; i++)
@@ -368,6 +373,7 @@ static void run(struct fs_log *log, full_stop_fn stop, const struct fs_script *s
 	record(OP_FIELDS, encoder->callbacks.array, list);
 
 	oracle_encoder_callbacks_set(NULL);
+	oracle_encoder_outputs_set(NULL);
 	current_run = NULL;
 	for (unsigned i = 0; i < FS_OUTPUTS; i++)
 		free(state->outputs[i]);
