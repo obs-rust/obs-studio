@@ -212,6 +212,8 @@ cd "$SRC"
 # compile; stop it on exit so its index is flushed to the cache dir.
 # OBS_TIER2_LAUNCHER defaults to zccache only when unset; empty means no
 # launcher (the many-core Dell bypasses the daemon's throughput bottleneck).
+# On hosted runners ci/tier2_front_cache.py wraps this script, replaces the
+# launcher, and prints the inputs behind backing-cache misses to the job log.
 tier2_launcher="${OBS_TIER2_LAUNCHER-zccache}"
 launcher_args=(-UCMAKE_C_COMPILER_LAUNCHER -UCMAKE_CXX_COMPILER_LAUNCHER)
 if [ -n "$tier2_launcher" ]; then
