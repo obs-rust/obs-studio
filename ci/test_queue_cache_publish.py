@@ -86,7 +86,7 @@ class QueueHandOverTest(unittest.TestCase):
         zccache = next(s for s in steps(build) if "name: tier2-queue-zccache\n" in s)
         self.assertIn("steps.tier2-build.outputs.cache-healthy != 'false'", zccache)
         # Never publish more than master's own 2048 MiB bound.
-        self.assertIn("fromJSON(steps.zccache-size.outputs.mib) <= 2048", zccache)
+        self.assertIn("fromJSON(steps.zccache-size.outputs.mib) <= 3072", zccache)
 
     def test_the_zccache_goes_over_as_a_tarball(self):
         # upload-artifact keeps no file modes. A zccache handed over as plain

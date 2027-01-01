@@ -273,13 +273,30 @@ class ReportTest(unittest.TestCase):
 
 
 class WorkflowTest(unittest.TestCase):
+    def test_a_pass_leaves_room_for_one_whole_build(self):
+        # A pass evicts to 80% of the artifacts' budget. Under the 2048 MiB cap
+        # that was about 1250 MiB, less than one build reads, so the queue
+        # handed over a cache missing what it had just built and the next runs
+        # missed 45 to 65 % with no C change (runs 53136922717, 53134886411).
+        # Measured there: 2931 MiB of directory held 2452 MiB of artifacts,
+        # and a directory that served 98 % of a build held 1922 MiB.
+        other_mib, one_build_mib = 2931 - 2452, 1922 - (2931 - 2452)
+        text = WORKFLOW.read_text(encoding="utf-8")
+        caps = {int(cap) for cap in re.findall(r'\.tier2-zccache" --cap-mib (\d+)', text)}
+        self.assertEqual(len(caps), 1, caps)
+        cap = caps.pop()
+        self.assertGreaterEqual((cap - other_mib) * 0.8, one_build_mib)
+        # The hand-over guard measures against the same cap.
+        guards = re.findall(r"fromJSON\(steps\.zccache-size\.outputs\.mib\) <= (\d+)", text)
+        self.assertEqual(guards, [str(cap)] * 2)
+
     def test_bound_step_prunes_instead_of_wiping(self):
         text = WORKFLOW.read_text(encoding="utf-8")
         body = step(text, "Bound zccache 🧹")
         self.assertNotIn("rm -rf", body)
         self.assertNotIn("starting cold", body)
         self.assertIn("uv run --no-project ci/tier2_zccache_bound.py", body)
-        self.assertIn("--cap-mib 2048", body)
+        self.assertIn("--cap-mib 3072", body)
         self.assertIn('[ "$GITHUB_REF" = refs/heads/master ] && args+=(--prune)', body)
         # The merge queue publishes the zccache master restores (#7242), so
         # it bounds what it hands over: after its build, before measuring.
@@ -288,7 +305,7 @@ class WorkflowTest(unittest.TestCase):
         queue = step(text, "Bound Tier 2 zccache for Hand-Over 🧹")
         self.assertIn("github.event_name == 'merge_group'", queue)
         self.assertIn("steps.pcache.outputs.zccache == ''", queue)
-        self.assertIn('--dir "$GITHUB_WORKSPACE/.tier2-zccache" --cap-mib 2048', queue)
+        self.assertIn('--dir "$GITHUB_WORKSPACE/.tier2-zccache" --cap-mib 3072', queue)
         self.assertIn("--prune", queue)
         self.assertLess(text.index("      - name: Save Tier 2 zccache 💾"),
                         text.index("      - name: Bound Tier 2 zccache for Hand-Over 🧹"))
