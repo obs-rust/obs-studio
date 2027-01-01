@@ -94,9 +94,11 @@ jobs:
     # A skipped `needs:` (non-schedule event, fork schedule) skips this job
     # too, which is what `event_name == 'schedule'` below wants (WF-004, #2953).
     needs: [build-project, analyze-project, codeql]
-    if: failure() && github.event_name == 'schedule'
+    # A cancelled need (a job that never got a runner) is a red night too.
+    if: ${{ !cancelled() && github.event_name == 'schedule' && (contains(needs.*.result, 'failure') || contains(needs.*.result, 'cancelled')) }}
     runs-on: ubuntu-26.04
     permissions:
+      actions: read
       contents: read
       issues: write
     steps:

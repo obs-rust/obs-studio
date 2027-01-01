@@ -170,7 +170,7 @@ jobs:
     with:
       skip-checks: ${{ needs.build-project.outputs.skip_checks == 'true' }}
       skip-swift: ${{ needs.build-project.outputs.skip_swift-format == 'true' }}
-      swift: ${{ needs.build-project.outputs.swift != 'false' }}
+      swift: ${{ needs.build-project.result != 'success' || needs.build-project.outputs.swift == 'true' }}
     permissions:
       contents: read
 
@@ -433,7 +433,7 @@ jobs:
     timeout-minutes: 10
     name: Validate Data 🕵️
     needs: build-project
-    if: ${{ always() && !cancelled() && ((github.base_ref == 'master' && needs.build-project.outputs.skip_validate-data != 'true') || (github.event_name == 'merge_group' && needs.build-project.outputs.data != 'false')) }}
+    if: ${{ always() && !cancelled() && ((github.base_ref == 'master' && needs.build-project.outputs.skip_validate-data != 'true') || (github.event_name == 'merge_group' && (needs.build-project.result != 'success' || needs.build-project.outputs.data == 'true'))) }}
     runs-on: ubuntu-latest
     permissions:
       checks: write
