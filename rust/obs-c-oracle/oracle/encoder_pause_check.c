@@ -20,6 +20,7 @@
  * No intentional differences. */
 #define _NO_CRT_STDIO_INLINE
 #include "libobs/build/libobs.pch.h"
+#include "pause_record.h"
 #include <string.h>
 
 #if defined(_MSC_VER)
@@ -149,6 +150,9 @@ typedef bool (*epc_video_fn)(struct pause_data *pause, uint64_t timestamp);
 typedef bool (*epc_audio_fn)(struct pause_data *pause, struct audio_data *data, size_t sample_rate,
 			     size_t sample_bytes);
 
+/* The Rust owner of the pause record locks through the same recorder. */
+static const struct oracle_pause_record_hooks pause_hooks = {epc_lock, epc_unlock};
+
 /* Planes point into one array, plane i at 0x100 * i. */
 static uint8_t epc_samples[MAX_AV_PLANES * 0x100];
 
@@ -184,6 +188,7 @@ void oracle_encoder_pause_check_probe(uint32_t op, struct epc_probe *probe, uint
 	epc_pause = &pause;
 	epc_data = op == 2 ? &data : NULL;
 	epc_current = probe;
+	oracle_pause_record_set(&pause_hooks);
 	switch (op) {
 	case 0:
 		reset(&pause);
@@ -199,6 +204,7 @@ void oracle_encoder_pause_check_probe(uint32_t op, struct epc_probe *probe, uint
 	epc_pause = NULL;
 	epc_data = NULL;
 	epc_current = NULL;
+	oracle_pause_record_set(NULL);
 }
 
 /* MAX_AV_PLANES as the C sees it. */

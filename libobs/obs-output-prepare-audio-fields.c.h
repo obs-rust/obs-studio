@@ -2,9 +2,9 @@
 
 /* Private adapters for the Rust prepare_audio() (#6729), the raw-audio
  * packet a raw output receives: the output's flags, its video start, its
- * pause mutex and the last video timestamp read under it, its sample rate,
- * planes and sample size. Rust decides which are read, in which order, and
- * the packet it writes. Hidden in libobs: not EXPORT.
+ * sample rate, planes and sample size. Rust decides which are read, in which
+ * order, and the packet it writes. The pause record has its own owner
+ * (obs-pause-record-fields.c.h, #7706). Hidden in libobs: not EXPORT.
  *
  * prepare_audio() is static in obs-output.c.h's unity group, where
  * default_raw_audio_callback() calls it: the inline forwarder below keeps
@@ -34,24 +34,6 @@ void obs_output_prepare_audio_set_video_start_ts(struct obs_output *output, uint
 void obs_output_prepare_audio_set_video_start_ts(struct obs_output *output, uint64_t ts)
 {
 	output->video_start_ts = ts;
-}
-
-void obs_output_prepare_audio_lock_pause(struct obs_output *output);
-void obs_output_prepare_audio_lock_pause(struct obs_output *output)
-{
-	pthread_mutex_lock(&output->pause.mutex);
-}
-
-uint64_t obs_output_prepare_audio_last_video_ts(const struct obs_output *output);
-uint64_t obs_output_prepare_audio_last_video_ts(const struct obs_output *output)
-{
-	return output->pause.last_video_ts;
-}
-
-void obs_output_prepare_audio_unlock_pause(struct obs_output *output);
-void obs_output_prepare_audio_unlock_pause(struct obs_output *output)
-{
-	pthread_mutex_unlock(&output->pause.mutex);
 }
 
 size_t obs_output_prepare_audio_sample_rate(const struct obs_output *output);

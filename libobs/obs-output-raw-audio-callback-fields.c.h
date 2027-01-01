@@ -4,10 +4,10 @@
  * audio a raw output receives from each mix it is connected to:
  * data_active(), prepare_audio(), the pause check, the output's audio
  * start, sample size, planes, sample rate and frame count, its per-mix
- * plane buffers and block scratch, its pause mutex and ts_offset read under
- * it, the output profiler's begin and end, and the plugin's raw_audio2 or
- * raw_audio. Rust decides which run, how often and in which order. Hidden
- * in libobs: not EXPORT.
+ * plane buffers and block scratch, the output profiler's begin and end, and the
+ * plugin's raw_audio2 or raw_audio. Rust decides which run, how often and in
+ * which order. The pause record has its own owner (obs-pause-record-fields.c.h,
+ * #7706). Hidden in libobs: not EXPORT.
  *
  * default_raw_audio_callback() is static in obs-output.c.h's unity group,
  * where hook_data_capture() connects it and end_data_capture_thread()
@@ -111,24 +111,6 @@ uint64_t obs_output_raw_audio_callback_frames_to_ns(size_t sample_rate, uint64_t
 uint64_t obs_output_raw_audio_callback_frames_to_ns(size_t sample_rate, uint64_t frames)
 {
 	return audio_frames_to_ns(sample_rate, frames);
-}
-
-void obs_output_raw_audio_callback_lock_pause(struct obs_output *output);
-void obs_output_raw_audio_callback_lock_pause(struct obs_output *output)
-{
-	pthread_mutex_lock(&output->pause.mutex);
-}
-
-uint64_t obs_output_raw_audio_callback_ts_offset(const struct obs_output *output);
-uint64_t obs_output_raw_audio_callback_ts_offset(const struct obs_output *output)
-{
-	return output->pause.ts_offset;
-}
-
-void obs_output_raw_audio_callback_unlock_pause(struct obs_output *output);
-void obs_output_raw_audio_callback_unlock_pause(struct obs_output *output)
-{
-	pthread_mutex_unlock(&output->pause.mutex);
 }
 
 uint64_t obs_output_raw_audio_callback_profiler_begin(void);

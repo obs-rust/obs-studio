@@ -20,6 +20,7 @@
  * through the same probe. */
 #define _NO_CRT_STDIO_INLINE
 #include "libobs/build/libobs.pch.h"
+#include "pause_record.h"
 #include <stdlib.h>
 #include <string.h>
 
@@ -420,6 +421,9 @@ static bool original_body(obs_output_t *output, bool pause)
 					: oracle_obs_encoded_output_pause(output, pause);
 }
 
+/* The Rust owner of the pause record locks through the same recorder. */
+static const struct oracle_pause_record_hooks pause_hooks = {pb_lock, pb_unlock};
+
 static void run_script(struct pb_log *log, body_fn fn, const struct pb_script *s)
 {
 	struct pb_run *run = calloc(1, sizeof(*run));
@@ -444,6 +448,7 @@ static void run_script(struct pb_log *log, body_fn fn, const struct pb_script *s
 		run->output->audio_encoders[i] = s->audio[i] >= 0 ? run->encoders[s->audio[i] % PB_ENCODERS] : NULL;
 
 	current_run = run;
+	oracle_pause_record_set(&pause_hooks);
 	for (int i = 0; i < PB_RECORDS; i++) {
 		run->truth[i] = (struct pb_rec){s->last[i], s->start[i], s->end[i], s->offset[i]};
 		put_record(i, false);
@@ -460,6 +465,7 @@ static void run_script(struct pb_log *log, body_fn fn, const struct pb_script *s
 		record(OP_RECORD, r);
 	}
 	current_run = NULL;
+	oracle_pause_record_set(NULL);
 
 	for (int i = 0; i < PB_ENCODERS; i++)
 		free(run->encoders[i]);
