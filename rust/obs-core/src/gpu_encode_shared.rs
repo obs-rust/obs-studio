@@ -60,5 +60,18 @@ impl OutputRef {
 /// Marks every pair of refs of different jobs that name the same output.
 /// Flags already set stay set.
 pub fn mark_shared(refs: &mut [OutputRef]) {
-    let _ = refs;
+    let mut rest = refs;
+    while let Some((a, later)) = std::mem::take(&mut rest).split_first_mut() {
+        for b in later.iter_mut() {
+            if a.output == b.output && a.job_index != b.job_index {
+                a.shares = true;
+                b.shares = true;
+                if a.non_interleaved {
+                    a.shares_non_interleaved = true;
+                    b.shares_non_interleaved = true;
+                }
+            }
+        }
+        rest = later;
+    }
 }
