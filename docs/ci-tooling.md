@@ -714,8 +714,8 @@ and cargo caches live in bosn volumes, and the AppImage lands in
 Tier 2 Linux in CI builds once in `rust-linux-tier2-build`, using the pinned
 stock Ubuntu job container and full `apt-packages.txt` development inputs.
 It transfers both implementations' compiled tree and an exact runtime-package
-manifest. `rust-linux-tier2` runs one complete suite per OFF/ON matrix mode,
-with no shards. Its host invokes `rust/tools/linux-validate/ci-runtime.py`:
+manifest. `rust-linux-tier2` runs a suite and two serial partitions per
+OFF/ON matrix mode. Its host invokes `rust/tools/linux-validate/ci-runtime.py`:
 the helper downloads and verifies the immutable prepared runtime pinned in
 `prepared-runtime.json`, then runs `validate.sh` in a four-CPU container with
 the original source/build paths and writable CTest timing history. Source is
@@ -937,7 +937,7 @@ never claims a lint stamp proves a native target build.
 | Paths | Lane |
 |---|---|
 | everything | Fast Gate: 1) fmt, clippy, Dylint; 2) unit tests of the touched crates; 3) Linux build of touched `plugins/<x>`/`shared/<x>` targets (ENABLE_FRONTEND=OFF, no Qt) |
-| `libobs/` (not platform-only files), crates linked into libobs, `test/cmocka/`, `deps/`, `rust/tools/linux-validate/`, Cargo files | Tier 2 Linux: compilation overlaps Fast Gate; OFF/ON tests wait for the Tier 2 build, with one complete suite per mode |
+| `libobs/` (not platform-only files), crates linked into libobs, `test/cmocka/`, `deps/`, `rust/tools/linux-validate/`, Cargo files | Tier 2 Linux: compilation overlaps Fast Gate; OFF/ON tests wait for the Tier 2 build, with a suite and two serial partitions per mode |
 | core (`libobs/`, `rust/`, Cargo files), `ci/ci_scope.py` | Windows Rust tests and Tier 2 on PRs; both native platforms on master pushes and merge groups |
 | `frontend/`, Qt-linked tests, `shared/qt`, the Qt job's own files | Qt Frontend Linux (the only Qt). Frontend platform files start no Windows/macOS Rust or Tier 2 job; Windows/macOS Qt lanes are a follow-up |
 | files matching `/platform[/-](windows, macos, linux, posix)[/.]` (posix = linux+macos), legacy OS names, shared build files (`cmake/common`, `cmake/finders`, `libobs/cmake`, root CMake, crate-root `build.rs`, `platform/mod.rs`, C++ cmocka tests) | macOS / Windows Rust tests, Tier 2, cross lint |
@@ -964,13 +964,12 @@ independent work can finish after Fast Gate fails.
 Measure runner cost and actual gate time rather than treating the theoretical
 overlap as a proven speedup (#930, #1286).
 
-Tier 2 uses one complete suite per mode on PRs and merge groups, each in its
-own runner environment: two test jobs rather than six. Queue groups always use
-these two complete suites, including when a caller requests full coverage.
-Main pushes, nightly and release runs retain the suite plus two serial partitions
-per backend.
-The [runner-capacity measurement](ci-tier2-queue-capacity.md) explains the
-earlier tradeoff: fewer allocations while retaining every test in that lane.
+Tier 2 runs the suite plus two serial partitions per backend on every event,
+each in its own runner environment: six test jobs. PRs and merge groups ran one
+complete suite per backend while runner waits outweighed the serial tests; with
+small waits that added about 100 seconds to their critical path.
+The [runner-capacity measurement](ci-tier2-queue-capacity.md) explains that
+earlier tradeoff.
 Deinterlacing retains
 `RUN_SERIAL` because CI still dropped fields with bounded software-renderer
 workers. The other nine former barriers
