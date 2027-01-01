@@ -60,6 +60,19 @@ class ValidateTest(unittest.TestCase):
         self.assertLess(reconfigure, build)
         self.assertLess(build, store)
 
+    def test_the_store_step_can_be_switched_off(self):
+        store = self.text.index('libobs_modules.py" store --prune')
+        guard = self.text[self.text.rindex("if [", 0, store):store]
+        self.assertIn('[ "${OBS_LIBOBS_MODULE_CACHE_STORE:-1}" != 0 ]', guard)
+
+    def test_only_a_run_that_saves_nothing_switches_it_off(self):
+        job = tier2_build_job()
+        self.assertIn("OBS_LIBOBS_MODULE_CACHE_STORE: ${{ github.event_name == 'pull_request' && '0' || '1' }}", job)
+        # Every later reader of the cache directory leaves pull requests out.
+        for step in ("Save Tier 2 Module Cache", "Hand Over Tier 2 Module Cache"):
+            condition = re.search(rf"- name: {step}.*?\n +(?:uses: .*\n +)?if: (.*)", job)[1]
+            self.assertRegex(condition, r"github\.event_name (!= 'pull_request'|== 'merge_group')")
+
     def test_store_prunes_to_one_set(self):
         # Each master save would otherwise carry every older archive forward.
         import importlib.util
