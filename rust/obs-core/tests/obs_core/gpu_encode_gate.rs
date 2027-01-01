@@ -52,15 +52,18 @@ fn the_lock_is_held_until_unlocked() {
 fn a_wait_lets_the_lock_go_and_returns_after_a_wake_with_the_lock() {
     let gate = Arc::new(TeardownGate::new());
     let (tx, rx) = mpsc::channel();
+    let (started_tx, started_rx) = mpsc::channel();
     let waiter = Arc::clone(&gate);
     let thread = thread::spawn(move || {
         waiter.lock();
+        started_tx.send(()).unwrap();
         let woke = waiter.wait();
         tx.send((woke, waiter.is_locked())).unwrap();
         waiter.unlock();
     });
 
-    // The wait let the lock go: this lock gets in.
+    // The waiter has the lock, so this lock gets in once the wait lets it go.
+    started_rx.recv_timeout(RETURNS).expect("the wait started");
     let (locked_tx, locked_rx) = mpsc::channel();
     let locker = Arc::clone(&gate);
     let lock_thread = thread::spawn(move || {
@@ -90,12 +93,18 @@ fn a_wake_before_the_wait_is_not_kept() {
     assert!(gate.wake(), "a wake with no wait succeeds");
 
     let (tx, rx) = mpsc::channel();
+    let (started_tx, started_rx) = mpsc::channel();
     let waiter = Arc::clone(&gate);
     let thread = thread::spawn(move || {
         waiter.lock();
+        started_tx.send(()).unwrap();
         tx.send(waiter.wait()).unwrap();
         waiter.unlock();
     });
+    started_rx.recv_timeout(RETURNS).expect("the wait started");
+    // Sent with the lock held: this lock proves the wait let it go.
+    gate.lock();
+    gate.unlock();
     assert!(rx.recv_timeout(BLOCKS).is_err(), "the earlier wake is gone");
     assert!(gate.wake());
     assert_eq!(rx.recv_timeout(RETURNS), Ok(true));
@@ -186,18 +195,22 @@ fn the_entries_wait_for_a_wake() {
 
     let gate = obs_gpu_encode_gate_create();
     let (tx, rx) = mpsc::channel();
+    let (started_tx, started_rx) = mpsc::channel();
     let waiter = Gate(gate);
     let thread = thread::spawn(move || {
         let waiter = waiter;
         // SAFETY: a live gate (see `Send`).
         unsafe {
             obs_gpu_encode_gate_lock(waiter.0);
+            started_tx.send(()).unwrap();
             tx.send(obs_gpu_encode_gate_wait(waiter.0)).unwrap();
             obs_gpu_encode_gate_unlock(waiter.0);
         }
     });
+    started_rx.recv_timeout(RETURNS).expect("the wait started");
     assert!(rx.recv_timeout(BLOCKS).is_err(), "no wake yet");
-    // SAFETY: a live gate.
+    // SAFETY: a live gate. The waiter sent with the lock held, so this lock
+    // proves that its wait let it go.
     unsafe {
         obs_gpu_encode_gate_lock(gate);
         assert!(obs_gpu_encode_gate_wake(gate));
