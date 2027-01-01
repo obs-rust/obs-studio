@@ -16,7 +16,9 @@
 //!
 //! The safe core builds the names and decides the order; C keeps the hotkey
 //! data, the templates, the `obs_data` calls, the registration and the
-//! item's field behind [`InitHotkeys`]. No intentional differences.
+//! item's field behind [`InitHotkeys`]. No intentional differences: the C
+//! reference takes the same reference on the hotkey data under the hotkey
+//! mutex and drops it after the migration (#8421).
 
 use crate::item_hotkeys::description;
 
@@ -27,8 +29,12 @@ pub trait InitHotkeys {
     /// A binding array the hotkey data held.
     type Array;
 
-    /// `scene->source->context.hotkey_data`.
+    /// A new reference on `scene->source->context.hotkey_data`, taken under
+    /// the hotkey mutex, which `obs_save_source()` holds while it swaps the
+    /// data out and releases it on another thread (#8421).
     fn hotkey_data(&mut self) -> Self::Data;
+    /// `obs_data_release(data)`: drops the reference `hotkey_data` took.
+    fn release_data(&mut self, data: Self::Data);
     /// `item->id`.
     fn item_id(&mut self) -> i64;
     /// `obs->hotkeys.sceneitem_show` or `sceneitem_hide`; `None` for NULL.
@@ -90,6 +96,7 @@ pub fn init_hotkeys<T: InitHotkeys>(t: &mut T, name: Option<&[u8]>) {
             t.release_array(array);
         }
     }
+    t.release_data(data);
 
     let pair = t.register(&show, show_desc.as_deref(), &hide, hide_desc.as_deref());
     t.set_pair(pair);

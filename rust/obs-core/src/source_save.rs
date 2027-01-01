@@ -109,8 +109,10 @@ pub trait Host {
     fn source_save(&mut self, source: Self::Source);
     /// `obs_hotkeys_save_source(source)`: new data, or none.
     fn hotkeys_save(&mut self, source: Self::Source) -> Option<Self::Data>;
-    /// One write of `source->context.hotkey_data`.
-    fn set_hotkey_data(&mut self, source: Self::Source, data: Self::Data);
+    /// Stores `data` in `source->context.hotkey_data` and returns the data
+    /// it replaces, both under the hotkey mutex, which the readers of that
+    /// field on other threads hold (#8421).
+    fn swap_hotkey_data(&mut self, source: Self::Source, data: Self::Data) -> Self::Data;
     /// `obs_data_release(data)`.
     fn data_release(&mut self, data: Self::Data);
     /// `obs_data_set_int(data, name, value)`.
@@ -182,9 +184,9 @@ pub fn save_source<H: Host>(host: &mut H, source: H::Source) -> H::Data {
 
     host.source_save(source);
     if let Some(hotkeys) = host.hotkeys_save(source) {
-        // The data read before the callbacks is the one released.
-        host.data_release(hotkey_data);
-        host.set_hotkey_data(source, hotkeys);
+        // The data released is the one the swap replaced (#8421).
+        let old = host.swap_hotkey_data(source, hotkeys);
+        host.data_release(old);
         hotkey_data = hotkeys;
     }
 

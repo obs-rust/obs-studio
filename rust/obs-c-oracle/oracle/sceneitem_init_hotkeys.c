@@ -9,9 +9,11 @@
  * and descriptions, which callbacks, which data); the export goes through
  * the production adapter (libobs/obs-sceneitem-init-hotkeys-fields.c.h,
  * compiled here). Each call is logged in order; after the call the item's
- * pair, the whole map and every array's references are logged. Planted
- * mutants of the original run through the same probe. No intentional
- * differences. */
+ * pair, the whole map and every array's references are logged. The hotkey
+ * mutex and the reference on the hotkey data (#8421) go through recording
+ * stand-ins too, and the data's references are logged after the call.
+ * Planted mutants of the original run through the same probe. No
+ * intentional differences. */
 #define _NO_CRT_STDIO_INLINE
 #include "libobs/build/libobs.pch.h"
 #include <stdarg.h>
@@ -47,6 +49,7 @@ struct sihk_world {
 	char data_tag;
 	char arrays[SIHK_KEYS];
 	int refs[SIHK_KEYS];
+	int data_refs;
 	char keys[SIHK_KEYS][SIHK_KEY_MAX];
 	int values[SIHK_KEYS];
 	unsigned key_count;
@@ -165,6 +168,30 @@ static void rec_array_release(obs_data_array_t *array)
 		current->refs[value - 1]--;
 }
 
+static void rec_hotkeys_lock(void)
+{
+	trace("lock;");
+}
+
+static void rec_hotkeys_unlock(void)
+{
+	trace("unlock;");
+}
+
+static void rec_data_addref(obs_data_t *data)
+{
+	trace("addref(%d);", data_index(data));
+	if (data_index(data) == 1)
+		current->data_refs++;
+}
+
+static void rec_data_release(obs_data_t *data)
+{
+	trace("drop(%d);", data_index(data));
+	if (data_index(data) == 1)
+		current->data_refs--;
+}
+
 static bool sihk_show(void *data, obs_hotkey_pair_id id, obs_hotkey_t *hotkey, bool pressed)
 {
 	(void)data;
@@ -195,6 +222,10 @@ static obs_hotkey_pair_id rec_register(obs_source_t *source, const char *name0, 
 #define obs_data_get_array rec_get_array
 #define obs_data_set_array rec_set_array
 #define obs_data_array_release rec_array_release
+#define obs_data_addref rec_data_addref
+#define obs_data_release rec_data_release
+#define obs_hotkeys_mutex_lock rec_hotkeys_lock
+#define obs_hotkeys_mutex_unlock rec_hotkeys_unlock
 #define obs_hotkey_pair_register_source rec_register
 #define obs_sceneitem_hotkey_show sihk_show
 #define obs_sceneitem_hotkey_hide sihk_hide
@@ -239,6 +270,8 @@ enum mutant {
 	M_LEGACY_BY_ID,
 	M_EMPTY_NAME_FOR_NULL,
 	M_HIDE_MIGRATION_FIRST,
+	M_NO_DATA_REF,
+	M_RELEASE_DATA_BEFORE_MIGRATION,
 	M_COUNT,
 };
 
@@ -260,7 +293,13 @@ static void migrate(obs_data_t *hotkey_data, const char *legacy, const char *tar
 
 static void mutant_entry(obs_scene_t *scene, obs_sceneitem_t *item, const char *name)
 {
+	if (!MUT(M_NO_DATA_REF))
+		obs_hotkeys_mutex_lock();
 	obs_data_t *hotkey_data = scene->source->context.hotkey_data;
+	if (!MUT(M_NO_DATA_REF)) {
+		obs_data_addref(hotkey_data);
+		obs_hotkeys_mutex_unlock();
+	}
 
 	struct dstr show = {0};
 	struct dstr hide = {0};
@@ -300,11 +339,15 @@ static void mutant_entry(obs_scene_t *scene, obs_sceneitem_t *item, const char *
 						       hide_desc.array, obs_sceneitem_hotkey_show,
 						       obs_sceneitem_hotkey_hide, item, item);
 
+	if (MUT(M_RELEASE_DATA_BEFORE_MIGRATION))
+		obs_data_release(hotkey_data);
 	if (MUT(M_HIDE_MIGRATION_FIRST))
 		migrate(hotkey_data, legacy_hide.array, hide.array, true);
 	migrate(hotkey_data, legacy.array, MUT(M_SHOW_MIGRATES_TO_HIDE) ? hide.array : show.array, !MUT(M_NO_RELEASE));
 	if (!MUT(M_NO_HIDE_MIGRATION) && !MUT(M_HIDE_MIGRATION_FIRST))
 		migrate(hotkey_data, legacy_hide.array, hide.array, true);
+	if (!MUT(M_NO_DATA_REF) && !MUT(M_RELEASE_DATA_BEFORE_MIGRATION))
+		obs_data_release(hotkey_data);
 
 	if (!MUT(M_REGISTER_BEFORE_MIGRATION)) {
 		if (MUT(M_SWAPPED_DESCRIPTIONS))
@@ -338,6 +381,10 @@ static void mutant_entry(obs_scene_t *scene, obs_sceneitem_t *item, const char *
 #undef obs_sceneitem_hotkey_hide
 #undef obs_sceneitem_hotkey_show
 #undef obs_hotkey_pair_register_source
+#undef obs_hotkeys_mutex_unlock
+#undef obs_hotkeys_mutex_lock
+#undef obs_data_release
+#undef obs_data_addref
 #undef obs_data_array_release
 #undef obs_data_set_array
 #undef obs_data_get_array
@@ -409,6 +456,7 @@ static unsigned run(char *out, init_fn init, const struct sihk_script *script, c
 		trace("map[%s]=%d;", w->keys[i], w->values[i]);
 	for (unsigned i = 0; i < SIHK_KEYS; i++)
 		trace("refs%u=%d;", i + 1, w->refs[i]);
+	trace("data_refs=%d;", w->data_refs);
 
 	unsigned result = w->overflow ? 2u : 0u;
 	bfree(w->core.hotkeys.sceneitem_show);

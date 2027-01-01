@@ -155,10 +155,17 @@ obs_data_t *obs_source_save_hotkeys(obs_source_t *source)
 	return obs_hotkeys_save_source(source);
 }
 
-void obs_source_save_set_hotkey_data(obs_source_t *source, obs_data_t *data);
-void obs_source_save_set_hotkey_data(obs_source_t *source, obs_data_t *data)
+/* Stores the saved bindings and returns the data they replace, under the
+ * hotkey mutex: obs_hotkey_register_internal() and init_hotkeys() read the
+ * source's hotkey data under it on other threads (#8421). */
+obs_data_t *obs_source_save_swap_hotkey_data(obs_source_t *source, obs_data_t *data);
+obs_data_t *obs_source_save_swap_hotkey_data(obs_source_t *source, obs_data_t *data)
 {
+	obs_hotkeys_mutex_lock();
+	obs_data_t *old = source->context.hotkey_data;
 	source->context.hotkey_data = data;
+	obs_hotkeys_mutex_unlock();
+	return old;
 }
 
 void obs_source_save_data_release(obs_data_t *data);

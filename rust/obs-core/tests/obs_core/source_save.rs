@@ -45,6 +45,8 @@ struct Src {
     di_order: i32,
     canvas: Option<u32>,
     hotkeys: Option<u32>,
+    /// Hotkey data the source's save callback stores in the field.
+    saved_hotkey_data: Option<u32>,
     transition: bool,
     filters: Vec<usize>,
     dying: bool,
@@ -212,14 +214,17 @@ impl Host for Model {
     }
     fn source_save(&mut self, s: usize) {
         self.ev(format!("source_save {}", self.src_name(s)));
+        if let Some(data) = self.sources[s].saved_hotkey_data {
+            self.sources[s].hotkey_data = data;
+        }
     }
     fn hotkeys_save(&mut self, s: usize) -> Option<u32> {
         self.ev(format!("hotkeys_save {}", self.src_name(s)));
         self.sources[s].hotkeys
     }
-    fn set_hotkey_data(&mut self, s: usize, data: u32) {
-        self.ev(format!("set_hotkey_data {} {data}", self.src_name(s)));
-        self.sources[s].hotkey_data = data;
+    fn swap_hotkey_data(&mut self, s: usize, data: u32) -> u32 {
+        self.ev(format!("swap_hotkey_data {} {data}", self.src_name(s)));
+        core::mem::replace(&mut self.sources[s].hotkey_data, data)
     }
     fn data_release(&mut self, data: u32) {
         self.ev(format!("data_release {data}"));
@@ -441,8 +446,27 @@ fn new_hotkey_data_replaces_the_one_read_before_the_callbacks() {
     let at = m.log.iter().position(|e| e == "hotkeys_save a").unwrap();
     assert_eq!(
         m.log[at + 1..at + 3],
-        ["data_release 12", "set_hotkey_data a 77"]
+        ["swap_hotkey_data a 77", "data_release 12"]
     );
+    assert_eq!(m.sources[0].hotkey_data, 77);
+    assert_eq!(m.value(data, "hotkeys"), Some(Val::Obj(77)));
+}
+
+/// #8421: the data released is the one the swap took out of the field, not
+/// the one read before the callbacks.
+#[test]
+fn new_hotkey_data_releases_the_data_it_replaces() {
+    let mut a = src("a", 10);
+    a.hotkeys = Some(77);
+    a.saved_hotkey_data = Some(55);
+    let mut m = Model::new(vec![a]);
+    let data = save_source(&mut m, 0);
+    let at = m.log.iter().position(|e| e == "hotkeys_save a").unwrap();
+    assert_eq!(
+        m.log[at + 1..at + 3],
+        ["swap_hotkey_data a 77", "data_release 55"]
+    );
+    assert!(!m.log.iter().any(|e| e == "data_release 12"));
     assert_eq!(m.sources[0].hotkey_data, 77);
     assert_eq!(m.value(data, "hotkeys"), Some(Val::Obj(77)));
 }
@@ -451,7 +475,7 @@ fn new_hotkey_data_replaces_the_one_read_before_the_callbacks() {
 fn no_hotkey_data_leaves_the_source_alone() {
     let mut m = Model::new(vec![src("a", 10)]);
     save_source(&mut m, 0);
-    assert!(!m.log.iter().any(|e| e.starts_with("set_hotkey_data")));
+    assert!(!m.log.iter().any(|e| e.starts_with("swap_hotkey_data")));
     assert!(!m.log.iter().any(|e| e == "data_release 12"));
     assert_eq!(m.sources[0].hotkey_data, 12);
 }
