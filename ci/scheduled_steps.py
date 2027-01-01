@@ -139,13 +139,54 @@ def check_nightly_runs() -> int:
     return 0
 
 
+def gh_api(path: str, jq: str) -> str:
+    argv = ('gh', 'api', path, '--jq', jq)
+    announce(argv)
+    done = subprocess.run(argv, capture_output=True, text=True, check=False)
+    announce(argv, done)
+    if done.returncode != 0:
+        sys.stderr.write(done.stderr)
+        return ''
+    return done.stdout.strip()
+
+
+def last_green_nightly(repo: str) -> str:
+    """The commit of the newest green scheduled run that ran the build.
+
+    The six-hourly ci-health runs share the workflow and succeed with every
+    nightly job skipped, so a run counts only when a build job succeeded.
+    """
+    runs = gh_api(
+        f'repos/{repo}/actions/workflows/scheduled.yaml/runs?event=schedule&status=success&per_page=40',
+        '.workflow_runs[] | "\\(.id) \\(.head_sha)"',
+    )
+    for line in runs.splitlines():
+        run_id, sha = line.split()
+        built = gh_api(
+            f'repos/{repo}/actions/runs/{run_id}/jobs?per_page=100',
+            'any(.jobs[]; (.name | startswith("Build 🧱 / ")) and .conclusion == "success")',
+        )
+        if built == 'true':
+            return sha
+    return ''
+
+
+def commit_range() -> str:
+    """The suspects: every commit since the last green nightly, if it is known."""
+    repo, sha = os.environ.get('GH_REPO', ''), os.environ.get('SHA', '')
+    last = last_green_nightly(repo) if repo and sha else ''
+    if not last:
+        return ''
+    return f'\n\nCommits since the last green nightly: https://github.com/{repo}/compare/{last}...{sha}'
+
+
 def report_nightly_failure() -> int:
     """Comment on the open nightly failure issue, or open it."""
 
     body = BODY.format(
         sha=os.environ.get('SHA', ''),
         url=os.environ.get('RUN_URL', ''),
-    )
+    ) + commit_range()
     announce(ISSUE_LIST)
     listed = subprocess.run(ISSUE_LIST, capture_output=True, text=True, check=False)
     announce(ISSUE_LIST, listed)
