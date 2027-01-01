@@ -155,6 +155,7 @@
 #include "libobs/obs-service-state-adapter.c.h"
 #include "libobs/obs-service.c.h"
 #include "libobs/obs-video-active-states-fields.c.h"
+#include "libobs/obs-video-gpu-encode-pool.c.h"
 #include "libobs/obs-video-gpu-encode.c.h"
 #include "libobs/obs-video-graphics-tasks.c.h"
 #include "libobs/obs-video-mix-reuse-fields.c.h"
