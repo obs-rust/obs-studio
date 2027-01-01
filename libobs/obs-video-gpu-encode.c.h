@@ -48,14 +48,6 @@ struct gpu_encode_output_ref {
 	bool non_interleaved;
 };
 
-struct gpu_encode_frame_sync {
-	pthread_mutex_t mutex;
-	pthread_cond_t cond;
-	bool *encode_done;
-	size_t waiters;
-	bool active;
-};
-
 /* The key an encoder hands on, never its own lock key: an encoder that leaves
  * the lock key in place has discarded its input. The two would both be 0 for
  * the only encoder of a repeated frame. */
@@ -65,7 +57,7 @@ static uint64_t gpu_encode_next_key(size_t lock_count, size_t num_encoders, uint
 	return next_key != lock_key ? next_key : lock_key + 1;
 }
 
-static void gpu_encode_run_job(struct gpu_encode_job *job, struct gpu_encode_frame_sync *sync, size_t job_index)
+static void gpu_encode_run_job(struct gpu_encode_job *job, struct gpu_encode_sync *sync, size_t job_index)
 {
 	obs_encoder_t *encoder = job->encoder;
 	uint64_t next_key = job->expected_next_key;
@@ -99,19 +91,14 @@ static void gpu_encode_run_job(struct gpu_encode_job *job, struct gpu_encode_fra
 	 * call is an older frame's. */
 	const bool discarded = success && next_key == job->lock_key;
 
-	/* On keyed-mutex hosts (shared handle valid), if an encoder returns
-	 * without advancing the keyed mutex while a downstream encoder waits on
-	 * expected_next_key (= lock_key + 1), wait for predecessors to finish
-	 * their encode calls and advance the keyed mutex so downstream encoders
-	 * cannot deadlock. */
-	if (sync && sync->active) {
+	/* On keyed-mutex hosts (shared handle valid, sync given), if an encoder
+	 * returns without advancing the keyed mutex while a downstream encoder
+	 * waits on expected_next_key (= lock_key + 1), wait for predecessors to
+	 * finish their encode calls and advance the keyed mutex so downstream
+	 * encoders cannot deadlock. */
+	if (sync) {
 		if (next_key != job->expected_next_key && job->has_successor) {
-			pthread_mutex_lock(&sync->mutex);
-			sync->waiters++;
-			while (job_index > 0 && !sync->encode_done[job_index - 1])
-				pthread_cond_wait(&sync->cond, &sync->mutex);
-			sync->waiters--;
-			pthread_mutex_unlock(&sync->mutex);
+			obs_gpu_encode_sync_wait_predecessor(sync, job_index);
 
 			struct obs_tex_frame advance = job->tf;
 			advance.lock_key = job->lock_key;
@@ -122,11 +109,7 @@ static void gpu_encode_run_job(struct gpu_encode_job *job, struct gpu_encode_fra
 			next_key = job->expected_next_key;
 		}
 
-		pthread_mutex_lock(&sync->mutex);
-		sync->encode_done[job_index] = true;
-		if (sync->waiters > 0)
-			pthread_cond_broadcast(&sync->cond);
-		pthread_mutex_unlock(&sync->mutex);
+		obs_gpu_encode_sync_done(sync, job_index);
 	}
 
 	job->actual_next_key = next_key;
@@ -166,10 +149,11 @@ static void gpu_encode_run_job(struct gpu_encode_job *job, struct gpu_encode_fra
 	}
 }
 
-/* A frame's jobs and the sync of their keyed mutex, for the pool. */
+/* A frame's jobs and the sync of their keyed mutex (NULL without a shared
+ * handle), for the pool. */
 struct gpu_encode_frame_jobs {
 	struct gpu_encode_job *jobs;
-	struct gpu_encode_frame_sync *sync;
+	struct gpu_encode_sync *sync;
 };
 
 static void gpu_encode_pool_job(void *param, size_t index)
@@ -229,24 +213,14 @@ static void *gpu_encode_thread(void *data)
 	DARRAY(obs_encoder_t *) encoders;
 	DARRAY(struct gpu_encode_job) jobs;
 	DARRAY(struct gpu_encode_output_ref) output_refs;
-	DARRAY(bool) encode_done;
 	struct gpu_encode_pool *pool = obs_gpu_encode_pool_create();
-	struct gpu_encode_frame_sync sync = {0};
-	bool sync_initialized = false;
+	struct gpu_encode_sync *sync = obs_gpu_encode_sync_create();
+	const bool sync_initialized = sync != NULL;
 	int wait_frames = NUM_ENCODE_TEXTURE_FRAMES_TO_WAIT;
 
 	da_init(encoders);
 	da_init(jobs);
 	da_init(output_refs);
-	da_init(encode_done);
-
-	if (pthread_mutex_init(&sync.mutex, NULL) == 0) {
-		if (pthread_cond_init(&sync.cond, NULL) == 0) {
-			sync_initialized = true;
-		} else {
-			pthread_mutex_destroy(&sync.mutex);
-		}
-	}
 
 	os_set_thread_name("obs gpu encode thread");
 	const char *gpu_encode_thread_name = profile_store_name(
@@ -396,17 +370,12 @@ static void *gpu_encode_thread(void *data)
 					    obs_gpu_encode_pool_ensure(pool, jobs.num - 1);
 
 			if (can_parallel) {
-				sync.active = (tf.handle != gpu_encode_invalid_handle);
-				if (sync.active) {
-					da_resize(encode_done, jobs.num);
-					memset(encode_done.array, 0, jobs.num * sizeof(bool));
-					sync.encode_done = encode_done.array;
-					sync.waiters = 0;
-				} else {
-					sync.encode_done = NULL;
-				}
+				const bool sync_active = (tf.handle != gpu_encode_invalid_handle);
+				if (sync_active)
+					obs_gpu_encode_sync_begin(sync, jobs.num);
 
-				struct gpu_encode_frame_jobs frame = {.jobs = jobs.array, .sync = &sync};
+				struct gpu_encode_frame_jobs frame = {.jobs = jobs.array,
+								      .sync = sync_active ? sync : NULL};
 				obs_gpu_encode_pool_run(pool, jobs.num, gpu_encode_pool_job, &frame);
 
 				for (size_t j = 0; j < jobs.num; j++) {
@@ -477,11 +446,7 @@ static void *gpu_encode_thread(void *data)
 	}
 
 	obs_gpu_encode_pool_destroy(pool);
-	if (sync_initialized) {
-		pthread_cond_destroy(&sync.cond);
-		pthread_mutex_destroy(&sync.mutex);
-	}
-	da_free(encode_done);
+	obs_gpu_encode_sync_destroy(sync);
 	da_free(output_refs);
 	da_free(jobs);
 	da_free(encoders);

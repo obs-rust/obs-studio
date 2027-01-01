@@ -1,0 +1,8 @@
+# obs-video-gpu-encode-sync.c.h: the GPU encode thread's parallel jobs hand
+# the keyed mutex on through them inside libobs; declared in obs-internal.h
+# without EXPORT, so the shims stay hidden (#7707).
+obs_gpu_encode_sync_create
+obs_gpu_encode_sync_begin
+obs_gpu_encode_sync_wait_predecessor
+obs_gpu_encode_sync_done
+obs_gpu_encode_sync_destroy
