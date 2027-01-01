@@ -33,7 +33,7 @@ use proptest::prelude::*;
 unsafe extern "C" {
     fn obs_encoder_interleave_info_timebase_num(encoder: *const c_void) -> u32;
     fn obs_encoder_interleave_info_timebase_den(encoder: *const c_void) -> u32;
-    fn obs_encoder_interleave_info_framesize(encoder: *const c_void) -> usize;
+    fn oracle_encoder_interleave_info_framesize(encoder: *const c_void) -> usize;
     fn obs_encoder_interleave_info_group(encoder: *const c_void) -> *mut c_void;
 }
 
@@ -263,7 +263,7 @@ unsafe extern "C" fn unbroken(encoder: *const c_void) -> EiInfo {
     unsafe {
         let timebase_num = obs_encoder_interleave_info_timebase_num(encoder);
         let timebase_den = obs_encoder_interleave_info_timebase_den(encoder);
-        let framesize = obs_encoder_interleave_info_framesize(encoder);
+        let framesize = oracle_encoder_interleave_info_framesize(encoder);
         let group = obs_encoder_interleave_info_group(encoder);
         EiInfo {
             timebase_num,
@@ -280,7 +280,7 @@ unsafe extern "C" fn swapped(encoder: *const c_void) -> EiInfo {
     unsafe {
         let timebase_den = obs_encoder_interleave_info_timebase_num(encoder);
         let timebase_num = obs_encoder_interleave_info_timebase_den(encoder);
-        let framesize = obs_encoder_interleave_info_framesize(encoder);
+        let framesize = oracle_encoder_interleave_info_framesize(encoder);
         let group = obs_encoder_interleave_info_group(encoder);
         EiInfo {
             timebase_num,
@@ -295,7 +295,7 @@ unsafe extern "C" fn swapped(encoder: *const c_void) -> EiInfo {
 unsafe extern "C" fn reversed(encoder: *const c_void) -> EiInfo {
     // SAFETY: as in `unbroken`.
     unsafe {
-        let framesize = obs_encoder_interleave_info_framesize(encoder);
+        let framesize = oracle_encoder_interleave_info_framesize(encoder);
         let timebase_num = obs_encoder_interleave_info_timebase_num(encoder);
         let timebase_den = obs_encoder_interleave_info_timebase_den(encoder);
         let group = obs_encoder_interleave_info_group(encoder);
@@ -314,7 +314,7 @@ unsafe extern "C" fn missing_read(encoder: *const c_void) -> EiInfo {
     unsafe {
         let timebase_num = obs_encoder_interleave_info_timebase_num(encoder);
         let timebase_den = obs_encoder_interleave_info_timebase_den(encoder);
-        let framesize = obs_encoder_interleave_info_framesize(encoder);
+        let framesize = oracle_encoder_interleave_info_framesize(encoder);
         EiInfo {
             timebase_num,
             timebase_den,
@@ -330,7 +330,7 @@ unsafe extern "C" fn masked_num(encoder: *const c_void) -> EiInfo {
     unsafe {
         let timebase_num = obs_encoder_interleave_info_timebase_num(encoder) & 0xffff;
         let timebase_den = obs_encoder_interleave_info_timebase_den(encoder);
-        let framesize = obs_encoder_interleave_info_framesize(encoder);
+        let framesize = oracle_encoder_interleave_info_framesize(encoder);
         let group = obs_encoder_interleave_info_group(encoder);
         EiInfo {
             timebase_num,
@@ -347,7 +347,7 @@ unsafe extern "C" fn clamped_framesize(encoder: *const c_void) -> EiInfo {
     unsafe {
         let timebase_num = obs_encoder_interleave_info_timebase_num(encoder);
         let timebase_den = obs_encoder_interleave_info_timebase_den(encoder);
-        let framesize = obs_encoder_interleave_info_framesize(encoder).min(0xffff);
+        let framesize = oracle_encoder_interleave_info_framesize(encoder).min(0xffff);
         let group = obs_encoder_interleave_info_group(encoder);
         EiInfo {
             timebase_num,

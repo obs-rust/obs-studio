@@ -111,6 +111,7 @@ mod display_size;
 mod display_size_parity;
 mod display_state;
 mod display_state_parity;
+mod encoder_audio_format;
 mod encoder_callbacks;
 mod encoder_frames;
 mod encoder_group;

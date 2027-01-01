@@ -33,8 +33,8 @@ unsafe extern "C" {
 }
 #[test]
 fn real_header_layout() {
-    let mut layout = [0; 12];
-    // SAFETY: the oracle writes exactly twelve size_t values.
+    let mut layout = [0; 10];
+    // SAFETY: the oracle writes exactly ten size_t values.
     unsafe { oracle_encoder_audio_layout(layout.as_mut_ptr()) };
     assert_eq!(
         layout,
@@ -43,8 +43,6 @@ fn real_header_layout() {
             align_of::<AudioFields>(),
             offset_of!(AudioFields, kind),
             offset_of!(AudioFields, media),
-            offset_of!(AudioFields, rate),
-            offset_of!(AudioFields, frame_size),
             offset_of!(AudioFields, mixer_index),
             offset_of!(AudioFields, name),
             size_of::<c_int>(),

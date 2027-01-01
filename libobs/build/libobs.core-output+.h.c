@@ -7,6 +7,7 @@
 #include "libobs/obs-encoder-align-frame-rate-divisor-callback.c.h"
 #include "libobs/obs-encoder-align-frame-rate-divisor-fields.c.h"
 #include "libobs/obs-encoder-audio-buffers-fields.c.h"
+#include "libobs/obs-encoder-audio-format-fields.c.h"
 #include "libobs/obs-encoder-audio-getters-fields.c.h"
 #include "libobs/obs-encoder-callbacks-fields.c.h"
 #include "libobs/obs-encoder-configuration-fields.c.h"

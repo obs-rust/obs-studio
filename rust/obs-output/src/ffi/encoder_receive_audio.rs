@@ -12,6 +12,7 @@ use crate::encoder_receive_audio::{
 };
 use core::ffi::c_void;
 use core::ptr::{self, NonNull};
+use obs_core::ffi::encoder_audio_format::EncoderAudioFormat;
 use obs_core::ffi::encoder_frames::EncoderFrames;
 use obs_core::ffi::encoder_timing::{EncoderTiming, PairedTiming};
 use obs_util::ffi::darray::bfree;
@@ -74,19 +75,14 @@ unsafe extern "C" {
     fn obs_encoder_receive_audio_copy_packet(audio: *mut AudioData, input: *const AudioData);
     fn obs_encoder_receive_audio_timestamp(audio: *const AudioData) -> u64;
     fn obs_encoder_receive_audio_frames(audio: *const AudioData) -> u32;
-    fn obs_encoder_receive_audio_planes(encoder: *const Encoder) -> usize;
-    fn obs_encoder_receive_audio_samplerate(encoder: *const Encoder) -> u32;
     fn obs_encoder_receive_audio_pause_check(
         encoder: *mut Encoder,
         audio: *mut AudioData,
         samplerate: u32,
     ) -> bool;
-    fn obs_encoder_receive_audio_blocksize(encoder: *const Encoder) -> usize;
     fn obs_encoder_receive_audio_paired_get(paired: *mut c_void) -> *mut Encoder;
     fn obs_encoder_receive_audio_paired_release(paired: *mut Encoder);
-    fn obs_encoder_receive_audio_framesize_bytes(encoder: *const Encoder) -> usize;
     fn obs_encoder_receive_audio_frame_zero(enc_frame: *mut EncoderFrame);
-    fn obs_encoder_receive_audio_framesize(encoder: *const Encoder) -> usize;
     fn obs_encoder_receive_audio_frame_set(enc_frame: *mut EncoderFrame, frames: u32, pts: i64);
     fn obs_encoder_receive_audio_encode(
         encoder: *mut Encoder,
@@ -97,6 +93,8 @@ unsafe extern "C" {
 struct Live {
     encoder: *mut Encoder,
     input: *const AudioData,
+    /// What the setup stored, which stays while the encoder is connected.
+    format: EncoderAudioFormat,
     /// The call's copy of the packet.
     audio: AudioData,
     /// The buffered audio `start_from_buffer()` took out of the deques.
@@ -155,15 +153,13 @@ impl ReceiveAudio for Live {
         self.timing().mark_first_received();
     }
     fn planes(&mut self) -> usize {
-        // SAFETY: see the impl.
-        unsafe { obs_encoder_receive_audio_planes(self.encoder) }
+        self.format.planes()
     }
     fn input_free(&mut self, plane: usize) {
         self.frames_state().free_input(plane);
     }
     fn samplerate(&mut self) -> u32 {
-        // SAFETY: see the impl.
-        unsafe { obs_encoder_receive_audio_samplerate(self.encoder) }
+        self.format.sample_rate()
     }
     fn pause_check(&mut self, samplerate: u32) -> bool {
         // SAFETY: see the impl; the copy is this frame's.
@@ -176,8 +172,7 @@ impl ReceiveAudio for Live {
         unsafe { obs_encoder_receive_audio_buffer_profile_start() }
     }
     fn blocksize(&mut self) -> usize {
-        // SAFETY: see the impl.
-        unsafe { obs_encoder_receive_audio_blocksize(self.encoder) }
+        self.format.block_size()
     }
     fn paired_count(&mut self) -> usize {
         self.timing().paired_count()
@@ -244,8 +239,7 @@ impl ReceiveAudio for Live {
         unsafe { obs_encoder_receive_audio_buffer_profile_end() }
     }
     fn framesize_bytes(&mut self) -> usize {
-        // SAFETY: see the impl.
-        unsafe { obs_encoder_receive_audio_framesize_bytes(self.encoder) }
+        self.format.frame_bytes()
     }
     fn frame_zero(&mut self) {
         // SAFETY: the encode frame is this frame's.
@@ -262,8 +256,7 @@ impl ReceiveAudio for Live {
         self.enc_frame.linesize[plane] = low_u32(self.framesize_bytes());
     }
     fn framesize(&mut self) -> usize {
-        // SAFETY: see the impl.
-        unsafe { obs_encoder_receive_audio_framesize(self.encoder) }
+        self.format.frame_size()
     }
     fn cur_pts(&mut self) -> i64 {
         self.frames_state().pts()
@@ -298,6 +291,8 @@ pub(crate) unsafe fn receive_audio_sync(encoder: *mut c_void, input: *const Audi
     core_receive_audio(&mut Live {
         encoder,
         input,
+        // SAFETY: the caller's live, connected encoder, never NULL.
+        format: unsafe { EncoderAudioFormat::of(NonNull::new_unchecked(encoder)) },
         audio: AudioData::default(),
         taken: AudioData::default(),
         enc_frame: EncoderFrame::default(),
