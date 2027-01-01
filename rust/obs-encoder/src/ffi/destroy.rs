@@ -1,16 +1,16 @@
 //! `obs_encoder_destroy()` (hidden, #6271) over the live adapter
-//! `libobs/obs-encoder-destroy-fields.c.h`, which keeps the outputs mutex,
-//! each output's removal, the "destroyed" line, the group, the audio
-//! buffers, the plugin's destroy and every free in C.
+//! `libobs/obs-encoder-destroy-fields.c.h`, which keeps each output's
+//! removal, the "destroyed" line, the group, the audio buffers, the plugin's
+//! destroy and every free in C. The output list goes through its owner
+//! ([`EncoderOutputs`], #7706), whose guard is the outputs mutex.
 use crate::destroy::{Encoder, destroy};
 use ::core::ffi::c_void;
+use ::core::ptr::NonNull;
+use obs_core::ffi::encoder_outputs::EncoderOutputs;
 
 unsafe extern "C" {
-    fn obs_encoder_destroy_entry_lock_outputs(encoder: *mut c_void);
-    fn obs_encoder_destroy_entry_output_count(encoder: *const c_void) -> usize;
-    fn obs_encoder_destroy_entry_remove_from_output(encoder: *mut c_void, idx: usize);
+    fn obs_encoder_destroy_entry_remove_from_output(encoder: *mut c_void, output: *mut c_void);
     fn obs_encoder_destroy_entry_free_outputs(encoder: *mut c_void);
-    fn obs_encoder_destroy_entry_unlock_outputs(encoder: *mut c_void);
     fn obs_encoder_destroy_entry_log_destroyed(encoder: *const c_void);
     fn obs_encoder_destroy_entry_leave_group(encoder: *mut c_void);
     fn obs_encoder_destroy_entry_free_audio_buffers(encoder: *mut c_void);
@@ -33,7 +33,11 @@ unsafe extern "C" {
 /// The caller's encoder. Every entry but [`Encoder::is_null`] runs only
 /// after it found the encoder not NULL, and none after
 /// [`Encoder::free_encoder`], which the core calls last.
-struct Live(*mut c_void);
+struct Live {
+    encoder: *mut c_void,
+    /// The output list, while the core holds its mutex.
+    outputs: Option<EncoderOutputs>,
+}
 
 // SAFETY (every method below but `is_null`): the core asked `is_null()`
 // first and stops on NULL, so the pointer is the caller's live encoder,
@@ -42,98 +46,100 @@ struct Live(*mut c_void);
 // outputs mutex, which it holds from `lock_outputs()` to `unlock_outputs()`.
 impl Encoder for Live {
     fn is_null(&mut self) -> bool {
-        self.0.is_null()
+        self.encoder.is_null()
     }
     fn lock_outputs(&mut self) {
-        // SAFETY: see the impl.
-        unsafe { obs_encoder_destroy_entry_lock_outputs(self.0) }
+        // SAFETY: see the impl; unlock_outputs() drops the value before the
+        // encoder is freed.
+        self.outputs =
+            NonNull::new(self.encoder).map(|encoder| unsafe { EncoderOutputs::lock(encoder) });
     }
     fn output_count(&mut self) -> usize {
-        // SAFETY: see the impl.
-        unsafe { obs_encoder_destroy_entry_output_count(self.0) }
+        self.outputs.as_ref().map_or(0, EncoderOutputs::len)
     }
     fn remove_from_output(&mut self, idx: usize) {
-        // SAFETY: see the impl; idx is below output_count().
-        unsafe { obs_encoder_destroy_entry_remove_from_output(self.0, idx) }
+        if let Some(output) = self.outputs.as_ref().and_then(|outputs| outputs.get(idx)) {
+            // SAFETY: see the impl; the encoder lists the output, so it is live.
+            unsafe { obs_encoder_destroy_entry_remove_from_output(self.encoder, output.as_ptr()) }
+        }
     }
     fn free_outputs(&mut self) {
         // SAFETY: see the impl.
-        unsafe { obs_encoder_destroy_entry_free_outputs(self.0) }
+        unsafe { obs_encoder_destroy_entry_free_outputs(self.encoder) }
     }
     fn unlock_outputs(&mut self) {
-        // SAFETY: see the impl; lock_outputs() took the mutex.
-        unsafe { obs_encoder_destroy_entry_unlock_outputs(self.0) }
+        self.outputs = None;
     }
     fn log_destroyed(&mut self) {
         // SAFETY: see the impl.
-        unsafe { obs_encoder_destroy_entry_log_destroyed(self.0) }
+        unsafe { obs_encoder_destroy_entry_log_destroyed(self.encoder) }
     }
     fn leave_group(&mut self) {
         // SAFETY: see the impl.
-        unsafe { obs_encoder_destroy_entry_leave_group(self.0) }
+        unsafe { obs_encoder_destroy_entry_leave_group(self.encoder) }
     }
     fn free_audio_buffers(&mut self) {
         // SAFETY: see the impl.
-        unsafe { obs_encoder_destroy_entry_free_audio_buffers(self.0) }
+        unsafe { obs_encoder_destroy_entry_free_audio_buffers(self.encoder) }
     }
     fn has_data(&mut self) -> bool {
         // SAFETY: see the impl.
-        unsafe { obs_encoder_destroy_entry_has_data(self.0) }
+        unsafe { obs_encoder_destroy_entry_has_data(self.encoder) }
     }
     fn plugin_destroy(&mut self) {
         // SAFETY: see the impl; has_data() found the plugin's data, so the
         // type is registered and has a destroy.
-        unsafe { obs_encoder_destroy_entry_plugin_destroy(self.0) }
+        unsafe { obs_encoder_destroy_entry_plugin_destroy(self.encoder) }
     }
     fn free_callbacks(&mut self) {
         // SAFETY: see the impl.
-        unsafe { obs_encoder_destroy_entry_free_callbacks(self.0) }
+        unsafe { obs_encoder_destroy_entry_free_callbacks(self.encoder) }
     }
     fn free_roi(&mut self) {
         // SAFETY: see the impl.
-        unsafe { obs_encoder_destroy_entry_free_roi(self.0) }
+        unsafe { obs_encoder_destroy_entry_free_roi(self.encoder) }
     }
     fn free_packet_times(&mut self) {
         // SAFETY: see the impl.
-        unsafe { obs_encoder_destroy_entry_free_packet_times(self.0) }
+        unsafe { obs_encoder_destroy_entry_free_packet_times(self.encoder) }
     }
     fn destroy_mutexes(&mut self) {
         // SAFETY: see the impl; the outputs mutex was unlocked and nothing
         // else holds the dying encoder's mutexes.
-        unsafe { obs_encoder_destroy_entry_destroy_mutexes(self.0) }
+        unsafe { obs_encoder_destroy_entry_destroy_mutexes(self.encoder) }
     }
     fn free_context(&mut self) {
         // SAFETY: see the impl.
-        unsafe { obs_encoder_destroy_entry_free_context(self.0) }
+        unsafe { obs_encoder_destroy_entry_free_context(self.encoder) }
     }
     fn owns_info_id(&mut self) -> bool {
         // SAFETY: see the impl.
-        unsafe { obs_encoder_destroy_entry_owns_info_id(self.0) }
+        unsafe { obs_encoder_destroy_entry_owns_info_id(self.encoder) }
     }
     fn free_info_id(&mut self) {
         // SAFETY: see the impl; the encoder owns the id.
-        unsafe { obs_encoder_destroy_entry_free_info_id(self.0) }
+        unsafe { obs_encoder_destroy_entry_free_info_id(self.encoder) }
     }
     fn has_last_error(&mut self) -> bool {
         // SAFETY: see the impl.
-        unsafe { obs_encoder_destroy_entry_has_last_error(self.0) }
+        unsafe { obs_encoder_destroy_entry_has_last_error(self.encoder) }
     }
     fn free_last_error(&mut self) {
         // SAFETY: see the impl.
-        unsafe { obs_encoder_destroy_entry_free_last_error(self.0) }
+        unsafe { obs_encoder_destroy_entry_free_last_error(self.encoder) }
     }
     fn has_fps_override(&mut self) -> bool {
         // SAFETY: see the impl.
-        unsafe { obs_encoder_destroy_entry_has_fps_override(self.0) }
+        unsafe { obs_encoder_destroy_entry_has_fps_override(self.encoder) }
     }
     fn free_fps_override(&mut self) {
         // SAFETY: see the impl; has_fps_override() found the override.
-        unsafe { obs_encoder_destroy_entry_free_fps_override(self.0) }
+        unsafe { obs_encoder_destroy_entry_free_fps_override(self.encoder) }
     }
     fn free_encoder(&mut self) {
         // SAFETY: see the impl; the core's last call, after which the
         // pointer is never used.
-        unsafe { obs_encoder_destroy_entry_free_encoder(self.0) }
+        unsafe { obs_encoder_destroy_entry_free_encoder(self.encoder) }
     }
 }
 
@@ -144,5 +150,8 @@ impl Encoder for Live {
 /// not used after the call, as the C requires.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn obs_encoder_destroy(encoder: *mut c_void) {
-    destroy(&mut Live(encoder));
+    destroy(&mut Live {
+        encoder,
+        outputs: None,
+    });
 }

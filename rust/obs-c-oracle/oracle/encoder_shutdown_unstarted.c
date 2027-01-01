@@ -13,7 +13,7 @@
  * gets the encoder's fields. Planted mutants of the original run through the
  * same probe. No intentional differences. */
 #define _NO_CRT_STDIO_INLINE
-#include "libobs/build/libobs.pch.h"
+#include "encoder_outputs_owner.h"
 #include <stdlib.h>
 
 #if defined(_MSC_VER)
@@ -169,6 +169,9 @@ void oracle_obs_encoder_shutdown_unstarted(obs_encoder_t *encoder);
 #include "libobs/obs-encoder-shutdown-unstarted.c.h"
 #undef obs_encoder_shutdown_unstarted
 
+/* The Rust owner of the output list locks through the same recorder. */
+static const struct oracle_encoder_outputs_hooks outputs_hooks = {NULL, su_unlock, su_trylock};
+
 /* Planted mutants of the original, each one change. */
 struct mutant_shape {
 	bool ignore_outputs_try;
@@ -256,7 +259,9 @@ static void run(struct su_log *log, shutdown_fn shutdown, const struct su_script
 	encoder->outputs.num = s->outputs < SU_OUTPUTS ? s->outputs : SU_OUTPUTS - 1;
 	encoder->outputs.capacity = SU_OUTPUTS;
 
+	oracle_encoder_outputs_set(&outputs_hooks);
 	shutdown(encoder);
+	oracle_encoder_outputs_set(NULL);
 
 	record(OP_FIELDS, NULL,
 	       (os_atomic_load_bool(&encoder->active) ? 100 : 0) + (int64_t)encoder->outputs.num * 10 +

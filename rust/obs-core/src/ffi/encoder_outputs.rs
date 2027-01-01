@@ -64,7 +64,12 @@ impl EncoderOutputs {
     /// not hold its `outputs_mutex`.
     #[must_use]
     pub unsafe fn lock(encoder: NonNull<c_void>) -> Self {
-        todo!()
+        // SAFETY: a live encoder whose mutex this thread does not hold.
+        unsafe { obs_encoder_outputs_lock(encoder.as_ptr()) };
+        Self {
+            encoder,
+            thread: PhantomData,
+        }
     }
 
     /// Takes `outputs_mutex` if nobody holds it, without waiting.
@@ -75,7 +80,14 @@ impl EncoderOutputs {
     /// # Safety
     /// As [`EncoderOutputs::lock`].
     pub unsafe fn try_lock(encoder: NonNull<c_void>) -> Result<Self, c_int> {
-        todo!()
+        // SAFETY: a live encoder whose mutex this thread does not hold.
+        match unsafe { obs_encoder_outputs_trylock(encoder.as_ptr()) } {
+            0 => Ok(Self {
+                encoder,
+                thread: PhantomData,
+            }),
+            error => Err(error),
+        }
     }
 
     #[inline]
@@ -87,7 +99,8 @@ impl EncoderOutputs {
     /// How many outputs there are.
     #[must_use]
     pub fn len(&self) -> usize {
-        todo!()
+        // SAFETY: see the impl.
+        unsafe { (*self.list()).num }
     }
 
     /// Whether no output uses the encoder.
@@ -99,17 +112,26 @@ impl EncoderOutputs {
     /// The output at `index`, `None` when there is none.
     #[must_use]
     pub fn get(&self, index: usize) -> Option<OutputPtr> {
-        todo!()
+        if index >= self.len() {
+            return None;
+        }
+        // SAFETY: see the impl; there is such an entry.
+        NonNull::new(unsafe { *(*self.list()).array.cast::<*mut c_void>().add(index) })
     }
 
     /// Adds an output at the end, also when it is in the list already.
     pub fn push(&mut self, output: OutputPtr) {
-        todo!()
+        let entry = output.as_ptr();
+        // SAFETY: see the impl; the pointer is copied.
+        unsafe { darray_push_back(ENTRY, self.list(), (&raw const entry).cast()) };
     }
 
     /// Removes the entry at `index` and keeps the order of the rest; nothing when
     /// there is none.
     pub fn remove(&mut self, index: usize) {
-        todo!()
+        if index < self.len() {
+            // SAFETY: see the impl; there is such an entry.
+            unsafe { darray_erase(ENTRY, self.list(), index) };
+        }
     }
 }

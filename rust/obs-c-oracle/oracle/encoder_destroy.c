@@ -21,7 +21,7 @@
  * freed: the stand-ins only record, and the probe frees its own
  * allocations. */
 #define _NO_CRT_STDIO_INLINE
-#include "libobs/build/libobs.pch.h"
+#include "encoder_outputs_owner.h"
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -255,6 +255,9 @@ void oracle_obs_encoder_destroy(obs_encoder_t *encoder);
 #include "libobs/obs-encoder-destroy.c.h"
 #undef obs_encoder_destroy
 
+/* The Rust owner of the output list locks through the same recorder. */
+static const struct oracle_encoder_outputs_hooks outputs_hooks = {ed_mutex_lock, ed_mutex_unlock, NULL};
+
 /* Planted mutants of the original, each one change. */
 struct mutant_shape {
 	bool null_runs;
@@ -429,7 +432,9 @@ static void run(struct ed_log *log, destroy_fn fn, const struct ed_script *s)
 	void *saved_param;
 	base_get_log_handler(&saved_handler, &saved_param);
 	base_set_log_handler(ed_log_handler, NULL);
+	oracle_encoder_outputs_set(&outputs_hooks);
 	fn(s->null ? NULL : encoder);
+	oracle_encoder_outputs_set(NULL);
 	base_set_log_handler(saved_handler, saved_param);
 
 	record(OP_STATE, state_bits(), 0);

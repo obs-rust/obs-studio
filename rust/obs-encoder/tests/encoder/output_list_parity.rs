@@ -83,6 +83,13 @@ fn original(ops: &[u8]) -> (String, String) {
 }
 
 #[test]
+fn an_entry_is_one_pointer() {
+    // SAFETY: a size of the real header.
+    let size = unsafe { oracle_encoder_outputs_entry_size() };
+    assert_eq!(size, size_of::<*mut c_void>());
+}
+
+#[test]
 fn original_matches_the_characterization() {
     // append_and_remove_exact_output
     assert_eq!(
