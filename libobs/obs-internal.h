@@ -770,6 +770,15 @@ extern void obs_gpu_encode_signal_busy(struct gpu_encode_signal *signal);
 extern void obs_gpu_encode_signal_idle(struct gpu_encode_signal *signal);
 extern void obs_gpu_encode_signal_wait_idle(struct gpu_encode_signal *signal);
 
+/* The thread of a mix's GPU encode loop (#7707). start() runs fn(param) on
+ * a new thread (its return value is dropped) and is NULL when no thread
+ * could be started; join() returns once fn has returned and frees the
+ * handle. NULL joins nothing. */
+struct gpu_encode_thread_handle;
+typedef void *(*gpu_encode_thread_fn)(void *param);
+extern struct gpu_encode_thread_handle *obs_gpu_encode_thread_start(gpu_encode_thread_fn fn, void *param);
+extern void obs_gpu_encode_thread_join(struct gpu_encode_thread_handle *thread);
+
 /* The outputs the GPU encode thread's parallel jobs deliver to (#7707). The
  * thread lists every output of every job's encoder, one ref each, then
  * obs_gpu_encode_mark_shared() sets `shares` on each ref whose output another
