@@ -197,6 +197,7 @@ LANES: dict[str, tuple[str, ...]] = {
         "ci/tier2_configure.py",
         "ci/tier2_kept_tree.py",
         "ci/tier2_matrix.py",
+        "ci/tier2_front_cache.py",
         "rust/obs-mcp/**",
         "rust/obs-studio-rust/**",
         "rust/obs-sys/**",
