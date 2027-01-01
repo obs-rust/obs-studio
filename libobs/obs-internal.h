@@ -3529,6 +3529,20 @@ struct obs_encoder_timing {
 };
 extern struct obs_encoder_timing obs_encoder_timing_of(obs_encoder_t *encoder);
 
+/* obs-encoder-video-request-fields.c.h: where an encoder's type and what video it
+ * asks for are, for their Rust owner only (obs-core,
+ * ffi/encoder_video_request.rs, #7706). */
+struct obs_encoder_video_request {
+	const enum obs_encoder_type *type;
+	uint32_t *scaled_width;
+	uint32_t *scaled_height;
+	enum obs_scale_type *gpu_scale_type;
+	enum video_format *preferred_format;
+	enum video_colorspace *preferred_space;
+	enum video_range_type *preferred_range;
+};
+extern struct obs_encoder_video_request obs_encoder_video_request_of(obs_encoder_t *encoder);
+
 /* obs-encoder-audio-format-fields.c.h: where an audio encoder's format is, for
  * its Rust owner only (obs-core, ffi/encoder_audio_format.rs, #7706). */
 struct obs_encoder_audio_format {
