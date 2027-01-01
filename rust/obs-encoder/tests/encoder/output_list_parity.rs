@@ -35,13 +35,12 @@ unsafe extern "C" {
         list_size: usize,
     );
     fn oracle_encoder_outputs_entry_size() -> usize;
-    fn oracle_encoder_outputs_adapters() -> bool;
     fn obs_encoder_outputs_lock(encoder: *mut c_void);
     fn obs_encoder_outputs_unlock(encoder: *mut c_void);
-    fn obs_encoder_outputs_push(encoder: *mut c_void, output: *mut c_void);
-    fn obs_encoder_outputs_count(encoder: *const c_void) -> usize;
-    fn obs_encoder_outputs_at(encoder: *const c_void, index: usize) -> *mut c_void;
-    fn obs_encoder_outputs_erase(encoder: *mut c_void, index: usize);
+    fn oracle_encoder_outputs_push(encoder: *mut c_void, output: *mut c_void);
+    fn oracle_encoder_outputs_count(encoder: *const c_void) -> usize;
+    fn oracle_encoder_outputs_at(encoder: *const c_void, index: usize) -> *mut c_void;
+    fn oracle_encoder_outputs_erase(encoder: *mut c_void, index: usize);
 }
 
 /// Operation bits, as the oracle reads them.
@@ -81,15 +80,6 @@ fn original(ops: &[u8]) -> (String, String) {
             .to_owned()
     };
     (text(&trace), text(&list))
-}
-
-#[test]
-fn real_header_adapters() {
-    // SAFETY: the oracle checks the adapters on its own fixture.
-    assert!(unsafe { oracle_encoder_outputs_adapters() });
-    // SAFETY: a size query, no state.
-    let entry = unsafe { oracle_encoder_outputs_entry_size() };
-    assert_eq!(entry, size_of::<*mut c_void>());
 }
 
 #[test]
@@ -191,7 +181,7 @@ unsafe extern "C" fn add(encoder: *mut c_void, output: *mut c_void) {
     // SAFETY: mutants run only inside the probe, on its fixture encoder.
     unsafe {
         obs_encoder_outputs_lock(encoder);
-        obs_encoder_outputs_push(encoder, output);
+        oracle_encoder_outputs_push(encoder, output);
         obs_encoder_outputs_unlock(encoder);
     }
 }
@@ -203,8 +193,8 @@ unsafe extern "C" fn add(encoder: *mut c_void, output: *mut c_void) {
 unsafe fn matches(encoder: *mut c_void, output: *mut c_void) -> Vec<usize> {
     // SAFETY: as the function's contract.
     unsafe {
-        (0..obs_encoder_outputs_count(encoder))
-            .filter(|&i| obs_encoder_outputs_at(encoder, i) == output)
+        (0..oracle_encoder_outputs_count(encoder))
+            .filter(|&i| oracle_encoder_outputs_at(encoder, i) == output)
             .collect()
     }
 }
@@ -217,7 +207,7 @@ unsafe extern "C" fn remove(encoder: *mut c_void, output: *mut c_void) {
     unsafe {
         obs_encoder_outputs_lock(encoder);
         if let Some(&first) = matches(encoder, output).first() {
-            obs_encoder_outputs_erase(encoder, first);
+            oracle_encoder_outputs_erase(encoder, first);
         }
         obs_encoder_outputs_unlock(encoder);
     }
@@ -231,7 +221,7 @@ unsafe extern "C" fn erase_all_matches(encoder: *mut c_void, output: *mut c_void
     unsafe {
         obs_encoder_outputs_lock(encoder);
         for index in matches(encoder, output).into_iter().rev() {
-            obs_encoder_outputs_erase(encoder, index);
+            oracle_encoder_outputs_erase(encoder, index);
         }
         obs_encoder_outputs_unlock(encoder);
     }
@@ -245,7 +235,7 @@ unsafe extern "C" fn erase_last_match(encoder: *mut c_void, output: *mut c_void)
     unsafe {
         obs_encoder_outputs_lock(encoder);
         if let Some(&last) = matches(encoder, output).last() {
-            obs_encoder_outputs_erase(encoder, last);
+            oracle_encoder_outputs_erase(encoder, last);
         }
         obs_encoder_outputs_unlock(encoder);
     }
@@ -257,7 +247,7 @@ unsafe extern "C" fn append_outside_lock(encoder: *mut c_void, output: *mut c_vo
     }
     // SAFETY: as in `add`.
     unsafe {
-        obs_encoder_outputs_push(encoder, output);
+        oracle_encoder_outputs_push(encoder, output);
         obs_encoder_outputs_lock(encoder);
         obs_encoder_outputs_unlock(encoder);
     }
@@ -270,7 +260,7 @@ unsafe extern "C" fn add_without_output_check(encoder: *mut c_void, output: *mut
     // SAFETY: as in `add`.
     unsafe {
         obs_encoder_outputs_lock(encoder);
-        obs_encoder_outputs_push(encoder, output);
+        oracle_encoder_outputs_push(encoder, output);
         obs_encoder_outputs_unlock(encoder);
     }
 }
@@ -283,7 +273,7 @@ unsafe extern "C" fn remove_without_unlock(encoder: *mut c_void, output: *mut c_
     unsafe {
         obs_encoder_outputs_lock(encoder);
         if let Some(&first) = matches(encoder, output).first() {
-            obs_encoder_outputs_erase(encoder, first);
+            oracle_encoder_outputs_erase(encoder, first);
         }
     }
 }

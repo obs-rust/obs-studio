@@ -13,6 +13,18 @@ void obs_encoder_outputs_lock(struct obs_encoder *encoder)
 	pthread_mutex_lock(&encoder->outputs_mutex);
 }
 
+int obs_encoder_outputs_trylock(struct obs_encoder *encoder);
+int obs_encoder_outputs_trylock(struct obs_encoder *encoder)
+{
+	return pthread_mutex_trylock(&encoder->outputs_mutex);
+}
+
+struct darray *obs_encoder_outputs_list(struct obs_encoder *encoder);
+struct darray *obs_encoder_outputs_list(struct obs_encoder *encoder)
+{
+	return &encoder->outputs.da;
+}
+
 void obs_encoder_outputs_unlock(struct obs_encoder *encoder);
 void obs_encoder_outputs_unlock(struct obs_encoder *encoder)
 {
