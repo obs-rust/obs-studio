@@ -33,41 +33,11 @@ uint64_t obs_encoder_receive_video_timestamp(const struct video_data *frame)
 	return frame->timestamp;
 }
 
-uint64_t obs_encoder_receive_video_start_ts(const struct obs_encoder *encoder);
-uint64_t obs_encoder_receive_video_start_ts(const struct obs_encoder *encoder)
+/* A strong reference to a paired encoder, or NULL when it is gone. */
+obs_encoder_t *obs_encoder_receive_video_paired_get(obs_weak_encoder_t *paired);
+obs_encoder_t *obs_encoder_receive_video_paired_get(obs_weak_encoder_t *paired)
 {
-	return encoder->start_ts;
-}
-
-bool obs_encoder_receive_video_first_received(struct obs_encoder *encoder);
-bool obs_encoder_receive_video_first_received(struct obs_encoder *encoder)
-{
-	return os_atomic_load_bool(&encoder->first_received);
-}
-
-size_t obs_encoder_receive_video_paired_count(const struct obs_encoder *encoder);
-size_t obs_encoder_receive_video_paired_count(const struct obs_encoder *encoder)
-{
-	return encoder->paired_encoders.num;
-}
-
-/* A strong reference to paired encoder index, or NULL when it is gone. */
-obs_encoder_t *obs_encoder_receive_video_paired_get(struct obs_encoder *encoder, size_t index);
-obs_encoder_t *obs_encoder_receive_video_paired_get(struct obs_encoder *encoder, size_t index)
-{
-	return obs_weak_encoder_get_encoder(encoder->paired_encoders.array[index]);
-}
-
-bool obs_encoder_receive_video_paired_first_received(struct obs_encoder *paired);
-bool obs_encoder_receive_video_paired_first_received(struct obs_encoder *paired)
-{
-	return os_atomic_load_bool(&paired->first_received);
-}
-
-uint64_t obs_encoder_receive_video_paired_first_raw_ts(const struct obs_encoder *paired);
-uint64_t obs_encoder_receive_video_paired_first_raw_ts(const struct obs_encoder *paired)
-{
-	return paired->first_raw_ts;
+	return obs_weak_encoder_get_encoder(paired);
 }
 
 void obs_encoder_receive_video_paired_release(struct obs_encoder *paired);
@@ -98,18 +68,6 @@ void obs_encoder_receive_video_frame_planes(struct encoder_frame *enc_frame, con
 		enc_frame->data[i] = frame->data[i];
 		enc_frame->linesize[i] = frame->linesize[i];
 	}
-}
-
-void obs_encoder_receive_video_set_start_ts(struct obs_encoder *encoder, uint64_t start_ts);
-void obs_encoder_receive_video_set_start_ts(struct obs_encoder *encoder, uint64_t start_ts)
-{
-	encoder->start_ts = start_ts;
-}
-
-void obs_encoder_receive_video_mark_start_ts_set(struct obs_encoder *encoder);
-void obs_encoder_receive_video_mark_start_ts_set(struct obs_encoder *encoder)
-{
-	os_atomic_set_bool(&encoder->start_ts_set, true);
 }
 
 int64_t obs_encoder_receive_video_cur_pts(const struct obs_encoder *encoder);

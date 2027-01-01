@@ -68,10 +68,9 @@ pub trait ReceiveVideo {
     fn paired_count(&mut self) -> usize;
     /// `obs_weak_encoder_get_encoder()` of paired encoder `index`.
     fn paired_get(&mut self, index: usize) -> Paired;
-    /// `os_atomic_load_bool(&paired->first_received)` of the one held.
-    fn paired_first_received(&mut self) -> bool;
-    /// The held paired encoder's `first_raw_ts`.
-    fn paired_first_raw_ts(&mut self) -> u64;
+    /// The held paired encoder's `first_raw_ts`, `None` until its
+    /// `first_received` is set.
+    fn paired_first_raw_ts(&mut self) -> Option<u64>;
     /// `obs_encoder_release()` of the one held.
     fn paired_release(&mut self);
     /// `video_pause_check(&encoder->pause, timestamp)`: true drops the frame.
@@ -113,11 +112,9 @@ fn paired_waits<R: ReceiveVideo>(video: &mut R) -> bool {
     let mut index = 0usize;
     while index < video.paired_count() {
         if video.paired_get(index) == Paired::Alive {
-            let late = !video.paired_first_received() || {
-                let first_raw_ts = video.paired_first_raw_ts();
-                let timestamp = video.timestamp();
-                audio_start::paired_late(first_raw_ts, timestamp)
-            };
+            let first_raw_ts = video.paired_first_raw_ts();
+            let late =
+                first_raw_ts.is_none_or(|first| audio_start::paired_late(first, video.timestamp()));
             video.paired_release();
             if late {
                 return true;

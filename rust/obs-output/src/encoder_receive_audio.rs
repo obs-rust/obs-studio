@@ -107,10 +107,9 @@ pub trait ReceiveAudio {
     fn paired_count(&mut self) -> usize;
     /// `obs_weak_encoder_get_encoder()` of paired encoder 0.
     fn paired_get(&mut self) -> Paired;
-    /// `os_atomic_load_bool(&paired->start_ts_set)` of the one held.
-    fn paired_start_ts_set(&mut self) -> bool;
-    /// The held paired encoder's `start_ts`, loaded atomically (#7094).
-    fn paired_start_ts(&mut self) -> u64;
+    /// The held paired encoder's `start_ts`, `None` when it has none or shuts
+    /// down meanwhile (#7094).
+    fn paired_start_ts(&mut self) -> Option<u64>;
     /// `obs_encoder_release()` of the one held, `NULL` when none.
     fn paired_release(&mut self);
     /// The encoder's `start_ts`.
@@ -261,19 +260,7 @@ fn buffer_audio<R: ReceiveAudio>(audio: &mut R) -> bool {
     let has_paired = paired == Paired::Alive;
 
     if audio_start::paired_start(audio.start_ts(), has_paired) {
-        // The time counts only if the flag is still set after the read: a
-        // shutdown of the paired encoder in between clears both, and its
-        // time is then no video yet (#7094).
-        let v_start_ts = if audio.paired_start_ts_set() {
-            let start_ts = audio.paired_start_ts();
-            if audio.paired_start_ts_set() {
-                start_ts
-            } else {
-                0
-            }
-        } else {
-            0
-        };
+        let v_start_ts = audio.paired_start_ts().unwrap_or(0);
 
         if audio_start::no_video(v_start_ts) {
             success = false;

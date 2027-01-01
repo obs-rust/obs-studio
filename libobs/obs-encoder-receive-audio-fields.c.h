@@ -58,24 +58,6 @@ uint32_t obs_encoder_receive_audio_frames(const struct audio_data *audio)
 	return audio->frames;
 }
 
-bool obs_encoder_receive_audio_first_received(struct obs_encoder *encoder);
-bool obs_encoder_receive_audio_first_received(struct obs_encoder *encoder)
-{
-	return os_atomic_load_bool(&encoder->first_received);
-}
-
-void obs_encoder_receive_audio_set_first_raw_ts(struct obs_encoder *encoder, uint64_t timestamp);
-void obs_encoder_receive_audio_set_first_raw_ts(struct obs_encoder *encoder, uint64_t timestamp)
-{
-	encoder->first_raw_ts = timestamp;
-}
-
-void obs_encoder_receive_audio_mark_first_received(struct obs_encoder *encoder);
-void obs_encoder_receive_audio_mark_first_received(struct obs_encoder *encoder)
-{
-	os_atomic_set_bool(&encoder->first_received, true);
-}
-
 size_t obs_encoder_receive_audio_planes(const struct obs_encoder *encoder);
 size_t obs_encoder_receive_audio_planes(const struct obs_encoder *encoder)
 {
@@ -107,31 +89,11 @@ size_t obs_encoder_receive_audio_blocksize(const struct obs_encoder *encoder)
 	return encoder->blocksize;
 }
 
-size_t obs_encoder_receive_audio_paired_count(const struct obs_encoder *encoder);
-size_t obs_encoder_receive_audio_paired_count(const struct obs_encoder *encoder)
+/* A strong reference to a paired encoder, or NULL when it is gone. */
+obs_encoder_t *obs_encoder_receive_audio_paired_get(obs_weak_encoder_t *paired);
+obs_encoder_t *obs_encoder_receive_audio_paired_get(obs_weak_encoder_t *paired)
 {
-	return encoder->paired_encoders.num;
-}
-
-/* A strong reference to paired encoder 0, or NULL when it is gone. */
-obs_encoder_t *obs_encoder_receive_audio_paired_get(struct obs_encoder *encoder);
-obs_encoder_t *obs_encoder_receive_audio_paired_get(struct obs_encoder *encoder)
-{
-	return obs_weak_encoder_get_encoder(encoder->paired_encoders.array[0]);
-}
-
-bool obs_encoder_receive_audio_paired_start_ts_set(struct obs_encoder *paired);
-bool obs_encoder_receive_audio_paired_start_ts_set(struct obs_encoder *paired)
-{
-	return os_atomic_load_bool(&paired->start_ts_set);
-}
-
-/* The field the Rust step loads atomically: the paired encoder's shutdown
- * can be storing 0 into it (#7094). */
-const uint64_t *obs_encoder_receive_audio_paired_start_ts(const struct obs_encoder *paired);
-const uint64_t *obs_encoder_receive_audio_paired_start_ts(const struct obs_encoder *paired)
-{
-	return &paired->start_ts;
+	return obs_weak_encoder_get_encoder(paired);
 }
 
 /* obs_encoder_release() of the one held, NULL when none. */
@@ -139,24 +101,6 @@ void obs_encoder_receive_audio_paired_release(struct obs_encoder *paired);
 void obs_encoder_receive_audio_paired_release(struct obs_encoder *paired)
 {
 	obs_encoder_release(paired);
-}
-
-uint64_t obs_encoder_receive_audio_start_ts(const struct obs_encoder *encoder);
-uint64_t obs_encoder_receive_audio_start_ts(const struct obs_encoder *encoder)
-{
-	return encoder->start_ts;
-}
-
-void obs_encoder_receive_audio_set_start_ts(struct obs_encoder *encoder, uint64_t start_ts);
-void obs_encoder_receive_audio_set_start_ts(struct obs_encoder *encoder, uint64_t start_ts)
-{
-	encoder->start_ts = start_ts;
-}
-
-uint64_t obs_encoder_receive_audio_first_raw_ts(const struct obs_encoder *encoder);
-uint64_t obs_encoder_receive_audio_first_raw_ts(const struct obs_encoder *encoder)
-{
-	return encoder->first_raw_ts;
 }
 
 size_t obs_encoder_receive_audio_input_size(const struct obs_encoder *encoder);

@@ -3397,6 +3397,17 @@ extern struct obs_encoder_group_state obs_encoder_group_state_of(obs_encoder_gro
 extern void obs_encoder_group_lock(obs_encoder_group_t *group);
 extern void obs_encoder_group_unlock(obs_encoder_group_t *group);
 
+/* obs-encoder-timing-fields.c.h: where an encoder's pairing and start times are,
+ * for their Rust owner only (obs-core, ffi/encoder_timing.rs, #7706). */
+struct obs_encoder_timing {
+	volatile bool *first_received;
+	uint64_t *first_raw_ts;
+	volatile bool *start_ts_set;
+	uint64_t *start_ts;
+	struct darray *paired_encoders;
+};
+extern struct obs_encoder_timing obs_encoder_timing_of(obs_encoder_t *encoder);
+
 /* One encoder as the source profiler reads it (#6046). The strings are the
  * encoder's own and valid only during the callback. ns and calls are
  * totals that wrap at 2^32; max_ns is the slowest call since the read

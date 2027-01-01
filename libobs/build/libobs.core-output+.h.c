@@ -63,6 +63,7 @@
 #include "libobs/obs-encoder-start-fields.c.h"
 #include "libobs/obs-encoder-state-queries-fields.c.h"
 #include "libobs/obs-encoder-stop-fields.c.h"
+#include "libobs/obs-encoder-timing-fields.c.h"
 #include "libobs/obs-encoder-type-info-fields.c.h"
 #include "libobs/obs-encoder-unbind-video-fields.c.h"
 #include "libobs/obs-encoder-update-fields.c.h"
