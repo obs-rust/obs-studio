@@ -6,10 +6,10 @@
 //! their pts step and the stop at a failed encode, all inside the two
 //! profiler scopes, with the order of every call that has an effect.
 //!
-//! Intentional difference from the C (#7094): the paired video encoder's
-//! `start_ts` is read once and kept only if `start_ts_set` is still set
-//! after the read; a shutdown in between counts as no video yet. The C
-//! used whatever it read.
+//! Intentional difference from the C (#7094): a paired video encoder that shuts
+//! down while its `start_ts` is read counts as no video yet. The C used whatever
+//! it read. The owner of the start times does that and has the tests for it
+//! (`encoder_timing.rs` of `obs-core`).
 use obs_output::encoder_receive_audio::{
     MAX_AV_PLANES, Paired, ReceiveAudio, Source, receive_audio,
 };
@@ -33,7 +33,6 @@ enum Call {
     PauseCheck(u32),
     BufferProfileStart,
     PairedGet,
-    PairedStartTsSet,
     PairedStartTs,
     PairedRelease(bool),
     SetStartTs(u64),
@@ -91,9 +90,6 @@ struct Pair {
     alive: bool,
     start_ts_set: bool,
     start_ts: u64,
-    /// The video encoder shuts down while its `start_ts` is read: the read
-    /// still sees the old time, then the flag and the time are cleared.
-    shuts_down_on_read: bool,
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -274,21 +270,11 @@ impl ReceiveAudio for Model {
             Paired::None
         }
     }
-    fn paired_start_ts_set(&mut self) -> bool {
-        self.calls.push(Call::PairedStartTsSet);
-        assert!(self.held);
-        self.paired.expect("paired").start_ts_set
-    }
-    fn paired_start_ts(&mut self) -> u64 {
+    fn paired_start_ts(&mut self) -> Option<u64> {
         self.calls.push(Call::PairedStartTs);
         assert!(self.held);
-        let pair = self.paired.as_mut().expect("paired");
-        let start_ts = pair.start_ts;
-        if pair.shuts_down_on_read {
-            pair.start_ts_set = false;
-            pair.start_ts = 0;
-        }
-        start_ts
+        let pair = self.paired.expect("paired");
+        pair.start_ts_set.then_some(pair.start_ts)
     }
     fn paired_release(&mut self) {
         self.calls.push(Call::PairedRelease(self.held));
@@ -398,7 +384,6 @@ fn paired(start_ts_set: bool, start_ts: u64) -> Option<Pair> {
         alive: true,
         start_ts_set,
         start_ts,
-        shuts_down_on_read: false,
     })
 }
 
@@ -537,22 +522,12 @@ fn paired_without_video_buffers_and_does_not_send() {
                 Call::PauseCheck(RATE),
                 Call::BufferProfileStart,
                 Call::PairedGet,
-                Call::PairedStartTsSet,
-            ]
-            .into_iter()
-            // Read, then the flag checked again (#7094).
-            .chain(
-                set.then_some([Call::PairedStartTs, Call::PairedStartTsSet])
-                    .into_iter()
-                    .flatten(),
-            )
-            .chain([
+                Call::PairedStartTs,
                 Call::PushBack(Source::Packet, 0, 0, 32),
                 Call::PairedRelease(true),
                 Call::BufferProfileEnd,
                 Call::ProfileEnd,
-            ])
-            .collect::<Vec<_>>(),
+            ],
             "start_ts_set {set}"
         );
         assert!(m.encodes.is_empty());
@@ -568,12 +543,11 @@ fn gone_paired_encoder_starts_unpaired() {
         alive: false,
         start_ts_set: true,
         start_ts: 1,
-        shuts_down_on_read: false,
     });
     m.feed(packet(4, 4, 1));
     assert!(m.has(&Call::PairedGet));
     assert!(m.has(&Call::PairedRelease(false)));
-    assert!(!m.has(&Call::PairedStartTsSet));
+    assert!(!m.has(&Call::PairedStartTs));
     assert_eq!(m.start_ts, 4 * MS);
     assert_eq!(encoded_frames(&m), [4]);
 }
@@ -706,7 +680,7 @@ fn started_audio_does_not_look_at_the_video_again() {
     m.paired = paired(true, 100 * MS);
     m.feed(packet(0, 4, 1));
     assert!(m.has(&Call::PairedGet));
-    assert!(!m.has(&Call::PairedStartTsSet));
+    assert!(!m.has(&Call::PairedStartTs));
     assert!(m.has(&Call::PairedRelease(true)));
     assert_eq!(m.start_ts, 5);
     assert_eq!(encoded_frames(&m), [0]);
@@ -725,50 +699,4 @@ fn failed_encode_ends_the_send_loop_without_a_step() {
     assert_eq!(m.buffered(0).len(), 2 * FRAME_BYTES);
     assert_eq!(m.calls.last(), Some(&Call::ProfileEnd));
     assert_eq!(m.calls[m.calls.len() - 2], Call::Encode);
-}
-
-/// #7094: the paired video encoder shuts down between the `start_ts_set`
-/// check and the `start_ts` read. The time read is stale, so the audio
-/// does not start against it: the flag is checked again after the read,
-/// and a cleared one counts as no video yet (the packet waits, buffered).
-#[test]
-fn a_video_shutdown_during_the_read_counts_as_no_video() {
-    let mut m = Model::new(1);
-    let mut pair = paired(true, 10 * MS).unwrap();
-    pair.shuts_down_on_read = true;
-    m.paired = Some(pair);
-    m.feed(packet(10, 4, 1));
-    let reads: Vec<&Call> = m
-        .calls
-        .iter()
-        .filter(|c| matches!(c, Call::PairedStartTsSet | Call::PairedStartTs))
-        .collect();
-    assert_eq!(
-        reads,
-        [
-            &Call::PairedStartTsSet,
-            &Call::PairedStartTs,
-            &Call::PairedStartTsSet
-        ]
-    );
-    assert_eq!(m.start_ts, 0);
-    assert!(m.encodes.is_empty());
-    assert_eq!(m.buffered(0).len(), 16);
-}
-
-/// #7094: with no shutdown, the second check changes nothing: the audio
-/// starts at the video's time.
-#[test]
-fn the_second_check_keeps_a_steady_video_start() {
-    let mut m = Model::new(1);
-    m.paired = paired(true, 10 * MS);
-    m.feed(packet(10, 4, 1));
-    let checks = m
-        .calls
-        .iter()
-        .filter(|c| **c == Call::PairedStartTsSet)
-        .count();
-    assert_eq!(checks, 2);
-    assert_eq!(m.start_ts, 10 * MS);
-    assert_eq!(encoded_frames(&m), [10]);
 }

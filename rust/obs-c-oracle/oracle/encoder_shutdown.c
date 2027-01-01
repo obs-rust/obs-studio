@@ -44,7 +44,6 @@ enum sd_op {
 	OP_SET_VIDEO,
 	OP_FREE_MIX,
 	OP_WEAK_RELEASE,
-	OP_DARRAY_FREE,
 	OP_LAST_ERROR,
 	OP_STATE,
 	OP_STATE_MIX,
@@ -217,13 +216,7 @@ static void sd_weak_release(obs_weak_encoder_t *weak)
 
 static void sd_darray_free(struct darray *da)
 {
-	const char *base = (const char *)current_run->encoder;
-	const char *p = (const char *)da;
-	int64_t offset = p >= base && p < base + sizeof(struct obs_encoder) ? (int64_t)(p - base) : -1;
-	record(OP_DARRAY_FREE, offset, lock_bits());
-	da->array = NULL;
-	da->num = 0;
-	da->capacity = 0;
+	darray_free(da);
 }
 
 static void sd_set_last_error(obs_encoder_t *encoder, const char *message)
@@ -456,9 +449,7 @@ static void run(struct sd_log *log, shutdown_fn fn, const struct sd_script *s)
 		encoder->gpu_encode_failed = true;
 	}
 	size_t paired = s->paired < SD_PAIRED_MAX ? s->paired : SD_PAIRED_MAX;
-	struct obs_weak_encoder **paired_array = calloc(SD_PAIRED_MAX, sizeof(*paired_array));
-	if (!paired_array)
-		abort();
+	struct obs_weak_encoder **paired_array = bmalloc(SD_PAIRED_MAX * sizeof(*paired_array));
 	for (size_t i = 0; i < SD_PAIRED_MAX; i++)
 		paired_array[i] = state->paired[i];
 	encoder->paired_encoders.array = paired_array;
@@ -477,7 +468,7 @@ static void run(struct sd_log *log, shutdown_fn fn, const struct sd_script *s)
 		       sd_core.video.mixes.array[i]->encoder_refs);
 
 	current_run = NULL;
-	free(paired_array);
+	da_free(encoder->paired_encoders);
 	free(mix_array);
 	memset(&sd_core, 0, sizeof(sd_core));
 	for (size_t i = 0; i < SD_PAIRED_MAX; i++)

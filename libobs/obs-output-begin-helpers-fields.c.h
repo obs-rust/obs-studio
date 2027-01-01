@@ -66,22 +66,10 @@ bool obs_output_begin_helpers_active(const struct obs_encoder *encoder)
 	return encoder->active;
 }
 
-size_t obs_output_begin_helpers_paired_count(const struct obs_encoder *encoder);
-size_t obs_output_begin_helpers_paired_count(const struct obs_encoder *encoder)
-{
-	return encoder->paired_encoders.num;
-}
-
 obs_weak_encoder_t *obs_output_begin_helpers_weak(struct obs_encoder *encoder);
 obs_weak_encoder_t *obs_output_begin_helpers_weak(struct obs_encoder *encoder)
 {
 	return obs_encoder_get_weak_encoder(encoder);
-}
-
-void obs_output_begin_helpers_push_paired(struct obs_encoder *encoder, obs_weak_encoder_t *weak);
-void obs_output_begin_helpers_push_paired(struct obs_encoder *encoder, obs_weak_encoder_t *weak)
-{
-	da_push_back(encoder->paired_encoders, &weak);
 }
 
 void obs_output_begin_helpers_set_batch_size(obs_output_t *output, size_t size);

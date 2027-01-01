@@ -28,18 +28,6 @@ void obs_encoder_send_off_full_stop(struct obs_encoder *encoder)
 	full_stop(encoder);
 }
 
-bool obs_encoder_send_off_first_received(struct obs_encoder *encoder);
-bool obs_encoder_send_off_first_received(struct obs_encoder *encoder)
-{
-	return os_atomic_load_bool(&encoder->first_received);
-}
-
-void obs_encoder_send_off_set_first_received(struct obs_encoder *encoder);
-void obs_encoder_send_off_set_first_received(struct obs_encoder *encoder)
-{
-	os_atomic_set_bool(&encoder->first_received, true);
-}
-
 int64_t obs_encoder_send_off_offset_usec(const struct obs_encoder *encoder);
 int64_t obs_encoder_send_off_offset_usec(const struct obs_encoder *encoder)
 {
@@ -50,12 +38,6 @@ void obs_encoder_send_off_set_offset_usec(struct obs_encoder *encoder, int64_t o
 void obs_encoder_send_off_set_offset_usec(struct obs_encoder *encoder, int64_t offset_usec)
 {
 	encoder->offset_usec = offset_usec;
-}
-
-uint64_t obs_encoder_send_off_start_ts(const struct obs_encoder *encoder);
-uint64_t obs_encoder_send_off_start_ts(const struct obs_encoder *encoder)
-{
-	return encoder->start_ts;
 }
 
 void obs_encoder_send_off_lock_pause(struct obs_encoder *encoder);

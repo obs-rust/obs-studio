@@ -51,7 +51,6 @@ const OP_FRAME: i64 = 8;
 const OP_LOG: i64 = 9;
 const OP_RESULT: i64 = 10;
 const OP_ENCODER: i64 = 11;
-const OP_PUSH: i64 = 12;
 
 unsafe extern "C" {
     fn oracle_output_begin_helpers_probe(
@@ -197,27 +196,20 @@ fn pair_is_what_the_probe_sees() {
     let ops: Vec<(i64, i64, i64)> = original.iter().map(|e| (e[0], e[1], e[2])).collect();
     let mut expected = vec![(OP_FIRST, 0, 0), (OP_LOCK, 0, 0)];
     for audio in 1..=3 {
-        // The push records (encoder, the weak reference's encoder).
         expected.extend([
             (OP_LOCK, audio, 1),
             (OP_WEAK, audio, 2),
             (OP_WEAK, 0, 2),
-            (OP_PUSH, 0, audio),
-            (OP_PUSH, audio, 0),
             (OP_UNLOCK, audio, 1),
         ]);
     }
     expected.extend([(OP_UNLOCK, 0, 0), (OP_RESULT, 0, 77)]);
-    assert_eq!(&ops[..22], expected);
-    // Every push under both locks.
-    for push in original.iter().filter(|e| e[0] == OP_PUSH) {
-        assert_eq!(push[3], 2, "{push:?}");
-    }
+    assert_eq!(&ops[..16], expected);
     // The video encoder's unlock: inactive, three pairings, the last one
     // encoder 3.
-    assert_eq!(original[20][3..6], [0, 3, 3]);
+    assert_eq!(original[14][3..6], [0, 3, 3]);
     // Every encoder: its decoy untouched (5), pairings as expected.
-    let encoders: Vec<_> = original[22..].to_vec();
+    let encoders: Vec<_> = original[16..].to_vec();
     assert_eq!(encoders.len(), ENCODERS);
     for (i, e) in encoders.iter().enumerate() {
         assert_eq!(e[0], OP_ENCODER);

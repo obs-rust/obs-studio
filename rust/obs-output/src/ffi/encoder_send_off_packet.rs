@@ -13,6 +13,7 @@ use crate::encoder_send_off_packet::{SendOff, send_off};
 use core::ffi::{c_int, c_void};
 use core::ptr::{self, NonNull};
 use obs_core::ffi::encoder_callbacks::EncoderCallbacks;
+use obs_core::ffi::encoder_timing::EncoderTiming;
 
 /// `struct obs_encoder`, opaque here.
 type Encoder = c_void;
@@ -20,11 +21,8 @@ type Encoder = c_void;
 unsafe extern "C" {
     fn obs_encoder_send_off_log_error(encoder: *const Encoder);
     fn obs_encoder_send_off_full_stop(encoder: *mut Encoder);
-    fn obs_encoder_send_off_first_received(encoder: *mut Encoder) -> bool;
-    fn obs_encoder_send_off_set_first_received(encoder: *mut Encoder);
     fn obs_encoder_send_off_offset_usec(encoder: *const Encoder) -> i64;
     fn obs_encoder_send_off_set_offset_usec(encoder: *mut Encoder, offset_usec: i64);
-    fn obs_encoder_send_off_start_ts(encoder: *const Encoder) -> u64;
     fn obs_encoder_send_off_lock_pause(encoder: *mut Encoder);
     fn obs_encoder_send_off_pause_ts_offset(encoder: *const Encoder) -> u64;
     fn obs_encoder_send_off_unlock_pause(encoder: *mut Encoder);
@@ -71,6 +69,16 @@ impl Drop for Live {
     }
 }
 
+impl Live {
+    /// The encoder's pairing and start times.
+    #[inline]
+    fn timing(&self) -> EncoderTiming {
+        // SAFETY: the live encoder of the impl below, on the thread that encodes for
+        // it. It is never NULL.
+        unsafe { EncoderTiming::of(NonNull::new_unchecked(self.encoder.cast())) }
+    }
+}
+
 // SAFETY (every method below): the export's contract: `encoder` is a live,
 // started encoder on its encode thread and `pkt` a valid packet of it, for
 // the whole call; `pkt` is written only here and by the callbacks.
@@ -85,12 +93,10 @@ impl SendOff for Live {
         unsafe { obs_encoder_send_off_full_stop(self.encoder) }
     }
     fn first_received(&mut self) -> bool {
-        // SAFETY: see the impl; an atomic load.
-        unsafe { obs_encoder_send_off_first_received(self.encoder) }
+        self.timing().first_received()
     }
     fn set_first_received(&mut self) {
-        // SAFETY: see the impl; an atomic store.
-        unsafe { obs_encoder_send_off_set_first_received(self.encoder) }
+        self.timing().mark_first_received();
     }
     fn packet_dts(&mut self) -> i64 {
         // SAFETY: see the impl.
@@ -109,8 +115,7 @@ impl SendOff for Live {
         unsafe { obs_encoder_send_off_set_offset_usec(self.encoder, offset_usec) }
     }
     fn start_ts(&mut self) -> u64 {
-        // SAFETY: see the impl.
-        unsafe { obs_encoder_send_off_start_ts(self.encoder) }
+        self.timing().start_ts()
     }
     fn set_dts_usec(&mut self, dts_usec: i64) {
         // SAFETY: see the impl.

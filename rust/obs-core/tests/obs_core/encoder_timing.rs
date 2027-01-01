@@ -4,10 +4,12 @@
 //! set. What the media threads, the shutdown and the pairing do with them is
 //! compared with the original C in `obs-output` and `obs-encoder`.
 
+use std::cell::Cell;
 use std::ffi::c_void;
 use std::ptr::{self, NonNull};
+use std::sync::atomic::{AtomicBool, Ordering};
 
-use obs_core::ffi::encoder_timing::{EncoderTiming, PairedTiming};
+use obs_core::ffi::encoder_timing::{EncoderTiming, PairedTiming, read_announced};
 
 unsafe extern "C" {
     fn oracle_encoder_timing_new() -> *mut c_void;
@@ -113,12 +115,9 @@ fn a_paired_encoder_gets_a_start_time_only_with_its_flag() {
         (paired.first_raw_ts(), paired.start_ts()),
         (None, Some(START))
     );
-    // A value of 0 with its flag is a value.
+    // A first frame can come at 0; a start at 0 is none.
     encoder.set_values([1, 0, 1, 0]);
-    assert_eq!(
-        (paired.first_raw_ts(), paired.start_ts()),
-        (Some(0), Some(0))
-    );
+    assert_eq!((paired.first_raw_ts(), paired.start_ts()), (Some(0), None));
 }
 
 #[test]
@@ -154,4 +153,59 @@ fn both_sides_share_the_list_of_paired_encoders() {
     assert_eq!((own.paired_count(), own.paired(0)), (0, None));
     // SAFETY: a live test encoder.
     assert!(!unsafe { oracle_encoder_timing_has_array(encoder.0.as_ptr()) });
+}
+
+/// #7094: the encoder shuts down while a paired one reads its start. The time
+/// it read is from before the shutdown, so it does not count.
+#[test]
+fn a_shutdown_during_the_read_counts_as_no_start() {
+    let set = Cell::new(true);
+    let checks = Cell::new(0);
+    let flag = || {
+        checks.set(checks.get() + 1);
+        set.get()
+    };
+    assert_eq!(read_announced(flag, || START), Some(START));
+    assert_eq!(checks.get(), 2, "before and after the read");
+    assert_eq!(
+        read_announced(flag, || {
+            set.set(false);
+            START
+        }),
+        None
+    );
+    checks.set(0);
+    assert_eq!(
+        read_announced(flag, || panic!("read without the flag")),
+        None
+    );
+    assert_eq!(checks.get(), 1);
+}
+
+/// An encoder that starts and shuts down over and over, and a paired one that
+/// asks for its start on another thread: it only ever gets a time that was set.
+#[test]
+fn a_paired_encoder_never_gets_a_time_that_was_not_set() {
+    const STARTS: u64 = 20_000;
+    let encoder = Encoder::new();
+    let paired = encoder.paired();
+    let done = AtomicBool::new(false);
+    std::thread::scope(|scope| {
+        let done = &done;
+        let reader = scope.spawn(move || {
+            while !done.load(Ordering::Relaxed) {
+                if let Some(start) = paired.start_ts() {
+                    assert!((1..=STARTS).contains(&start), "{start}");
+                }
+            }
+        });
+        let own = encoder.own();
+        for start in 1..=STARTS {
+            own.set_start_ts(start);
+            own.mark_start_ts_set();
+            own.reset();
+        }
+        done.store(true, Ordering::Relaxed);
+        reader.join().unwrap();
+    });
 }

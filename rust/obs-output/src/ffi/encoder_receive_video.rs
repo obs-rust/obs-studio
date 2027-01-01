@@ -11,6 +11,7 @@ use core::ffi::c_void;
 use core::ptr;
 use core::ptr::NonNull;
 use obs_core::ffi::encoder_group::{EncoderGroup, group_of};
+use obs_core::ffi::encoder_timing::{EncoderTiming, PairedTiming};
 
 /// `struct obs_encoder`, opaque here.
 type Encoder = c_void;
@@ -49,12 +50,7 @@ unsafe extern "C" {
     fn obs_encoder_receive_video_profile_start();
     fn obs_encoder_receive_video_profile_end();
     fn obs_encoder_receive_video_timestamp(frame: *const VideoData) -> u64;
-    fn obs_encoder_receive_video_start_ts(encoder: *const Encoder) -> u64;
-    fn obs_encoder_receive_video_first_received(encoder: *mut Encoder) -> bool;
-    fn obs_encoder_receive_video_paired_count(encoder: *const Encoder) -> usize;
-    fn obs_encoder_receive_video_paired_get(encoder: *mut Encoder, index: usize) -> *mut Encoder;
-    fn obs_encoder_receive_video_paired_first_received(paired: *mut Encoder) -> bool;
-    fn obs_encoder_receive_video_paired_first_raw_ts(paired: *const Encoder) -> u64;
+    fn obs_encoder_receive_video_paired_get(paired: *mut c_void) -> *mut Encoder;
     fn obs_encoder_receive_video_paired_release(paired: *mut Encoder);
     fn obs_encoder_receive_video_pause_check(encoder: *mut Encoder, timestamp: u64) -> bool;
     fn obs_encoder_receive_video_group_reconfigure(encoder: *mut Encoder);
@@ -62,8 +58,6 @@ unsafe extern "C" {
         enc_frame: *mut EncoderFrame,
         frame: *const VideoData,
     );
-    fn obs_encoder_receive_video_set_start_ts(encoder: *mut Encoder, start_ts: u64);
-    fn obs_encoder_receive_video_mark_start_ts_set(encoder: *mut Encoder);
     fn obs_encoder_receive_video_cur_pts(encoder: *const Encoder) -> i64;
     fn obs_encoder_receive_video_frame_pts(enc_frame: *mut EncoderFrame, pts: i64);
     fn obs_encoder_receive_video_encode(
@@ -87,6 +81,14 @@ struct Live {
 }
 
 impl Live {
+    /// The encoder's pairing and start times, on its media thread.
+    #[inline]
+    fn timing(&self) -> EncoderTiming {
+        // SAFETY: the live, connected encoder of the impl below, on its media
+        // thread. libobs never calls this with a NULL encoder.
+        unsafe { EncoderTiming::of(NonNull::new_unchecked(self.encoder).cast()) }
+    }
+
     fn group(&self) -> Option<NonNull<c_void>> {
         // SAFETY: the live encoder of the impl below.
         NonNull::new(self.encoder).and_then(|encoder| unsafe { group_of(encoder.cast()) })
@@ -109,8 +111,7 @@ impl ReceiveVideo for Live {
         self.group().is_some()
     }
     fn start_ts(&mut self) -> u64 {
-        // SAFETY: see the impl.
-        unsafe { obs_encoder_receive_video_start_ts(self.encoder) }
+        self.timing().start_ts()
     }
     fn group_lock(&mut self) {
         // SAFETY: see the impl; the core locks only with a group set, which
@@ -128,30 +129,30 @@ impl ReceiveVideo for Live {
         self.members = None;
     }
     fn first_received(&mut self) -> bool {
-        // SAFETY: see the impl; an atomic load.
-        unsafe { obs_encoder_receive_video_first_received(self.encoder) }
+        self.timing().first_received()
     }
     fn paired_count(&mut self) -> usize {
-        // SAFETY: see the impl.
-        unsafe { obs_encoder_receive_video_paired_count(self.encoder) }
+        self.timing().paired_count()
     }
     fn paired_get(&mut self, index: usize) -> Paired {
         // SAFETY: see the impl; the core asks only below the count it just
         // read.
-        self.paired = unsafe { obs_encoder_receive_video_paired_get(self.encoder, index) };
+        self.paired = self
+            .timing()
+            .paired(index)
+            .map_or(ptr::null_mut(), |weak| unsafe {
+                obs_encoder_receive_video_paired_get(weak.as_ptr())
+            });
         if self.paired.is_null() {
             Paired::Gone
         } else {
             Paired::Alive
         }
     }
-    fn paired_first_received(&mut self) -> bool {
+    fn paired_first_raw_ts(&mut self) -> Option<u64> {
         // SAFETY: the strong reference `paired_get` took.
-        unsafe { obs_encoder_receive_video_paired_first_received(self.paired) }
-    }
-    fn paired_first_raw_ts(&mut self) -> u64 {
-        // SAFETY: the strong reference `paired_get` took.
-        unsafe { obs_encoder_receive_video_paired_first_raw_ts(self.paired) }
+        NonNull::new(self.paired)
+            .and_then(|paired| unsafe { PairedTiming::of(paired.cast()) }.first_raw_ts())
     }
     fn paired_release(&mut self) {
         // SAFETY: releases the strong reference `paired_get` took, once.
@@ -171,12 +172,10 @@ impl ReceiveVideo for Live {
         unsafe { obs_encoder_receive_video_frame_planes(&raw mut self.enc_frame, self.frame) }
     }
     fn set_start_ts(&mut self, start_ts: u64) {
-        // SAFETY: see the impl; the video thread owns start_ts.
-        unsafe { obs_encoder_receive_video_set_start_ts(self.encoder, start_ts) }
+        self.timing().set_start_ts(start_ts);
     }
     fn mark_start_ts_set(&mut self) {
-        // SAFETY: see the impl; an atomic store.
-        unsafe { obs_encoder_receive_video_mark_start_ts_set(self.encoder) }
+        self.timing().mark_start_ts_set();
     }
     fn cur_pts(&mut self) -> i64 {
         // SAFETY: see the impl.

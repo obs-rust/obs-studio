@@ -20,7 +20,6 @@ enum Call {
     FirstReceived,
     PairedCount,
     PairedGet(usize),
-    PairedFirstReceived,
     PairedFirstRawTs,
     PairedRelease,
     PauseCheck(u64),
@@ -142,13 +141,10 @@ impl ReceiveVideo for Model {
             Paired::Gone
         }
     }
-    fn paired_first_received(&mut self) -> bool {
-        self.calls.push(Call::PairedFirstReceived);
-        self.held().first_received
-    }
-    fn paired_first_raw_ts(&mut self) -> u64 {
+    fn paired_first_raw_ts(&mut self) -> Option<u64> {
         self.calls.push(Call::PairedFirstRawTs);
-        self.held().first_raw_ts
+        let paired = self.held();
+        paired.first_received.then_some(paired.first_raw_ts)
     }
     fn paired_release(&mut self) {
         self.calls.push(Call::PairedRelease);
@@ -389,12 +385,7 @@ fn ready_paired_encoders_let_the_first_frame_through() {
         want.push(Call::PairedCount);
         want.push(Call::PairedGet(index));
         if alive {
-            want.extend([
-                Call::PairedFirstReceived,
-                Call::PairedFirstRawTs,
-                Call::Timestamp,
-                Call::PairedRelease,
-            ]);
+            want.extend([Call::PairedFirstRawTs, Call::Timestamp, Call::PairedRelease]);
         }
     }
     want.push(Call::PairedCount);
@@ -423,13 +414,12 @@ fn paired_encoder_without_its_first_frame_holds_it_back() {
             Call::PairedCount,
             Call::PairedCount,
             Call::PairedGet(0),
-            Call::PairedFirstReceived,
             Call::PairedFirstRawTs,
             Call::Timestamp,
             Call::PairedRelease,
             Call::PairedCount,
             Call::PairedGet(1),
-            Call::PairedFirstReceived,
+            Call::PairedFirstRawTs,
             Call::PairedRelease,
             Call::ProfileEnd,
         ]
@@ -458,7 +448,6 @@ fn late_paired_encoder_holds_the_first_frame_back() {
             Call::PairedCount,
             Call::PairedCount,
             Call::PairedGet(0),
-            Call::PairedFirstReceived,
             Call::PairedFirstRawTs,
             Call::Timestamp,
             Call::PairedRelease,

@@ -8,6 +8,7 @@
 use crate::output_begin_helpers::{BeginHelpers, calculate_batch_size, pair_encoders};
 use ::core::ffi::c_void;
 use ::core::ptr::NonNull;
+use obs_core::ffi::encoder_timing::EncoderTiming;
 
 unsafe extern "C" {
     fn obs_output_begin_helpers_video_encoder(output: *const c_void, slot: usize) -> *mut c_void;
@@ -19,9 +20,7 @@ unsafe extern "C" {
     fn obs_output_begin_helpers_lock(encoder: *mut c_void);
     fn obs_output_begin_helpers_unlock(encoder: *mut c_void);
     fn obs_output_begin_helpers_active(encoder: *const c_void) -> bool;
-    fn obs_output_begin_helpers_paired_count(encoder: *const c_void) -> usize;
     fn obs_output_begin_helpers_weak(encoder: *mut c_void) -> *mut c_void;
-    fn obs_output_begin_helpers_push_paired(encoder: *mut c_void, weak: *mut c_void);
     fn obs_output_begin_helpers_set_batch_size(output: *mut c_void, size: usize);
     fn obs_output_begin_helpers_video_info(fps_num: *mut u32, fps_den: *mut u32);
     fn obs_output_begin_helpers_frame_rate_divisor(encoder: *const c_void) -> u32;
@@ -70,8 +69,8 @@ impl BeginHelpers for Live {
         unsafe { obs_output_begin_helpers_active(encoder.as_ptr()) }
     }
     fn paired_count(&mut self, encoder: NonNull<c_void>) -> usize {
-        // SAFETY: see the impl.
-        unsafe { obs_output_begin_helpers_paired_count(encoder.as_ptr()) }
+        // SAFETY: a live encoder whose init mutex the core holds.
+        unsafe { EncoderTiming::of(encoder) }.paired_count()
     }
     fn weak(&mut self, encoder: NonNull<c_void>) -> *mut c_void {
         // SAFETY: see the impl; the weak reference is handed to
@@ -79,8 +78,11 @@ impl BeginHelpers for Live {
         unsafe { obs_output_begin_helpers_weak(encoder.as_ptr()) }
     }
     fn push_paired(&mut self, encoder: NonNull<c_void>, weak: *mut c_void) {
-        // SAFETY: see the impl; under the encoder's init_mutex.
-        unsafe { obs_output_begin_helpers_push_paired(encoder.as_ptr(), weak) }
+        if let Some(weak) = NonNull::new(weak) {
+            // SAFETY: a live encoder whose init mutex the core holds and that is
+            // not active; the list takes the weak reference.
+            unsafe { EncoderTiming::of(encoder).push_paired(weak) }
+        }
     }
     fn set_batch_size(&mut self, size: usize) {
         // SAFETY: see the impl.
