@@ -68,7 +68,7 @@ void stop_gpu_encode(obs_encoder_t *encoder)
 	} else {
 		/* Keep the pool, and the pin on the mix, until this wait is over
 		 * (#7093, #7191): otherwise the last stop can free the pool, and
-		 * destroy gpu_encode_inactive, before this stop waits on it. */
+		 * destroy gpu_encode_signal, before this stop waits on it. */
 		video->gpu_encoder_stop_waiters++;
 	}
 	video_output_dec_texture_encoders(video->video);
@@ -76,7 +76,7 @@ void stop_gpu_encode(obs_encoder_t *encoder)
 	/* Keep starts out while draining, but never hold lifecycle across the worker wait. */
 	pthread_mutex_unlock(&video->gpu_encoder_lifecycle_mutex);
 
-	os_event_wait(video->gpu_encode_inactive);
+	obs_gpu_encode_signal_wait_idle(video->gpu_encode_signal);
 
 	if (!call_free) {
 		pthread_mutex_lock(&video->gpu_encoder_lifecycle_mutex);

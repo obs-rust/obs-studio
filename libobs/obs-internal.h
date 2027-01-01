@@ -57,7 +57,7 @@
 #define NUM_CHANNELS 3
 #define MICROSECOND_DEN 1000000
 #define NUM_ENCODE_TEXTURES 10
-/* 0, not upstream's 1 (#6573): output_frame() posts gpu_encode_semaphore
+/* 0, not upstream's 1 (#6573): output_frame() posts gpu_encode_signal
  * only after gs_flush(), so no wakeup has to be dropped. */
 #define NUM_ENCODE_TEXTURE_FRAMES_TO_WAIT 0
 
@@ -652,13 +652,12 @@ struct obs_core_video_mix {
 	/* Rust (#7707); under gpu_encoder_mutex */
 	struct gpu_encode_queue *gpu_encode_frames;
 	DARRAY(obs_encoder_t *) gpu_encoders;
-	os_sem_t *gpu_encode_semaphore;
+	/* Rust (#7707): the thread's wake-up posts, stop flag and idle state */
+	struct gpu_encode_signal *gpu_encode_signal;
 	/* frames queued this tick, posted after gs_flush() (#6573) */
 	long gpu_encode_pending_posts;
-	os_event_t *gpu_encode_inactive;
 	pthread_t gpu_encode_thread;
 	bool gpu_encode_thread_initialized;
-	volatile bool gpu_encode_stop;
 
 	video_t *video;
 	struct obs_video_info ovi;
@@ -755,6 +754,21 @@ extern void obs_gpu_encode_queue_take(struct gpu_encode_queue *queue, struct obs
 extern void obs_gpu_encode_queue_push(struct gpu_encode_queue *queue, const struct obs_tex_frame *frame);
 extern void obs_gpu_encode_queue_pop(struct gpu_encode_queue *queue, struct obs_tex_frame *frame);
 extern void obs_gpu_encode_queue_requeue(struct gpu_encode_queue *queue, const struct obs_tex_frame *frame);
+
+/* The signals of a mix's GPU encode thread (#7707). The render posts once
+ * per queued frame; wait() returns for each post, false once stop() was
+ * called (stop() posts too). busy() and idle() clear and set the idle state
+ * (set at creation); wait_idle() returns once it is set. create() is NULL
+ * when it fails; NULL does nothing and its wait() is false at once. */
+struct gpu_encode_signal;
+extern struct gpu_encode_signal *obs_gpu_encode_signal_create(void);
+extern void obs_gpu_encode_signal_destroy(struct gpu_encode_signal *signal);
+extern void obs_gpu_encode_signal_post(struct gpu_encode_signal *signal);
+extern bool obs_gpu_encode_signal_wait(struct gpu_encode_signal *signal);
+extern void obs_gpu_encode_signal_stop(struct gpu_encode_signal *signal);
+extern void obs_gpu_encode_signal_busy(struct gpu_encode_signal *signal);
+extern void obs_gpu_encode_signal_idle(struct gpu_encode_signal *signal);
+extern void obs_gpu_encode_signal_wait_idle(struct gpu_encode_signal *signal);
 
 /* The outputs the GPU encode thread's parallel jobs deliver to (#7707). The
  * thread lists every output of every job's encoder, one ref each, then

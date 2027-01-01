@@ -218,13 +218,10 @@ static void *gpu_encode_thread(void *data)
 		obs_get_profiler_name_store(), "obs_gpu_encode_thread(%g" NBSP "ms)", (double)interval / 1000000.);
 	profile_register_root(gpu_encode_thread_name, interval);
 
-	while (os_sem_wait(video->gpu_encode_semaphore) == 0) {
+	while (obs_gpu_encode_signal_wait(video->gpu_encode_signal)) {
 		struct obs_tex_frame tf;
 		uint64_t timestamp;
 		uint64_t next_key;
-
-		if (os_atomic_load_bool(&video->gpu_encode_stop))
-			break;
 
 		if (obs_encoder_gpu_gates_warming(wait_frames)) {
 			wait_frames = obs_encoder_gpu_gates_warm_next(wait_frames);
@@ -233,7 +230,7 @@ static void *gpu_encode_thread(void *data)
 
 		profile_start(gpu_encode_thread_name);
 
-		os_event_reset(video->gpu_encode_inactive);
+		obs_gpu_encode_signal_busy(video->gpu_encode_signal);
 
 		/* -------------- */
 
@@ -377,7 +374,7 @@ static void *gpu_encode_thread(void *data)
 
 		/* -------------- */
 
-		os_event_signal(video->gpu_encode_inactive);
+		obs_gpu_encode_signal_idle(video->gpu_encode_signal);
 
 		for (size_t i = 0; i < encoders.num; i++)
 			obs_encoder_release(encoders.array[i]);
@@ -401,8 +398,6 @@ bool init_gpu_encoding(struct obs_core_video_mix *video);
 bool init_gpu_encoding(struct obs_core_video_mix *video)
 {
 	const struct video_output_info *info = video_output_get_info(video->video);
-
-	video->gpu_encode_stop = false;
 
 	if (!video->gpu_encode_frames)
 		video->gpu_encode_frames = obs_gpu_encode_queue_create();
@@ -428,14 +423,14 @@ bool init_gpu_encoding(struct obs_core_video_mix *video)
 		obs_gpu_encode_queue_add(video->gpu_encode_frames, &frame);
 	}
 
-	if (os_sem_init(&video->gpu_encode_semaphore, 0) != 0)
-		return false;
-	if (os_event_init(&video->gpu_encode_inactive, OS_EVENT_TYPE_MANUAL) != 0)
+	/* A new signal: not stopped, no post, idle from the start (the
+	 * original set its event right after it started the thread). */
+	obs_gpu_encode_signal_destroy(video->gpu_encode_signal);
+	video->gpu_encode_signal = obs_gpu_encode_signal_create();
+	if (!video->gpu_encode_signal)
 		return false;
 	if (pthread_create(&video->gpu_encode_thread, NULL, gpu_encode_thread, video) != 0)
 		return false;
-
-	os_event_signal(video->gpu_encode_inactive);
 
 	video->gpu_encode_thread_initialized = true;
 	return true;
@@ -445,8 +440,7 @@ void stop_gpu_encoding_thread(struct obs_core_video_mix *video);
 void stop_gpu_encoding_thread(struct obs_core_video_mix *video)
 {
 	if (video->gpu_encode_thread_initialized) {
-		os_atomic_set_bool(&video->gpu_encode_stop, true);
-		os_sem_post(video->gpu_encode_semaphore);
+		obs_gpu_encode_signal_stop(video->gpu_encode_signal);
 		pthread_join(video->gpu_encode_thread, NULL);
 		video->gpu_encode_thread_initialized = false;
 	}
@@ -455,14 +449,8 @@ void stop_gpu_encoding_thread(struct obs_core_video_mix *video)
 void free_gpu_encoding(struct obs_core_video_mix *video);
 void free_gpu_encoding(struct obs_core_video_mix *video)
 {
-	if (video->gpu_encode_semaphore) {
-		os_sem_destroy(video->gpu_encode_semaphore);
-		video->gpu_encode_semaphore = NULL;
-	}
-	if (video->gpu_encode_inactive) {
-		os_event_destroy(video->gpu_encode_inactive);
-		video->gpu_encode_inactive = NULL;
-	}
+	obs_gpu_encode_signal_destroy(video->gpu_encode_signal);
+	video->gpu_encode_signal = NULL;
 
 	if (video->gpu_encode_frames) {
 		struct obs_tex_frame frame;

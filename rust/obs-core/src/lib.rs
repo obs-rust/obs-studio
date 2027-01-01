@@ -188,6 +188,7 @@ pub mod gpu_encode_dispatch;
 pub mod gpu_encode_pool;
 pub mod gpu_encode_queue;
 pub mod gpu_encode_shared;
+pub mod gpu_encode_signal;
 pub mod gpu_encode_start_stop;
 pub mod gpu_encode_sync;
 pub mod gpu_owner;

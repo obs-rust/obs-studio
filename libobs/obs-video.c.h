@@ -806,7 +806,7 @@ static inline void output_frame(struct obs_core_video_mix *video, const struct o
 	/* The copies are submitted now, so the encode thread can take the
 	 * frame at once: no start-up frame is held back (#6573). */
 	for (; video->gpu_encode_pending_posts > 0; video->gpu_encode_pending_posts--)
-		os_sem_post(video->gpu_encode_semaphore);
+		obs_gpu_encode_signal_post(video->gpu_encode_signal);
 
 	gs_leave_context();
 	profile_end(output_frame_gs_context_name);

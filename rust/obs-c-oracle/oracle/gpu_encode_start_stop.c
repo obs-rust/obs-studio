@@ -3,11 +3,12 @@
  * adapters of obs-gpu-encode-start-stop-fields.c.h, both compiled over the
  * same recording stand-ins for get_mix_for_video(), the atomic pin, the
  * mutexes, the teardown condition, graphics, the GPU encoding pool, the
- * texture encoder counts, the inactive event and blog(). Under cargo test
- * those adapters are the only definitions of their real names. The Rust
- * shim's Tier 3 probe runs start_gpu_encode_with() / stop_gpu_encode_with()
- * with oracle_gess_get_mix() as its lookup, so every other step goes
- * through the real adapters into the same stand-ins. Both sides leave one
+ * texture encoder counts, the idle wait of the GPU encode signal and
+ * blog(). Under cargo test those adapters are the only definitions of
+ * their real names. The Rust shim's Tier 3 probe runs
+ * start_gpu_encode_with() / stop_gpu_encode_with() with
+ * oracle_gess_get_mix() as its lookup, so every other step goes through
+ * the real adapters into the same stand-ins. Both sides leave one
  * log (each call with the address it was given) and the fixture mix's
  * encoder array, pin count and teardown flag to compare.
  *
@@ -99,7 +100,7 @@ void oracle_gess_reset(bool found, unsigned preload, bool tearing_down, long act
 	for (size_t i = 0; i < GESS_ENCODERS; i++)
 		gess_encoders[i].media = (void *)(uintptr_t)(0x7100 + 0x10 * i);
 	gess_mix.video = (video_t *)(uintptr_t)0x7200;
-	gess_mix.gpu_encode_inactive = (os_event_t *)(uintptr_t)0x7300;
+	gess_mix.gpu_encode_signal = (struct gpu_encode_signal *)(uintptr_t)0x7300;
 	for (size_t i = 0; i < GESS_ENCODERS; i++) {
 		if (preload & (1u << i)) {
 			obs_encoder_t *encoder = &gess_encoders[i];
@@ -257,9 +258,9 @@ static void gess_tex_dec(video_t *video)
 	gess_record(GESS_TEX_DEC, (uintptr_t)video, 0);
 }
 
-static void gess_event_wait(os_event_t *event)
+static void gess_signal_wait_idle(struct gpu_encode_signal *signal)
 {
-	gess_record(GESS_EVENT_WAIT, (uintptr_t)event, 0);
+	gess_record(GESS_EVENT_WAIT, (uintptr_t)signal, 0);
 }
 
 /* The messages carry no arguments: record the level and a hash of the text. */
@@ -298,16 +299,13 @@ void oracle_stop_gpu_encode(obs_encoder_t *encoder);
 #define stop_gpu_encoding_thread oracle_gess_stop_thread
 #define video_output_inc_texture_encoders gess_tex_inc
 #define video_output_dec_texture_encoders gess_tex_dec
-/* The build renames os_event_wait to the oracle's own; replace that here. */
-#undef os_event_wait
-#define os_event_wait gess_event_wait
+#define obs_gpu_encode_signal_wait_idle gess_signal_wait_idle
 #define blog gess_blog
 #include "libobs/obs-gpu-encode-start-stop.c.h"
 #include "gpu_encode_start_stop_fields.inc"
 
 #undef blog
-#undef os_event_wait
-#define os_event_wait oracle_os_event_wait
+#undef obs_gpu_encode_signal_wait_idle
 #undef video_output_dec_texture_encoders
 #undef video_output_inc_texture_encoders
 #undef stop_gpu_encoding_thread
