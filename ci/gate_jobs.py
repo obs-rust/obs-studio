@@ -233,7 +233,7 @@ def expected_jobs(selected: Scope, files: list[str] | tuple[str, ...] = ()) -> s
     """
     expected = {SCOPE_JOB, "Build 🧱 / CI Mode 🛂", "Format 🔍 / checks"}
     if not selected.docs_only:
-        expected.add("Build 🧱 / Fast Gate ⚡")
+        expected.update(("Build 🧱 / Fast Gate ⚡", "Build 🧱 / Fast Lint 🔎"))
     if selected.cross_lint:
         expected.update(f"Build 🧱 / Rust Cross Lint 🦀 ({target})" for target in (
             "x86_64-pc-windows-msvc", "aarch64-apple-darwin"))
@@ -272,7 +272,7 @@ def pr_expected_jobs(selected: Scope, files: list[str], plan: dict) -> set[str]:
         "check-format.yaml:checks": {"Format 🔍 / checks"},
         "check-format.yaml:swift-format": {"Format 🔍 / swift-format"},
         "ci.yml:validate-data": {"Validate Data 🕵️"},
-        "build-project.yaml:rust-tests-linux": {"Build 🧱 / Fast Gate ⚡"},
+        "build-project.yaml:rust-tests-linux": {"Build 🧱 / Fast Gate ⚡", "Build 🧱 / Fast Lint 🔎"},
         "build-project.yaml:rust-cross-lint": cross_lint_jobs,
     }
     heavy = expected - {SCOPE_JOB, "Build 🧱 / CI Mode 🛂"} - set().union(*names.values())
@@ -287,7 +287,8 @@ def pr_expected_jobs(selected: Scope, files: list[str], plan: dict) -> set[str]:
         needed = status.get("required_gates", [])
         if (status.get("skip") is True and plan.get("trusted") is True and needed
                 and all(gates.get(gate) == "valid" for gate in needed)):
-            # Fast Gate owns native touched-target compilation as well as tests.
+            # Fast Gate owns native touched-target compilation as well as tests;
+            # Fast Lint is the same admission unit.
             if key not in ("build-project.yaml:rust-tests-linux", "build-project.yaml:rust-cross-lint") or complete:
                 expected -= job_names
     return expected

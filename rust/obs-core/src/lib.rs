@@ -184,6 +184,7 @@ pub mod get_transition_by_uuid;
 pub mod get_video;
 pub mod get_video_frame_counts;
 pub mod global_getters;
+pub mod gpu_encode_pool;
 pub mod gpu_encode_start_stop;
 pub mod gpu_owner;
 pub mod hotkeys_background_status;

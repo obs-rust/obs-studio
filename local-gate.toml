@@ -28,7 +28,7 @@ mode = "shadow"
 # GATE-001: these remote jobs run the gate command itself (`--lane` args
 # only), so a green local gate predicts them. setup-steps lists steps that
 # only prepare their environment.
-mirrors = ["build-project.yaml:rust-tests-linux", "build-project.yaml:rust-linux-tier2"]
+mirrors = ["build-project.yaml:rust-lint-linux", "build-project.yaml:rust-tests-linux", "build-project.yaml:rust-linux-tier2"]
 # The lane-proof steps only publish a pass (ci/lane_proof.py, #699).
 setup-steps = ["Save Tier 2 zccache 💾", "Mark Lane Proof 🧾", "Upload Lane Proof 🧾"]
 

@@ -1581,7 +1581,7 @@ class FastGateDylintSplitAndFormatStepTest(unittest.TestCase):
         return m.group(1)
 
     def test_fast_gate_splits_lint_and_dylint_steps_with_proof_upload(self):
-        fast = self._job("rust-tests-linux")
+        fast = self._job("rust-lint-linux")
         lint_step = self._step(fast, "Local Gate (lint) 🧪")
         dylint_step = self._step(fast, "Local Gate (dylint) 🦀")
         upload_step = self._step(fast, "Upload Dylint Lane Proof 🧾")

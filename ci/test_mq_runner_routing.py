@@ -185,7 +185,7 @@ class HostedRunnerRoutingTest(unittest.TestCase):
                 self.assertNotIn('mq-heavy-labels', self.job('build-project.yaml', name).split('steps:')[0])
 
     def test_host_package_jobs_keep_2604(self):
-        for name in ('rust-tests-linux', 'cross-compile', 'linux-qt-frontend',
+        for name in ('rust-tests-linux', 'rust-lint-linux', 'cross-compile', 'linux-qt-frontend',
                      'rust-cross-lint', 'rust-cross-lint-release', 'rust-windows-link',
                      'cmocka-link', 'rust-tests-macos-build', 'rust-tier2-macos-build'):
             with self.subTest(job=name):
@@ -195,7 +195,7 @@ class HostedRunnerRoutingTest(unittest.TestCase):
 
     def test_forge_build_jobs_share_the_persistent_checkpoint_format(self):
         workflow = 'build-project.yaml'
-        for name in ('macos-build', 'rust-tests-linux', 'cross-compile', 'rust-cross-lint',
+        for name in ('macos-build', 'rust-tests-linux', 'rust-lint-linux', 'cross-compile', 'rust-cross-lint',
                      'rust-cross-lint-release', 'rust-windows-link', 'cmocka-link',
                      'rust-tests-macos-build', 'rust-linux-tier2-build', 'rust-tier2-macos-build'):
             with self.subTest(job=name):
