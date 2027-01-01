@@ -175,6 +175,8 @@ class FrontCacheTest(unittest.TestCase):
             def run(args, **_kwargs):
                 if args[:2] == ['zccache', 'session-start']:
                     journal.write_text(''.join(json.dumps(row) + '\n' for row in rows))
+                    Path(args[args.index('--log') + 1]).write_text(
+                        '[MISS] /src/b.c -> b.o (reason: headers changed: [/build/config/obsconfig.h])\n')
                     return subprocess.CompletedProcess(args, 0, '{"session_id": "abc-123"}\n', '')
                 if args[:2] == ['zccache', 'session-end']:
                     stats = {'status': 'ok', 'compilations': 3, 'hits': 1, 'misses': 2, 'non_cacheable': 0, 'errors': 0}
@@ -197,11 +199,29 @@ class FrontCacheTest(unittest.TestCase):
             self.assertIn('== zccache backing session: compilations=3 hits=1 misses=2 non_cacheable=0 errors=0', text)
             self.assertIn('libobs-mod-ported: 0 hits, 2 misses', text)
             self.assertIn('input_fingerprint_mismatch=1', text)
+            self.assertIn('changed input: /build/config/obsconfig.h (1 misses)', text)
+            self.assertNotIn('obsconfig', (Path(directory) / 'diag' / 'zccache-targets.txt').read_text())
             saved = json.loads((Path(directory) / 'diag' / 'zccache-session.json').read_text())
             self.assertEqual(saved['hits'], 1)
             self.assertIn('libobs-mod-ported: 0 hits, 2 misses', (Path(directory) / 'diag' / 'zccache-targets.txt').read_text())
             self.assertEqual(sorted(p.name for p in (Path(directory) / 'diag').iterdir()),
                              ['zccache-session.json', 'zccache-targets.txt'])
+
+    def test_every_kind_of_miss_is_sampled_and_the_sample_is_bounded(self):
+        mod = load()
+        with tempfile.TemporaryDirectory() as directory:
+            log = Path(directory) / 'session.log'
+            log.write_text(''.join(f'[MISS] a{i}.c -> a{i}.o (reason: headers changed: [x.h, y{i}.h])\n' for i in range(50))
+                           + '[MISS] z.c -> z.o (reason: cold_skip)\n[HIT] h.c -> h.o\n'
+                           + '[DIAG] artifact_not_found: key=ab\n')
+            out = mod.miss_inputs(log)
+            self.assertEqual(out[0], '   changed input: x.h (50 misses)')
+            samples = [line for line in out if '[MISS]' in line or '[DIAG]' in line]
+            self.assertEqual(len(samples), mod.MISS_SAMPLES)
+            self.assertTrue(any('cold_skip' in line for line in samples))
+            self.assertTrue(any('artifact_not_found' in line for line in samples))
+            self.assertFalse(any('[HIT]' in line for line in out))
+            self.assertEqual(mod.miss_inputs(Path(directory) / 'absent'), [])
 
     def test_workflow_uploads_the_build_diagnostics(self):
         # The ninja log lived only inside the 1-day tree tarball (#7261).
