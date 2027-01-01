@@ -22,7 +22,6 @@ void obs_scene_enum_sources_release(obs_sceneitem_t *item);
 obs_source_t *obs_scene_enum_sources_show(obs_sceneitem_t *item);
 obs_source_t *obs_scene_enum_sources_hide(obs_sceneitem_t *item);
 bool obs_scene_enum_sources_running(obs_source_t *transition);
-bool obs_scene_enum_sources_active(obs_sceneitem_t *item);
 obs_source_t *obs_scene_enum_sources_source(obs_sceneitem_t *item);
 obs_source_t *obs_scene_enum_sources_parent(obs_scene_t *scene);
 
@@ -69,11 +68,6 @@ obs_source_t *obs_scene_enum_sources_hide(obs_sceneitem_t *item)
 bool obs_scene_enum_sources_running(obs_source_t *transition)
 {
 	return scene_transition_active(transition);
-}
-
-bool obs_scene_enum_sources_active(obs_sceneitem_t *item)
-{
-	return os_atomic_load_long(&item->active_refs) > 0;
 }
 
 obs_source_t *obs_scene_enum_sources_source(obs_sceneitem_t *item)

@@ -54,7 +54,6 @@
 #include "libobs/obs-scene-item-state-fields.c.h"
 #include "libobs/obs-scene-item-transform-update-fields.c.h"
 #include "libobs/obs-scene-item-transition-fields.c.h"
-#include "libobs/obs-scene-item-visible-fields.c.h"
 #include "libobs/obs-scene-load-fields.c.h"
 #include "libobs/obs-scene-ref-fields.c.h"
 #include "libobs/obs-scene-reorder-items-fields.c.h"

@@ -1,14 +1,19 @@
 /* Compare the original C body with the Rust callback through real field adapters.
- * Record every mutex/queue/atomic/active-child operation, including its order. */
+ * Record every mutex/queue/visible/active-child operation, including its order.
+ * The item's active_refs and user_visible are the Rust item state's (#7704), not
+ * adapter calls, so each recorded operation also logs both as they are then: a
+ * change moved out of the lock, or past another operation, shows. */
 #include <stddef.h>
 #include <string.h>
 #include "obs-internal.h"
 #include "obs-scene.h"
 
-enum { SV_LOCK = 1, SV_CLEAR, SV_REFS, SV_ADD, SV_REMOVE, SV_SET_REFS, SV_VISIBLE, SV_USER_VISIBLE, SV_UNLOCK };
+enum { SV_LOCK = 1, SV_CLEAR, SV_ADD, SV_REMOVE, SV_VISIBLE, SV_UNLOCK };
 struct sv_event {
 	int kind;
 	long value;
+	long refs;
+	bool user_visible;
 };
 struct sv_result {
 	struct sv_event events[16];
@@ -29,7 +34,8 @@ static void sv_record(int kind, long value)
 		sv_result->invalid = true;
 		return;
 	}
-	sv_result->events[sv_result->count++] = (struct sv_event){kind, value};
+	sv_result->events[sv_result->count++] = (struct sv_event){
+		kind, value, os_atomic_load_long(&sv_item->active_refs), os_atomic_load_bool(&sv_item->user_visible)};
 }
 
 static int sv_lock(pthread_mutex_t *mutex)
@@ -54,22 +60,10 @@ static void sv_resize(size_t element_size, struct darray *array, size_t size)
 	darray_resize(element_size, array, size);
 }
 
-static long sv_load_refs(const volatile long *refs)
-{
-	long value = os_atomic_load_long(refs);
-	sv_record(SV_REFS, value);
-	return value;
-}
-
-static long sv_set_refs(volatile long *refs, long value)
-{
-	sv_record(SV_SET_REFS, value);
-	return os_atomic_set_long(refs, value);
-}
-
 static bool sv_set_visible(volatile bool *field, bool value)
 {
-	sv_record(field == &sv_item->visible ? SV_VISIBLE : SV_USER_VISIBLE, value);
+	if (field == &sv_item->visible)
+		sv_record(SV_VISIBLE, value);
 	return os_atomic_set_bool(field, value);
 }
 
@@ -91,8 +85,6 @@ static void sv_remove(obs_source_t *parent, obs_source_t *child)
 #define pthread_mutex_lock sv_lock
 #define pthread_mutex_unlock sv_unlock
 #define darray_resize sv_resize
-#define os_atomic_load_long sv_load_refs
-#define os_atomic_set_long sv_set_refs
 #define os_atomic_set_bool sv_set_visible
 #define obs_source_add_active_child sv_add
 #define obs_source_remove_active_child sv_remove
@@ -104,8 +96,6 @@ void oracle_obs_sceneitem_set_visibility(struct obs_scene_item *item, bool visib
 #undef obs_source_remove_active_child
 #undef obs_source_add_active_child
 #undef os_atomic_set_bool
-#undef os_atomic_set_long
-#undef os_atomic_load_long
 #undef darray_resize
 #undef pthread_mutex_unlock
 #undef pthread_mutex_lock
@@ -198,7 +188,8 @@ unsigned oracle_scene_item_set_visibility_probe(long refs, unsigned flags, unsig
 	if (c.count != rust.count)
 		result |= 4;
 	for (size_t i = 0; i < c.count && i < rust.count; i++) {
-		if (c.events[i].kind != rust.events[i].kind || c.events[i].value != rust.events[i].value)
+		if (c.events[i].kind != rust.events[i].kind || c.events[i].value != rust.events[i].value ||
+		    c.events[i].refs != rust.events[i].refs || c.events[i].user_visible != rust.events[i].user_visible)
 			result |= 8;
 	}
 	return result;

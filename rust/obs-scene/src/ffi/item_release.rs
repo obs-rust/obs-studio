@@ -1,6 +1,7 @@
 //! Opaque scene items: C keeps the reference counter's layout, width and
 //! atomic, and every field the destroy frees
-//! (`libobs/obs-sceneitem-release-fields.c.h`).
+//! (`libobs/obs-sceneitem-release-fields.c.h`). The item's Rust state
+//! ([`super::item_state`], #7704) is freed just before the item.
 use crate::item_release::{self, Step};
 use core::ffi::{c_long, c_void};
 use core::ptr::NonNull;
@@ -28,6 +29,11 @@ impl item_release::Item for Item {
     }
 
     fn run(&self, step: Step) {
+        if step == Step::Free {
+            // SAFETY: the item's last reference is gone and it is not freed
+            // yet; its state goes just before it (#7704).
+            unsafe { super::item_state::destroy(self.0.as_ptr()) };
+        }
         // SAFETY: the count reached 0, so this call owns the item; the core
         // runs each step once, in order, and nothing after `Step::Free`.
         unsafe { obs_sceneitem_destroy_step(self.0.as_ptr(), step as u32) };

@@ -427,10 +427,11 @@ int main(void) {
                 self.assertEqual(support[name]["sources"], [adapter])
                 self.assertEqual(graph["targets"][name]["sources"].count(adapter), 1)
                 self.assertIn("libobs", graph["targets"][name]["includes"])
-        for path in [adapter, "libobs/obs-scene-item-visible-fields.c.h"]:
-            text = (ROOT / path).read_text()
-            self.assertIn("return os_atomic_load_bool(&item->user_visible);", text)
-            self.assertNotIn("abort(", text)
+        accessor = "libobs/obs-scene-item-state-fields.c.h"
+        self.assertIn(f'#include "{accessor}"', (ROOT / adapter).read_text())
+        text = (ROOT / accessor).read_text()
+        self.assertIn("return &item->state;", text)
+        self.assertNotIn("abort(", text)
         legacy = (ROOT / "test/cmocka/consolidated-link-support.cmake").read_text()
         self.assertIn("scene-item-visible-link-support.c", legacy)
         self.assertIn("libobs_rust-static", legacy)

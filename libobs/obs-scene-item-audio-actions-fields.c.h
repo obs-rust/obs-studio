@@ -12,7 +12,6 @@ void obs_sceneitem_audio_actions_unlock(struct obs_scene_item *item);
 obs_scene_item_action_array_t *obs_sceneitem_audio_actions_queue(struct obs_scene_item *item);
 bool obs_sceneitem_audio_actions_visible(struct obs_scene_item *item);
 void obs_sceneitem_audio_actions_set_visible(struct obs_scene_item *item, bool visible);
-long obs_sceneitem_audio_actions_release(struct obs_scene_item *item);
 obs_source_t *obs_sceneitem_audio_actions_parent_source(struct obs_scene_item *item);
 obs_source_t *obs_sceneitem_audio_actions_source(struct obs_scene_item *item);
 
@@ -39,11 +38,6 @@ bool obs_sceneitem_audio_actions_visible(struct obs_scene_item *item)
 void obs_sceneitem_audio_actions_set_visible(struct obs_scene_item *item, bool visible)
 {
 	os_atomic_set_bool(&item->visible, visible);
-}
-
-long obs_sceneitem_audio_actions_release(struct obs_scene_item *item)
-{
-	return os_atomic_dec_long(&item->active_refs);
 }
 
 obs_source_t *obs_sceneitem_audio_actions_parent_source(struct obs_scene_item *item)

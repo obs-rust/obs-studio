@@ -3,12 +3,15 @@
  * scene_audio_actions.c), and the production field adapter that the Rust
  * shim uses, over the real private layouts.
  *
- * Both are compiled with the lock, the unlock, the three atomics and the
- * child removal renamed to recorders that log each call, in order, into one
- * trace, and then do the real operation. So a probe can compare the order
- * of the calls of the C item side with that of the Rust one, which reaches
- * the same operations through the adapter: what runs under the lock, and
- * that the drops and the removal come after it. */
+ * Both are compiled with the lock, the unlock, the two visible atomics and
+ * the child removal renamed to recorders that log each call, in order, into
+ * one trace, and then do the real operation. So a probe can compare the
+ * order of the calls of the C item side with that of the Rust one, which
+ * reaches the same operations through the adapter: what runs under the
+ * lock, and that the drops and the removal come after it. The drop of an
+ * active reference is the item state's in Rust (#7704), not an adapter
+ * call, so the lock, the unlock and the removal log the item's count as it
+ * is then: a drop moved under the lock, or after the removal, changes them. */
 #include <stddef.h>
 #include <stdint.h>
 #include <string.h>
@@ -20,7 +23,6 @@ enum {
 	IAA_UNLOCK,
 	IAA_LOAD_VISIBLE,
 	IAA_SET_VISIBLE,
-	IAA_RELEASE,
 	IAA_REMOVE,
 };
 
@@ -40,6 +42,14 @@ static struct obs_source iaa_parent_source;
 static struct obs_source iaa_child_source;
 static struct obs_scene iaa_scene;
 
+/* The item the running side changes; its active count goes in the trace. */
+static const struct obs_scene_item *iaa_item;
+
+static long long iaa_refs(void)
+{
+	return iaa_item ? os_atomic_load_long(&iaa_item->active_refs) : 0;
+}
+
 static void iaa_record(int kind, long long value)
 {
 	if (iaa_trace_len < IAA_TRACE_MAX) {
@@ -53,7 +63,7 @@ static void iaa_record(int kind, long long value)
 
 static int iaa_lock(pthread_mutex_t *mutex)
 {
-	iaa_record(IAA_LOCK, 0);
+	iaa_record(IAA_LOCK, iaa_refs());
 	return pthread_mutex_lock(mutex);
 }
 
@@ -66,7 +76,7 @@ static uint64_t iaa_clobber_ts;
 
 static int iaa_unlock(pthread_mutex_t *mutex)
 {
-	iaa_record(IAA_UNLOCK, 0);
+	iaa_record(IAA_UNLOCK, iaa_refs());
 	int ret = pthread_mutex_unlock(mutex);
 	if (iaa_clobber) {
 		struct obs_scene_item *item =
@@ -90,19 +100,12 @@ static bool iaa_set_bool(volatile bool *ptr, bool value)
 	return os_atomic_set_bool(ptr, value);
 }
 
-static long iaa_dec_long(volatile long *ptr)
-{
-	long value = os_atomic_dec_long(ptr);
-	iaa_record(IAA_RELEASE, value);
-	return value;
-}
-
 /* The removal both sides call: 1 for the probe's own parent source and
- * child, 0 for anything else. */
+ * child, 0 for anything else, plus twice the item's active count then. */
 void oracle_item_audio_actions_remove(obs_source_t *parent, obs_source_t *child);
 void oracle_item_audio_actions_remove(obs_source_t *parent, obs_source_t *child)
 {
-	iaa_record(IAA_REMOVE, parent == &iaa_parent_source && child == &iaa_child_source);
+	iaa_record(IAA_REMOVE, (parent == &iaa_parent_source && child == &iaa_child_source) + 2 * iaa_refs());
 }
 
 size_t oracle_obs_scene_audio_actions_apply(obs_scene_item_action_array_t *actions, bool *visible, uint64_t ts,
@@ -121,7 +124,6 @@ void oracle_process_all_audio_actions(struct obs_scene_item *item, size_t sample
 #define pthread_mutex_unlock iaa_unlock
 #define os_atomic_load_bool iaa_load_bool
 #define os_atomic_set_bool iaa_set_bool
-#define os_atomic_dec_long iaa_dec_long
 #define obs_source_remove_active_child oracle_item_audio_actions_remove
 #define obs_scene_audio_actions_apply oracle_obs_scene_audio_actions_apply
 #define obs_scene_audio_action_due oracle_obs_scene_audio_action_due
@@ -136,7 +138,6 @@ void oracle_process_all_audio_actions(struct obs_scene_item *item, size_t sample
 #undef obs_scene_audio_actions_apply
 #undef obs_source_remove_active_child
 #include "scene_item_audio_actions_fields.inc"
-#undef os_atomic_dec_long
 #undef os_atomic_set_bool
 #undef os_atomic_load_bool
 #undef pthread_mutex_lock
@@ -193,6 +194,7 @@ static void iaa_side_run(struct iaa_side *side, unsigned op, uint64_t ts, size_t
 	float *buf = with_buf ? side->buf : NULL;
 	iaa_trace_len = 0;
 	iaa_trace_overflow = false;
+	iaa_item = &side->item;
 	switch (op) {
 	case 0:
 		apply(&side->item, buf, ts, sample_rate);
@@ -205,6 +207,7 @@ static void iaa_side_run(struct iaa_side *side, unsigned op, uint64_t ts, size_t
 		break;
 	}
 	iaa_clobber = false;
+	iaa_item = NULL;
 	memcpy(side->trace, iaa_trace, sizeof(side->trace));
 	side->trace_len = iaa_trace_len;
 	side->trace_overflow = iaa_trace_overflow;

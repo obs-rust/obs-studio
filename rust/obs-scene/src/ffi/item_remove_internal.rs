@@ -9,7 +9,6 @@ use core::ffi::c_void;
 
 unsafe extern "C" {
     fn obs_sceneitem_remove_internal_parent(item: *const c_void) -> *mut c_void;
-    fn obs_sceneitem_remove_internal_set_removed(item: *mut c_void);
     fn obs_sceneitem_remove_internal_select(item: *mut c_void, select: bool);
     fn obs_sceneitem_remove_internal_set_visibility(item: *mut c_void, visible: bool);
     fn obs_sceneitem_remove_internal_detach(item: *mut c_void);
@@ -43,7 +42,7 @@ impl RemoveInternal for Live {
 
     fn set_removed(&mut self, item: Item) {
         // SAFETY: see the impl.
-        unsafe { obs_sceneitem_remove_internal_set_removed(item.0) }
+        unsafe { super::item_state::set_removed(item.0) }
     }
 
     fn select(&mut self, item: Item, selected: bool) {

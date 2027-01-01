@@ -112,7 +112,8 @@ tests pin that an unlisted context takes no lock.
 | Scene, private | `id_counter`, `list_generation` | R | none |
 | Item list | `first_item`, `prev`, `next` | M | `scene_group_enum_items`, `sceneitem_order_position` |
 | Item count | `ref` | C | `sceneitem_release` |
-| Item state | `removed`, `active_refs`, `user_visible`, `selected`, `locked` | M | `sceneitem_addref`, `scene_item_state_getters` |
+| Item state | `removed`, `active_refs`, `user_visible` | M (done, #7704) | `sceneitem_addref`, `scene_item_state_getters`, `sceneitem_remove` |
+| Item selection | `selected`, `locked` | M | `scene_item_state_getters` |
 | Item visibility | `visible` | C | `scene_audio_render` |
 | Item identity | `id`, `is_group`, `is_scene`, `source` | M | `scene_group_queries`, `scene_item_id` |
 | Item parent | `parent` | C | `sceneitem_force_update_transform` |

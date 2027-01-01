@@ -142,7 +142,12 @@ impl GroupInsert for Live {
 
     fn discard(&self, group: Item) {
         // SAFETY: see the impl; the scene is locked and the group is in it.
-        unsafe { obs_scene_insert_group_discard(group.0) }
+        // The removed flag is the item state's (#7704), set first as the C
+        // did; the adapter does the rest.
+        unsafe {
+            super::item_state::set_removed(group.0);
+            obs_scene_insert_group_discard(group.0);
+        }
     }
 
     fn item_release(&self, item: Item) {

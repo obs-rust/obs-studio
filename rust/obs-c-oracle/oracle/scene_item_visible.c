@@ -1,4 +1,4 @@
-/* Original C getter and real atomic adapter; production is called only by callback. */
+/* Original C getter; production is called only by callback. */
 #include <stddef.h>
 #include <string.h>
 #include "util/threading.h"
@@ -7,7 +7,6 @@ bool oracle_obs_sceneitem_visible(const obs_sceneitem_t *item);
 #define obs_sceneitem_visible oracle_obs_sceneitem_visible
 #include "obs-scene-item-visible.c.h"
 #undef obs_sceneitem_visible
-#include "scene_item_visible_fields.inc"
 
 typedef bool (*visible_getter)(const obs_sceneitem_t *);
 unsigned oracle_scene_item_visible_probe(unsigned bits, visible_getter getter);
