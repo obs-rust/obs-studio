@@ -3529,6 +3529,13 @@ struct obs_encoder_timing {
 };
 extern struct obs_encoder_timing obs_encoder_timing_of(obs_encoder_t *encoder);
 
+/* obs-encoder-fps-override-fields.c.h: where the video output is that an encoder
+ * made for its frame rate divisor, and how one is made and freed, for its Rust
+ * owner only (obs-core, ffi/encoder_fps_override.rs, #7706). */
+extern video_t **obs_encoder_fps_override_of(obs_encoder_t *encoder);
+extern video_t *obs_encoder_fps_override_create(video_t *video, uint32_t divisor);
+extern void obs_encoder_fps_override_free(video_t *video);
+
 /* obs-encoder-timebase-fields.c.h: where an encoder's timebase and frame rate
  * divisor are, for their Rust owner only (obs-core, ffi/encoder_timebase.rs,
  * #7706). */
