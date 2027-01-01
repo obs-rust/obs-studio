@@ -512,13 +512,28 @@ mod failure_tests {
     use std::sync::mpsc;
     use std::time::{Duration, Instant};
 
-    struct FailingWriter(mpsc::SyncSender<()>, mpsc::Receiver<()>);
+    struct FailingWriter {
+        entered: Option<mpsc::SyncSender<()>>,
+        resume: mpsc::Receiver<()>,
+        wrote: Arc<AtomicBool>,
+    }
+
+    impl FailingWriter {
+        fn fail(&mut self) -> std::io::Error {
+            // Block only the first operation. If a failed seek is ignored,
+            // the following write must also fail without waiting again.
+            if let Some(entered) = self.entered.take() {
+                entered.send(()).unwrap();
+                self.resume.recv().unwrap();
+            }
+            std::io::Error::other("disk error")
+        }
+    }
 
     impl Write for FailingWriter {
         fn write(&mut self, _: &[u8]) -> std::io::Result<usize> {
-            self.0.send(()).unwrap();
-            self.1.recv().unwrap();
-            Err(std::io::Error::other("disk full"))
+            self.wrote.store(true, Ordering::SeqCst);
+            Err(self.fail())
         }
         fn flush(&mut self) -> std::io::Result<()> {
             Ok(())
@@ -526,11 +541,11 @@ mod failure_tests {
     }
     impl Seek for FailingWriter {
         fn seek(&mut self, _: SeekFrom) -> std::io::Result<u64> {
-            Ok(0)
+            Err(self.fail())
         }
     }
 
-    fn error_wakes_producers(producers: usize) {
+    fn test_output(file: impl Write + Seek + Send + 'static) -> Output {
         let inner = Arc::new(Inner {
             output_error: AtomicBool::new(false),
             shutdown_requested: AtomicBool::new(false),
@@ -543,16 +558,26 @@ mod failure_tests {
                 chunk_size: SMALL_WRITE,
             }),
         });
+        let worker_inner = Arc::clone(&inner);
+        let join = std::thread::spawn(move || io_thread(worker_inner, file));
+        Output {
+            inner,
+            join: Some(join),
+        }
+    }
+
+    fn error_wakes_producers(producers: usize, seek: bool) {
         let (entered_tx, entered_rx) = mpsc::sync_channel(1);
         let (resume_tx, resume_rx) = mpsc::sync_channel(1);
-        let worker_inner = Arc::clone(&inner);
-        let join = std::thread::spawn(move || {
-            io_thread(worker_inner, FailingWriter(entered_tx, resume_rx))
-        });
-        let out = Arc::new(Output {
-            inner: Arc::clone(&inner),
-            join: Some(join),
-        });
+        let wrote = Arc::new(AtomicBool::new(false));
+        let out = Arc::new(test_output(FailingWriter {
+            entered: Some(entered_tx),
+            resume: resume_rx,
+            wrote: Arc::clone(&wrote),
+        }));
+        if seek {
+            assert_eq!(out.seek(8, Some(SeekType::Start)), 8);
+        }
         assert_eq!(out.write(&vec![1; SMALL_WRITE]), SMALL_WRITE);
         entered_rx.recv_timeout(Duration::from_secs(5)).unwrap();
         let (done_tx, done_rx) = mpsc::sync_channel(1);
@@ -569,7 +594,7 @@ mod failure_tests {
         let deadline = Instant::now() + Duration::from_secs(5);
         // The waiter count proves every producer entered its
         // condition-variable wait before the writer publishes the disk error.
-        while inner.space.waiting() < producers {
+        while out.inner.space.waiting() < producers {
             assert!(
                 Instant::now() < deadline,
                 "producers did not reach backpressure"
@@ -581,23 +606,85 @@ mod failure_tests {
             assert_eq!(
                 done_rx
                     .recv_timeout(Duration::from_secs(5))
-                    .expect("producer stuck after write error"),
+                    .expect("producer stuck after disk error"),
                 0
             );
         }
         for handle in handles {
             handle.join().unwrap();
         }
-        drop(out);
+        assert_eq!(out.pos(), -1);
+        assert_eq!(out.seek(0, Some(SeekType::Start)), -1);
+        assert_eq!(out.write(b"more"), 0);
+        assert_eq!(wrote.load(Ordering::SeqCst), !seek);
     }
 
     #[test]
     fn write_error_wakes_backpressured_producer() {
-        error_wakes_producers(1);
+        error_wakes_producers(1, false);
     }
 
     #[test]
     fn write_error_wakes_every_backpressured_producer() {
-        error_wakes_producers(4);
+        error_wakes_producers(4, false);
+    }
+
+    #[test]
+    fn seek_error_wakes_every_producer_without_writing() {
+        error_wakes_producers(4, true);
+    }
+
+    struct SlowWriter {
+        data: Arc<Mutex<std::io::Cursor<Vec<u8>>>>,
+        entered: Option<mpsc::SyncSender<()>>,
+        resume: mpsc::Receiver<()>,
+    }
+
+    impl Write for SlowWriter {
+        fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
+            if let Some(entered) = self.entered.take() {
+                entered.send(()).unwrap();
+                self.resume.recv().unwrap();
+            }
+            self.data.lock().unwrap().write(buf)
+        }
+
+        fn flush(&mut self) -> std::io::Result<()> {
+            Ok(())
+        }
+    }
+
+    impl Seek for SlowWriter {
+        fn seek(&mut self, pos: SeekFrom) -> std::io::Result<u64> {
+            self.data.lock().unwrap().seek(pos)
+        }
+    }
+
+    #[test]
+    fn drop_drains_header_patch_queued_during_a_slow_write() {
+        let (entered_tx, entered_rx) = mpsc::sync_channel(1);
+        let (resume_tx, resume_rx) = mpsc::sync_channel(1);
+        let data = Arc::new(Mutex::new(std::io::Cursor::new(Vec::new())));
+        let out = test_output(SlowWriter {
+            data: Arc::clone(&data),
+            entered: Some(entered_tx),
+            resume: resume_rx,
+        });
+        let mut expected = vec![1; SMALL_WRITE];
+        assert_eq!(out.write(&expected), expected.len());
+        entered_rx.recv_timeout(Duration::from_secs(5)).unwrap();
+        assert_eq!(out.seek(0, Some(SeekType::Start)), 0);
+        assert_eq!(out.write(b"size"), 4);
+        let inner = Arc::clone(&out.inner);
+        let shutdown = std::thread::spawn(move || drop(out));
+        let deadline = Instant::now() + Duration::from_secs(5);
+        while !inner.shutdown_requested.load(Ordering::SeqCst) {
+            assert!(Instant::now() < deadline, "drop did not start");
+            std::thread::yield_now();
+        }
+        resume_tx.send(()).unwrap();
+        shutdown.join().unwrap();
+        expected[..4].copy_from_slice(b"size");
+        assert_eq!(data.lock().unwrap().get_ref(), &expected);
     }
 }
