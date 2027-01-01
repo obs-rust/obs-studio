@@ -69,6 +69,7 @@ SURFACES = (
     "ci/nextest_tool.py",
     "ci/nextest.toml",
     "ci/tier2_matrix.py",
+    "ci/tier2_front_cache.py",
     ".github/workflows/*",
     ".github/actions/*",
     "rust/tools/linux-validate/*",

@@ -696,6 +696,12 @@ class Keys(unittest.TestCase):
         self.assertEqual(self.key()["key"], "")
         self.assertIn("ci/nextest_tool.py", self.key()["reason"])
 
+    def test_tier2_build_wrapper_change_cannot_reuse_a_lane_proof(self):
+        self.write("ci/tier2_front_cache.py", "changed compiler launcher\n")
+        self.commit("build wrapper")
+        self.assertEqual(self.key()["key"], "")
+        self.assertIn("ci/tier2_front_cache.py", self.key()["reason"])
+
     def test_declaration_is_read_from_the_base(self):
         # A head cannot widen its own exclusions: the base's keep list still
         # puts rust/ in the key even when the head's declaration drops it.

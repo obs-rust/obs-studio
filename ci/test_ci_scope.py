@@ -789,7 +789,8 @@ class LaneTableTest(unittest.TestCase):
 
     def test_tier2_runs_for_its_own_scripts(self):
         """A smaller Tier 2 pack got green PR checks without one Tier 2 job (#7733)."""
-        for f in ("ci/tier2_pack.py", "ci/tier2_configure.py", "ci/tier2_kept_tree.py", "ci/tier2_matrix.py"):
+        for f in ("ci/tier2_pack.py", "ci/tier2_configure.py", "ci/tier2_kept_tree.py", "ci/tier2_matrix.py",
+                  "ci/tier2_front_cache.py"):
             with self.subTest(path=f):
                 self.assertTrue((ROOT / f).is_file())
                 self.assertTrue(self.sc(f).tier2)
