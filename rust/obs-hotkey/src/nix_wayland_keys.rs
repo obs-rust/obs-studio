@@ -25,6 +25,12 @@
 //! reported, from the caller's record, where C looks a release up again on
 //! the current layout (after a layout change, another key).
 //!
+//! Intentional difference from C (#8425, upstream obsproject/obs-studio
+//! #9244): [`from_keysym`] maps the keypad's keysyms with Num Lock off
+//! (`KP_Home` to `KP_Delete`, 0xff95 to 0xff9f) to the keys of their twins
+//! in the main block, where C has no key for them, so they could not be
+//! bound. [`to_keysym`] keeps the main block's keysyms.
+//!
 //! Every access goes through a bounds check, so nothing past the slices the
 //! caller passes is read or written.
 
@@ -388,6 +394,19 @@ pub fn from_keysym(sym: i32) -> i32 {
         x::XKB_KEY_KP_7 => k::OBS_KEY_NUM7,
         x::XKB_KEY_KP_8 => k::OBS_KEY_NUM8,
         x::XKB_KEY_KP_9 => k::OBS_KEY_NUM9,
+        // Intentional difference from C (#8425, upstream #9244): the keypad
+        // with Num Lock off gives the keys of its twins in the main block.
+        x::XKB_KEY_KP_Home => k::OBS_KEY_HOME,
+        x::XKB_KEY_KP_Left => k::OBS_KEY_LEFT,
+        x::XKB_KEY_KP_Up => k::OBS_KEY_UP,
+        x::XKB_KEY_KP_Right => k::OBS_KEY_RIGHT,
+        x::XKB_KEY_KP_Down => k::OBS_KEY_DOWN,
+        x::XKB_KEY_KP_Prior => k::OBS_KEY_PAGEUP,
+        x::XKB_KEY_KP_Next => k::OBS_KEY_PAGEDOWN,
+        x::XKB_KEY_KP_End => k::OBS_KEY_END,
+        x::XKB_KEY_KP_Begin => k::OBS_KEY_CLEAR,
+        x::XKB_KEY_KP_Insert => k::OBS_KEY_INSERT,
+        x::XKB_KEY_KP_Delete => k::OBS_KEY_DELETE,
         x::XKB_KEY_XF86AudioPlay => k::OBS_KEY_VK_MEDIA_PLAY_PAUSE,
         x::XKB_KEY_XF86AudioStop => k::OBS_KEY_VK_MEDIA_STOP,
         x::XKB_KEY_XF86AudioPrev => k::OBS_KEY_VK_MEDIA_PREV_TRACK,

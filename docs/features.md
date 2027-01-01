@@ -3315,6 +3315,12 @@ area.
 
 ### Scenes and UI
 
+- On Wayland, the keypad's Home, End, arrow, Page Up, Page Down, Insert,
+  Delete and 5 keys can be set as hotkeys with Num Lock off. Settings >
+  Hotkeys stayed empty when you pressed one; each now counts as its twin in
+  the main block (keypad 1 is End). *Linux (Wayland)*, pending merge. Issue
+  [#8425](https://github.com/obs-rust/obs-studio/issues/8425), upstream
+  [obsproject/obs-studio#9244](https://github.com/obsproject/obs-studio/issues/9244).
 - Edit > Undo is no longer clickable when there is nothing to undo; it was
   enabled again after loading a scene collection or closing the Filters
   dialog, even with an empty history. *All*, 2026-10-24. Issue
