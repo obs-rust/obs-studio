@@ -95,12 +95,82 @@ pub trait Frame {
 /// never `lock_key` itself, which would mean a discarded input: the last
 /// encoder of a frame locked at 0 hands on 1.
 #[must_use]
-pub const fn next_key(_lock_count: usize, _num_encoders: usize, lock_key: u64) -> u64 {
-    lock_key
+pub const fn next_key(lock_count: usize, num_encoders: usize, lock_key: u64) -> u64 {
+    let key = if lock_count == num_encoders {
+        0
+    } else {
+        lock_key.wrapping_add(1)
+    };
+    if key == lock_key {
+        lock_key.wrapping_add(1)
+    } else {
+        key
+    }
 }
 
 /// Runs the frame's jobs and returns the key the frame hands on.
-/// RED stub (#7707): runs nothing.
-pub fn dispatch<F: Frame>(plan: Plan, _frame: &mut F) -> u64 {
-    plan.lock_key
+pub fn dispatch<F: Frame>(plan: Plan, frame: &mut F) -> u64 {
+    let num_jobs = plan.num_jobs;
+    let mut lock_key = plan.lock_key;
+    let mut key = plan.lock_key;
+    for j in 0..num_jobs {
+        key = next_key(j.wrapping_add(1), plan.num_encoders, key);
+        let job = frame.job(j);
+        job.lock_key = lock_key;
+        job.expected_next_key = key;
+        job.actual_next_key = key;
+        lock_key = key;
+    }
+
+    match num_jobs {
+        0 => key,
+        1 => {
+            frame.run_job(0);
+            frame.job(0).actual_next_key
+        }
+        _ => run_several(plan, frame),
+    }
+}
+
+fn run_several<F: Frame>(plan: Plan, frame: &mut F) -> u64 {
+    let num_jobs = plan.num_jobs;
+    let last = num_jobs.saturating_sub(1);
+    for j in 0..num_jobs {
+        frame.job(j).has_successor = j < last;
+    }
+    frame.mark_shared();
+
+    let can_parallel = (plan.sync_ready || !plan.shared_handle) && frame.ensure_workers(last);
+    if can_parallel {
+        let sync_active = plan.shared_handle;
+        if sync_active {
+            frame.begin_sync(num_jobs);
+        }
+        frame.run_parallel(sync_active);
+        for j in 0..num_jobs {
+            if !frame.job(j).send_off_done {
+                frame.send_off(j);
+                frame.job(j).send_off_done = true;
+            }
+        }
+        return frame.job(last).actual_next_key;
+    }
+
+    let mut key = plan.lock_key;
+    for j in 0..num_jobs {
+        let lock_key = key;
+        key = next_key(j.wrapping_add(1), plan.num_encoders, key);
+        {
+            let job = frame.job(j);
+            job.lock_key = lock_key;
+            job.expected_next_key = key;
+            job.actual_next_key = key;
+            job.has_successor = false;
+            job.shares_output = false;
+            job.shares_non_interleaved_output = false;
+        }
+        frame.run_job(j);
+        key = frame.job(j).actual_next_key;
+    }
+    key
 }
