@@ -3529,6 +3529,16 @@ struct obs_encoder_timing {
 };
 extern struct obs_encoder_timing obs_encoder_timing_of(obs_encoder_t *encoder);
 
+/* obs-encoder-timebase-fields.c.h: where an encoder's timebase and frame rate
+ * divisor are, for their Rust owner only (obs-core, ffi/encoder_timebase.rs,
+ * #7706). */
+struct obs_encoder_timebase {
+	uint32_t *timebase_num;
+	uint32_t *timebase_den;
+	uint32_t *frame_rate_divisor;
+};
+extern struct obs_encoder_timebase obs_encoder_timebase_of(obs_encoder_t *encoder);
+
 /* obs-encoder-video-request-fields.c.h: where an encoder's type and what video it
  * asks for are, for their Rust owner only (obs-core,
  * ffi/encoder_video_request.rs, #7706). */
