@@ -404,7 +404,8 @@ class CiScopeTest(unittest.TestCase):
         for job in ("check-format", "build-project"):
             self.assertIn("select-mq-runner", blocks[job].split("    if:", 1)[0])
             if job == "check-format":
-                self.assertIn("build-project", blocks[job].split("    if:", 1)[0])
+                # The format checks overlap the build (ci/test_format_overlap.py).
+                self.assertNotIn("build-project", blocks[job].split("    if:", 1)[0])
             if job == "build-project":
                 self.assertIn("mq-heavy-labels: ${{ needs.select-mq-runner.outputs.heavy-labels }}", blocks[job])
             else:
