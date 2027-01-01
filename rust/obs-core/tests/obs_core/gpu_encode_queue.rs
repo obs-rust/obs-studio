@@ -53,7 +53,11 @@ fn gpu_encode_queue_render_and_thread_hand_frames_on() {
     assert_eq!(q.take().unwrap().handle, 1);
     q.push(frame(1));
     let drained: Vec<u32> = std::iter::from_fn(|| q.drain()).map(|f| f.handle).collect();
-    assert_eq!(drained, [1, 2, 0], "queued frames first, then the available ones");
+    assert_eq!(
+        drained,
+        [1, 2, 0],
+        "queued frames first, then the available ones"
+    );
     assert_eq!((q.available(), q.queued()), (0, 0));
     assert_eq!(q.take(), None);
 }
@@ -137,7 +141,11 @@ fn gpu_encode_queue_entries_take_null() {
         obs_gpu_encode_queue_add(q, &tf);
         assert!(!obs_gpu_encode_queue_drain(q, ptr::null_mut()));
         obs_gpu_encode_queue_take(q, ptr::null_mut());
-        assert_eq!(obs_gpu_encode_queue_available(q), 1, "a NULL frame takes nothing");
+        assert_eq!(
+            obs_gpu_encode_queue_available(q),
+            1,
+            "a NULL frame takes nothing"
+        );
         obs_gpu_encode_queue_destroy(q);
     }
 }

@@ -2,11 +2,12 @@
 //! (`oracle_obs_gpu_encode_queue_*`, two `struct deque`s) and the Rust
 //! entries (#7707), over the same steps. After each step the log records the
 //! frame that came out (or whether a repeat was added) and both counts; the
-//! logs must match, and so must the `struct obs_tex_frame` layout.
+//! logs must match, and so must the `struct obs_tex_frame` layout. Taking or
+//! popping from an empty side is in the steps (both leave the frame alone),
+//! and so is a NULL queue, which the render can still meet after the encode
+//! was freed.
 //!
-//! Excluded: taking or popping from an empty side (the C reads past its
-//! deque; the Rust leaves the frame alone). The render takes only when a
-//! frame is available and the thread pops only after a push.
+//! Excluded: a repeat past `INT_MAX` (undefined in the C; the Rust wraps).
 use std::mem::{offset_of, size_of};
 use std::ptr;
 
@@ -176,7 +177,6 @@ fn trace(q: Queue, steps: &[Step]) -> Vec<String> {
     // the frame in the caller's hands (the render's or the thread's)
     let mut held: Option<TexFrame> = None;
     for &step in steps {
-        let (available, queued) = q.counts();
         let line = match step {
             Step::Add => {
                 let f = held.take().unwrap_or_else(|| {
@@ -187,7 +187,7 @@ fn trace(q: Queue, steps: &[Step]) -> Vec<String> {
                 format!("add {}", show(&f))
             }
             Step::Repeat => format!("repeat {}", q.repeat_last()),
-            Step::Take if available > 0 && held.is_none() => {
+            Step::Take if held.is_none() => {
                 let mut f = TexFrame::default();
                 q.take(&mut f);
                 let line = format!("take {}", show(&f));
@@ -203,7 +203,7 @@ fn trace(q: Queue, steps: &[Step]) -> Vec<String> {
                 q.push(&f);
                 format!("push {}", show(&f))
             }
-            Step::Pop if queued > 0 && held.is_none() => {
+            Step::Pop if held.is_none() => {
                 let mut f = TexFrame::default();
                 q.pop(&mut f);
                 let line = format!("pop {}", show(&f));
@@ -260,11 +260,32 @@ fn gpu_encode_queue_frame_layout_matches() {
 }
 
 #[test]
+fn gpu_encode_queue_parity_null_queue() {
+    let sides = [
+        Queue::Original(ptr::null_mut()),
+        Queue::Ported(ptr::null_mut()),
+    ];
+    let logs = sides.map(|q| {
+        let mut f = new_frame(4);
+        q.add(&f);
+        q.push(&f);
+        q.requeue(&f);
+        q.take(&mut f);
+        q.pop(&mut f);
+        let drained = q.drain(&mut f);
+        (q.counts(), q.repeat_last(), drained, show(&f))
+    });
+    assert_eq!(logs[0], ((0, 0), false, false, show(&new_frame(4))));
+    assert_eq!(logs[0], logs[1]);
+}
+
+#[test]
 fn gpu_encode_queue_parity_render_and_thread() {
     use Step::*;
     let steps = [
-        Repeat, Add, Add, Add, Take, Push, Repeat, Repeat, Take, Push, Pop, Requeue, Pop, Add,
-        Pop, Requeue, Take, Push, Drain, Pop, Add, Drain, Drain, Drain, Drain, Drain, Repeat,
+        Take, Pop, Repeat, Add, Add, Add, Take, Push, Repeat, Repeat, Take, Push, Pop, Requeue,
+        Pop, Add, Pop, Requeue, Take, Push, Drain, Pop, Add, Drain, Drain, Drain, Drain, Drain,
+        Repeat,
     ];
     let (original, ported) = both(&steps);
     assert!(original.len() > 20, "{original:#?}");

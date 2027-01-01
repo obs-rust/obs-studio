@@ -649,8 +649,8 @@ struct obs_core_video_mix {
 	 * inactive; the last stop frees the pool only once none is left
 	 * (#7093). Under gpu_encoder_lifecycle_mutex. */
 	long gpu_encoder_stop_waiters;
-	struct deque gpu_encoder_queue;
-	struct deque gpu_encoder_avail_queue;
+	/* Rust (#7707); under gpu_encoder_mutex */
+	struct gpu_encode_queue *gpu_encode_frames;
 	DARRAY(obs_encoder_t *) gpu_encoders;
 	os_sem_t *gpu_encode_semaphore;
 	/* frames queued this tick, posted after gs_flush() (#6573) */
@@ -737,6 +737,24 @@ extern void obs_gpu_encode_sync_begin(struct gpu_encode_sync *sync, size_t jobs)
 extern void obs_gpu_encode_sync_wait_predecessor(struct gpu_encode_sync *sync, size_t job_index);
 extern void obs_gpu_encode_sync_done(struct gpu_encode_sync *sync, size_t job_index);
 extern void obs_gpu_encode_sync_destroy(struct gpu_encode_sync *sync);
+
+/* The texture frames of a mix's GPU encode (#7707): queued for the GPU
+ * encode thread, or available for the next render. Called under the mix's
+ * gpu_encoder_mutex. drain() pops the queued frames, then the available
+ * ones; repeat_last() adds a repeat to the newest queued frame and is false
+ * when none is queued. NULL (the encode was freed) has no frame. */
+struct gpu_encode_queue;
+extern struct gpu_encode_queue *obs_gpu_encode_queue_create(void);
+extern void obs_gpu_encode_queue_destroy(struct gpu_encode_queue *queue);
+extern bool obs_gpu_encode_queue_drain(struct gpu_encode_queue *queue, struct obs_tex_frame *frame);
+extern void obs_gpu_encode_queue_add(struct gpu_encode_queue *queue, const struct obs_tex_frame *frame);
+extern size_t obs_gpu_encode_queue_available(const struct gpu_encode_queue *queue);
+extern size_t obs_gpu_encode_queue_queued(const struct gpu_encode_queue *queue);
+extern bool obs_gpu_encode_queue_repeat_last(struct gpu_encode_queue *queue);
+extern void obs_gpu_encode_queue_take(struct gpu_encode_queue *queue, struct obs_tex_frame *frame);
+extern void obs_gpu_encode_queue_push(struct gpu_encode_queue *queue, const struct obs_tex_frame *frame);
+extern void obs_gpu_encode_queue_pop(struct gpu_encode_queue *queue, struct obs_tex_frame *frame);
+extern void obs_gpu_encode_queue_requeue(struct gpu_encode_queue *queue, const struct obs_tex_frame *frame);
 
 /* The outputs the GPU encode thread's parallel jobs deliver to (#7707). The
  * thread lists every output of every job's encoder, one ref each, then

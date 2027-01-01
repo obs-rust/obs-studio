@@ -7,7 +7,9 @@
 //! broke that rule from racing; it is never contended.
 //!
 //! NULL queues and frames: the getters return 0 or false, the rest do
-//! nothing (the C dereferenced them; libobs never passes one).
+//! nothing, as in the C. The mix's queue is NULL once its encode was freed,
+//! and the render can still queue one frame then (the emptied deques of the
+//! mix had no frame either).
 use std::sync::{Mutex, MutexGuard, PoisonError};
 
 use crate::gpu_encode_queue::{FrameQueue, TexFrame};

@@ -18,7 +18,9 @@
 /* The texture frames of a mix's GPU encode, moved out of the mix
  * (obs-video.c.h, obs-video-gpu-encode.c.h, #7707): the frames queued for the
  * GPU encode thread and the ones free for the next render. Every call is made
- * under the mix's gpu_encoder_mutex, so the queue takes no lock of its own. */
+ * under the mix's gpu_encoder_mutex, so the queue takes no lock of its own.
+ * A NULL queue (the encode was freed; the render can still queue one frame)
+ * has no frame, as the emptied deques of the mix had none. */
 
 #include "libobs/build/libobs.pch.h"
 
@@ -44,6 +46,9 @@ void obs_gpu_encode_queue_destroy(struct gpu_encode_queue *queue)
 
 bool obs_gpu_encode_queue_drain(struct gpu_encode_queue *queue, struct obs_tex_frame *frame)
 {
+	if (!queue || !frame)
+		return false;
+
 	struct deque *from = queue->queued.size ? &queue->queued : &queue->available;
 	if (!from->size)
 		return false;
@@ -54,21 +59,25 @@ bool obs_gpu_encode_queue_drain(struct gpu_encode_queue *queue, struct obs_tex_f
 
 void obs_gpu_encode_queue_add(struct gpu_encode_queue *queue, const struct obs_tex_frame *frame)
 {
-	deque_push_back(&queue->available, frame, sizeof(*frame));
+	if (queue && frame)
+		deque_push_back(&queue->available, frame, sizeof(*frame));
 }
 
 size_t obs_gpu_encode_queue_available(const struct gpu_encode_queue *queue)
 {
-	return queue->available.size / sizeof(struct obs_tex_frame);
+	return queue ? queue->available.size / sizeof(struct obs_tex_frame) : 0;
 }
 
 size_t obs_gpu_encode_queue_queued(const struct gpu_encode_queue *queue)
 {
-	return queue->queued.size / sizeof(struct obs_tex_frame);
+	return queue ? queue->queued.size / sizeof(struct obs_tex_frame) : 0;
 }
 
 bool obs_gpu_encode_queue_repeat_last(struct gpu_encode_queue *queue)
 {
+	if (!queue)
+		return false;
+
 	struct obs_tex_frame *tf = deque_data(&queue->queued, queue->queued.size - sizeof(*tf));
 
 	/* texture-based encoding is stopping */
@@ -81,20 +90,24 @@ bool obs_gpu_encode_queue_repeat_last(struct gpu_encode_queue *queue)
 
 void obs_gpu_encode_queue_take(struct gpu_encode_queue *queue, struct obs_tex_frame *frame)
 {
-	deque_pop_front(&queue->available, frame, sizeof(*frame));
+	if (queue && frame && queue->available.size)
+		deque_pop_front(&queue->available, frame, sizeof(*frame));
 }
 
 void obs_gpu_encode_queue_push(struct gpu_encode_queue *queue, const struct obs_tex_frame *frame)
 {
-	deque_push_back(&queue->queued, frame, sizeof(*frame));
+	if (queue && frame)
+		deque_push_back(&queue->queued, frame, sizeof(*frame));
 }
 
 void obs_gpu_encode_queue_pop(struct gpu_encode_queue *queue, struct obs_tex_frame *frame)
 {
-	deque_pop_front(&queue->queued, frame, sizeof(*frame));
+	if (queue && frame && queue->queued.size)
+		deque_pop_front(&queue->queued, frame, sizeof(*frame));
 }
 
 void obs_gpu_encode_queue_requeue(struct gpu_encode_queue *queue, const struct obs_tex_frame *frame)
 {
-	deque_push_front(&queue->queued, frame, sizeof(*frame));
+	if (queue && frame)
+		deque_push_front(&queue->queued, frame, sizeof(*frame));
 }

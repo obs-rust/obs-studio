@@ -543,25 +543,22 @@ static inline void stage_output_texture(struct obs_core_video_mix *video, int cu
 
 static inline bool queue_frame(struct obs_core_video_mix *video, bool raw_active, struct obs_vframe_info *vframe_info)
 {
-	const enum obs_video_step_queue_action action = obs_video_step_queue(
-		video->gpu_encoder_avail_queue.size, video->gpu_encoder_queue.size, vframe_info->count, raw_active);
+	struct gpu_encode_queue *frames = video->gpu_encode_frames;
+	const enum obs_video_step_queue_action action = obs_video_step_queue(obs_gpu_encode_queue_available(frames),
+									     obs_gpu_encode_queue_queued(frames),
+									     vframe_info->count, raw_active);
 
 	if (action == OBS_VIDEO_STEP_QUEUE_DUPLICATE) {
-		struct obs_tex_frame *tf =
-			deque_data(&video->gpu_encoder_queue, video->gpu_encoder_queue.size - sizeof(*tf));
-
 		/* texture-based encoding is stopping */
-		if (!tf) {
+		if (!obs_gpu_encode_queue_repeat_last(frames))
 			return false;
-		}
 
-		tf->count++;
 		video->gpu_encode_pending_posts++;
 		goto finish;
 	}
 
 	struct obs_tex_frame tf;
-	deque_pop_front(&video->gpu_encoder_avail_queue, &tf, sizeof(tf));
+	obs_gpu_encode_queue_take(frames, &tf);
 
 	if (tf.released) {
 		obs_host_tex_frame_acquire(&tf);
@@ -587,7 +584,7 @@ static inline bool queue_frame(struct obs_core_video_mix *video, bool raw_active
 	tf.timestamp = vframe_info->timestamp;
 	tf.released = true;
 	obs_host_tex_frame_release(&tf);
-	deque_push_back(&video->gpu_encoder_queue, &tf, sizeof(tf));
+	obs_gpu_encode_queue_push(frames, &tf);
 
 	/* posted by output_frame() after gs_flush() (#6573) */
 	video->gpu_encode_pending_posts++;

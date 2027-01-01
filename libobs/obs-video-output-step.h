@@ -143,8 +143,8 @@ struct obs_video_step_activation obs_video_step_activation(const struct obs_vide
  * surfaces from the convert textures; else nothing. */
 struct obs_video_step_stage obs_video_step_stage(bool gpu_conversion, bool texture_converted, size_t channel_count);
 
-/* queue_frame(): avail_size and queue_size are the byte sizes of
- * gpu_encoder_avail_queue and gpu_encoder_queue, count is vframe_info's.
+/* queue_frame(): avail_size and queue_size are the frames in
+ * the mix's GPU encode queue, available and queued; count is vframe_info's.
  * A duplicate when no frame is free, or when one is queued and this frame
  * repeats; else a copy for raw output or a repeat, or a swap. */
 enum obs_video_step_queue_action obs_video_step_queue(size_t avail_size, size_t queue_size, int count, bool raw_active);

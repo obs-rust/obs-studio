@@ -13,10 +13,10 @@
 //!
 //! The C kept two `struct deque`s of `struct obs_tex_frame` in the mix; here
 //! two `VecDeque`s. The caller (the mix's `gpu_encoder_mutex`) serialises
-//! every call. Difference from the C: taking or popping from an empty side
-//! leaves the caller's frame as it was and returns `None`; the C read past
-//! its deque. The mix never does (it takes only when one is available and
-//! pops only after a push posted the thread's semaphore).
+//! every call. Taking or popping from an empty side returns `None`, and the
+//! entries leave the caller's frame as it was, as the C does. Difference
+//! from the C: a repeat past `INT_MAX` wraps (undefined in the C); a frame
+//! is never repeated that often.
 
 #![deny(
     clippy::arithmetic_side_effects,
@@ -30,6 +30,7 @@
     clippy::unreachable
 )]
 
+use std::collections::VecDeque;
 use std::ffi::{c_int, c_void};
 
 /// `struct obs_tex_frame` (`libobs/obs-internal.h`).
@@ -69,6 +70,8 @@ impl Default for TexFrame {
 /// The queued and available frames of one mix.
 #[derive(Debug, Default)]
 pub struct FrameQueue {
+    queued: VecDeque<TexFrame>,
+    available: VecDeque<TexFrame>,
 }
 
 impl FrameQueue {
@@ -80,42 +83,57 @@ impl FrameQueue {
 
     /// The oldest queued frame, else the oldest available one.
     pub fn drain(&mut self) -> Option<TexFrame> {
-        None // RED stub (#7707)
+        self.queued
+            .pop_front()
+            .or_else(|| self.available.pop_front())
     }
 
     /// Makes `frame` available, after the others.
-    pub fn add(&mut self, _frame: TexFrame) {}
+    pub fn add(&mut self, frame: TexFrame) {
+        self.available.push_back(frame);
+    }
 
     /// The available frames.
     #[must_use]
     pub fn available(&self) -> usize {
-        0
+        self.available.len()
     }
 
     /// The queued frames.
     #[must_use]
     pub fn queued(&self) -> usize {
-        0
+        self.queued.len()
     }
 
-    /// Adds a repeat to the newest queued frame; false when none is queued.
+    /// Adds a repeat to the newest queued frame (its `count`, a wrapping
+    /// `int` sum); false when none is queued.
     pub fn repeat_last(&mut self) -> bool {
-        false
+        match self.queued.back_mut() {
+            Some(frame) => {
+                frame.count = frame.count.wrapping_add(1);
+                true
+            }
+            None => false,
+        }
     }
 
     /// The oldest available frame.
     pub fn take(&mut self) -> Option<TexFrame> {
-        None
+        self.available.pop_front()
     }
 
     /// Queues `frame` for the thread, after the others.
-    pub fn push(&mut self, _frame: TexFrame) {}
+    pub fn push(&mut self, frame: TexFrame) {
+        self.queued.push_back(frame);
+    }
 
     /// The oldest queued frame.
     pub fn pop(&mut self) -> Option<TexFrame> {
-        None
+        self.queued.pop_front()
     }
 
     /// Queues `frame` again, before the others.
-    pub fn requeue(&mut self, _frame: TexFrame) {}
+    pub fn requeue(&mut self, frame: TexFrame) {
+        self.queued.push_front(frame);
+    }
 }
