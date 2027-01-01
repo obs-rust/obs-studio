@@ -153,6 +153,8 @@ mod gpu_encode_queue;
 mod gpu_encode_queue_parity;
 mod gpu_encode_shared;
 mod gpu_encode_shared_parity;
+mod gpu_encode_signal;
+mod gpu_encode_signal_parity;
 mod gpu_encode_start_stop;
 mod gpu_encode_start_stop_parity;
 mod gpu_encode_sync;

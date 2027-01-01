@@ -756,6 +756,21 @@ extern void obs_gpu_encode_queue_push(struct gpu_encode_queue *queue, const stru
 extern void obs_gpu_encode_queue_pop(struct gpu_encode_queue *queue, struct obs_tex_frame *frame);
 extern void obs_gpu_encode_queue_requeue(struct gpu_encode_queue *queue, const struct obs_tex_frame *frame);
 
+/* The signals of a mix's GPU encode thread (#7707). The render posts once
+ * per queued frame; wait() returns for each post, false once stop() was
+ * called (stop() posts too). busy() and idle() clear and set the idle state
+ * (set at creation); wait_idle() returns once it is set. create() is NULL
+ * when it fails; NULL does nothing and its wait() is false at once. */
+struct gpu_encode_signal;
+extern struct gpu_encode_signal *obs_gpu_encode_signal_create(void);
+extern void obs_gpu_encode_signal_destroy(struct gpu_encode_signal *signal);
+extern void obs_gpu_encode_signal_post(struct gpu_encode_signal *signal);
+extern bool obs_gpu_encode_signal_wait(struct gpu_encode_signal *signal);
+extern void obs_gpu_encode_signal_stop(struct gpu_encode_signal *signal);
+extern void obs_gpu_encode_signal_busy(struct gpu_encode_signal *signal);
+extern void obs_gpu_encode_signal_idle(struct gpu_encode_signal *signal);
+extern void obs_gpu_encode_signal_wait_idle(struct gpu_encode_signal *signal);
+
 /* The outputs the GPU encode thread's parallel jobs deliver to (#7707). The
  * thread lists every output of every job's encoder, one ref each, then
  * obs_gpu_encode_mark_shared() sets `shares` on each ref whose output another
