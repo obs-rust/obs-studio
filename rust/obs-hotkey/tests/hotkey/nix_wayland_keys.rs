@@ -10,6 +10,10 @@
 //! teardown (`record_untouched`) becomes a check of the record, and
 //! `focused_across_layout_change` releases the key that was pressed.
 //!
+//! A second intentional difference (#8425) adds the keypad's keysyms with
+//! Num Lock off: `from_keysym_table` counts them beside the C's table, and
+//! `keypad_navigation_without_num_lock` checks them.
+//!
 //! The cases after those pin the edges of each function, and the proptests
 //! check the row and focused-key rules against models written from the C
 //! and the fix.
@@ -757,7 +761,8 @@ fn from_keysym_table() {
     {
         mapped += usize::from(wk::from_keysym(sym) != KEY_NONE);
     }
-    assert_eq!(mapped, FROM_TABLE.len());
+    // The C's table and the keypad keys the fix adds (#8425).
+    assert_eq!(mapped, FROM_TABLE.len() + KEYPAD_NAVIGATION.len());
 
     assert_eq!(wk::from_keysym(0), KEY_NONE);
     assert_eq!(wk::from_keysym(-1), KEY_NONE);

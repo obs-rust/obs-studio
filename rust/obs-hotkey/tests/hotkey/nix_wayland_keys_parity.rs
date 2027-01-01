@@ -28,7 +28,13 @@
 //! every press, and on every release whose keycode still has the key it
 //! was pressed as; on any other release the shim reports the recorded key,
 //! or nothing when none is recorded. Null arrays, which the C dereferences,
-//! are not passed. Nothing else is excluded.
+//! are not passed.
+//!
+//! Intentional difference (#8425, upstream obsproject/obs-studio#9244):
+//! the keypad's keysyms with Num Lock off (0xff95 to 0xff9f) map to the
+//! keys of their main-block twins, where the C maps them to no key. The
+//! table comparison checks the C's `OBS_KEY_NONE` and the fix's key for
+//! those eleven keysyms. Nothing else is excluded.
 //!
 //! Reminder: the mutation check (break the core, see this file fail) is done
 //! once per port, not on every change.
@@ -37,7 +43,10 @@ use std::ffi::{c_int, c_void};
 
 use obs_c_oracle::nix_wayland_keys as c;
 use obs_hotkey::ffi::nix_wayland_keys as shim;
-use obs_hotkey::name_map::KEY_NONE;
+use obs_hotkey::name_map::{
+    KEY_NONE, OBS_KEY_CLEAR, OBS_KEY_DELETE, OBS_KEY_DOWN, OBS_KEY_END, OBS_KEY_HOME,
+    OBS_KEY_INSERT, OBS_KEY_LEFT, OBS_KEY_PAGEDOWN, OBS_KEY_PAGEUP, OBS_KEY_RIGHT, OBS_KEY_UP,
+};
 #[allow(clippy::wildcard_imports)] // every keysym the tables name
 use obs_hotkey::nix_wayland_keys::keysyms::*;
 use obs_hotkey::nix_wayland_keys::{
@@ -430,9 +439,36 @@ fn values_and_keysyms() {
     }
 }
 
+/// Intentional difference (#8425): the key the fix gives each keypad
+/// keysym with Num Lock off (`XKB_KEY_KP_Home` 0xff95 to `XKB_KEY_KP_Delete`
+/// 0xff9f, xkbcommon's order), which the C maps to no key.
+const KEYPAD_NAVIGATION: [(i32, i32); 11] = [
+    (0xff95, OBS_KEY_HOME),
+    (0xff96, OBS_KEY_LEFT),
+    (0xff97, OBS_KEY_UP),
+    (0xff98, OBS_KEY_RIGHT),
+    (0xff99, OBS_KEY_DOWN),
+    (0xff9a, OBS_KEY_PAGEUP),
+    (0xff9b, OBS_KEY_PAGEDOWN),
+    (0xff9c, OBS_KEY_END),
+    (0xff9d, OBS_KEY_CLEAR),
+    (0xff9e, OBS_KEY_INSERT),
+    (0xff9f, OBS_KEY_DELETE),
+];
+
 fn from_all(sym: i32) {
     // SAFETY: a pure function of its argument.
     let want = unsafe { c::oracle_obs_nix_wayland_keys_from_keysym(sym) };
+    if let Some(&(_, key)) = KEYPAD_NAVIGATION.iter().find(|&&(kp, _)| kp == sym) {
+        assert_eq!(want, KEY_NONE, "keysym {sym:#x}: the C has no key");
+        assert_eq!(
+            shim::obs_nix_wayland_keys_from_keysym(sym),
+            key,
+            "keysym {sym:#x}"
+        );
+        assert_eq!(core::from_keysym(sym), key, "keysym {sym:#x}");
+        return;
+    }
     assert_eq!(
         shim::obs_nix_wayland_keys_from_keysym(sym),
         want,
