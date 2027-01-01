@@ -1986,6 +1986,8 @@ jobs:
       # Cross-target steps inside ci/local_gate.py (e.g. windows_gnu_no_run) override
       # to auto so non-native targets never fail fast.
       SOLDR_CODEGEN_BACKEND: forge
+      # The windows-gnu test link runs in the nightly and for release only.
+      OBS_GATE_CROSS_TEST_LINK: ${{ needs.check-event.outputs.platform }}
       # Persistent Dell lanes flush at job boundaries; hosted runners flush per command (#6885).
       SOLDR_CACHE_LIFECYCLE: ${{ inputs.mq-heavy-labels != '' && 'job' || 'command' }}
       ZCCACHE_STAGED_REFLINK_DIR: ${{ inputs.mq-heavy-labels != '' && '/var/cache/obs-runner/zccache-staged-reflinks' || '' }}
@@ -2435,6 +2437,8 @@ jobs:
     needs: [check-event, ci-mode]
     if: ${{ !inputs.flatpak-measurement-only && !inputs.native-cache-measurement-only && always() && !cancelled() && ((github.event_name == 'pull_request' && needs.check-event.outputs.docs_only != 'true' && needs.ci-mode.outputs.skip_rust-cross-lint != 'true') || (github.event_name == 'merge_group' && needs.check-event.outputs.cross_lint == 'true') || (github.event_name != 'pull_request' && github.event_name != 'merge_group' && (needs.check-event.outputs.deferred != 'true' || needs.check-event.outputs.macos == 'true' || needs.check-event.outputs.windows == 'true' || needs.check-event.outputs.cross_lint == 'true'))) }}
     env:
+      # The test link for the target runs in the nightly and for release only.
+      OBS_GATE_CROSS_TEST_LINK: ${{ needs.check-event.outputs.platform }}
       SOLDR_CACHE_LIFECYCLE: ${{ inputs.mq-heavy-labels != '' && 'job' || 'command' }}
       ZCCACHE_STAGED_REFLINK_DIR: ${{ inputs.mq-heavy-labels != '' && '/var/cache/obs-runner/zccache-staged-reflinks' || '' }}
     defaults:

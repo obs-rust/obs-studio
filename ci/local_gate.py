@@ -24,7 +24,9 @@ Lanes:
                workspace feature is built on and off by some clippy run.
   rust-test    soldr cargo test --workspace --locked (Tiers 1-3), the
                FEATURE_TEST_SETS runs, plus a --no-run build of the tests
-               for x86_64-pc-windows-gnu.
+               for x86_64-pc-windows-gnu. In CI that build, and the cross
+               lane's, run in the nightly and for release only
+               (OBS_GATE_CROSS_TEST_LINK).
 
 Cargo runs with SOLDR_RUSTC_WRAPPER=none (soldr's zccache has replayed stale
 rustc output; #134). Set OBS_GATE_ZCCACHE=1 to keep the cache locally.
@@ -1491,6 +1493,13 @@ def add_target(target: str) -> None:
         run(["soldr", "rustup", "target", "add", target])
 
 
+def cross_test_links_enabled() -> bool:
+    """Whether test binaries are linked for other platforms. CI sets "false"
+    on PRs, merge groups and master pushes: builds for Windows and macOS run
+    in the nightly and for release only."""
+    return os.environ.get("OBS_GATE_CROSS_TEST_LINK") != "false"
+
+
 def cross_lint(targets: tuple[str, ...], link: bool) -> None:
     # obs-c-oracle is a dev-only crate of C built for the host's tests; it
     # never ships and its C doesn't cross-compile to every target.
@@ -1499,11 +1508,11 @@ def cross_lint(targets: tuple[str, ...], link: bool) -> None:
     print(f"Cross targets: {targets}; build volume free at start: {free:.2f} GiB", flush=True)
     for target in targets:
         add_target(target)
-        # The linked macOS leg replaces native queue Clippy (#4999), so it
-        # must also lint the category tests and oracle. Its existing test-link
-        # command already builds these with the same cross SDK. Keep Dylint
-        # and the client/release lint-only contract on their existing scope.
-        clippy_scope = ["--workspace", "--all-targets"] if link and target == "aarch64-apple-darwin" else scope
+        # Both cross legs also type-check the tests and the oracle: without the
+        # test link below, this is what catches a compile error in them on a PR
+        # (the macOS leg also replaces native queue Clippy, #4999). Keep Dylint
+        # and the release lint-only contract on their existing scope.
+        clippy_scope = ["--workspace", "--all-targets"] if link else scope
         cross_env = cross_target_codegen_env()
         if cross_env:
             soldr_cargo(["clippy", *clippy_scope, "--locked", "--target", target, "--", "-D", "warnings"], cross_env)
@@ -1523,6 +1532,9 @@ def cross_lint(targets: tuple[str, ...], link: bool) -> None:
 
 
 def cross_test_link(target: str) -> None:
+    if not cross_test_links_enabled():
+        print(f"== {target}: test link runs in the nightly and for release", flush=True)
+        return
     cross_env = cross_target_codegen_env()
     if cross_env:
         soldr_cargo(["test", "--workspace", "--no-run", "--locked", "--target", target], cross_env)
@@ -1676,6 +1688,9 @@ def windows_gnu_no_run(packages: list[str]) -> None:
     """Builds the test binaries of `packages` for x86_64-pc-windows-gnu
     without running them. soldr provides the mingw-w64 cross toolchain;
     nothing runs, so no Wine is needed."""
+    if not cross_test_links_enabled():
+        print("== x86_64-pc-windows-gnu: test link runs in the nightly and for release", flush=True)
+        return
     # The target is added here, not in rust-toolchain.toml: listing it there
     # made soldr on a Windows host build and run every test as windows-gnu.
     run(["soldr", "rustup", "target", "add", "x86_64-pc-windows-gnu"])
