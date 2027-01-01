@@ -295,7 +295,7 @@ static void vats_arm(const struct vats_case *c)
 		mix->using_p010_tex = true;
 		mix->encoder_only_mix = true;
 		mix->mix_audio = true;
-		mix->gpu_encoder_tearing_down = true;
+		mix->gpu_encode_gate = (struct gpu_encode_gate *)(void *)&vats_token;
 		mix->gpu_encode_pending_posts = 0x5A5A;
 		deque_init(&mix->vframe_info_buffer);
 		deque_push_back_zero(&mix->vframe_info_buffer, 8);
@@ -319,8 +319,9 @@ static bool vats_sentinel_ok(size_t index)
 
 	return mix->video == (video_t *)(void *)&vats_token && mix->view == (struct obs_view *)(void *)&vats_token &&
 	       mix->gpu_conversion && mix->using_nv12_tex && mix->using_p010_tex && mix->encoder_only_mix &&
-	       mix->mix_audio && mix->gpu_encoder_tearing_down && mix->gpu_encode_pending_posts == 0x5A5A &&
-	       mix->raw_active == vats_raw_counts[index] && mix->gpu_encoder_active == vats_gpu_counts[index];
+	       mix->mix_audio && mix->gpu_encode_gate == (struct gpu_encode_gate *)(void *)&vats_token &&
+	       mix->gpu_encode_pending_posts == 0x5A5A && mix->raw_active == vats_raw_counts[index] &&
+	       mix->gpu_encoder_active == vats_gpu_counts[index];
 }
 
 static void vats_read_state(struct vats_state *out)

@@ -7,18 +7,18 @@
 //! `struct obs_core_video_mix`. The Rust side runs the safe core's
 //! `create_video_mix` over a host whose every step is the oracle's export of
 //! the same name, so both runs take the same recording doubles on the same
-//! fixture: the two mutex marks, `make_video_info` and the copy of the caller's
+//! fixture: the mutex mark, `make_video_info` and the copy of the caller's
 //! info into the mix, the mix lock, the count read and the frame-rate share
 //! (skipped, with no main canvas read, above a zero count), the stored
 //! conversion flag, the cleared activity flags, the matrix, the video output
-//! open and its code, the encoder mutex, lifecycle mutex and teardown condition
-//! variable, the tearing-down reset, the graphics context, the conversion and
+//! open and its code, the encoder mutex, the GPU encoders' teardown gate
+//! (#7707), the graphics context, the conversion and
 //! mix textures, and every unwind step of every failure, the allocation first
 //! and the free last.
 //!
 //! Compared: the whole effect log (every read of the core traced too), whether
 //! a mix came back, and the mix's state after the run — its copied info, its
-//! stored conversion flag, its activity and tearing-down flags, its video
+//! stored conversion flag, its activity flags, its gate, its video
 //! pointer, the main mix's frame rate and whether the mix lock was left held.
 //! Excluded: a NULL allocation, an unarmed fixture and a concurrent change of
 //! the mix list.
@@ -39,10 +39,10 @@ use super::video_reset_repoint_parity::LOCK;
 struct Case {
     /// `video_output_open()`'s answer.
     open: i32,
-    /// The three pthread initialization answers: 0 succeeds.
+    /// The encoder mutex's initialization answer: 0 succeeds.
     mutex_init: i32,
-    lifecycle_init: i32,
-    cond_init: i32,
+    /// `obs_gpu_encode_gate_create()`: 0 answers a gate, anything else NULL.
+    gate_create: i32,
     /// `obs_init_gpu_conversion()` and `obs_init_textures()`: nonzero succeeds.
     gpu_conversion_ok: u32,
     textures_ok: u32,
@@ -63,12 +63,12 @@ struct Case {
     gpu_conversion: u32,
     colorspace: u32,
     range: u32,
-    /// The mix before the call: its flags, its video pointer and its own
-    /// info, which the call overwrites.
+    /// The mix before the call: its flags, a stale gate, its video pointer
+    /// and its own info, which the call overwrites.
     gpu_was_active: u32,
     raw_was_active: u32,
     was_active: u32,
-    tearing_down: u32,
+    gate_armed: u32,
     video_armed: u32,
     mix_gpu_conversion: u32,
     mix_fps_num: u32,
@@ -82,8 +82,7 @@ impl Case {
     const OK: Self = Self {
         open: VIDEO_OUTPUT_SUCCESS,
         mutex_init: 0,
-        lifecycle_init: 0,
-        cond_init: 0,
+        gate_create: 0,
         gpu_conversion_ok: 1,
         textures_ok: 1,
         main_mix: 0,
@@ -103,7 +102,7 @@ impl Case {
         gpu_was_active: 1,
         raw_was_active: 1,
         was_active: 1,
-        tearing_down: 1,
+        gate_armed: 1,
         video_armed: 1,
         mix_gpu_conversion: 1,
         mix_fps_num: 999,
@@ -130,7 +129,8 @@ struct State {
     gpu_was_active: u32,
     raw_was_active: u32,
     was_active: u32,
-    gpu_encoder_tearing_down: u32,
+    /// 0 NULL, 1 the stale gate, 2 the created one, 3 anything else.
+    gate: u32,
     /// 0 NULL, 1 the armed video, 2 the opened one, 3 anything else.
     video: u32,
     locked: u32,
@@ -149,7 +149,6 @@ unsafe extern "C" {
     fn oracle_vmi_overflowed() -> bool;
 
     fn oracle_vmi_mark_encoder(mix: *mut c_void);
-    fn oracle_vmi_mark_lifecycle(mix: *mut c_void);
     fn oracle_vmi_make_video_info(ovi: *mut c_void);
     fn oracle_vmi_copy_ovi(mix: *mut c_void, ovi: *mut c_void);
     fn oracle_vmi_lock_mixes();
@@ -161,16 +160,13 @@ unsafe extern "C" {
     fn oracle_vmi_set_video_matrix(mix: *mut c_void);
     fn oracle_vmi_open_video_output(mix: *mut c_void) -> i32;
     fn oracle_vmi_init_gpu_encoder_mutex(mix: *mut c_void) -> bool;
-    fn oracle_vmi_init_gpu_encoder_lifecycle_mutex(mix: *mut c_void) -> bool;
-    fn oracle_vmi_init_gpu_encoder_teardown_cond(mix: *mut c_void) -> bool;
-    fn oracle_vmi_clear_tearing_down(mix: *mut c_void);
+    fn oracle_vmi_create_gpu_encode_gate(mix: *mut c_void) -> bool;
     fn oracle_vmi_enter_graphics();
     fn oracle_vmi_leave_graphics();
     fn oracle_vmi_init_gpu_conversion(mix: *mut c_void) -> bool;
     fn oracle_vmi_init_textures(mix: *mut c_void) -> bool;
     fn oracle_vmi_free_render_textures(mix: *mut c_void);
-    fn oracle_vmi_destroy_gpu_encoder_teardown_cond(mix: *mut c_void);
-    fn oracle_vmi_destroy_gpu_encoder_lifecycle_mutex(mix: *mut c_void);
+    fn oracle_vmi_destroy_gpu_encode_gate(mix: *mut c_void);
     fn oracle_vmi_destroy_gpu_encoder_mutex(mix: *mut c_void);
     fn oracle_vmi_close_video_output(mix: *mut c_void);
     fn oracle_vmi_log(which: i32);
@@ -188,10 +184,6 @@ impl Host for Mirror {
 
     fn mark_gpu_encoder_mutex(&mut self, mix: usize) {
         unsafe { oracle_vmi_mark_encoder(mix as *mut c_void) }
-    }
-
-    fn mark_gpu_encoder_lifecycle_mutex(&mut self, mix: usize) {
-        unsafe { oracle_vmi_mark_lifecycle(mix as *mut c_void) }
     }
 
     fn make_video_info(&mut self, ovi: usize) {
@@ -238,16 +230,8 @@ impl Host for Mirror {
         unsafe { oracle_vmi_init_gpu_encoder_mutex(mix as *mut c_void) }
     }
 
-    fn init_gpu_encoder_lifecycle_mutex(&mut self, mix: usize) -> bool {
-        unsafe { oracle_vmi_init_gpu_encoder_lifecycle_mutex(mix as *mut c_void) }
-    }
-
-    fn init_gpu_encoder_teardown_cond(&mut self, mix: usize) -> bool {
-        unsafe { oracle_vmi_init_gpu_encoder_teardown_cond(mix as *mut c_void) }
-    }
-
-    fn clear_tearing_down(&mut self, mix: usize) {
-        unsafe { oracle_vmi_clear_tearing_down(mix as *mut c_void) }
+    fn create_gpu_encode_gate(&mut self, mix: usize) -> bool {
+        unsafe { oracle_vmi_create_gpu_encode_gate(mix as *mut c_void) }
     }
 
     fn enter_graphics(&mut self) {
@@ -270,12 +254,8 @@ impl Host for Mirror {
         unsafe { oracle_vmi_free_render_textures(mix as *mut c_void) }
     }
 
-    fn destroy_gpu_encoder_teardown_cond(&mut self, mix: usize) {
-        unsafe { oracle_vmi_destroy_gpu_encoder_teardown_cond(mix as *mut c_void) }
-    }
-
-    fn destroy_gpu_encoder_lifecycle_mutex(&mut self, mix: usize) {
-        unsafe { oracle_vmi_destroy_gpu_encoder_lifecycle_mutex(mix as *mut c_void) }
+    fn destroy_gpu_encode_gate(&mut self, mix: usize) {
+        unsafe { oracle_vmi_destroy_gpu_encode_gate(mix as *mut c_void) }
     }
 
     fn destroy_gpu_encoder_mutex(&mut self, mix: usize) {
@@ -298,20 +278,16 @@ impl Host for Mirror {
         unsafe { oracle_vmi_log(2) }
     }
 
-    fn log_gpu_encoder_lifecycle_mutex_failed(&mut self) {
+    fn log_gpu_encode_gate_failed(&mut self) {
         unsafe { oracle_vmi_log(3) }
     }
 
-    fn log_gpu_encoder_teardown_cond_failed(&mut self) {
+    fn log_gpu_conversion_textures_failed(&mut self) {
         unsafe { oracle_vmi_log(4) }
     }
 
-    fn log_gpu_conversion_textures_failed(&mut self) {
-        unsafe { oracle_vmi_log(5) }
-    }
-
     fn log_video_mix_textures_failed(&mut self) {
-        unsafe { oracle_vmi_log(6) }
+        unsafe { oracle_vmi_log(5) }
     }
 
     fn alloc_mix(&mut self) -> usize {
@@ -437,7 +413,7 @@ fn success_cases() -> Vec<(&'static str, Case)> {
                 c.gpu_was_active = 0;
                 c.raw_was_active = 0;
                 c.was_active = 0;
-                c.tearing_down = 0;
+                c.gate_armed = 0;
                 c.mix_gpu_conversion = 0;
             }),
         ),
@@ -460,12 +436,15 @@ fn failure_cases() -> Vec<(&'static str, Case)> {
             Case::OK.without(|c| c.mutex_init = 22),
         ),
         (
-            "a lifecycle mutex failure",
-            Case::OK.without(|c| c.lifecycle_init = 16),
+            "a teardown gate failure",
+            Case::OK.without(|c| c.gate_create = 12),
         ),
         (
-            "a teardown condition failure",
-            Case::OK.without(|c| c.cond_init = 22),
+            "a teardown gate failure with no stale gate",
+            Case::OK.without(|c| {
+                c.gate_create = 12;
+                c.gate_armed = 0;
+            }),
         ),
         (
             "a conversion texture failure",
@@ -529,15 +508,13 @@ fn the_success_trace_shows_every_step_it_covers() {
     assert!(run.created);
     let expected = concat!(
         "mark which=encoder ",
-        "mark which=lifecycle ",
         "make_vi ovi=same name=video format=2 fps_num=60 fps_den=1 width=1920 height=1080 ",
         "range=1 colorspace=2 cache=6 ",
         "obs lock which=same obs obs unlock which=same ",
         "set_matrix mix=mix vi=same format=2 ",
         "open handle=mix vi=same ret=0 ",
         "mutex_init which=encoder attr=null ret=0 ",
-        "mutex_init which=lifecycle attr=null ret=0 ",
-        "cond_init cond=same attr=null ret=0 ",
+        "gate_create ret=created ",
         "obs enter context=same ",
         "init_textures mix=mix ret=true ",
         "leave",
@@ -559,7 +536,7 @@ fn the_success_trace_shows_every_step_it_covers() {
         gpu_was_active: 0,
         raw_was_active: 0,
         was_active: 0,
-        gpu_encoder_tearing_down: 0,
+        gate: 2,
         video: 2,
         locked: 0,
         main_fps_num: 30,
@@ -586,14 +563,14 @@ fn a_failure_unwinds_and_frees_the_mix() {
         "leave",
         "free_textures mix=mix",
         "blog=100 msg=\"Could not initialize GPU video conversion textures\"",
-        "cond_destroy cond=same ret=0",
-        "mutex_destroy which=lifecycle ret=0",
+        "gate_destroy gate=created",
         "mutex_destroy which=encoder ret=0",
         "close video=opened",
     ] {
         assert!(run.trace.contains(expected), "{expected} in {}", run.trace);
     }
     assert_eq!((run.state.video, run.state.gpu_conversion), (0, 1));
+    assert_eq!(run.state.gate, 0, "the destroyed gate is cleared");
     assert_eq!(run.state.locked, 0);
 }
 

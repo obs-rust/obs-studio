@@ -641,14 +641,10 @@ struct obs_core_video_mix {
 	bool raw_was_active;
 	bool was_active;
 	pthread_mutex_t gpu_encoder_mutex;
-	/* Protects teardown state; creation lock order is lifecycle -> graphics -> gpu_encoder_mutex. */
-	pthread_mutex_t gpu_encoder_lifecycle_mutex;
-	pthread_cond_t gpu_encoder_teardown_cond;
-	bool gpu_encoder_tearing_down;
-	/* Stops that are not the last and still wait for the pool to go
-	 * inactive; the last stop frees the pool only once none is left
-	 * (#7093). Under gpu_encoder_lifecycle_mutex. */
-	long gpu_encoder_stop_waiters;
+	/* Rust (#7707): the teardown lock, its condition, the tearing-down flag
+	 * and the stops that still wait for the pool to go inactive (#7093).
+	 * Creation lock order is gate -> graphics -> gpu_encoder_mutex. */
+	struct gpu_encode_gate *gpu_encode_gate;
 	/* Rust (#7707); under gpu_encoder_mutex */
 	struct gpu_encode_queue *gpu_encode_frames;
 	DARRAY(obs_encoder_t *) gpu_encoders;
@@ -769,6 +765,28 @@ extern void obs_gpu_encode_signal_stop(struct gpu_encode_signal *signal);
 extern void obs_gpu_encode_signal_busy(struct gpu_encode_signal *signal);
 extern void obs_gpu_encode_signal_idle(struct gpu_encode_signal *signal);
 extern void obs_gpu_encode_signal_wait_idle(struct gpu_encode_signal *signal);
+
+/* The teardown gate of a mix's GPU encoders (#7707): a lock that
+ * start_gpu_encode() and stop_gpu_encode() hold across their steps, the
+ * condition a start waits on while a stop tears the pool down (and the last
+ * stop waits on until no other stop waits), the tearing-down flag and the
+ * count of stops that still wait for the pool to go inactive. wait() and
+ * wake() are called with the lock held and are true on success; wait() lets
+ * the lock go while it waits and takes it back. The flag and the count are
+ * read and set with the lock held. create() is NULL when it fails; NULL
+ * does nothing, is not tearing down, has no waiter and its wait() is false. */
+struct gpu_encode_gate;
+extern struct gpu_encode_gate *obs_gpu_encode_gate_create(void);
+extern void obs_gpu_encode_gate_destroy(struct gpu_encode_gate *gate);
+extern void obs_gpu_encode_gate_lock(struct gpu_encode_gate *gate);
+extern void obs_gpu_encode_gate_unlock(struct gpu_encode_gate *gate);
+extern bool obs_gpu_encode_gate_wait(struct gpu_encode_gate *gate);
+extern bool obs_gpu_encode_gate_wake(struct gpu_encode_gate *gate);
+extern bool obs_gpu_encode_gate_tearing_down(struct gpu_encode_gate *gate);
+extern void obs_gpu_encode_gate_set_tearing_down(struct gpu_encode_gate *gate, bool tearing_down);
+extern void obs_gpu_encode_gate_add_waiter(struct gpu_encode_gate *gate);
+extern bool obs_gpu_encode_gate_remove_waiter(struct gpu_encode_gate *gate);
+extern bool obs_gpu_encode_gate_has_waiters(struct gpu_encode_gate *gate);
 
 /* The thread of a mix's GPU encode loop (#7707). start() runs fn(param) on
  * a new thread (its return value is dropped) and is NULL when no thread

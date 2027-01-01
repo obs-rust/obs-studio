@@ -23,7 +23,6 @@ const OVI: usize = 0x200;
 #[derive(Debug, Clone, PartialEq, Eq)]
 enum Step {
     MarkGpuEncoderMutex(usize),
-    MarkGpuEncoderLifecycleMutex(usize),
     MakeVideoInfo(usize),
     CopyOvi(usize, usize),
     LockMixes,
@@ -35,23 +34,19 @@ enum Step {
     SetVideoMatrix(usize),
     OpenVideoOutput(usize, i32),
     InitGpuEncoderMutex(usize, bool),
-    InitGpuEncoderLifecycleMutex(usize, bool),
-    InitGpuEncoderTeardownCond(usize, bool),
-    ClearTearingDown(usize),
+    CreateGpuEncodeGate(usize, bool),
     EnterGraphics,
     InitGpuConversion(usize, bool),
     InitTextures(usize, bool),
     LeaveGraphics,
     FreeRenderTextures(usize),
-    DestroyGpuEncoderTeardownCond(usize),
-    DestroyGpuEncoderLifecycleMutex(usize),
+    DestroyGpuEncodeGate(usize),
     DestroyGpuEncoderMutex(usize),
     CloseVideoOutput(usize),
     LogInvalidVideoParameters,
     LogVideoOutputOpenFailed,
     LogGpuEncoderMutexFailed,
-    LogGpuEncoderLifecycleMutexFailed,
-    LogGpuEncoderTeardownCondFailed,
+    LogGpuEncodeGateFailed,
     LogGpuConversionTexturesFailed,
     LogVideoMixTexturesFailed,
     AllocMix,
@@ -68,8 +63,7 @@ struct Answers {
     /// `video_output_open`'s `VIDEO_OUTPUT_*` code.
     open: i32,
     init_encoder_mutex: bool,
-    init_lifecycle_mutex: bool,
-    init_teardown_cond: bool,
+    create_gate: bool,
     init_gpu_conversion: bool,
     init_textures: bool,
 }
@@ -81,8 +75,7 @@ impl Default for Answers {
             gpu_conversion: false,
             open: VIDEO_OUTPUT_SUCCESS,
             init_encoder_mutex: true,
-            init_lifecycle_mutex: true,
-            init_teardown_cond: true,
+            create_gate: true,
             init_gpu_conversion: true,
             init_textures: true,
         }
@@ -136,20 +129,10 @@ impl Fake {
         }
     }
 
-    fn lifecycle_mutex(self, ok: bool) -> Self {
+    fn gate(self, ok: bool) -> Self {
         Self {
             answers: Answers {
-                init_lifecycle_mutex: ok,
-                ..self.answers
-            },
-            ..self
-        }
-    }
-
-    fn teardown_cond(self, ok: bool) -> Self {
-        Self {
-            answers: Answers {
-                init_teardown_cond: ok,
+                create_gate: ok,
                 ..self.answers
             },
             ..self
@@ -183,10 +166,6 @@ impl Host for Fake {
 
     fn mark_gpu_encoder_mutex(&mut self, mix: usize) {
         self.steps.push(Step::MarkGpuEncoderMutex(mix));
-    }
-
-    fn mark_gpu_encoder_lifecycle_mutex(&mut self, mix: usize) {
-        self.steps.push(Step::MarkGpuEncoderLifecycleMutex(mix));
     }
 
     fn make_video_info(&mut self, ovi: usize) {
@@ -241,22 +220,10 @@ impl Host for Fake {
         answer
     }
 
-    fn init_gpu_encoder_lifecycle_mutex(&mut self, mix: usize) -> bool {
-        let answer = self.answers.init_lifecycle_mutex;
-        self.steps
-            .push(Step::InitGpuEncoderLifecycleMutex(mix, answer));
+    fn create_gpu_encode_gate(&mut self, mix: usize) -> bool {
+        let answer = self.answers.create_gate;
+        self.steps.push(Step::CreateGpuEncodeGate(mix, answer));
         answer
-    }
-
-    fn init_gpu_encoder_teardown_cond(&mut self, mix: usize) -> bool {
-        let answer = self.answers.init_teardown_cond;
-        self.steps
-            .push(Step::InitGpuEncoderTeardownCond(mix, answer));
-        answer
-    }
-
-    fn clear_tearing_down(&mut self, mix: usize) {
-        self.steps.push(Step::ClearTearingDown(mix));
     }
 
     fn enter_graphics(&mut self) {
@@ -283,12 +250,8 @@ impl Host for Fake {
         self.steps.push(Step::FreeRenderTextures(mix));
     }
 
-    fn destroy_gpu_encoder_teardown_cond(&mut self, mix: usize) {
-        self.steps.push(Step::DestroyGpuEncoderTeardownCond(mix));
-    }
-
-    fn destroy_gpu_encoder_lifecycle_mutex(&mut self, mix: usize) {
-        self.steps.push(Step::DestroyGpuEncoderLifecycleMutex(mix));
+    fn destroy_gpu_encode_gate(&mut self, mix: usize) {
+        self.steps.push(Step::DestroyGpuEncodeGate(mix));
     }
 
     fn destroy_gpu_encoder_mutex(&mut self, mix: usize) {
@@ -311,12 +274,8 @@ impl Host for Fake {
         self.steps.push(Step::LogGpuEncoderMutexFailed);
     }
 
-    fn log_gpu_encoder_lifecycle_mutex_failed(&mut self) {
-        self.steps.push(Step::LogGpuEncoderLifecycleMutexFailed);
-    }
-
-    fn log_gpu_encoder_teardown_cond_failed(&mut self) {
-        self.steps.push(Step::LogGpuEncoderTeardownCondFailed);
+    fn log_gpu_encode_gate_failed(&mut self) {
+        self.steps.push(Step::LogGpuEncodeGateFailed);
     }
 
     fn log_gpu_conversion_textures_failed(&mut self) {
@@ -337,12 +296,11 @@ impl Host for Fake {
     }
 }
 
-/// The steps before the mix lock: both mutexes marked, the video info built
+/// The steps before the mix lock: the encoder mutex marked, the video info built
 /// and copied into the mix.
 fn before_lock() -> Vec<Step> {
     vec![
         Step::MarkGpuEncoderMutex(MIX),
-        Step::MarkGpuEncoderLifecycleMutex(MIX),
         Step::MakeVideoInfo(OVI),
         Step::CopyOvi(MIX, OVI),
     ]
@@ -370,24 +328,20 @@ fn through_open(gpu_conversion: bool, code: i32) -> Vec<Step> {
     ]
 }
 
-/// The three mutex and condition-variable initializations, with the answers
-/// the fake gave.
-fn primitives(encoder_mutex: bool, lifecycle_mutex: bool, teardown_cond: bool) -> Vec<Step> {
+/// The encoder mutex's initialization and the gate's creation, with the
+/// answers the fake gave.
+fn primitives(encoder_mutex: bool, gate: bool) -> Vec<Step> {
     vec![
         Step::InitGpuEncoderMutex(MIX, encoder_mutex),
-        Step::InitGpuEncoderLifecycleMutex(MIX, lifecycle_mutex),
-        Step::InitGpuEncoderTeardownCond(MIX, teardown_cond),
+        Step::CreateGpuEncodeGate(MIX, gate),
     ]
 }
 
-/// The `fail_gpu_encoder_teardown_cond` unwind: the condition variable, the
-/// lifecycle mutex and the encoder mutex destroyed and marked, the video
-/// output closed.
-fn unwind_from_teardown_cond() -> Vec<Step> {
+/// The `fail_gpu_encode_gate` unwind: the gate destroyed and cleared, the
+/// encoder mutex destroyed and marked, the video output closed.
+fn unwind_from_gate() -> Vec<Step> {
     vec![
-        Step::DestroyGpuEncoderTeardownCond(MIX),
-        Step::DestroyGpuEncoderLifecycleMutex(MIX),
-        Step::MarkGpuEncoderLifecycleMutex(MIX),
+        Step::DestroyGpuEncodeGate(MIX),
         Step::DestroyGpuEncoderMutex(MIX),
         Step::MarkGpuEncoderMutex(MIX),
         Step::CloseVideoOutput(MIX),
@@ -416,8 +370,7 @@ fn success_trace(mixes: usize, gpu_conversion: bool) -> Vec<Step> {
     let mut steps = before_lock();
     steps.extend(lock_section(mixes));
     steps.extend(through_open(gpu_conversion, VIDEO_OUTPUT_SUCCESS));
-    steps.extend(primitives(true, true, true));
-    steps.push(Step::ClearTearingDown(MIX));
+    steps.extend(primitives(true, true));
     steps.push(Step::EnterGraphics);
     if gpu_conversion {
         steps.push(Step::InitGpuConversion(MIX, true));
@@ -582,123 +535,95 @@ fn an_encoder_mutex_failure_unwinds_to_the_video_output() {
 }
 
 #[test]
-fn a_lifecycle_mutex_failure_destroys_the_encoder_mutex() {
-    let mut fake = Fake::default().lifecycle_mutex(false);
+fn a_gate_failure_destroys_the_encoder_mutex() {
+    let mut fake = Fake::default().gate(false);
 
     assert_eq!(init_video_mix(&mut fake, OVI, MIX), FAIL);
     let expected = chain(vec![
         through_open_trace(false, VIDEO_OUTPUT_SUCCESS),
+        primitives(true, false),
         vec![
-            Step::InitGpuEncoderMutex(MIX, true),
-            Step::InitGpuEncoderLifecycleMutex(MIX, false),
-            Step::LogGpuEncoderLifecycleMutexFailed,
+            Step::LogGpuEncodeGateFailed,
             Step::DestroyGpuEncoderMutex(MIX),
             Step::MarkGpuEncoderMutex(MIX),
             Step::CloseVideoOutput(MIX),
         ],
     ]);
     assert_eq!(fake.steps, expected);
-}
-
-#[test]
-fn a_teardown_cond_failure_unwinds_the_lifecycle_and_encoder_mutexes() {
-    let mut fake = Fake::default().teardown_cond(false);
-
-    assert_eq!(init_video_mix(&mut fake, OVI, MIX), FAIL);
-    let expected = chain(vec![
-        through_open_trace(false, VIDEO_OUTPUT_SUCCESS),
-        primitives(true, true, false),
-        vec![
-            Step::LogGpuEncoderTeardownCondFailed,
-            Step::DestroyGpuEncoderLifecycleMutex(MIX),
-            Step::MarkGpuEncoderLifecycleMutex(MIX),
-            Step::DestroyGpuEncoderMutex(MIX),
-            Step::MarkGpuEncoderMutex(MIX),
-            Step::CloseVideoOutput(MIX),
-        ],
-    ]);
-    assert_eq!(fake.steps, expected);
-    assert!(
-        !fake
-            .steps
-            .contains(&Step::DestroyGpuEncoderTeardownCond(MIX))
-    );
-    assert!(!fake.steps.contains(&Step::ClearTearingDown(MIX)));
+    assert!(!fake.steps.contains(&Step::DestroyGpuEncodeGate(MIX)));
     assert!(!fake.steps.contains(&Step::EnterGraphics));
 }
 
 #[test]
-fn the_tearing_down_flag_is_cleared_after_the_cond_init_and_before_graphics() {
+fn the_gate_is_created_after_the_encoder_mutex_and_before_graphics() {
     let mut fake = Fake::default();
 
     assert_eq!(init_video_mix(&mut fake, OVI, MIX), SUCCESS);
-    let cond = fake
+    let mutex = fake
         .steps
         .iter()
-        .position(|step| *step == Step::InitGpuEncoderTeardownCond(MIX, true))
-        .expect("the condition variable");
-    let clear = fake
+        .position(|step| *step == Step::InitGpuEncoderMutex(MIX, true))
+        .expect("the encoder mutex");
+    let gate = fake
         .steps
         .iter()
-        .position(|step| *step == Step::ClearTearingDown(MIX))
-        .expect("the tearing-down reset");
+        .position(|step| *step == Step::CreateGpuEncodeGate(MIX, true))
+        .expect("the gate");
     let enter = fake
         .steps
         .iter()
         .position(|step| *step == Step::EnterGraphics)
         .expect("the graphics context");
-    assert_eq!((cond + 1, clear + 1), (clear, enter));
+    assert_eq!((mutex + 1, gate + 1), (gate, enter));
 
-    for mut fake in [
-        Fake::default().encoder_mutex(false),
-        Fake::default().lifecycle_mutex(false),
-        Fake::default().teardown_cond(false),
-    ] {
-        assert_eq!(init_video_mix(&mut fake, OVI, MIX), FAIL);
-        assert!(!fake.steps.contains(&Step::ClearTearingDown(MIX)));
-        assert!(!fake.steps.contains(&Step::EnterGraphics));
-    }
+    let mut fake = Fake::default().encoder_mutex(false);
+    assert_eq!(init_video_mix(&mut fake, OVI, MIX), FAIL);
+    assert!(
+        !fake
+            .steps
+            .iter()
+            .any(|step| matches!(step, Step::CreateGpuEncodeGate(..)))
+    );
+    assert!(!fake.steps.contains(&Step::EnterGraphics));
 }
 
 #[test]
-fn a_gpu_conversion_failure_releases_the_textures_and_unwinds_the_cond() {
+fn a_gpu_conversion_failure_releases_the_textures_and_unwinds_the_gate() {
     let mut fake = Fake::default().gpu_conversion(true).conversion_step(false);
 
     assert_eq!(init_video_mix(&mut fake, OVI, MIX), FAIL);
     let expected = chain(vec![
         through_open_trace(true, VIDEO_OUTPUT_SUCCESS),
-        primitives(true, true, true),
+        primitives(true, true),
         vec![
-            Step::ClearTearingDown(MIX),
             Step::EnterGraphics,
             Step::InitGpuConversion(MIX, false),
             Step::LeaveGraphics,
             Step::FreeRenderTextures(MIX),
             Step::LogGpuConversionTexturesFailed,
         ],
-        unwind_from_teardown_cond(),
+        unwind_from_gate(),
     ]);
     assert_eq!(fake.steps, expected);
     assert!(!fake.steps.contains(&Step::InitTextures(MIX, true)));
 }
 
 #[test]
-fn a_texture_failure_releases_the_textures_and_unwinds_the_cond() {
+fn a_texture_failure_releases_the_textures_and_unwinds_the_gate() {
     let mut fake = Fake::default().textures(false);
 
     assert_eq!(init_video_mix(&mut fake, OVI, MIX), FAIL);
     let expected = chain(vec![
         through_open_trace(false, VIDEO_OUTPUT_SUCCESS),
-        primitives(true, true, true),
+        primitives(true, true),
         vec![
-            Step::ClearTearingDown(MIX),
             Step::EnterGraphics,
             Step::InitTextures(MIX, false),
             Step::LeaveGraphics,
             Step::FreeRenderTextures(MIX),
             Step::LogVideoMixTexturesFailed,
         ],
-        unwind_from_teardown_cond(),
+        unwind_from_gate(),
     ]);
     assert_eq!(fake.steps, expected);
 }
@@ -710,9 +635,8 @@ fn a_texture_failure_after_the_conversion_keeps_the_conversion_step() {
     assert_eq!(init_video_mix(&mut fake, OVI, MIX), FAIL);
     let expected = chain(vec![
         through_open_trace(true, VIDEO_OUTPUT_SUCCESS),
-        primitives(true, true, true),
+        primitives(true, true),
         vec![
-            Step::ClearTearingDown(MIX),
             Step::EnterGraphics,
             Step::InitGpuConversion(MIX, true),
             Step::InitTextures(MIX, false),
@@ -720,7 +644,7 @@ fn a_texture_failure_after_the_conversion_keeps_the_conversion_step() {
             Step::FreeRenderTextures(MIX),
             Step::LogVideoMixTexturesFailed,
         ],
-        unwind_from_teardown_cond(),
+        unwind_from_gate(),
     ]);
     assert_eq!(fake.steps, expected);
 }
@@ -748,11 +672,7 @@ fn create_video_mix_frees_the_mix_as_the_very_last_step_on_every_failure() {
             "an encoder mutex failure",
             Fake::default().encoder_mutex(false),
         ),
-        (
-            "a lifecycle mutex failure",
-            Fake::default().lifecycle_mutex(false),
-        ),
-        ("a cond failure", Fake::default().teardown_cond(false)),
+        ("a gate failure", Fake::default().gate(false)),
         (
             "a conversion failure",
             Fake::default().gpu_conversion(true).conversion_step(false),

@@ -2,7 +2,8 @@
  * oracle_start_gpu_encode / oracle_stop_gpu_encode, and the real-named
  * adapters of obs-gpu-encode-start-stop-fields.c.h, both compiled over the
  * same recording stand-ins for get_mix_for_video(), the atomic pin, the
- * mutexes, the teardown condition, graphics, the GPU encoding pool, the
+ * encoder mutex, the teardown gate (#7707: its lock, wait, wake, flag and
+ * waiter count), graphics, the GPU encoding pool, the
  * texture encoder counts, the idle wait of the GPU encode signal and
  * blog(). Under cargo test those adapters are the only definitions of
  * their real names. The Rust shim's Tier 3 probe runs
@@ -71,6 +72,9 @@ static unsigned gess_wait_fail_at;
 static unsigned gess_clear_at;
 static bool gess_init_answer;
 static int gess_broadcast_answer;
+/* The gate's flag and waiter count, which the gate stand-ins keep. */
+static bool gess_tearing_down;
+static long gess_waiters;
 
 static void gess_record(uintptr_t kind, uintptr_t a, uintptr_t b)
 {
@@ -101,15 +105,16 @@ void oracle_gess_reset(bool found, unsigned preload, bool tearing_down, long act
 		gess_encoders[i].media = (void *)(uintptr_t)(0x7100 + 0x10 * i);
 	gess_mix.video = (video_t *)(uintptr_t)0x7200;
 	gess_mix.gpu_encode_signal = (struct gpu_encode_signal *)(uintptr_t)0x7300;
+	gess_mix.gpu_encode_gate = (struct gpu_encode_gate *)(uintptr_t)0x7400;
 	for (size_t i = 0; i < GESS_ENCODERS; i++) {
 		if (preload & (1u << i)) {
 			obs_encoder_t *encoder = &gess_encoders[i];
 			da_push_back(gess_mix.gpu_encoders, &encoder);
 		}
 	}
-	gess_mix.gpu_encoder_tearing_down = tearing_down;
+	gess_tearing_down = tearing_down;
 	gess_mix.gpu_encoder_active = active;
-	gess_mix.gpu_encoder_stop_waiters = waiters;
+	gess_waiters = waiters;
 	gess_found = found;
 	gess_waits = 0;
 	gess_wait_fail_at = wait_fail_at;
@@ -148,13 +153,13 @@ long oracle_gess_active(void)
 long oracle_gess_waiters(void);
 long oracle_gess_waiters(void)
 {
-	return gess_mix.gpu_encoder_stop_waiters;
+	return gess_waiters;
 }
 
 bool oracle_gess_tearing_down(void);
 bool oracle_gess_tearing_down(void)
 {
-	return gess_mix.gpu_encoder_tearing_down;
+	return gess_tearing_down;
 }
 
 /* Copies the log out: the count of calls (may exceed GESS_LOG_MAX), and up
@@ -200,23 +205,63 @@ static int gess_unlock(pthread_mutex_t *mutex)
 	return 0;
 }
 
-static int gess_cond_wait(pthread_cond_t *cond, pthread_mutex_t *mutex)
+static void gess_gate_lock(struct gpu_encode_gate *gate)
 {
-	gess_record(GESS_WAIT, (uintptr_t)cond, (uintptr_t)mutex);
-	++gess_waits;
-	if (gess_waits == gess_wait_fail_at)
-		return 22;
-	if (gess_waits >= gess_clear_at || gess_waits >= GESS_WAIT_LIMIT)
-		gess_mix.gpu_encoder_tearing_down = false;
-	if (gess_mix.gpu_encoder_stop_waiters > 0)
-		gess_mix.gpu_encoder_stop_waiters--;
-	return 0;
+	gess_record(GESS_LOCK, (uintptr_t)gate, 0);
 }
 
-static int gess_cond_broadcast(pthread_cond_t *cond)
+static void gess_gate_unlock(struct gpu_encode_gate *gate)
 {
-	gess_record(GESS_BROADCAST, (uintptr_t)cond, 0);
-	return gess_broadcast_answer;
+	gess_record(GESS_UNLOCK, (uintptr_t)gate, 0);
+}
+
+static bool gess_gate_wait(struct gpu_encode_gate *gate)
+{
+	gess_record(GESS_WAIT, (uintptr_t)gate, 0);
+	++gess_waits;
+	if (gess_waits == gess_wait_fail_at)
+		return false;
+	if (gess_waits >= gess_clear_at || gess_waits >= GESS_WAIT_LIMIT)
+		gess_tearing_down = false;
+	if (gess_waiters > 0)
+		gess_waiters--;
+	return true;
+}
+
+static bool gess_gate_wake(struct gpu_encode_gate *gate)
+{
+	gess_record(GESS_BROADCAST, (uintptr_t)gate, 0);
+	return gess_broadcast_answer == 0;
+}
+
+static bool gess_gate_tearing_down(struct gpu_encode_gate *gate)
+{
+	(void)gate;
+	return gess_tearing_down;
+}
+
+static void gess_gate_set_tearing_down(struct gpu_encode_gate *gate, bool tearing_down)
+{
+	(void)gate;
+	gess_tearing_down = tearing_down;
+}
+
+static void gess_gate_add_waiter(struct gpu_encode_gate *gate)
+{
+	(void)gate;
+	gess_waiters++;
+}
+
+static bool gess_gate_remove_waiter(struct gpu_encode_gate *gate)
+{
+	(void)gate;
+	return --gess_waiters == 0;
+}
+
+static bool gess_gate_has_waiters(struct gpu_encode_gate *gate)
+{
+	(void)gate;
+	return gess_waiters != 0;
 }
 
 static void gess_enter(void)
@@ -282,16 +327,19 @@ void oracle_stop_gpu_encode(obs_encoder_t *encoder);
 #define os_atomic_dec_long gess_dec_long
 #pragma push_macro("pthread_mutex_lock")
 #pragma push_macro("pthread_mutex_unlock")
-#pragma push_macro("pthread_cond_wait")
-#pragma push_macro("pthread_cond_broadcast")
 #undef pthread_mutex_lock
 #undef pthread_mutex_unlock
-#undef pthread_cond_wait
-#undef pthread_cond_broadcast
 #define pthread_mutex_lock gess_lock
 #define pthread_mutex_unlock gess_unlock
-#define pthread_cond_wait gess_cond_wait
-#define pthread_cond_broadcast gess_cond_broadcast
+#define obs_gpu_encode_gate_lock gess_gate_lock
+#define obs_gpu_encode_gate_unlock gess_gate_unlock
+#define obs_gpu_encode_gate_wait gess_gate_wait
+#define obs_gpu_encode_gate_wake gess_gate_wake
+#define obs_gpu_encode_gate_tearing_down gess_gate_tearing_down
+#define obs_gpu_encode_gate_set_tearing_down gess_gate_set_tearing_down
+#define obs_gpu_encode_gate_add_waiter gess_gate_add_waiter
+#define obs_gpu_encode_gate_remove_waiter gess_gate_remove_waiter
+#define obs_gpu_encode_gate_has_waiters gess_gate_has_waiters
 #define obs_enter_graphics gess_enter
 #define obs_leave_graphics gess_leave
 #define init_gpu_encoding oracle_gess_init
@@ -313,12 +361,17 @@ void oracle_stop_gpu_encode(obs_encoder_t *encoder);
 #undef init_gpu_encoding
 #undef obs_leave_graphics
 #undef obs_enter_graphics
-#undef pthread_cond_broadcast
-#undef pthread_cond_wait
+#undef obs_gpu_encode_gate_has_waiters
+#undef obs_gpu_encode_gate_remove_waiter
+#undef obs_gpu_encode_gate_add_waiter
+#undef obs_gpu_encode_gate_set_tearing_down
+#undef obs_gpu_encode_gate_tearing_down
+#undef obs_gpu_encode_gate_wake
+#undef obs_gpu_encode_gate_wait
+#undef obs_gpu_encode_gate_unlock
+#undef obs_gpu_encode_gate_lock
 #undef pthread_mutex_unlock
 #undef pthread_mutex_lock
-#pragma pop_macro("pthread_cond_broadcast")
-#pragma pop_macro("pthread_cond_wait")
 #pragma pop_macro("pthread_mutex_unlock")
 #pragma pop_macro("pthread_mutex_lock")
 #undef os_atomic_dec_long
