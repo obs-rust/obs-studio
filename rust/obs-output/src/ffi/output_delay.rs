@@ -104,17 +104,7 @@ impl Default for encoder_packet {
     }
 }
 
-/// `struct encoder_packet_time` (`obs-encoder.h`).
-#[repr(C)]
-#[allow(non_camel_case_types)]
-#[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
-pub struct encoder_packet_time {
-    pub pts: i64,
-    pub cts: u64,
-    pub fer: u64,
-    pub ferc: u64,
-    pub pir: u64,
-}
+pub use obs_core::ffi::encoder_frames::PacketTime as encoder_packet_time;
 
 /// `struct delay_data` (`obs-internal.h`): one entry of the queue.
 #[repr(C)]

@@ -1,6 +1,7 @@
 //! The owner of what an encoder's media thread keeps from one frame to the next
 //! (#7706): the audio that waits to be encoded, the buffers of the frame being
-//! encoded, and the pts of the next frame.
+//! encoded, the pts of the next frame, the times of the video frames whose packet
+//! is not out yet, and the time of the first packet.
 //!
 //! The fields stay in `struct obs_encoder`, with no copy here: the unchanged C
 //! tests read and write them ("C-stored" in the ownership rules of
@@ -14,11 +15,25 @@
 use core::ffi::c_void;
 use core::marker::PhantomData;
 use core::ptr::{self, NonNull};
+use core::slice;
 
+use obs_util::ffi::darray::{darray, darray_erase, darray_push_back};
 use obs_util::ffi::deque::{deque, deque_free, deque_pop_front, deque_push_back};
 
 /// `MAX_AV_PLANES`.
 pub const PLANES: usize = 8;
+
+/// `struct encoder_packet_time` (`obs-encoder.h`): when one video frame went
+/// through the encoder.
+#[repr(C)]
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
+pub struct PacketTime {
+    pub pts: i64,
+    pub cts: u64,
+    pub fer: u64,
+    pub ferc: u64,
+    pub pir: u64,
+}
 
 /// `struct obs_encoder_frames`: where the fields of an encoder are.
 #[repr(C)]
@@ -26,13 +41,15 @@ struct Fields {
     audio_input_buffer: *mut deque,
     audio_output_buffer: *mut *mut u8,
     cur_pts: *mut i64,
+    encoder_packet_times: *mut darray,
+    offset_usec: *mut i64,
 }
 
 unsafe extern "C" {
     fn obs_encoder_frames_of(encoder: *mut c_void) -> Fields;
 }
 
-/// An encoder's audio buffers and pts, for the thread that owns them.
+/// What an encoder keeps between frames, for the thread that owns them.
 #[derive(Debug)]
 pub struct EncoderFrames {
     encoder: NonNull<c_void>,
@@ -79,6 +96,79 @@ impl EncoderFrames {
     pub fn set_pts(&self, pts: i64) {
         // SAFETY: as in `pts`.
         unsafe { *self.fields().cur_pts = pts };
+    }
+
+    /// `offset_usec`: the time of the first packet, 0 before it.
+    #[must_use]
+    pub fn offset_usec(&self) -> i64 {
+        // SAFETY: as in `pts`.
+        unsafe { *self.fields().offset_usec }
+    }
+
+    /// Stores the time of the first packet.
+    pub fn set_offset_usec(&mut self, offset_usec: i64) {
+        // SAFETY: as in `pts`.
+        unsafe { *self.fields().offset_usec = offset_usec };
+    }
+
+    /// The times of the frames whose packet is not out yet, oldest first.
+    #[must_use]
+    pub fn packet_times(&self) -> &[PacketTime] {
+        // SAFETY: a list of the live encoder, which this thread owns.
+        let list = unsafe { &*self.fields().encoder_packet_times };
+        if list.array.is_null() {
+            return &[];
+        }
+        // SAFETY: the array has `num` entries, and changing the list takes the
+        // value mutably.
+        unsafe { slice::from_raw_parts(list.array.cast(), list.num) }
+    }
+
+    /// The newest of [`EncoderFrames::packet_times`], to write.
+    #[must_use]
+    pub fn last_packet_time(&mut self) -> Option<&mut PacketTime> {
+        let last = self.packet_times().len().checked_sub(1)?;
+        // SAFETY: as in `packet_times`; there is such an entry, borrowed from the
+        // value.
+        Some(unsafe {
+            &mut *(*self.fields().encoder_packet_times)
+                .array
+                .cast::<PacketTime>()
+                .add(last)
+        })
+    }
+
+    /// Adds the time of a frame.
+    pub fn push_packet_time(&mut self, time: PacketTime) {
+        // SAFETY: as in `packet_times`; the entry is copied.
+        unsafe {
+            darray_push_back(
+                size_of::<PacketTime>(),
+                self.fields().encoder_packet_times,
+                (&raw const time).cast(),
+            )
+        };
+    }
+
+    /// Takes the entry at `index` out of [`EncoderFrames::packet_times`], `None`
+    /// when there is none.
+    pub fn take_packet_time(&mut self, index: usize) -> Option<PacketTime> {
+        let time = *self.packet_times().get(index)?;
+        // SAFETY: as in `packet_times`; there is such an entry.
+        unsafe {
+            darray_erase(
+                size_of::<PacketTime>(),
+                self.fields().encoder_packet_times,
+                index,
+            )
+        };
+        Some(time)
+    }
+
+    /// Forgets the times and keeps their allocation.
+    pub fn clear_packet_times(&mut self) {
+        // SAFETY: as in `packet_times`.
+        unsafe { (*self.fields().encoder_packet_times).num = 0 };
     }
 
     /// How many bytes of plane 0 wait to be encoded.

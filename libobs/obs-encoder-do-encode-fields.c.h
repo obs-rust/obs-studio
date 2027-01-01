@@ -5,10 +5,10 @@
  * do_encode profiler scope, the encoder's encode(<name>) profiler name, its
  * reconfigure_requested flag and the timed info.update(), its timebase and
  * frame rate divisor, os_gettime_ns(), the encode call in its own profiler
- * scope and timed for the source profiler, the append and the fields of an
- * encoder_packet_times entry, and send_off_encoder_packet(). Rust decides
- * which are used, in which order, and computes the packet's timebase. Hidden
- * in libobs: not EXPORT. */
+ * scope and timed for the source profiler, the frame's pts, and
+ * send_off_encoder_packet(). The packet times have their own owner
+ * (obs-encoder-frames-fields.c.h, #7706). Rust decides which are used, in which
+ * order, and computes the packet's timebase. Hidden in libobs: not EXPORT. */
 
 static const char *obs_encoder_do_encode_name = "do_encode";
 
@@ -97,22 +97,10 @@ bool obs_encoder_do_encode_encode(struct obs_encoder *encoder, struct encoder_fr
 	return success;
 }
 
-/* A new zeroed entry at the end of encoder_packet_times. */
-struct encoder_packet_time *obs_encoder_do_encode_push_time(struct obs_encoder *encoder);
-struct encoder_packet_time *obs_encoder_do_encode_push_time(struct obs_encoder *encoder)
+int64_t obs_encoder_do_encode_frame_pts(const struct encoder_frame *frame);
+int64_t obs_encoder_do_encode_frame_pts(const struct encoder_frame *frame)
 {
-	return da_push_back_new(encoder->encoder_packet_times);
-}
-
-void obs_encoder_do_encode_fill_time(struct encoder_packet_time *ept, const struct encoder_frame *frame,
-				     const uint64_t *frame_cts, uint64_t ferc, uint64_t fer);
-void obs_encoder_do_encode_fill_time(struct encoder_packet_time *ept, const struct encoder_frame *frame,
-				     const uint64_t *frame_cts, uint64_t ferc, uint64_t fer)
-{
-	ept->ferc = ferc;
-	ept->pts = frame->pts;
-	ept->cts = *frame_cts;
-	ept->fer = fer;
+	return frame->pts;
 }
 
 void obs_encoder_do_encode_send_off(struct obs_encoder *encoder, bool success, bool received,

@@ -20,7 +20,6 @@ bool obs_encoder_start_entry_has_media(const obs_encoder_t *encoder);
 bool obs_encoder_start_entry_initialize(obs_encoder_t *encoder);
 void obs_encoder_start_entry_unpause(obs_encoder_t *encoder);
 void obs_encoder_start_entry_pause_reset(obs_encoder_t *encoder);
-void obs_encoder_start_entry_clear_packet_times(obs_encoder_t *encoder);
 void obs_encoder_start_entry_add_connection(obs_encoder_t *encoder);
 int obs_encoder_start_entry_type(const obs_encoder_t *encoder);
 bool obs_encoder_start_entry_has_request_keyframe(const obs_encoder_t *encoder);
@@ -77,11 +76,6 @@ void obs_encoder_start_entry_unpause(obs_encoder_t *encoder)
 void obs_encoder_start_entry_pause_reset(obs_encoder_t *encoder)
 {
 	pause_reset(&encoder->pause);
-}
-
-void obs_encoder_start_entry_clear_packet_times(obs_encoder_t *encoder)
-{
-	encoder->encoder_packet_times.num = 0;
 }
 
 void obs_encoder_start_entry_add_connection(obs_encoder_t *encoder)

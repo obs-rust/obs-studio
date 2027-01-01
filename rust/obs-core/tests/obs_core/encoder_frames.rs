@@ -1,12 +1,13 @@
-//! The owner of an encoder's audio buffers and pts
+//! The owner of an encoder's audio buffers, pts, packet times and time offset
 //! (`obs_core::ffi::encoder_frames`, #7706) on a C encoder: each side reads what
 //! the other stored, on the right plane. What the media threads do with them is
 //! compared with the original C in `obs-output`.
 
 use std::ffi::c_void;
+use std::mem::offset_of;
 use std::ptr::{self, NonNull};
 
-use obs_core::ffi::encoder_frames::{EncoderFrames, PLANES};
+use obs_core::ffi::encoder_frames::{EncoderFrames, PLANES, PacketTime};
 use obs_util::ffi::darray::bfree;
 
 unsafe extern "C" {
@@ -21,6 +22,14 @@ unsafe extern "C" {
         size: usize,
     ) -> usize;
     fn oracle_encoder_frames_output(encoder: *const c_void, plane: usize) -> *const u8;
+    fn oracle_encoder_frames_offset(encoder: *mut c_void, store: *const i64) -> i64;
+    fn oracle_encoder_frames_push_time(encoder: *mut c_void, time: *const PacketTime);
+    fn oracle_encoder_frames_times(
+        encoder: *const c_void,
+        times: *mut PacketTime,
+        max: usize,
+    ) -> usize;
+    fn oracle_encoder_frames_time_layout(layout: *mut usize);
 }
 
 /// The bytes of a frame in every test.
@@ -56,6 +65,13 @@ impl Encoder {
         };
         data.truncate(size);
         data
+    }
+    /// `encoder_packet_times` as C reads it.
+    fn times(&self) -> Vec<PacketTime> {
+        let mut times = [PacketTime::default(); 64];
+        // SAFETY: a live encoder, and room for 64 entries.
+        let len = unsafe { oracle_encoder_frames_times(self.0.as_ptr(), times.as_mut_ptr(), 64) };
+        times[..len].to_vec()
     }
     fn output(&self, plane: usize) -> Vec<u8> {
         // SAFETY: every output buffer of a test encoder has FRAME bytes.
@@ -170,4 +186,108 @@ fn freeing_the_input_empties_one_plane() {
 fn a_plane_past_the_last_is_refused() {
     let encoder = Encoder::new();
     encoder.own().free_input(PLANES);
+}
+
+/// An entry whose fields all differ, also from those of another `n`.
+fn time(n: i64) -> PacketTime {
+    let base = n.unsigned_abs() * 10;
+    PacketTime {
+        pts: -n,
+        cts: base + 1,
+        fer: base + 2,
+        ferc: base + 3,
+        pir: base + 4,
+    }
+}
+
+#[test]
+fn a_packet_time_is_laid_out_as_in_c() {
+    let mut c = [usize::MAX; 6];
+    // SAFETY: C writes exactly six values.
+    unsafe { oracle_encoder_frames_time_layout(c.as_mut_ptr()) };
+    assert_eq!(
+        c,
+        [
+            size_of::<PacketTime>(),
+            offset_of!(PacketTime, pts),
+            offset_of!(PacketTime, cts),
+            offset_of!(PacketTime, fer),
+            offset_of!(PacketTime, ferc),
+            offset_of!(PacketTime, pir),
+        ]
+    );
+}
+
+#[test]
+fn both_sides_share_the_offset() {
+    let encoder = Encoder::new();
+    let mut own = encoder.own();
+    assert_eq!(own.offset_usec(), 0);
+    own.set_offset_usec(i64::MIN + 5);
+    // SAFETY: a live encoder; NULL stores nothing.
+    let seen = unsafe { oracle_encoder_frames_offset(encoder.0.as_ptr(), ptr::null()) };
+    assert_eq!(seen, i64::MIN + 5);
+    let last = i64::MAX - 5;
+    // SAFETY: a live encoder, and a value for C to read.
+    unsafe { oracle_encoder_frames_offset(encoder.0.as_ptr(), &raw const last) };
+    assert_eq!(own.offset_usec(), last);
+    assert_eq!(own.pts(), 0);
+}
+
+#[test]
+fn both_sides_add_packet_times_to_one_list() {
+    let encoder = Encoder::new();
+    let mut own = encoder.own();
+    assert!(own.packet_times().is_empty());
+    assert!(own.last_packet_time().is_none());
+    // Past several growths of the array.
+    for n in 0..40 {
+        own.push_packet_time(time(n));
+    }
+    // SAFETY: a live encoder, and an entry for C to read.
+    unsafe { oracle_encoder_frames_push_time(encoder.0.as_ptr(), &time(40)) };
+    let all: Vec<PacketTime> = (0..41).map(time).collect();
+    assert_eq!(encoder.times(), all);
+    assert_eq!(own.packet_times(), all);
+}
+
+#[test]
+fn the_newest_packet_time_can_be_written() {
+    let encoder = Encoder::new();
+    let mut own = encoder.own();
+    own.push_packet_time(time(1));
+    own.push_packet_time(PacketTime::default());
+    *own.last_packet_time().unwrap() = time(2);
+    assert_eq!(encoder.times(), [time(1), time(2)]);
+}
+
+#[test]
+fn a_taken_packet_time_leaves_the_rest_in_order() {
+    let encoder = Encoder::new();
+    let mut own = encoder.own();
+    for n in 1..=4 {
+        own.push_packet_time(time(n));
+    }
+    assert_eq!(own.take_packet_time(4), None);
+    assert_eq!(own.take_packet_time(usize::MAX), None);
+    assert_eq!(own.take_packet_time(1), Some(time(2)));
+    assert_eq!(encoder.times(), [time(1), time(3), time(4)]);
+    assert_eq!(own.take_packet_time(2), Some(time(4)));
+    assert_eq!(own.take_packet_time(0), Some(time(1)));
+    assert_eq!(own.take_packet_time(0), Some(time(3)));
+    assert_eq!(own.take_packet_time(0), None);
+}
+
+#[test]
+fn cleared_packet_times_can_be_added_again() {
+    let encoder = Encoder::new();
+    let mut own = encoder.own();
+    own.clear_packet_times();
+    own.push_packet_time(time(1));
+    own.push_packet_time(time(2));
+    own.clear_packet_times();
+    assert!(encoder.times().is_empty());
+    assert!(own.packet_times().is_empty());
+    own.push_packet_time(time(3));
+    assert_eq!(encoder.times(), [time(3)]);
 }

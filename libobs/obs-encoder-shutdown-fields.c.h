@@ -47,7 +47,6 @@ void obs_encoder_shutdown_entry_clear_data(obs_encoder_t *encoder)
 
 void obs_encoder_shutdown_entry_reset_timing(obs_encoder_t *encoder)
 {
-	encoder->offset_usec = 0;
 	encoder->frame_rate_divisor_counter = 0;
 	os_atomic_set_bool(&encoder->gpu_encode_failed, false);
 }

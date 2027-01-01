@@ -1,10 +1,10 @@
 #!/usr/bin/env -S uv run --script
-"""An encoder's audio buffers and pts have one Rust owner (#7706).
+"""What an encoder keeps between frames has one Rust owner (#7706).
 
     uv run --no-project python -m unittest ci/test_encoder_frames_field_access.py
 
-`audio_input_buffer`, `audio_output_buffer` and `cur_pts` stay in
-`struct obs_encoder`, because the unchanged C tests read and write them. The code
+`audio_input_buffer`, `audio_output_buffer`, `cur_pts`, `encoder_packet_times` and
+`offset_usec` stay in `struct obs_encoder`, because the unchanged C tests read and write them. The code
 that uses them is `rust/obs-core/src/ffi/encoder_frames.rs`, which reaches them
 through `libobs/obs-encoder-frames-fields.c.h`. The files listed below are the
 other ones that name them:
@@ -12,7 +12,8 @@ other ones that name them:
 - REFERENCE: the original C, compiled for `libobs-c-reference` and the Tier 3
   oracle, never in the hybrid build.
 - LIFECYCLE: C that lends the buffers to `obs-output`'s `encoder_audio_buffers`,
-  which sets them up and frees them while the encoder has no connection.
+  which sets them up and frees them while the encoder has no connection, and the
+  destroy, which frees the packet times.
 - LIVE_C: the GPU encode loop, still C.
 - CMOCKA_FIELD_USERS: the C tests that name the fields, or fields of a model
   with the same names. They are why the fields are C-stored.
@@ -26,21 +27,28 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
 
-# Other structs have a `cur_pts`, so it counts only on something called an encoder.
+# Other structs have a `cur_pts` or packet times, so they count only on something called an encoder.
 FIELD = re.compile(
-    r"(?:->|\.)audio_(?:input|output)_buffer\b|\b(?:\w*encoder|enc|e)(?:->|\.)cur_pts\b"
+    r"(?:->|\.)audio_(?:input|output)_buffer\b|\b(?:\w*encoder|enc|e)(?:->|\.)(?:cur_pts|encoder_packet_times|offset_usec)\b"
 )
 
 OWNER = "libobs/obs-encoder-frames-fields.c.h"
 
 REFERENCE = (
+    "libobs/obs-encoder-destroy.c.h",
+    "libobs/obs-encoder-do-encode.c.h",
     "libobs/obs-encoder-group-reconfigure-request.c.h",
     "libobs/obs-encoder-receive-audio.c.h",
     "libobs/obs-encoder-receive-video.c.h",
+    "libobs/obs-encoder-send-packets.c.h",
+    "libobs/obs-encoder-shutdown.c.h",
     "libobs/obs-encoder-start.c.h",
 )
 
-LIFECYCLE = ("libobs/obs-encoder-audio-buffers-fields.c.h",)
+LIFECYCLE = (
+    "libobs/obs-encoder-audio-buffers-fields.c.h",
+    "libobs/obs-encoder-destroy-fields.c.h",
+)
 
 LIVE_C = ("libobs/obs-video-gpu-encode.c.h",)
 
@@ -49,7 +57,10 @@ CMOCKA_FIELD_USERS = (
     "test/cmocka/test_encoder_audio_buffers_lifecycle.c",
     "test/cmocka/test_encoder_gpu_gates_steps.c",
     "test/cmocka/test_encoder_group_reconfig_steps.c",
+    "test/cmocka/test_encoder_shutdown.c",
     "test/cmocka/test_encoder_start.c",
+    "test/cmocka/test_encoder_stop_packet_times.c",
+    "test/cmocka/test_gpu_encode_parallel.c",
 )
 
 
@@ -80,7 +91,7 @@ class EncoderFramesFieldAccess(unittest.TestCase):
         self.assertEqual(
             sorted((OWNER, *REFERENCE, *LIFECYCLE, *LIVE_C)),
             users(sources),
-            "an encoder's audio buffers and pts are Rust-owned: go through "
+            "what an encoder keeps between frames is Rust-owned: go through "
             "rust/obs-core/src/ffi/encoder_frames.rs (issue #7706)",
         )
 
@@ -102,8 +113,7 @@ class EncoderFramesFieldAccess(unittest.TestCase):
         self.assertEqual(
             sorted(CMOCKA_FIELD_USERS),
             users(sorted((ROOT / "test/cmocka").glob("*.c"))),
-            "a cmocka test names an encoder's audio buffers or pts: list it here "
-            "(issue #7706)",
+            "a cmocka test names a field of EncoderFrames: list it here (issue #7706)",
         )
 
 

@@ -1,0 +1,11 @@
+{
+  "reason": "the packet times and the offset go through the owner of the audio buffers and the pts",
+  "areas": {
+    "core": {
+      "accessor": {
+        "files": 0,
+        "lines": -36
+      }
+    }
+  }
+}

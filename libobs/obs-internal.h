@@ -3530,12 +3530,14 @@ struct obs_encoder_timing {
 extern struct obs_encoder_timing obs_encoder_timing_of(obs_encoder_t *encoder);
 
 /* obs-encoder-frames-fields.c.h: where an encoder's audio buffers (MAX_AV_PLANES
- * each) and pts are, for their Rust owner only (obs-core, ffi/encoder_frames.rs,
- * #7706). */
+ * each), pts, packet times and time offset are, for their Rust owner only
+ * (obs-core, ffi/encoder_frames.rs, #7706). */
 struct obs_encoder_frames {
 	struct deque *audio_input_buffer;
 	uint8_t **audio_output_buffer;
 	int64_t *cur_pts;
+	struct darray *encoder_packet_times;
+	int64_t *offset_usec;
 };
 extern struct obs_encoder_frames obs_encoder_frames_of(obs_encoder_t *encoder);
 
