@@ -239,7 +239,7 @@ static void *gpu_encode_thread(void *data)
 
 		pthread_mutex_lock(&video->gpu_encoder_mutex);
 
-		deque_pop_front(&video->gpu_encoder_queue, &tf, sizeof(tf));
+		obs_gpu_encode_queue_pop(video->gpu_encode_frames, &tf);
 		timestamp = tf.timestamp;
 
 		video_output_inc_texture_frames(video->video);
@@ -366,11 +366,11 @@ static void *gpu_encode_thread(void *data)
 		tf.count = obs_encoder_gpu_gates_count_next(tf.count);
 		if (obs_encoder_gpu_gates_requeue(tf.count)) {
 			tf.timestamp = obs_encoder_gpu_gates_requeue_ts(tf.timestamp, interval);
-			deque_push_front(&video->gpu_encoder_queue, &tf, sizeof(tf));
+			obs_gpu_encode_queue_requeue(video->gpu_encode_frames, &tf);
 
 			video_output_inc_texture_skipped_frames(video->video);
 		} else {
-			deque_push_back(&video->gpu_encoder_avail_queue, &tf, sizeof(tf));
+			obs_gpu_encode_queue_add(video->gpu_encode_frames, &tf);
 		}
 
 		pthread_mutex_unlock(&video->gpu_encoder_mutex);
@@ -404,7 +404,8 @@ bool init_gpu_encoding(struct obs_core_video_mix *video)
 
 	video->gpu_encode_stop = false;
 
-	deque_reserve(&video->gpu_encoder_avail_queue, NUM_ENCODE_TEXTURES);
+	if (!video->gpu_encode_frames)
+		video->gpu_encode_frames = obs_gpu_encode_queue_create();
 	for (size_t i = 0; i < NUM_ENCODE_TEXTURES; i++) {
 		gs_texture_t *tex = NULL;
 		gs_texture_t *tex_uv = NULL;
@@ -424,7 +425,7 @@ bool init_gpu_encoding(struct obs_core_video_mix *video)
 
 		struct obs_tex_frame frame = {.tex = tex, .tex_uv = tex_uv, .handle = handle};
 
-		deque_push_back(&video->gpu_encoder_avail_queue, &frame, sizeof(frame));
+		obs_gpu_encode_queue_add(video->gpu_encode_frames, &frame);
 	}
 
 	if (os_sem_init(&video->gpu_encode_semaphore, 0) != 0)
@@ -463,20 +464,15 @@ void free_gpu_encoding(struct obs_core_video_mix *video)
 		video->gpu_encode_inactive = NULL;
 	}
 
-#define free_deque(x)                                               \
-	do {                                                        \
-		while (x.size) {                                    \
-			struct obs_tex_frame frame;                 \
-			deque_pop_front(&x, &frame, sizeof(frame)); \
-			gs_texture_destroy(frame.tex);              \
-			gs_texture_destroy(frame.tex_uv);           \
-		}                                                   \
-		deque_free(&x);                                     \
-	} while (false)
-
-	free_deque(video->gpu_encoder_queue);
-	free_deque(video->gpu_encoder_avail_queue);
-#undef free_deque
+	if (video->gpu_encode_frames) {
+		struct obs_tex_frame frame;
+		while (obs_gpu_encode_queue_drain(video->gpu_encode_frames, &frame)) {
+			gs_texture_destroy(frame.tex);
+			gs_texture_destroy(frame.tex_uv);
+		}
+		obs_gpu_encode_queue_destroy(video->gpu_encode_frames);
+		video->gpu_encode_frames = NULL;
+	}
 }
 
 /* File-local macros (BUILD.md): out of the next file in the unity group. */

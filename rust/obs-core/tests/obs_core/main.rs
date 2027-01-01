@@ -149,6 +149,8 @@ mod gpu_encode_dispatch;
 mod gpu_encode_dispatch_parity;
 mod gpu_encode_pool;
 mod gpu_encode_pool_parity;
+mod gpu_encode_queue;
+mod gpu_encode_queue_parity;
 mod gpu_encode_shared;
 mod gpu_encode_shared_parity;
 mod gpu_encode_start_stop;
