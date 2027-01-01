@@ -150,6 +150,9 @@ pub trait Host {
     /// `encoder->media`, or 0 for an encoder without one.
     fn encoder_media(&self, encoder: Handle) -> Handle;
     fn encoder_set_media(&self, encoder: Handle, media: Handle);
+    /// Frees `encoder->fps_override`, the child `video_t` its frame rate
+    /// divisor made of its media, and clears it; nothing without one.
+    fn encoder_drop_fps_override(&self, encoder: Handle);
     fn mix_info(&self, index: usize) -> Handle;
 }
 
@@ -295,7 +298,9 @@ pub fn add2<H: Host>(host: &H, view: Handle, ovi: Handle) -> Handle {
 /// holds one of the view's `video_t`s, on the caller's thread (#6487, #7015,
 /// #7707). The mixes are collected under the mixes lock, the matching
 /// outputs cleared under the outputs lock and the matching encoders under
-/// the encoders lock, one lock after the other, never nested.
+/// the encoders lock, one lock after the other, never nested. A matching
+/// encoder also loses the child its frame rate divisor made of the video,
+/// which `obs_encoder_video()` would return first.
 pub fn detach_outputs<H: Host>(host: &H, view: Handle) {
     let mut videos = Vec::new();
     host.mixes_lock();
@@ -327,6 +332,7 @@ pub fn detach_outputs<H: Host>(host: &H, view: Handle) {
     while encoder != 0 {
         if videos.contains(&host.encoder_media(encoder)) {
             host.encoder_set_media(encoder, 0);
+            host.encoder_drop_fps_override(encoder);
         }
         encoder = host.encoder_next(encoder);
     }

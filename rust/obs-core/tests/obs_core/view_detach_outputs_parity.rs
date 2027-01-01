@@ -9,8 +9,8 @@
 //! but those fields changed. The fixed cases cover the shapes the C's walk
 //! can meet (no mixes, no outputs, NULL videos, non-matching mixes, several
 //! mixes and outputs, duplicate videos, a NULL target, a foreign video, a
-//! full list, encoders on the view's videos and on others, #7707); the
-//! proptest covers random ones.
+//! full list, encoders on the view's videos and on others, and their frame
+//! rate divisor's children, #7707); the proptest covers random ones.
 
 use std::sync::MutexGuard;
 
@@ -59,8 +59,9 @@ fn run(case: &VdCase, rust: bool) -> (Vec<String>, VdResult) {
     }
 }
 
-/// Both sides on `case`: the traces and the results must agree, and the
-/// original's run must leave both locks released and nothing else written.
+/// Both sides on `case`: the traces (including each `free_fps_override`)
+/// and the results must agree, and the original's run must leave both locks
+/// released and nothing else written.
 fn compare(case: VdCase) {
     let _guard = lock();
     let (c_trace, c_result) = run(&case, false);
@@ -70,7 +71,7 @@ fn compare(case: VdCase) {
     assert!(c_result.unlocked, "a lock was left held, case {case:?}");
     assert!(
         c_result.untouched,
-        "the run wrote outside an output's video or an encoder's media, case {case:?}"
+        "the run wrote outside an output's video or an encoder's media or fps_override, case {case:?}"
     );
 }
 
@@ -92,11 +93,21 @@ fn case(mixes: &[(u8, u8)], outputs: &[u8], target: u8) -> VdCase {
     c
 }
 
-/// `c` with encoders whose media are the video codes in `encoders`.
+/// `c` with encoders whose media are the video codes in `encoders`, none
+/// with a frame rate divisor's child.
 fn with_encoders(mut c: VdCase, encoders: &[u8]) -> VdCase {
     c.encoders = encoders.len() as u8;
+    c.encoder_fps = [NONE; ENCODERS];
     for (i, &media) in encoders.iter().enumerate() {
         c.encoder_media[i] = media;
+    }
+    c
+}
+
+/// `c` with the encoders' `fps_override` codes set from `fps`.
+fn with_fps(mut c: VdCase, fps: &[u8]) -> VdCase {
+    for (i, &code) in fps.iter().enumerate() {
+        c.encoder_fps[i] = code;
     }
     c
 }
@@ -136,6 +147,14 @@ fn detach_outputs_parity_fixed() {
         with_encoders(case(&[(2, 0), (3, 0)], &[], 0), &[3, 2]),
         // No mix of the view: the encoders lock is skipped too.
         with_encoders(case(&[(0, 1)], &[], 0), &[0]),
+        // #7707: a detached encoder's divisor child is freed; one on another
+        // video, and one without a child, are left alone.
+        with_fps(
+            with_encoders(case(&[(0, 0), (1, 1)], &[], 0), &[0, 1, 0]),
+            &[2, 3, NONE],
+        ),
+        // A child whose code is the view's video itself still goes.
+        with_fps(with_encoders(case(&[(0, 0)], &[0], 0), &[0]), &[0]),
     ];
     for c in cases {
         compare(c);
@@ -168,8 +187,12 @@ proptest! {
             prop_oneof![Just(NONE), Just(FOREIGN), 0u8..4, Just(9u8)],
             0..=ENCODERS,
         ),
+        fps in prop::collection::vec(
+            prop_oneof![Just(NONE), Just(FOREIGN), 0u8..4],
+            ENCODERS,
+        ),
     ) {
-        compare(with_encoders(case(&mixes, &outputs, target), &encoders));
+        compare(with_fps(with_encoders(case(&mixes, &outputs, target), &encoders), &fps));
     }
 }
 

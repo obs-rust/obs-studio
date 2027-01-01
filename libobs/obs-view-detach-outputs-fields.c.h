@@ -83,3 +83,14 @@ void obs_view_detach_outputs_encoder_set_media(struct obs_encoder *encoder, void
 {
 	encoder->media = media;
 }
+
+/* Frees the child video_t an encoder's frame rate divisor made of its media,
+ * if it has one. */
+void obs_view_detach_outputs_encoder_drop_fps_override(struct obs_encoder *encoder);
+void obs_view_detach_outputs_encoder_drop_fps_override(struct obs_encoder *encoder)
+{
+	if (encoder->fps_override) {
+		video_output_free_frame_rate_divisor(encoder->fps_override);
+		encoder->fps_override = NULL;
+	}
+}

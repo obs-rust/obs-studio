@@ -1,0 +1,11 @@
+{
+  "reason": "bug fix: the view detach's adapter frees the child video_t an encoder's frame rate divisor made of a removed view's video_t, which obs_encoder_video() returned after the mix was freed; the Rust-owned mix of #7707 replaces it",
+  "areas": {
+    "core": {
+      "accessor": {
+        "files": 0,
+        "lines": 8
+      }
+    }
+  }
+}
