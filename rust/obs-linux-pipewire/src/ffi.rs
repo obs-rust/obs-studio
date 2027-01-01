@@ -1,6 +1,9 @@
 //! The C ABI of `plugins/linux-pipewire` in the hybrid build:
 //! `pipewire-helpers.h`, `frame-pacing.h` and `reconnect-policy.h`.
 
+use core::ffi::c_long;
+
+use crate::audio_clock::{self, Clock};
 use crate::audio_layout::{self, Capture, Layout};
 use crate::frame_layout::{self, Block, Frame, MAX_PLANES, Plane};
 use crate::frame_pacing::{FRAME_NONE, FramePacer};
@@ -101,6 +104,54 @@ pub unsafe extern "C" fn obs_pipewire_audio_output_frames(
     // SAFETY: not NULL, and the caller guarantees it is valid.
     let blocks = unsafe { core::slice::from_raw_parts(blocks, n_blocks as usize) };
     audio_layout::output_frames(channels, quantum, requested, blocks)
+}
+
+/// `void obs_pipewire_audio_clock_batch(struct obs_pipewire_audio_clock
+/// *clock, uint64_t end_ts)`.
+///
+/// # Safety
+///
+/// `clock` is valid, and nothing else accesses it during the call.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn obs_pipewire_audio_clock_batch(clock: *mut Clock, end_ts: u64) {
+    // SAFETY: this function's own contract.
+    unsafe { &mut *clock }.batch(end_ts);
+}
+
+/// `uint64_t obs_pipewire_audio_clock_chunk(struct obs_pipewire_audio_clock
+/// *clock, uint64_t remaining, uint32_t frames, uint32_t rate)`.
+///
+/// # Safety
+///
+/// As [`obs_pipewire_audio_clock_batch`].
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn obs_pipewire_audio_clock_chunk(
+    clock: *mut Clock,
+    remaining: u64,
+    frames: u32,
+    rate: u32,
+) -> u64 {
+    // SAFETY: this function's own contract.
+    unsafe { &mut *clock }.chunk(remaining, frames, rate)
+}
+
+/// `uint32_t obs_pipewire_audio_consumer_channels(uint32_t configured, long
+/// negotiated)`.
+#[unsafe(no_mangle)]
+pub extern "C" fn obs_pipewire_audio_consumer_channels(configured: u32, negotiated: c_long) -> u32 {
+    audio_clock::channels(configured, negotiated)
+}
+
+/// `uint32_t obs_pipewire_audio_speakers(uint32_t channels)`.
+#[unsafe(no_mangle)]
+pub extern "C" fn obs_pipewire_audio_speakers(channels: u32) -> u32 {
+    audio_clock::speakers(channels)
+}
+
+/// `uint32_t obs_pipewire_audio_quantum(int64_t raw)`.
+#[unsafe(no_mangle)]
+pub extern "C" fn obs_pipewire_audio_quantum(raw: i64) -> u32 {
+    audio_clock::quantum(raw)
 }
 
 /// `void obs_pw_frame_pacer_init(struct obs_pw_frame_pacer *pacer)`.

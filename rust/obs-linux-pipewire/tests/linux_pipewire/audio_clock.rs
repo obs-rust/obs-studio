@@ -43,7 +43,10 @@ fn the_chunks_of_a_batch_follow_each_other() {
     // 1024 frames at 48 kHz ending at 1 s: two chunks of 512.
     let chunk = 10_666_666; // 512 frames
     let first = SECOND - 21_333_333;
-    assert_eq!(batch(&mut clock, SECOND, 1024, 48_000), [first, SECOND - chunk]);
+    assert_eq!(
+        batch(&mut clock, SECOND, 1024, 48_000),
+        [first, SECOND - chunk]
+    );
     assert_eq!(clock.last_chunk_ts, SECOND - chunk);
     assert_eq!(clock.next_expected_ts, SECOND - chunk + chunk);
     assert!(clock.has_emitted);
@@ -65,10 +68,16 @@ fn a_new_anchor_times_the_next_batch() {
 #[test]
 fn a_stale_anchor_continues_after_the_last_chunk() {
     let mut clock = Clock::default();
-    assert_eq!(batch(&mut clock, SECOND, 480, 48_000), [SECOND - 10_000_000]);
+    assert_eq!(
+        batch(&mut clock, SECOND, 480, 48_000),
+        [SECOND - 10_000_000]
+    );
     assert_eq!(batch(&mut clock, SECOND, 480, 48_000), [SECOND]);
     assert!(clock.stale_anchor);
-    assert_eq!(batch(&mut clock, SECOND, 480, 48_000), [SECOND + 10_000_000]);
+    assert_eq!(
+        batch(&mut clock, SECOND, 480, 48_000),
+        [SECOND + 10_000_000]
+    );
 }
 
 #[test]

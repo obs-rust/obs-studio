@@ -8,7 +8,9 @@
 /* pipewire-helpers-c-reference.c */
 #include <errno.h>
 #include <string.h>
+#include <media-io/audio-io.h>
 #include <media-io/video-io.h>
+#include <util/util_uint64.h>
 #include <pipewire/core.h>
 #include "plugins/linux-pipewire/frame-pacing.h"
 #include "plugins/linux-pipewire/pipewire-helpers.h"

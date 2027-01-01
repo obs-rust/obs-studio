@@ -377,3 +377,85 @@ uint32_t obs_pipewire_audio_output_frames(uint32_t channels, uint32_t quantum, u
 	}
 	return frames < holds ? frames : holds;
 }
+
+/* The C backend's audio clock, consumer channels, speaker layouts and
+ * quantum: pw_capture_consumer_thread, pw_audio_chunk_timestamp_ns,
+ * pw_audio_channels_to_speakers and pw_audio_clamp_quantum before the Rust
+ * port (#7694). */
+
+static uint64_t audio_chunk_timestamp_ns(uint64_t end_ts, uint64_t remaining_frames, uint32_t sample_rate)
+{
+	if (sample_rate == 0)
+		return end_ts;
+	const uint64_t remaining_ns = util_mul_div64(remaining_frames, 1000000000ULL, (uint64_t)sample_rate);
+	return end_ts >= remaining_ns ? end_ts - remaining_ns : 0ULL;
+}
+
+void obs_pipewire_audio_clock_batch(struct obs_pipewire_audio_clock *clock, uint64_t end_ts)
+{
+	clock->stale_anchor = clock->has_emitted && end_ts == clock->anchor_end_ts;
+	clock->anchor_end_ts = end_ts;
+}
+
+uint64_t obs_pipewire_audio_clock_chunk(struct obs_pipewire_audio_clock *clock, uint64_t remaining, uint32_t frames,
+					uint32_t rate)
+{
+	uint64_t chunk_ts = clock->stale_anchor ? clock->next_expected_ts
+						: audio_chunk_timestamp_ns(clock->anchor_end_ts, remaining, rate);
+	if (clock->has_emitted && chunk_ts <= clock->last_chunk_ts)
+		chunk_ts = clock->next_expected_ts;
+
+	clock->last_chunk_ts = chunk_ts;
+	clock->next_expected_ts =
+		chunk_ts + (rate ? util_mul_div64((uint64_t)frames, 1000000000ULL, (uint64_t)rate) : 0);
+	clock->has_emitted = true;
+	return chunk_ts;
+}
+
+uint32_t obs_pipewire_audio_consumer_channels(uint32_t configured, long negotiated)
+{
+	const uint32_t max_ch = (configured > 0 && configured <= OBS_PIPEWIRE_MAX_AUDIO_CHANNELS)
+					? configured
+					: OBS_PIPEWIRE_MAX_AUDIO_CHANNELS;
+	uint32_t ch = (uint32_t)negotiated;
+	if (ch > max_ch)
+		ch = max_ch;
+	return ch;
+}
+
+uint32_t obs_pipewire_audio_speakers(uint32_t channels)
+{
+	switch (channels) {
+	case 1:
+		return SPEAKERS_MONO;
+	case 2:
+		return SPEAKERS_STEREO;
+	case 3:
+		return SPEAKERS_2POINT1;
+	case 4:
+		return SPEAKERS_4POINT0;
+	case 5:
+		return SPEAKERS_4POINT1;
+	case 6:
+		return SPEAKERS_5POINT1;
+	case 8:
+		return SPEAKERS_7POINT1;
+	default:
+		return SPEAKERS_UNKNOWN;
+	}
+}
+
+uint32_t obs_pipewire_audio_quantum(int64_t raw)
+{
+	switch (raw) {
+	case 32:
+	case 64:
+	case 128:
+	case 256:
+	case 512:
+	case 1024:
+		return (uint32_t)raw;
+	default:
+		return 128;
+	}
+}
