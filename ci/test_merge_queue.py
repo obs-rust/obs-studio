@@ -87,7 +87,7 @@ class MergeQueue(unittest.TestCase):
         # Keep PR skips bound to the immutable-base admission decision.
         pr = job_block(PULL, "check-format")
         self.assertIn("github.event_name != 'merge_group'", pr)
-        self.assertIn("needs.build-project.outputs.skip_checks", pr)
+        self.assertIn("needs.format-admission.outputs.skip_checks", pr)
         formatting = (ROOT / ".github/workflows/check-format.yaml").read_text()
         swift = job_block(formatting, "swift-format")
         self.assertIn("github.event_name == 'merge_group' && needs.checks.outputs.swift == 'true'", swift)

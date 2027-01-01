@@ -54,8 +54,8 @@ class NightlyFailureIssueTest(unittest.TestCase):
     def test_ci_plan_guards_name_the_producer_result(self):
         pull = (ROOT / ".github" / "workflows" / "ci.yml").read_text(encoding="utf-8")
         self.assertNotIn("!= 'false'", pull)
-        for output in ("swift", "data"):
-            self.assertIn(f"needs.build-project.result != 'success' || needs.build-project.outputs.{output} == 'true'", pull)
+        for producer, output in (("format-admission", "swift"), ("build-project", "data")):
+            self.assertIn(f"needs.{producer}.result != 'success' || needs.{producer}.outputs.{output} == 'true'", pull)
 
     def test_reuses_an_open_issue_instead_of_piling_up(self):
         # The lookup and the comment/create choice moved into
