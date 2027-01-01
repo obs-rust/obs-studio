@@ -788,9 +788,10 @@ the paths that select them, so a change only triggers the tests it can affect.
 - **`local-gate.toml`** declares the local lanes and what they attest:
   - `lint`: formatters, clippy, dylints, the `ci/` Python tests;
   - `rust-test`: Rust Tiers 1-3;
-  - `cross`: clippy, dylint, and a link of every test binary
+  - `cross`: clippy (tests included), dylint, and a link of every test binary
     (`test --no-run`) for the Windows and macOS targets, cross-compiled from
-    Linux with soldr;
+    Linux with soldr. In CI the link, like `rust-test`'s windows-gnu link,
+    runs in the nightly and for release only (`OBS_GATE_CROSS_TEST_LINK`);
   - `tier2-linux`: the cmocka suite against libobs and libobs-c-reference, in
     Docker. It declares `group = "docker"`, its own heavy chain, so it runs
     beside the host lanes instead of after them (#2769); the gate's wall time
@@ -833,8 +834,8 @@ the paths that select them, so a change only triggers the tests it can affect.
   from the target branch's merge-base to the event head,
   including both native Rust/Tier 2 hosts for core/shared changes, selected
   platform paths, Linux Tier 2 OFF/ON, Qt and C/C++ cross work. Every non-docs
-  group also runs Windows MSVC test linking and all-six-target clippy/Dylint:
-  host, the two linked cross targets and three lint-only targets. Native app
+  group also runs all-six-target clippy/Dylint: host, the two cross targets
+  (test code included, not linked) and three lint-only targets. Native app
   builds remain on nightly/manual/release events.
   CI Gate resolves the queue's full scope directly from the merge-group
   event's target-branch merge-base/head git diff, independently of reusable-workflow outputs.
