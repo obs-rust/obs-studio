@@ -21,6 +21,7 @@ TIER2_RUN_TEST = ROOT / "ci/test_tier2_run.py"
 DELL_ROUTABLE_JOBS = (
     "macos-build",
     "rust-tests-linux",
+    "rust-lint-linux",
     "cross-compile",
     "rust-cross-lint",
     "rust-windows-link",

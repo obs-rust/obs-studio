@@ -395,7 +395,7 @@ class WorkflowTest(unittest.TestCase):
     def test_every_ledger_step_cannot_fail_its_job(self):
         text = WORKFLOW.read_text(encoding="utf-8")
         steps = re.findall(r"      - name: Cache ledger 📒\n((?:        .*\n)+)", text)
-        self.assertEqual(len(steps), 4)
+        self.assertEqual(len(steps), 5)
         for step in steps:
             self.assertIn("if: always()", step)
             # The gate rejects continue-on-error in its jobs: the action's own steps carry it.
