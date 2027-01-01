@@ -5,6 +5,13 @@
 #include "libobs/build/libobs.pch.h"
 #include <stdlib.h>
 
+/* The Rust owner reads the enums as 32-bit integers. */
+_Static_assert(sizeof(enum obs_encoder_type) == 4, "obs_encoder_type");
+_Static_assert(sizeof(enum obs_scale_type) == 4, "obs_scale_type");
+_Static_assert(sizeof(enum video_format) == 4, "video_format");
+_Static_assert(sizeof(enum video_colorspace) == 4, "video_colorspace");
+_Static_assert(sizeof(enum video_range_type) == 4, "video_range_type");
+
 struct oracle_video_request {
 	int type;
 	uint32_t scaled_width;

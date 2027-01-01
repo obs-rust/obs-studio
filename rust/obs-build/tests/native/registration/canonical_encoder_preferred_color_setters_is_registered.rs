@@ -50,5 +50,5 @@ fn canonical_encoder_preferred_color_setters_is_registered() {
     assert!(group.contains("#include \"libobs/obs-encoder-preferred-color-setters.c.h\""));
     let hybrid = fs::read_to_string(root.join("libobs/build/libobs.core-output+.h.c")).unwrap();
     assert!(!hybrid.contains("#include \"libobs/obs-encoder-preferred-color-setters.c.h\""));
-    assert!(hybrid.contains("#include \"libobs/obs-encoder-preferred-color-setters-fields.c.h\""));
+    assert!(hybrid.contains("#include \"libobs/obs-encoder-video-request-fields.c.h\""));
 }

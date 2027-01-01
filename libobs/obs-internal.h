@@ -3648,8 +3648,6 @@ struct obs_encoder_state_queries_fields obs_encoder_state_queries_fields(const o
 struct obs_encoder_dimensions_fields {
 	const enum obs_encoder_type *type;
 	void *const *media;
-	const uint32_t *width;
-	const uint32_t *height;
 	char *const *name;
 };
 struct obs_encoder_dimensions_fields obs_encoder_dimensions_fields(const obs_encoder_t *encoder);
@@ -3694,8 +3692,6 @@ extern void obs_encoder_regions_unlock(obs_encoder_t *encoder);
 /* What adding and listing regions of interest read beside the list; not public ABI. */
 struct obs_encoder_roi_list_fields {
 	const uint32_t *caps;
-	const uint32_t *scaled_width;
-	const uint32_t *scaled_height;
 	void *const *media;
 	void (*video_size)(void *media, uint32_t *width, uint32_t *height);
 };
@@ -3762,8 +3758,6 @@ struct obs_encoder_counter_fields {
 struct obs_encoder_counter_fields obs_encoder_counter_fields(const obs_encoder_t *encoder);
 /* Borrowed GPU scaling fields. No allocation, ownership or value conversion. */
 struct obs_encoder_gpu_scaling_getters_fields {
-	const enum obs_encoder_type *type;
-	const enum obs_scale_type *scale;
 	char *const *name;
 };
 struct obs_encoder_gpu_scaling_getters_fields obs_encoder_gpu_scaling_getters_fields(const obs_encoder_t *encoder);
@@ -3778,42 +3772,6 @@ struct obs_encoder_metadata_fields {
 	const uint32_t *caps;
 };
 struct obs_encoder_metadata_fields obs_encoder_metadata_fields(const obs_encoder_t *encoder);
-
-/* Mutable format storage borrowed only for the setter call. */
-struct obs_encoder_set_preferred_format_fields {
-	const enum obs_encoder_type *kind;
-	enum video_format *format;
-};
-extern struct obs_encoder_set_preferred_format_fields obs_encoder_set_preferred_format_fields(obs_encoder_t *encoder);
-
-/* Borrowed addresses only; the encoder remains owned by C. */
-struct obs_encoder_preferred_format_fields {
-	const enum obs_encoder_type *kind;
-	const enum video_format *format;
-};
-struct obs_encoder_preferred_format_fields obs_encoder_preferred_format_fields(const obs_encoder_t *encoder);
-
-/* Writable color fields borrowed for a setter call; encoder must be non-NULL. */
-struct obs_encoder_preferred_color_setters_fields {
-	const enum obs_encoder_type *kind;
-	enum video_colorspace *space;
-	enum video_range_type *range;
-};
-struct obs_encoder_preferred_color_setters_fields obs_encoder_preferred_color_setters_fields(obs_encoder_t *encoder);
-
-/* Borrowed addresses only; the encoder remains owned by C. */
-struct obs_encoder_preferred_color_space_fields {
-	const enum obs_encoder_type *kind;
-	const enum video_colorspace *space;
-};
-struct obs_encoder_preferred_color_space_fields obs_encoder_preferred_color_space_fields(const obs_encoder_t *encoder);
-
-/* Borrowed addresses only; the encoder remains owned by C. */
-struct obs_encoder_preferred_range_fields {
-	const enum obs_encoder_type *kind;
-	const enum video_range_type *range;
-};
-struct obs_encoder_preferred_range_fields obs_encoder_preferred_range_fields(const obs_encoder_t *encoder);
 
 /* Borrowed defaults callbacks; the original C helper below remains available. */
 struct obs_encoder_defaults_fields {
@@ -3864,13 +3822,6 @@ struct obs_encoder_properties_fields {
 struct obs_encoder_properties_fields obs_encoder_properties_type_fields(const struct obs_encoder_info *info);
 struct obs_encoder_properties_fields obs_encoder_properties_instance_fields(const obs_encoder_t *encoder);
 
-/* Borrowed scaled-axis addresses, with no ownership or value conversion. */
-struct obs_encoder_scaling_enabled_fields {
-	const uint32_t *width;
-	const uint32_t *height;
-};
-struct obs_encoder_scaling_enabled_fields obs_encoder_scaling_enabled_fields(const obs_encoder_t *encoder);
-
 /* Borrowed addresses only; C retains the complete encoder layout. */
 struct obs_encoder_frame_rate_divisor_fields {
 	const enum obs_encoder_type *type;
@@ -3884,9 +3835,6 @@ struct obs_encoder_configuration_fields {
 	const enum obs_encoder_type *kind;
 	volatile bool *active;
 	const bool *initialized;
-	uint32_t *width;
-	uint32_t *height;
-	enum obs_scale_type *gpu;
 	uint32_t *divisor;
 	void *media;
 	video_t **fps_override;

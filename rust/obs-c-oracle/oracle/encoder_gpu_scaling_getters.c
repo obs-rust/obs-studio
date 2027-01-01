@@ -22,17 +22,15 @@ void oracle_encoder_gpu_scaling_layout(size_t *layout)
 {
 	layout[0] = sizeof(struct obs_encoder_gpu_scaling_getters_fields);
 	layout[1] = _Alignof(struct obs_encoder_gpu_scaling_getters_fields);
-	layout[2] = offsetof(struct obs_encoder_gpu_scaling_getters_fields, type);
-	layout[3] = offsetof(struct obs_encoder_gpu_scaling_getters_fields, scale);
-	layout[4] = offsetof(struct obs_encoder_gpu_scaling_getters_fields, name);
-	layout[5] = sizeof(enum obs_encoder_type);
-	layout[6] = _Alignof(enum obs_encoder_type);
-	layout[7] = sizeof(enum obs_scale_type);
-	layout[8] = _Alignof(enum obs_scale_type);
-	layout[9] = OBS_ENCODER_AUDIO;
-	layout[10] = OBS_ENCODER_VIDEO;
-	layout[11] = OBS_SCALE_DISABLE;
-	layout[12] = OBS_SCALE_AREA;
+	layout[2] = offsetof(struct obs_encoder_gpu_scaling_getters_fields, name);
+	layout[3] = sizeof(enum obs_encoder_type);
+	layout[4] = _Alignof(enum obs_encoder_type);
+	layout[5] = sizeof(enum obs_scale_type);
+	layout[6] = _Alignof(enum obs_scale_type);
+	layout[7] = OBS_ENCODER_AUDIO;
+	layout[8] = OBS_ENCODER_VIDEO;
+	layout[9] = OBS_SCALE_DISABLE;
+	layout[10] = OBS_SCALE_AREA;
 }
 
 struct gpu_scaling_fixture {

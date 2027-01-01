@@ -57,61 +57,75 @@ impl EncoderVideoRequest {
     /// `info.type`, an `enum obs_encoder_type`: the request is a video encoder's only.
     #[must_use]
     pub fn kind(&self) -> c_int {
-        todo!()
+        // SAFETY: a field of the live encoder, which no thread writes now.
+        unsafe { *self.0.r#type }
     }
 
     /// `scaled_width` and `scaled_height`, 0 for the size of the video.
     #[must_use]
     pub fn scaled_size(&self) -> (u32, u32) {
-        todo!()
+        // SAFETY: fields of the live encoder, which no thread writes now.
+        unsafe { (*self.0.scaled_width, *self.0.scaled_height) }
     }
 
     /// Stores the size to scale to.
     pub fn set_scaled_size(&mut self, width: u32, height: u32) {
-        todo!()
+        // SAFETY: fields of the live encoder, which only this thread uses now.
+        unsafe {
+            *self.0.scaled_width = width;
+            *self.0.scaled_height = height;
+        }
     }
 
     /// `gpu_scale_type`, an `enum obs_scale_type`.
     #[must_use]
     pub fn gpu_scale_type(&self) -> c_int {
-        todo!()
+        // SAFETY: a field of the live encoder, which no thread writes now.
+        unsafe { *self.0.gpu_scale_type }
     }
 
     /// Stores how the GPU scales.
     pub fn set_gpu_scale_type(&mut self, value: c_int) {
-        todo!()
+        // SAFETY: a field of the live encoder, which only this thread uses now.
+        unsafe { *self.0.gpu_scale_type = value };
     }
 
     /// `preferred_format`, an `enum video_format`.
     #[must_use]
     pub fn format(&self) -> u32 {
-        todo!()
+        // SAFETY: a field of the live encoder, which no thread writes now.
+        unsafe { *self.0.preferred_format }
     }
 
     /// Stores the preferred format.
     pub fn set_format(&mut self, value: u32) {
-        todo!()
+        // SAFETY: a field of the live encoder, which only this thread uses now.
+        unsafe { *self.0.preferred_format = value };
     }
 
     /// `preferred_space`, an `enum video_colorspace`.
     #[must_use]
     pub fn color_space(&self) -> u32 {
-        todo!()
+        // SAFETY: a field of the live encoder, which no thread writes now.
+        unsafe { *self.0.preferred_space }
     }
 
     /// Stores the preferred color space.
     pub fn set_color_space(&mut self, value: u32) {
-        todo!()
+        // SAFETY: a field of the live encoder, which only this thread uses now.
+        unsafe { *self.0.preferred_space = value };
     }
 
     /// `preferred_range`, an `enum video_range_type`.
     #[must_use]
     pub fn range(&self) -> u32 {
-        todo!()
+        // SAFETY: a field of the live encoder, which no thread writes now.
+        unsafe { *self.0.preferred_range }
     }
 
     /// Stores the preferred range.
     pub fn set_range(&mut self, value: u32) {
-        todo!()
+        // SAFETY: a field of the live encoder, which only this thread uses now.
+        unsafe { *self.0.preferred_range = value };
     }
 }

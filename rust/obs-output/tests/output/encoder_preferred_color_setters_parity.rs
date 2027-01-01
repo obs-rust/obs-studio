@@ -1,14 +1,12 @@
 //! Exact C differential coverage, real-header layout and complete encoder-byte checks.
 //! No intentional differences or excluded inputs; sequences allocate at most 32 entries.
 use core::ffi::{c_int, c_void};
-use core::mem::{align_of, offset_of, size_of};
 use obs_output::ffi::encoder_preferred_color_setters::{
-    Fields, obs_encoder_set_preferred_color_space, obs_encoder_set_preferred_range,
+    obs_encoder_set_preferred_color_space, obs_encoder_set_preferred_range,
 };
 use proptest::prelude::*;
 
 unsafe extern "C" {
-    fn oracle_encoder_preferred_color_setters_layout(layout: *mut usize);
     fn oracle_encoder_preferred_color_setters_check(
         kind: c_int,
         space: u32,
@@ -19,29 +17,6 @@ unsafe extern "C" {
     ) -> bool;
     fn oracle_obs_encoder_set_preferred_color_space(encoder: *mut c_void, space: u32);
     fn oracle_obs_encoder_set_preferred_range(encoder: *mut c_void, range: u32);
-}
-
-#[test]
-fn real_header_layout() {
-    let mut layout = [0; 11];
-    // SAFETY: the oracle writes exactly eleven size_t entries to this array.
-    unsafe { oracle_encoder_preferred_color_setters_layout(layout.as_mut_ptr()) };
-    assert_eq!(
-        layout,
-        [
-            size_of::<Fields>(),
-            align_of::<Fields>(),
-            offset_of!(Fields, kind),
-            offset_of!(Fields, space),
-            offset_of!(Fields, range),
-            size_of::<c_int>(),
-            align_of::<c_int>(),
-            size_of::<u32>(),
-            align_of::<u32>(),
-            size_of::<u32>(),
-            align_of::<u32>(),
-        ]
-    );
 }
 
 fn check(kind: i32, space: u32, range: u32, steps: &[(bool, u32)]) {

@@ -1,35 +1,13 @@
 //! Real-header layout, exact getter parity and whole-encoder immutability.
 use core::ffi::{c_int, c_void};
-use core::mem::{align_of, offset_of, size_of};
-use obs_output::ffi::encoder_preferred_format::{
-    PreferredFormatFields, obs_encoder_get_preferred_video_format,
-};
+use obs_output::ffi::encoder_preferred_format::obs_encoder_get_preferred_video_format;
 use proptest::prelude::*;
 
 unsafe extern "C" {
-    fn oracle_encoder_preferred_format_layout(layout: *mut usize);
     fn oracle_encoder_preferred_format_new(kind: c_int, format: u32) -> *mut c_void;
     fn oracle_encoder_preferred_format_unchanged(encoder: *mut c_void) -> bool;
     fn oracle_encoder_preferred_format_free(encoder: *mut c_void);
     fn oracle_obs_encoder_get_preferred_video_format(encoder: *const c_void) -> u32;
-}
-
-#[test]
-fn real_header_layout() {
-    let mut layout = [0; 6];
-    // SAFETY: the oracle writes exactly six size_t entries.
-    unsafe { oracle_encoder_preferred_format_layout(layout.as_mut_ptr()) };
-    assert_eq!(
-        layout,
-        [
-            size_of::<PreferredFormatFields>(),
-            align_of::<PreferredFormatFields>(),
-            offset_of!(PreferredFormatFields, kind),
-            offset_of!(PreferredFormatFields, format),
-            size_of::<c_int>(),
-            size_of::<u32>()
-        ]
-    );
 }
 
 struct Encoder(*mut c_void);

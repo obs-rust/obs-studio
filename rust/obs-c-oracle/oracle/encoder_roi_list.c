@@ -135,10 +135,8 @@ void oracle_roi_list_layout(size_t *out)
 	out[0] = sizeof(struct obs_encoder_roi_list_fields);
 	out[1] = _Alignof(struct obs_encoder_roi_list_fields);
 	out[2] = offsetof(struct obs_encoder_roi_list_fields, caps);
-	out[3] = offsetof(struct obs_encoder_roi_list_fields, scaled_width);
-	out[4] = offsetof(struct obs_encoder_roi_list_fields, scaled_height);
-	out[5] = offsetof(struct obs_encoder_roi_list_fields, media);
-	out[6] = offsetof(struct obs_encoder_roi_list_fields, video_size);
+	out[3] = offsetof(struct obs_encoder_roi_list_fields, media);
+	out[4] = offsetof(struct obs_encoder_roi_list_fields, video_size);
 }
 struct roi_list_log {
 	unsigned count;

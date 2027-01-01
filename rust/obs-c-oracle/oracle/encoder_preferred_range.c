@@ -5,18 +5,6 @@
 #define obs_encoder_get_preferred_range oracle_obs_encoder_get_preferred_range
 #include "obs-encoder-preferred-range.c.h"
 #undef obs_encoder_get_preferred_range
-#include "encoder_preferred_range_fields.inc"
-
-void oracle_encoder_preferred_range_layout(size_t *layout);
-void oracle_encoder_preferred_range_layout(size_t *layout)
-{
-	layout[0] = sizeof(struct obs_encoder_preferred_range_fields);
-	layout[1] = _Alignof(struct obs_encoder_preferred_range_fields);
-	layout[2] = offsetof(struct obs_encoder_preferred_range_fields, kind);
-	layout[3] = offsetof(struct obs_encoder_preferred_range_fields, range);
-	layout[4] = sizeof(enum obs_encoder_type);
-	layout[5] = sizeof(enum video_range_type);
-}
 
 struct preferred_range_fixture {
 	struct obs_encoder encoder;
