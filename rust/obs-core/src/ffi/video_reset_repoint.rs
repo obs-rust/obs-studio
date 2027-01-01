@@ -252,6 +252,17 @@ impl Videos for Core {
     }
 }
 
+/// [`decisions::reset_canvas`] over the live core: `reset` is the canvas's
+/// internal video reset.
+///
+/// # Safety
+/// `canvas` is a live canvas the caller holds; the core is initialized, its
+/// video is inactive, and the caller holds no lock the reset's locks are
+/// ordered behind.
+pub(crate) unsafe fn reset_canvas(canvas: *mut c_void, reset: impl FnOnce() -> bool) -> bool {
+    decisions::reset_canvas(&mut Core::default(), Handle(canvas), |_| reset())
+}
+
 /// Reads the C's `struct freed_video` array into the records.
 ///
 /// # Safety

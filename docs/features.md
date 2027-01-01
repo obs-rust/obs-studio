@@ -788,6 +788,12 @@ not get a line.
   (texture) encoder left the canvas's GPU encode thread running. *Windows,
   Linux, macOS*, pending merge. Issue
   [#7707](https://github.com/obs-rust/obs-studio/issues/7707).
+- **Outputs and encoders follow a canvas's video reset.** When a plugin
+  resets a canvas's video (`obs_canvas_reset_video()`), the outputs and
+  encoders set up on the canvas's video now move to its new video, report
+  the new size and start on it, as they already did for a full video reset.
+  Before, they kept the freed video. *Windows, Linux, macOS*, pending merge.
+  Issue [#7707](https://github.com/obs-rust/obs-studio/issues/7707).
 
 ### Scenes and UI
 

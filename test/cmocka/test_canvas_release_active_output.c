@@ -7,6 +7,11 @@
  * answer 0 for their size, refuse to start, and work again on a live
  * video_t.
  *
+ * obs_canvas_reset_video() freed the old mix the same way while idle outputs
+ * and encoders still held its video_t. After the reset they must hold the
+ * canvas's new video_t, answer its size and start on it, as obs_reset_video()
+ * moves the outputs and encoders of the main view and every canvas.
+ *
  * The original C has the same bug, so the cases skip against
  * libobs-c-reference; OBS_TEST_C_REFERENCE_BUGS=1 runs them there. */
 
@@ -421,6 +426,87 @@ static void canvas_release_while_texture_encoder_active(void **state)
 	obs_encoder_release(enc);
 }
 
+/* Nothing runs during a canvas's video reset (an active output refuses it):
+ * idle outputs and encoders on the canvas's old video_t follow it to the new
+ * one, as obs_reset_video() moves them. */
+static void canvas_reset_with_idle_output_and_encoder(void **state)
+{
+	(void)state;
+	REQUIRE_FIXED_OBS();
+	if (reset_video_64() != OBS_VIDEO_SUCCESS)
+		skip();
+
+	obs_canvas_t *canvas = canvas_64(false);
+	video_t *old_video = obs_canvas_get_video(canvas);
+
+	obs_output_t *out = obs_output_create(RAW_OUTPUT_ID, "reset canvas output", NULL, NULL);
+	obs_encoder_t *enc = obs_video_encoder_create(ENCODER_ID, "reset canvas encoder", NULL, NULL);
+	assert_non_null(out);
+	assert_non_null(enc);
+	obs_output_set_media(out, old_video, NULL);
+	obs_encoder_set_video(enc, old_video);
+	assert_int_equal(obs_output_get_width(out), 64);
+
+	struct obs_video_info ovi;
+	assert_true(obs_canvas_get_video_info(canvas, &ovi));
+	ovi.base_width = 32;
+	ovi.base_height = 32;
+	ovi.output_width = 32;
+	ovi.output_height = 32;
+	assert_true(obs_canvas_reset_video(canvas, &ovi));
+
+	video_t *new_video = obs_canvas_get_video(canvas);
+	assert_non_null(new_video);
+	assert_ptr_equal(obs_output_video(out), new_video);
+	assert_int_equal(obs_output_get_width(out), 32);
+	assert_int_equal(obs_output_get_height(out), 32);
+	assert_ptr_equal(obs_encoder_video(enc), new_video);
+	assert_int_equal(obs_encoder_get_width(enc), 32);
+	assert_int_equal(obs_encoder_get_height(enc), 32);
+
+	long before = os_atomic_load_long(&raw_frames);
+	assert_true(obs_output_start(out));
+	assert_true(wait_frames(before + 3));
+	obs_output_force_stop(out);
+	assert_true(wait_inactive(out));
+
+	obs_output_release(out);
+	obs_encoder_release(enc);
+	obs_canvas_release(canvas);
+}
+
+/* An output or encoder on another video_t is left where it is. */
+static void canvas_reset_leaves_other_video(void **state)
+{
+	(void)state;
+	REQUIRE_FIXED_OBS();
+	if (reset_video_64() != OBS_VIDEO_SUCCESS)
+		skip();
+
+	obs_canvas_t *canvas = canvas_64(false);
+	obs_output_t *out = obs_output_create(RAW_OUTPUT_ID, "main video output", NULL, NULL);
+	obs_encoder_t *enc = obs_video_encoder_create(ENCODER_ID, "main video encoder", NULL, NULL);
+	assert_non_null(out);
+	assert_non_null(enc);
+	obs_output_set_media(out, obs_get_video(), NULL);
+	obs_encoder_set_video(enc, obs_get_video());
+
+	struct obs_video_info ovi;
+	assert_true(obs_canvas_get_video_info(canvas, &ovi));
+	ovi.output_width = 32;
+	ovi.output_height = 32;
+	assert_true(obs_canvas_reset_video(canvas, &ovi));
+
+	assert_ptr_equal(obs_output_video(out), obs_get_video());
+	assert_ptr_equal(obs_encoder_video(enc), obs_get_video());
+	assert_int_equal(obs_output_get_width(out), 64);
+	assert_int_equal(obs_encoder_get_width(enc), 64);
+
+	obs_output_release(out);
+	obs_encoder_release(enc);
+	obs_canvas_release(canvas);
+}
+
 static int group_setup(void **state)
 {
 	(void)state;
@@ -451,6 +537,8 @@ int main(void)
 		cmocka_unit_test(canvas_release_with_idle_output_and_encoder),
 		cmocka_unit_test(canvas_release_while_raw_output_active),
 		cmocka_unit_test(canvas_release_while_texture_encoder_active),
+		cmocka_unit_test(canvas_reset_with_idle_output_and_encoder),
+		cmocka_unit_test(canvas_reset_leaves_other_video),
 	};
 	return cmocka_run_group_tests(tests, group_setup, group_teardown);
 }
