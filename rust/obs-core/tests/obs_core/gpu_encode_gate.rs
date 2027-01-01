@@ -227,3 +227,232 @@ fn null_does_nothing() {
         obs_gpu_encode_gate_destroy(null);
     }
 }
+
+/// One mix's encoders and pool, next to its gate, for real `start()` and
+/// `stop()` calls on several threads.
+#[derive(Default)]
+struct Mix {
+    encoders: usize,
+    pool: bool,
+    pool_inits: u32,
+    pins: i64,
+    /// Starts that entered the teardown wait.
+    start_waits: u32,
+    /// The held stop reached its inactive wait (its teardown is marked).
+    stop_held: bool,
+    release_stop: bool,
+}
+
+struct World {
+    gate: TeardownGate,
+    mix: std::sync::Mutex<Mix>,
+    cv: std::sync::Condvar,
+}
+
+/// `start_gpu_encode()` / `stop_gpu_encode()` over the real gate; `hold`
+/// keeps a stop in its inactive wait, as a texture encoder still inside its
+/// callback keeps the worker busy.
+struct Caller {
+    world: Arc<World>,
+    hold: bool,
+}
+
+impl Caller {
+    fn mix(&self) -> std::sync::MutexGuard<'_, Mix> {
+        self.world.mix.lock().unwrap()
+    }
+}
+
+impl obs_core::gpu_encode_start_stop::GpuEncode for Caller {
+    type Mix = bool;
+    fn mix(&mut self) -> bool {
+        true
+    }
+    fn found(&self, mix: bool) -> bool {
+        mix
+    }
+    fn pin(&mut self, _: bool) {
+        Caller::mix(self).pins += 1;
+    }
+    fn unpin(&mut self, _: bool) {
+        Caller::mix(self).pins -= 1;
+    }
+    fn lock_lifecycle(&mut self, _: bool) {
+        self.world.gate.lock();
+    }
+    fn unlock_lifecycle(&mut self, _: bool) {
+        self.world.gate.unlock();
+    }
+    fn tearing_down(&mut self, _: bool) -> bool {
+        self.world.gate.tearing_down()
+    }
+    fn set_tearing_down(&mut self, _: bool, tearing_down: bool) {
+        self.world.gate.set_tearing_down(tearing_down);
+    }
+    fn wait_teardown(&mut self, _: bool) -> bool {
+        // Counted with the gate's lock held, so a lock taken after the count
+        // proves the wait let it go.
+        Caller::mix(self).start_waits += 1;
+        self.world.cv.notify_all();
+        self.world.gate.wait()
+    }
+    fn wake_starts(&mut self, _: bool) -> bool {
+        self.world.gate.wake()
+    }
+    fn log_wait_failed(&mut self) {}
+    fn log_wake_failed(&mut self) {}
+    fn enter_graphics(&mut self) {}
+    fn leave_graphics(&mut self) {}
+    fn lock_encoders(&mut self, _: bool) {}
+    fn unlock_encoders(&mut self, _: bool) {}
+    fn encoder_count(&mut self, _: bool) -> usize {
+        Caller::mix(self).encoders
+    }
+    fn push_encoder(&mut self, _: bool) {
+        Caller::mix(self).encoders += 1;
+    }
+    fn erase_encoder(&mut self, _: bool) {
+        Caller::mix(self).encoders -= 1;
+    }
+    fn init_pool(&mut self, _: bool) -> bool {
+        let mut mix = Caller::mix(self);
+        assert!(!mix.pool, "a pool is built over a live one");
+        mix.pool = true;
+        mix.pool_inits += 1;
+        true
+    }
+    fn free_pool(&mut self, _: bool) {
+        Caller::mix(self).pool = false;
+    }
+    fn stop_pool_thread(&mut self, _: bool) {}
+    fn raise_textures(&mut self, _: bool) {}
+    fn lower_textures(&mut self, _: bool) {}
+    fn wait_inactive(&mut self, _: bool) {
+        if !self.hold {
+            return;
+        }
+        let mut mix = Caller::mix(self);
+        mix.stop_held = true;
+        self.world.cv.notify_all();
+        let (mix, timeout) = self
+            .world
+            .cv
+            .wait_timeout_while(mix, RETURNS, |mix| !mix.release_stop)
+            .unwrap();
+        assert!(!timeout.timed_out() && mix.release_stop);
+    }
+    fn add_waiter(&mut self, _: bool) {
+        self.world.gate.add_waiter();
+    }
+    fn remove_waiter(&mut self, _: bool) -> bool {
+        self.world.gate.remove_waiter()
+    }
+    fn has_waiters(&mut self, _: bool) -> bool {
+        self.world.gate.has_waiters()
+    }
+}
+
+/// Replaces the Tier 2 case `test_encoder_error_stop` /
+/// `gpu_encoder_teardown_wakes_every_waiting_start` (#7707). The last
+/// encoder's stop (A) is held in its inactive wait, with its teardown marked.
+/// Two starts (B, C) on their own threads must both enter the teardown wait
+/// and stay there; once A's teardown ends, both must resume, the first
+/// builds a new pool, the second joins it, and both encoders are in the mix.
+/// With a wake that lets only one wait go, C never returns. Then both stop
+/// and the mix is empty, without a pool, pin or teardown. Four threads of
+/// its own, at most a few `RETURNS` long.
+#[test]
+fn a_teardown_lets_every_waiting_start_resume_and_add_its_encoder() {
+    use obs_core::gpu_encode_start_stop::{start, stop};
+
+    let world = Arc::new(World {
+        gate: TeardownGate::new(),
+        mix: std::sync::Mutex::new(Mix {
+            encoders: 1,
+            pool: true,
+            pool_inits: 0,
+            pins: 1,
+            ..Mix::default()
+        }),
+        cv: std::sync::Condvar::new(),
+    });
+    let wait_for = |what: &str, done: &dyn Fn(&Mix) -> bool| {
+        let mix = world.mix.lock().unwrap();
+        let (mix, timeout) = world
+            .cv
+            .wait_timeout_while(mix, RETURNS, |mix| !done(mix))
+            .unwrap();
+        assert!(!timeout.timed_out() && done(&mix), "{what}");
+    };
+
+    let stop_a = {
+        let world = Arc::clone(&world);
+        thread::spawn(move || stop(&mut Caller { world, hold: true }))
+    };
+    wait_for("A's stop never reached its inactive wait", &|mix| {
+        mix.stop_held
+    });
+    assert!(world.gate.tearing_down(), "A's stop marked the teardown");
+    assert_eq!(world.mix.lock().unwrap().encoders, 0);
+
+    let (tx, rx) = mpsc::channel();
+    let starts: Vec<_> = ["B", "C"]
+        .into_iter()
+        .map(|name| {
+            let world = Arc::clone(&world);
+            let tx = tx.clone();
+            thread::spawn(move || {
+                let added = start(&mut Caller { world, hold: false });
+                tx.send((name, added)).unwrap();
+            })
+        })
+        .collect();
+    wait_for("B and C did not both enter the teardown wait", &|mix| {
+        mix.start_waits == 2
+    });
+    // Both counted with the gate's lock held: taking it proves both waits
+    // let it go and sleep.
+    world.gate.lock();
+    world.gate.unlock();
+    assert!(
+        rx.recv_timeout(BLOCKS).is_err(),
+        "a start returned during the teardown"
+    );
+
+    {
+        world.mix.lock().unwrap().release_stop = true;
+        world.cv.notify_all();
+    }
+    let mut resumed = Vec::new();
+    for _ in 0..2 {
+        let (name, added) = rx
+            .recv_timeout(RETURNS)
+            .expect("a start stayed in the teardown wait after it ended");
+        assert!(added, "start {name} failed");
+        resumed.push(name);
+    }
+    resumed.sort_unstable();
+    assert_eq!(resumed, ["B", "C"]);
+    stop_a.join().unwrap();
+    for thread in starts {
+        thread.join().unwrap();
+    }
+    {
+        let mix = world.mix.lock().unwrap();
+        assert_eq!((mix.encoders, mix.pool, mix.pool_inits), (2, true, 1));
+        assert_eq!(mix.pins, 2, "A unpinned, B and C keep theirs");
+        assert_eq!(mix.start_waits, 2, "each start waited once");
+    }
+    assert!(!world.gate.tearing_down() && !world.gate.is_locked());
+
+    for _ in 0..2 {
+        let world = Arc::clone(&world);
+        thread::spawn(move || stop(&mut Caller { world, hold: false }))
+            .join()
+            .unwrap();
+    }
+    let mix = world.mix.lock().unwrap();
+    assert_eq!((mix.encoders, mix.pool, mix.pins), (0, false, 0));
+    assert!(!world.gate.tearing_down() && !world.gate.is_locked());
+    assert_eq!(world.gate.waiters(), 0);
+}
