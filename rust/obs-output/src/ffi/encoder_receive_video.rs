@@ -12,6 +12,7 @@ use core::ptr;
 use core::ptr::NonNull;
 use obs_core::ffi::encoder_frames::EncoderFrames;
 use obs_core::ffi::encoder_group::{EncoderGroup, group_of};
+use obs_core::ffi::encoder_timebase::EncoderTimebase;
 use obs_core::ffi::encoder_timing::{EncoderTiming, PairedTiming};
 
 /// `struct obs_encoder`, opaque here.
@@ -65,8 +66,6 @@ unsafe extern "C" {
         enc_frame: *mut EncoderFrame,
         frame: *mut VideoData,
     ) -> bool;
-    fn obs_encoder_receive_video_timebase_num(encoder: *const Encoder) -> u32;
-    fn obs_encoder_receive_video_frame_rate_divisor(encoder: *const Encoder) -> u32;
 }
 
 struct Live {
@@ -93,6 +92,13 @@ impl Live {
     fn frames_state(&self) -> EncoderFrames {
         // SAFETY: as in `timing`.
         unsafe { EncoderFrames::of(NonNull::new_unchecked(self.encoder).cast()) }
+    }
+
+    /// The encoder's timebase and frame rate divisor.
+    #[inline]
+    fn timebase(&self) -> EncoderTimebase {
+        // SAFETY: as in `timing`.
+        unsafe { EncoderTimebase::of(NonNull::new_unchecked(self.encoder)) }
     }
 
     fn group(&self) -> Option<NonNull<c_void>> {
@@ -198,12 +204,10 @@ impl ReceiveVideo for Live {
         }
     }
     fn timebase_num(&mut self) -> u32 {
-        // SAFETY: see the impl.
-        unsafe { obs_encoder_receive_video_timebase_num(self.encoder) }
+        self.timebase().num()
     }
     fn frame_rate_divisor(&mut self) -> u32 {
-        // SAFETY: see the impl.
-        unsafe { obs_encoder_receive_video_frame_rate_divisor(self.encoder) }
+        self.timebase().divisor()
     }
     fn set_cur_pts(&mut self, pts: i64) {
         self.frames_state().set_pts(pts);

@@ -2,13 +2,13 @@
 
 /* Private adapters for the Rust receive_video() (#6693), the raw-video callback
  * of a non-texture encoder: the receive_video profiler scope, the frame's
- * timestamp, the encoder's timebase_num and frame_rate_divisor, the strong
- * reference to a paired encoder, video_pause_check(),
+ * timestamp, the strong reference to a paired encoder, video_pause_check(),
  * handle_encoder_group_reconfigure_request(), the encode frame's planes, frames
  * and pts, and do_encode() with the frame's timestamp. Rust decides which are
  * used and in which order, and computes the group wait, the paired wait and the
- * pts step. The group, the pairing and start times, and the pts have their own
- * owners (obs-encoder-group-fields.c.h, obs-encoder-timing-fields.c.h,
+ * pts step. The group, the pairing and start times, the timebase and divisor, and
+ * the pts have their own owners (obs-encoder-group-fields.c.h,
+ * obs-encoder-timing-fields.c.h, obs-encoder-timebase-fields.c.h,
  * obs-encoder-frames-fields.c.h, #7706). Hidden in libobs: not EXPORT. */
 
 void handle_encoder_group_reconfigure_request(obs_encoder_t *encoder);
@@ -84,16 +84,4 @@ bool obs_encoder_receive_video_encode(struct obs_encoder *encoder, struct encode
 				      struct video_data *frame)
 {
 	return do_encode(encoder, enc_frame, &frame->timestamp);
-}
-
-uint32_t obs_encoder_receive_video_timebase_num(const struct obs_encoder *encoder);
-uint32_t obs_encoder_receive_video_timebase_num(const struct obs_encoder *encoder)
-{
-	return encoder->timebase_num;
-}
-
-uint32_t obs_encoder_receive_video_frame_rate_divisor(const struct obs_encoder *encoder);
-uint32_t obs_encoder_receive_video_frame_rate_divisor(const struct obs_encoder *encoder)
-{
-	return encoder->frame_rate_divisor;
 }

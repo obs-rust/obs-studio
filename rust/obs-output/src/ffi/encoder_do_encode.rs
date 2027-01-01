@@ -11,6 +11,7 @@ use crate::encoder_do_encode::{DoEncode, Encoded, do_encode as core_do_encode};
 use core::ffi::c_void;
 use core::ptr::NonNull;
 use obs_core::ffi::encoder_frames::EncoderFrames;
+use obs_core::ffi::encoder_timebase::EncoderTimebase;
 
 /// `struct obs_encoder`, opaque here.
 type Encoder = c_void;
@@ -25,9 +26,6 @@ unsafe extern "C" {
     fn obs_encoder_do_encode_reconfigure_requested(encoder: *const Encoder) -> bool;
     fn obs_encoder_do_encode_clear_reconfigure(encoder: *mut Encoder);
     fn obs_encoder_do_encode_update(encoder: *mut Encoder);
-    fn obs_encoder_do_encode_timebase_num(encoder: *const Encoder) -> u32;
-    fn obs_encoder_do_encode_timebase_den(encoder: *const Encoder) -> u32;
-    fn obs_encoder_do_encode_frame_rate_divisor(encoder: *const Encoder) -> u32;
     fn obs_encoder_do_encode_now() -> u64;
     fn obs_encoder_do_encode_encode(
         encoder: *mut Encoder,
@@ -51,6 +49,15 @@ struct Live {
     pkt: encoder_packet,
     /// The packet times.
     frames: EncoderFrames,
+}
+
+impl Live {
+    /// The encoder's timebase and frame rate divisor.
+    #[inline]
+    fn timebase(&self) -> EncoderTimebase {
+        // SAFETY: the live encoder of the impl below, which is never NULL.
+        unsafe { EncoderTimebase::of(NonNull::new_unchecked(self.encoder)) }
+    }
 }
 
 // SAFETY (every method below): the export's contract: `encoder` is a live,
@@ -82,16 +89,13 @@ impl DoEncode for Live {
         unsafe { obs_encoder_do_encode_update(self.encoder) }
     }
     fn timebase_num(&mut self) -> u32 {
-        // SAFETY: see the impl.
-        unsafe { obs_encoder_do_encode_timebase_num(self.encoder) }
+        self.timebase().num()
     }
     fn timebase_den(&mut self) -> u32 {
-        // SAFETY: see the impl.
-        unsafe { obs_encoder_do_encode_timebase_den(self.encoder) }
+        self.timebase().den()
     }
     fn frame_rate_divisor(&mut self) -> u32 {
-        // SAFETY: see the impl.
-        unsafe { obs_encoder_do_encode_frame_rate_divisor(self.encoder) }
+        self.timebase().divisor()
     }
     fn set_packet_timebase(&mut self, num: i32, den: i32) {
         self.pkt.timebase_num = num;

@@ -7,7 +7,7 @@
 //! queried. The C reference ([`oracle_encoder_interleave_info_original`])
 //! and a candidate (`obs_output::ffi::encoder_interleave_info`'s export)
 //! run on it; [`oracle_encoder_interleave_info_probe`] reports whether the
-//! result, the adapters' read order (`"NDFG"`) or the encoders changed. The
+//! result, the adapters' read order (`"TTFG"`) or the encoders changed. The
 //! real-named adapters forward every encoder that is not one of the
 //! fixture's own to the handlers installed through
 //! [`oracle_encoder_interleave_info_foreign`], which is how the interleave

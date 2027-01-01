@@ -16,6 +16,7 @@ use core::ptr;
 use core::ptr::NonNull;
 use obs_core::ffi::encoder_frames::EncoderFrames;
 use obs_core::ffi::encoder_group::{EncoderGroup, group_of};
+use obs_core::ffi::encoder_timebase::EncoderTimebase;
 
 /// `struct obs_encoder`, opaque here.
 type Encoder = c_void;
@@ -29,8 +30,6 @@ unsafe extern "C" {
         encoder: *mut Encoder,
         reconfig: *const obs_encoder_reconfig,
     );
-    fn obs_encoder_group_reconfigure_request_timebase_num(encoder: *const Encoder) -> u32;
-    fn obs_encoder_group_reconfigure_request_frame_rate_divisor(encoder: *const Encoder) -> u32;
     fn obs_encoder_group_reconfigure_request_request_reconfigure(encoder: *mut Encoder);
 }
 
@@ -40,6 +39,15 @@ struct Live {
     group: *mut c_void,
     /// The group's members, while the core holds its mutex.
     members: Option<EncoderGroup>,
+}
+
+impl Live {
+    /// The encoder's timebase and frame rate divisor.
+    #[inline]
+    fn timebase(&self) -> EncoderTimebase {
+        // SAFETY: the live encoder of the impl below, which is never NULL.
+        unsafe { EncoderTimebase::of(NonNull::new_unchecked(self.encoder)) }
+    }
 }
 
 // SAFETY (every method below): the export's contract: `encoder` is a live
@@ -86,12 +94,10 @@ impl GroupReconfigureRequest for Live {
         unsafe { EncoderFrames::of(NonNull::new_unchecked(self.encoder)) }.pts()
     }
     fn timebase_num(&mut self) -> u32 {
-        // SAFETY: see the impl.
-        unsafe { obs_encoder_group_reconfigure_request_timebase_num(self.encoder) }
+        self.timebase().num()
     }
     fn frame_rate_divisor(&mut self) -> u32 {
-        // SAFETY: see the impl.
-        unsafe { obs_encoder_group_reconfigure_request_frame_rate_divisor(self.encoder) }
+        self.timebase().divisor()
     }
     fn request_reconfigure(&mut self) {
         // SAFETY: see the impl.

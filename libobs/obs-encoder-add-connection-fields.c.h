@@ -25,8 +25,8 @@ void obs_encoder_add_connection_entry_connect_audio(obs_encoder_t *encoder);
 void obs_encoder_add_connection_entry_video_info(obs_encoder_t *encoder, struct video_scale_info *info);
 bool obs_encoder_add_connection_entry_gpu_encode(const obs_encoder_t *encoder);
 void obs_encoder_add_connection_entry_start_gpu_encode(obs_encoder_t *encoder);
-void obs_encoder_add_connection_entry_start_raw_video(obs_encoder_t *encoder, const struct video_scale_info *info);
-uint32_t obs_encoder_add_connection_entry_frame_rate_divisor(const obs_encoder_t *encoder);
+void obs_encoder_add_connection_entry_start_raw_video(obs_encoder_t *encoder, const struct video_scale_info *info,
+						      uint32_t divisor);
 void obs_encoder_add_connection_entry_add_ready_group(obs_encoder_t *encoder);
 void obs_encoder_add_connection_entry_set_active(obs_encoder_t *encoder);
 
@@ -64,14 +64,10 @@ void obs_encoder_add_connection_entry_start_gpu_encode(obs_encoder_t *encoder)
 	start_gpu_encode(encoder);
 }
 
-void obs_encoder_add_connection_entry_start_raw_video(obs_encoder_t *encoder, const struct video_scale_info *info)
+void obs_encoder_add_connection_entry_start_raw_video(obs_encoder_t *encoder, const struct video_scale_info *info,
+						      uint32_t divisor)
 {
-	start_raw_video(encoder->media, info, encoder->frame_rate_divisor, receive_video, encoder);
-}
-
-uint32_t obs_encoder_add_connection_entry_frame_rate_divisor(const obs_encoder_t *encoder)
-{
-	return encoder->frame_rate_divisor;
+	start_raw_video(encoder->media, info, divisor, receive_video, encoder);
 }
 
 void obs_encoder_add_connection_entry_add_ready_group(obs_encoder_t *encoder)

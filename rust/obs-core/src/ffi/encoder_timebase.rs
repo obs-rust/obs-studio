@@ -43,28 +43,36 @@ impl EncoderTimebase {
     /// `timebase_num`: the numerator, per frame of the video output.
     #[must_use]
     pub fn num(&self) -> u32 {
-        todo!()
+        // SAFETY: a field of the live encoder, which no thread writes now.
+        unsafe { *self.0.timebase_num }
     }
 
     /// `timebase_den`: the denominator.
     #[must_use]
     pub fn den(&self) -> u32 {
-        todo!()
+        // SAFETY: as in `num`.
+        unsafe { *self.0.timebase_den }
     }
 
     /// Stores the timebase of the attached video or audio.
     pub fn set(&mut self, num: u32, den: u32) {
-        todo!()
+        // SAFETY: fields of the live encoder, which only this thread uses now.
+        unsafe {
+            *self.0.timebase_num = num;
+            *self.0.timebase_den = den;
+        }
     }
 
     /// `frame_rate_divisor`: the encoder takes one of so many video frames.
     #[must_use]
     pub fn divisor(&self) -> u32 {
-        todo!()
+        // SAFETY: as in `num`.
+        unsafe { *self.0.frame_rate_divisor }
     }
 
     /// Stores the frame rate divisor.
     pub fn set_divisor(&mut self, divisor: u32) {
-        todo!()
+        // SAFETY: as in `set`.
+        unsafe { *self.0.frame_rate_divisor = divisor };
     }
 }

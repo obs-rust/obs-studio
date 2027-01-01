@@ -3835,7 +3835,6 @@ struct obs_encoder_properties_fields obs_encoder_properties_instance_fields(cons
 /* Borrowed addresses only; C retains the complete encoder layout. */
 struct obs_encoder_frame_rate_divisor_fields {
 	const enum obs_encoder_type *type;
-	const uint32_t *divisor;
 	char *const *name;
 };
 struct obs_encoder_frame_rate_divisor_fields obs_encoder_frame_rate_divisor_fields(const obs_encoder_t *encoder);
@@ -3845,7 +3844,6 @@ struct obs_encoder_configuration_fields {
 	const enum obs_encoder_type *kind;
 	volatile bool *active;
 	const bool *initialized;
-	uint32_t *divisor;
 	void *media;
 	video_t **fps_override;
 	const char *name;
