@@ -9,6 +9,7 @@ use ::core::ffi::{c_int, c_void};
 use ::core::ptr;
 use ::core::ptr::NonNull;
 use obs_core::ffi::encoder_group::{EncoderGroup, group_of};
+use obs_core::ffi::encoder_state::EncoderState;
 
 unsafe extern "C" {
     fn obs_encoder_remove_connection_entry_type(encoder: *const c_void) -> c_int;
@@ -17,8 +18,6 @@ unsafe extern "C" {
     fn obs_encoder_remove_connection_entry_stop_gpu_encode(encoder: *mut c_void);
     fn obs_encoder_remove_connection_entry_stop_raw_video(encoder: *mut c_void);
     fn obs_encoder_remove_connection_entry_shutdown(encoder: *mut c_void);
-    fn obs_encoder_remove_connection_entry_clear_initialized(encoder: *mut c_void);
-    fn obs_encoder_remove_connection_entry_set_inactive(encoder: *mut c_void);
 }
 
 /// The caller's encoder, and the group `load_group()` read.
@@ -28,6 +27,14 @@ struct Live {
     /// The group's members, while the core holds its mutex.
     members: Option<EncoderGroup>,
     shutdown: bool,
+}
+
+impl Live {
+    /// The encoder's state flags.
+    fn state(&self) -> EncoderState {
+        // SAFETY: the live encoder of the impl below, which is never NULL.
+        unsafe { EncoderState::of(NonNull::new_unchecked(self.encoder)) }
+    }
 }
 
 // SAFETY (every method below): the encoder is the caller's live one, which
@@ -105,12 +112,10 @@ impl Encoder for Live {
         unsafe { obs_encoder_remove_connection_entry_shutdown(self.encoder) }
     }
     fn clear_initialized(&mut self) {
-        // SAFETY: see the impl.
-        unsafe { obs_encoder_remove_connection_entry_clear_initialized(self.encoder) }
+        self.state().set_initialized(false);
     }
     fn set_inactive(&mut self) {
-        // SAFETY: see the impl.
-        unsafe { obs_encoder_remove_connection_entry_set_inactive(self.encoder) }
+        self.state().set_active(false);
     }
 }
 

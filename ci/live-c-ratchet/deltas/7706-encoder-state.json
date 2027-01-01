@@ -1,0 +1,11 @@
+{
+  "reason": "one adapter says where an encoder's state flags are; the accessors of a dozen callers go",
+  "areas": {
+    "core": {
+      "accessor": {
+        "files": 0,
+        "lines": -83
+      }
+    }
+  }
+}

@@ -133,11 +133,9 @@ void oracle_encoder_configuration_layout(size_t *layout)
 	layout[0] = sizeof(struct obs_encoder_configuration_fields);
 	layout[1] = _Alignof(struct obs_encoder_configuration_fields);
 	layout[2] = offsetof(struct obs_encoder_configuration_fields, kind);
-	layout[3] = offsetof(struct obs_encoder_configuration_fields, active);
-	layout[4] = offsetof(struct obs_encoder_configuration_fields, initialized);
-	layout[5] = offsetof(struct obs_encoder_configuration_fields, media);
-	layout[6] = offsetof(struct obs_encoder_configuration_fields, name);
-	layout[7] = sizeof(enum obs_encoder_type);
-	layout[8] = sizeof(enum obs_scale_type);
-	layout[9] = sizeof(bool);
+	layout[3] = offsetof(struct obs_encoder_configuration_fields, media);
+	layout[4] = offsetof(struct obs_encoder_configuration_fields, name);
+	layout[5] = sizeof(enum obs_encoder_type);
+	layout[6] = sizeof(enum obs_scale_type);
+	layout[7] = sizeof(bool);
 }

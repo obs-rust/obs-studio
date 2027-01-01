@@ -2,8 +2,8 @@
 //! `libobs/obs-encoder-add-connection-fields.c.h`, which keeps the type, the
 //! audio and video info, the media calls with `receive_audio()` and
 //! `receive_video()`, `gpu_encode_available()` and `start_gpu_encode()`, the
-//! group mutex and fields, `add_ready_encoder_group()` and the active flag
-//! in C. The one struct crossing is the public `struct video_scale_info`,
+//! group mutex and fields and `add_ready_encoder_group()` in C. The state
+//! flags go through their owner ([`EncoderState`], #7706). The one struct crossing is the public `struct video_scale_info`,
 //! which C fills and C reads back.
 use crate::encoder_add_connection::{Encoder, add_connection as core};
 use crate::ffi::encoder_audio_getters::AudioFields;
@@ -13,6 +13,7 @@ use ::core::ptr;
 use ::core::ptr::NonNull;
 use obs_core::ffi::encoder_audio_format::EncoderAudioFormat;
 use obs_core::ffi::encoder_group::{EncoderGroup, group_of};
+use obs_core::ffi::encoder_state::EncoderState;
 use obs_core::ffi::encoder_timebase::EncoderTimebase;
 use obs_media_io::ffi::audio_io::{audio_data, audio_output_callback_t};
 use obs_media_io::ffi::audio_output::AudioOutput;
@@ -33,7 +34,6 @@ unsafe extern "C" {
         divisor: u32,
     );
     fn obs_encoder_add_connection_entry_add_ready_group(encoder: *mut c_void);
-    fn obs_encoder_add_connection_entry_set_active(encoder: *mut c_void);
     fn obs_encoder_audio_getters_fields(encoder: *const c_void) -> AudioFields;
     fn obs_get_audio() -> *mut c_void;
 }
@@ -60,6 +60,12 @@ struct Live {
 }
 
 impl Live {
+    /// The encoder's state flags.
+    fn state(&self) -> EncoderState {
+        // SAFETY: the live encoder of the impl below, which is never NULL.
+        unsafe { EncoderState::of(NonNull::new_unchecked(self.encoder)) }
+    }
+
     /// The encoder's timebase and frame rate divisor.
     fn timebase(&self) -> EncoderTimebase {
         // SAFETY: the live encoder of the impl below, which is never NULL.
@@ -164,8 +170,7 @@ impl Encoder for Live {
         unsafe { obs_encoder_add_connection_entry_add_ready_group(self.encoder) }
     }
     fn set_active(&mut self) {
-        // SAFETY: see the impl.
-        unsafe { obs_encoder_add_connection_entry_set_active(self.encoder) }
+        self.state().set_active(true);
     }
 }
 

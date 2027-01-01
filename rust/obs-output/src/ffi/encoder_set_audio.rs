@@ -4,6 +4,7 @@
 use crate::encoder_set_audio::{self as core, Encoder};
 use ::core::ffi::{CStr, c_char, c_int, c_void};
 use ::core::ptr::NonNull;
+use obs_core::ffi::encoder_state::EncoderState;
 use obs_core::ffi::encoder_timebase::EncoderTimebase;
 
 /// `LOG_WARNING`.
@@ -12,7 +13,6 @@ const LOG_WARNING: c_int = 200;
 unsafe extern "C" {
     fn obs_encoder_set_audio_valid(encoder: *mut c_void) -> bool;
     fn obs_encoder_set_audio_type(encoder: *const c_void) -> c_int;
-    fn obs_encoder_set_audio_active(encoder: *const c_void) -> bool;
     fn obs_encoder_set_audio_name(encoder: *const c_void) -> *const c_char;
     fn obs_encoder_set_audio_media(encoder: *mut c_void, audio: *mut c_void);
     fn obs_encoder_set_audio_sample_rate(audio: *const c_void) -> u32;
@@ -27,6 +27,12 @@ pub struct Audio(*mut c_void);
 struct Live(*mut c_void);
 
 impl Live {
+    /// The encoder's state flags.
+    fn state(&self) -> EncoderState {
+        // SAFETY: the caller's live encoder, which valid() found not to be NULL.
+        unsafe { EncoderState::of(NonNull::new_unchecked(self.0)) }
+    }
+
     /// The encoder's timebase and frame rate divisor.
     #[inline]
     fn timebase(&self) -> EncoderTimebase {
@@ -48,8 +54,7 @@ impl Encoder for Live {
         unsafe { obs_encoder_set_audio_type(self.0) }
     }
     fn active(&mut self) -> bool {
-        // SAFETY: as in kind(); the adapter loads the atomic flag.
-        unsafe { obs_encoder_set_audio_active(self.0) }
+        self.state().active()
     }
     fn warn(&mut self, format: &'static CStr) {
         // SAFETY: as in kind(); the name is borrowed for this synchronous

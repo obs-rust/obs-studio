@@ -3664,12 +3664,6 @@ struct obs_weak_encoder_identity_fields {
 };
 struct obs_weak_encoder_identity_fields obs_weak_encoder_identity_fields(const obs_weak_encoder_t *weak);
 
-struct obs_encoder_state_queries_fields {
-	const volatile bool *active;
-	const volatile bool *paused;
-};
-struct obs_encoder_state_queries_fields obs_encoder_state_queries_fields(const obs_encoder_t *encoder);
-
 /* Borrowed dimension field addresses, with no allocation or value conversion. */
 struct obs_encoder_dimensions_fields {
 	const enum obs_encoder_type *type;
@@ -3858,8 +3852,6 @@ struct obs_encoder_frame_rate_divisor_fields obs_encoder_frame_rate_divisor_fiel
 /* Borrowed writable configuration fields. Caller rejects NULL first. */
 struct obs_encoder_configuration_fields {
 	const enum obs_encoder_type *kind;
-	volatile bool *active;
-	const bool *initialized;
 	void *media;
 	const char *name;
 };

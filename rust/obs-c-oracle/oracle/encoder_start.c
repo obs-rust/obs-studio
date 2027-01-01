@@ -4,7 +4,7 @@
  *
  * Both run on the same real-layout encoder, through the same recording
  * stand-ins for the validity checks (obs_object_valid(), whose debug line
- * names the function and the parameter), the mutexes, os_atomic_set_bool(),
+ * names the function and the parameter), the mutexes,
  * pause_reset(), add_connection() and the plugin's
  * request_keyframe(); the export reaches them through the production adapter
  * (libobs/obs-encoder-start-fields.c.h, compiled here under its own names,
@@ -34,7 +34,6 @@ enum estart_op {
 	OP_VALID = 1,
 	OP_LOCK,
 	OP_UNLOCK,
-	OP_SET_BOOL,
 	OP_PAUSE_RESET,
 	OP_CONNECT,
 	OP_INITIALIZE,
@@ -173,14 +172,6 @@ int estart_unlock(pthread_mutex_t *mutex)
 	return 0;
 }
 
-static inline bool estart_set_bool(volatile bool *ptr, bool val)
-{
-	record(OP_SET_BOOL, ptr, val, 0);
-	bool old = *ptr;
-	*ptr = val;
-	return old;
-}
-
 void estart_pause_reset(struct pause_data *pause)
 {
 	record(OP_PAUSE_RESET, pause, 0, 0);
@@ -225,7 +216,6 @@ static void estart_request_keyframe(void *data)
 #define pthread_mutex_lock estart_lock
 #define pthread_mutex_unlock estart_unlock
 #define obs_object_valid estart_object_valid
-#define os_atomic_set_bool estart_set_bool
 #define pause_reset estart_pause_reset
 #define get_callback_idx estart_callback_idx
 #define add_connection estart_add_connection
@@ -311,7 +301,7 @@ static void mutant_start(obs_encoder_t *encoder, encoded_callback_t new_packet, 
 		if (m->connect_before_reset)
 			estart_add_connection(encoder);
 		if (!m->no_unpause)
-			estart_set_bool(&encoder->paused, false);
+			os_atomic_set_bool(&encoder->paused, false);
 		if (!m->no_pause_reset)
 			estart_pause_reset(&encoder->pause);
 		if (!m->keep_packet_times)

@@ -57,9 +57,3 @@ uint64_t obs_output_pause_bodies_now(void)
 {
 	return os_gettime_ns();
 }
-
-void obs_output_pause_bodies_set_encoder_paused(struct obs_encoder *encoder, bool paused);
-void obs_output_pause_bodies_set_encoder_paused(struct obs_encoder *encoder, bool paused)
-{
-	os_atomic_set_bool(&encoder->paused, paused);
-}

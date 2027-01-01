@@ -6,13 +6,13 @@
 //! thread-local reroute admission flag.
 use crate::initialize::{Encoder, initialize};
 use ::core::ffi::{c_char, c_int, c_void};
+use ::core::ptr::NonNull;
+use obs_core::ffi::encoder_state::EncoderState;
 
 unsafe extern "C" {
     fn obs_encoder_initialize_entry_lock_init(encoder: *mut c_void);
     fn obs_encoder_initialize_entry_has_media(encoder: *const c_void) -> bool;
     fn obs_encoder_initialize_entry_log_no_media(encoder: *const c_void);
-    fn obs_encoder_initialize_entry_active(encoder: *const c_void) -> bool;
-    fn obs_encoder_initialize_entry_initialized(encoder: *const c_void) -> bool;
     fn obs_encoder_initialize_entry_shutdown(encoder: *mut c_void);
     fn obs_encoder_initialize_entry_gpu_rescale(encoder: *mut c_void);
     fn obs_encoder_initialize_entry_has_create(encoder: *const c_void) -> bool;
@@ -28,12 +28,19 @@ unsafe extern "C" {
     fn obs_encoder_initialize_entry_texture_only_error(encoder: *mut c_void, format: *const c_char);
     fn obs_encoder_initialize_entry_orig_type(encoder: *const c_void) -> c_int;
     fn obs_encoder_initialize_entry_init_audio(encoder: *mut c_void);
-    fn obs_encoder_initialize_entry_set_initialized(encoder: *mut c_void);
     fn obs_encoder_initialize_entry_unlock_init(encoder: *mut c_void);
 }
 
 /// The caller's live, non-NULL encoder.
 struct Live(*mut c_void);
+
+impl Live {
+    /// The encoder's state flags.
+    fn state(&self) -> EncoderState {
+        // SAFETY: the live encoder of the impl below, which is never NULL.
+        unsafe { EncoderState::of(NonNull::new_unchecked(self.0)) }
+    }
+}
 
 // SAFETY (every method below): the pointer is the caller's live, non-NULL
 // encoder, which stays alive for the call, and the core holds its init
@@ -52,12 +59,10 @@ impl Encoder for Live {
         unsafe { obs_encoder_initialize_entry_log_no_media(self.0) }
     }
     fn active(&mut self) -> bool {
-        // SAFETY: see the impl.
-        unsafe { obs_encoder_initialize_entry_active(self.0) }
+        self.state().active()
     }
     fn initialized(&mut self) -> bool {
-        // SAFETY: see the impl.
-        unsafe { obs_encoder_initialize_entry_initialized(self.0) }
+        self.state().initialized()
     }
     fn shutdown(&mut self) {
         // SAFETY: see the impl; the shutdown takes the recursive init
@@ -122,8 +127,7 @@ impl Encoder for Live {
         unsafe { obs_encoder_initialize_entry_init_audio(self.0) }
     }
     fn set_initialized(&mut self) {
-        // SAFETY: see the impl.
-        unsafe { obs_encoder_initialize_entry_set_initialized(self.0) }
+        self.state().set_initialized(true);
     }
     fn unlock_init(&mut self) {
         // SAFETY: see the impl; lock_init() took the mutex.

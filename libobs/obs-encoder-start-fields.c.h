@@ -18,7 +18,6 @@ void obs_encoder_start_entry_unlock_init(obs_encoder_t *encoder);
 bool obs_encoder_start_entry_has_data(const obs_encoder_t *encoder);
 bool obs_encoder_start_entry_has_media(const obs_encoder_t *encoder);
 bool obs_encoder_start_entry_initialize(obs_encoder_t *encoder);
-void obs_encoder_start_entry_unpause(obs_encoder_t *encoder);
 void obs_encoder_start_entry_pause_reset(obs_encoder_t *encoder);
 void obs_encoder_start_entry_add_connection(obs_encoder_t *encoder);
 int obs_encoder_start_entry_type(const obs_encoder_t *encoder);
@@ -66,11 +65,6 @@ bool obs_encoder_start_entry_has_media(const obs_encoder_t *encoder)
 bool obs_encoder_start_entry_initialize(obs_encoder_t *encoder)
 {
 	return obs_encoder_initialize(encoder);
-}
-
-void obs_encoder_start_entry_unpause(obs_encoder_t *encoder)
-{
-	os_atomic_set_bool(&encoder->paused, false);
 }
 
 void obs_encoder_start_entry_pause_reset(obs_encoder_t *encoder)

@@ -13,11 +13,13 @@
 
 use core::ffi::c_void;
 use core::ptr::NonNull;
+use core::sync::atomic::{AtomicBool, Ordering};
+
+use obs_util::ffi::tsan;
 
 /// `struct obs_encoder_state`: where the flags of an encoder are.
 #[repr(C)]
 #[derive(Debug)]
-#[expect(dead_code, reason = "stub")]
 struct Fields {
     active: NonNull<bool>,
     paused: NonNull<bool>,
@@ -30,7 +32,6 @@ unsafe extern "C" {
 
 /// The state flags of one encoder.
 #[derive(Debug)]
-#[expect(dead_code, reason = "stub")]
 pub struct EncoderState(Fields);
 
 impl EncoderState {
@@ -42,39 +43,57 @@ impl EncoderState {
         Self(unsafe { obs_encoder_state_of(encoder.as_ptr()) })
     }
 
+    /// One of the encoder's own flags.
+    #[inline]
+    fn flag(&self, flag: NonNull<bool>) -> &AtomicBool {
+        // SAFETY: a flag of the live encoder. Every other access to it is atomic too:
+        // through this module, or C's os_atomic_*.
+        unsafe { AtomicBool::from_ptr(flag.as_ptr()) }
+    }
+
     /// `active`: the encoder is connected to its video or audio.
     #[must_use]
     pub fn active(&self) -> bool {
-        todo!()
+        let flag = self.flag(self.0.active);
+        let value = flag.load(Ordering::SeqCst);
+        // TSan does not see a Rust load: it acquires what the store released (#7016).
+        tsan::acquire(flag);
+        value
     }
 
     /// Stores whether the encoder is connected.
     pub fn set_active(&self, value: bool) {
-        let _ = value;
-        todo!()
+        let flag = self.flag(self.0.active);
+        tsan::release(flag);
+        flag.store(value, Ordering::SeqCst);
     }
 
     /// `paused`: the encoder drops what it gets.
     #[must_use]
     pub fn paused(&self) -> bool {
-        todo!()
+        let flag = self.flag(self.0.paused);
+        let value = flag.load(Ordering::SeqCst);
+        // TSan does not see a Rust load: it acquires what the store released (#7016).
+        tsan::acquire(flag);
+        value
     }
 
     /// Stores whether the encoder is paused.
     pub fn set_paused(&self, value: bool) {
-        let _ = value;
-        todo!()
+        let flag = self.flag(self.0.paused);
+        tsan::release(flag);
+        flag.store(value, Ordering::SeqCst);
     }
 
     /// `initialized`: the plugin has an instance, set up for the current settings.
     #[must_use]
     pub fn initialized(&self) -> bool {
-        todo!()
+        self.flag(self.0.initialized).load(Ordering::Relaxed)
     }
 
     /// Stores whether the plugin instance is ready.
     pub fn set_initialized(&self, value: bool) {
-        let _ = value;
-        todo!()
+        self.flag(self.0.initialized)
+            .store(value, Ordering::Relaxed);
     }
 }

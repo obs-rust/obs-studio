@@ -14,8 +14,6 @@ void obs_encoder_set_up_gpu_rescale(obs_encoder_t *encoder);
 void obs_encoder_initialize_entry_lock_init(obs_encoder_t *encoder);
 bool obs_encoder_initialize_entry_has_media(const obs_encoder_t *encoder);
 void obs_encoder_initialize_entry_log_no_media(const obs_encoder_t *encoder);
-bool obs_encoder_initialize_entry_active(const obs_encoder_t *encoder);
-bool obs_encoder_initialize_entry_initialized(const obs_encoder_t *encoder);
 void obs_encoder_initialize_entry_shutdown(obs_encoder_t *encoder);
 void obs_encoder_initialize_entry_gpu_rescale(obs_encoder_t *encoder);
 bool obs_encoder_initialize_entry_has_create(const obs_encoder_t *encoder);
@@ -30,7 +28,6 @@ void obs_encoder_initialize_entry_log_texture_only(const obs_encoder_t *encoder,
 void obs_encoder_initialize_entry_texture_only_error(obs_encoder_t *encoder, const char *format);
 int obs_encoder_initialize_entry_orig_type(const obs_encoder_t *encoder);
 void obs_encoder_initialize_entry_init_audio(obs_encoder_t *encoder);
-void obs_encoder_initialize_entry_set_initialized(obs_encoder_t *encoder);
 void obs_encoder_initialize_entry_unlock_init(obs_encoder_t *encoder);
 
 void obs_encoder_initialize_entry_lock_init(obs_encoder_t *encoder)
@@ -46,16 +43,6 @@ bool obs_encoder_initialize_entry_has_media(const obs_encoder_t *encoder)
 void obs_encoder_initialize_entry_log_no_media(const obs_encoder_t *encoder)
 {
 	blog(LOG_ERROR, "obs_encoder_initialize_internal: encoder '%s' has no media set", encoder->context.name);
-}
-
-bool obs_encoder_initialize_entry_active(const obs_encoder_t *encoder)
-{
-	return os_atomic_load_bool(&encoder->active);
-}
-
-bool obs_encoder_initialize_entry_initialized(const obs_encoder_t *encoder)
-{
-	return encoder->initialized;
 }
 
 void obs_encoder_initialize_entry_shutdown(obs_encoder_t *encoder)
@@ -138,11 +125,6 @@ int obs_encoder_initialize_entry_orig_type(const obs_encoder_t *encoder)
 void obs_encoder_initialize_entry_init_audio(obs_encoder_t *encoder)
 {
 	intitialize_audio_encoder(encoder);
-}
-
-void obs_encoder_initialize_entry_set_initialized(obs_encoder_t *encoder)
-{
-	encoder->initialized = true;
 }
 
 void obs_encoder_initialize_entry_unlock_init(obs_encoder_t *encoder)

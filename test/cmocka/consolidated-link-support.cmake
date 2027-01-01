@@ -303,6 +303,7 @@ function(_obs_apply_consolidated_link_support)
         "encoder-set-group-link-support.c"
         "encoder-set-name-link-support.c"
         "encoder-settings-link-support.c"
+        "encoder-state-link-support.c"
         "encoder-timebase-link-support.c"
         "encoder-type-info-link-support.c"
         "encoder-video-request-link-support.c"
