@@ -1774,6 +1774,202 @@ jobs:
             cat "$RUNNER_TEMP/admission-outputs" >> "$GITHUB_OUTPUT"
           fi
 
+  rust-lint-linux:
+    # Format checks, clippy and Dylint, beside Fast Gate (the tests) instead of
+    # before it: in one job they added up to the 20 minute bound (#8353).
+    # Same condition and admission decision as Fast Gate.
+    timeout-minutes: ${{ (inputs.mq-heavy-labels != '' || github.event_name == 'push') && 35 || 20 }}
+    name: Fast Lint 🔎
+    runs-on: ${{ inputs.mq-heavy-labels != '' && fromJSON(inputs.mq-heavy-labels) || 'ubuntu-26.04' }}
+    needs: [check-event, ci-mode]
+    # A docs-only PR or queue run changes no Rust, C or CMake: skipped, and
+    # passing CI Gate; the Format job still runs the ci/ self-tests (#2079).
+    if: (github.event_name == 'merge_group' || needs.ci-mode.outputs.skip_rust-tests-linux != 'true') && needs.check-event.outputs.docs_only != 'true'
+    env:
+      # Fail-fast Forge v0.2.0 codegen backend on native GNU Linux CI builds (#6884).
+      # Cross-target steps inside ci/local_gate.py (e.g. windows_gnu_no_run) override
+      # to auto so non-native targets never fail fast.
+      SOLDR_CODEGEN_BACKEND: forge
+      # Persistent Dell lanes flush at job boundaries; hosted runners flush per command (#6885).
+      SOLDR_CACHE_LIFECYCLE: ${{ inputs.mq-heavy-labels != '' && 'job' || 'command' }}
+      ZCCACHE_STAGED_REFLINK_DIR: ${{ inputs.mq-heavy-labels != '' && '/var/cache/obs-runner/zccache-staged-reflinks' || '' }}
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - name: Record Fast Gate Start Time ⏱️
+        shell: bash
+        run: echo "FAST_GATE_START_EPOCH=$(date +%s)" >> "$GITHUB_ENV"
+
+      # Compiled seed (forge-ci/gh-runner#293): a seeded Dell runner mounts a
+      # leader's repository here (.git, sources, target/). Drop the other
+      # untracked files, refresh the index (the layer changed every file's
+      # inode, and checkout --force rewrites a file whose stat looks dirty)
+      # and check out with clean: false, so target/ and the unchanged
+      # sources' mtimes survive and cargo rebuilds only what changed.
+      # Only at the stable path: build scripts compile in absolute paths, so
+      # a target/ built under another slot's path fails. Hosted runners,
+      # cold slots and per-slot paths set no output and keep clean: true.
+      - name: Reuse Compiled Seed 🌱
+        id: compiled-seed
+        shell: bash
+        run: |
+          if [[ -n "${SOLDRIX_WORKSPACE:-}" && "$GITHUB_WORKSPACE" == "$SOLDRIX_WORKSPACE"/* && -d .git ]] &&
+            git clean -ffdxq -e /target && git update-index -q --refresh; then
+            echo clean=false >> "$GITHUB_OUTPUT"
+          fi
+
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        with:
+          clean: ${{ steps.compiled-seed.outputs.clean != 'false' }}
+
+      # Format checks, rustfmt, clippy and Dylint for the PR path (#992). The
+      # unit tests run beside this in Fast Gate. No Qt: the Qt job owns Qt.
+      # platform-nix.c includes uuid/uuid.h. This runner does not ship it.
+      # The oracle compile and the Rust libuuid link both need the package.
+      # The obs-util D-Bus and portal inhibitors link GIO. The portal oracle
+      # needs the headers even when the gio Cargo feature is off.
+      # The mirror step runs before soldr and before every package install, and
+      # it is Python now: this job has no earlier step that installs uv.
+      - name: Set Up uv 🐍
+        uses: astral-sh/setup-uv@bec219d24cd3e171d82865faccec33120bb574f4 # v10.1.0
+        with:
+          save-cache: ${{ github.ref == 'refs/heads/master' }}
+          cache-suffix: ${{ github.event.pull_request.number && format('pr-{0}', github.event.pull_request.number) || '' }}
+
+      - name: Install libuuid and GIO
+        run: |
+          if dpkg -s uuid-dev libglib2.0-dev libxkbcommon-dev >/dev/null 2>&1; then
+            echo "uuid-dev, libglib2.0-dev, and libxkbcommon-dev already installed"
+          else
+            sudo -E "$(command -v uv)" run --no-project ci/host_apt_mirrors.py
+            # Match runner-images' bounded mirror failover (#1269). CLI options
+            # take precedence over older images' late apt.conf.d overrides.
+            apt_options=(-o Acquire::Retries=1 -o Acquire::http::Timeout=15 -o Acquire::https::Timeout=15)
+            sudo apt-get "${apt_options[@]}" update
+            sudo apt-get install "${apt_options[@]}" -y uuid-dev libglib2.0-dev libxkbcommon-dev
+          fi
+
+      # Same soldr-wrapped commands as docs/rust-port/testing-policy.md.
+      # setup-soldr provisions the toolchain (with the clippy/rustfmt
+      # components) from rust-toolchain.toml and restores its dependency cook
+      # cache and cargo registry. Remote saves only warm master; PR and
+      # merge-group runs restore. Local act/act2 saves stay enabled.
+      - name: Set Up soldr 🦀
+        id: setup-soldr
+        uses: zackees/setup-soldr@4e8ca709287ad3cb2d95284f3f582596d8de2d06 # forge-ci/setup-soldr main (setup-soldr#860 soldr 0.9.70, setup-soldr#859 isolated SOLDR_VERDICT_DIR, setup-soldr#850 retire setup-cache lookup, setup-soldr#848 portable verdicts, setup-soldr#846 empty cargo-registry guard, setup-soldr#826 symlinked workspace + S3 bundles, setup-soldr#824/#825 per-lane S3 generations)
+        with:
+          job-status: ${{ job.status }}
+          # One scope for every caller (push.yaml, ci.yml), so PRs replay
+          # the verdicts master publishes (forge-ci/setup-soldr#604).
+          verdict-scope: build-project
+          # soldr 0.9.54 embeds zccache 1.15.14+ (has zackees/zccache#1937).
+          version: 0.9.70
+          build-cache: false
+          # A queue run lints without clippy or Dylint, so it compiles nothing (#7330).
+          verify-compile-cache: warn
+          # The same dependency cook as Fast Gate (#2661): clippy checks the dev profile.
+          prebuild-deps-flags: --profile dev -- --tests
+          # Host/container archive paths have different Actions-cache versions.
+          # Explicit identities stop the janitor treating them as duplicates.
+          cache-key-suffix: linux-host-v3
+          # PRs restore the remote tier and never write it; master writes
+          # everything; a merge-queue run (its gh-readonly-queue ref) writes the
+          # fleet tier, and auto keeps its Actions saves off (#7241, #8233).
+          save-cache-remote: ${{ github.ref == 'refs/heads/master' && 'true' || startsWith(github.ref, 'refs/heads/gh-readonly-queue/') && 'auto' || 'false' }}
+          # The lanes add x86_64-pc-windows-gnu mid-job; the toolchain cache
+          # would save it without its std (zackees/setup-soldr#507, #969).
+          solo-toolchain-cache: false
+          # Fleet cache (forge-ci/cache): remote cache tier for hosted/non-Linux
+          # runners; fails open when unavailable (Forge Dell runners use local
+          # persistent-root NVMe caching, #8233).
+          fleet-cache: auto
+          fleet-cache-publish: ${{ (github.ref == 'refs/heads/master' || startsWith(github.ref, 'refs/heads/gh-readonly-queue/')) && 'auto' || 'off' }}
+        env:
+          SETUP_SOLDR_PERSISTENT_CHECKPOINT: ${{ runner.environment == 'self-hosted' && 'boot' || '' }}
+          FLEET_CACHE_URL: ${{ vars.FLEET_CACHE_URL }}
+          FLEET_CACHE_TOKEN: ${{ (github.event_name != 'pull_request' || inputs.mq-heavy-labels == '') && secrets.FLEET_CACHE_TOKEN || '' }}
+
+      # GATE-001 mirror (local-gate.toml): exactly the local gate's lint and
+      # rust-test lanes (./lint, ./unittest), i.e. rustfmt, clippy -D warnings,
+      # clang-format, gersemi and soldr cargo test --workspace --locked.
+      # The ci/ self-tests run in the Checks job on the standard pool (#427).
+      - name: Local Gate (lint) 🧪
+        if: github.event_name != 'merge_group'
+        env:
+          OBS_GATE_SKIP_SELF_TEST: "1"
+          # Keep uvx formatter executables out of the shared runner cache (#7515).
+          UV_CACHE_DIR: ${{ runner.temp }}/uv-fast-gate
+          UV_LINK_MODE: copy
+        run: uv run --no-project ci/local_gate.py --lane lint
+
+      - name: Local Gate (dylint) 🦀
+        id: local-gate-dylint
+        if: github.event_name != 'merge_group'
+        env:
+          BASE: ${{ github.event.merge_group.base_sha || github.event.pull_request.base.sha || github.sha }}
+        run: |
+          uv run --no-project ci/local_gate.py --lane dylint
+          git fetch -q --depth=1 origin "${BASE}"
+          # Writes key=/name= to $GITHUB_OUTPUT; surfaces touched by the change
+          # leave name= empty, which skips the upload below.
+          uv run --no-project ci/lane_proof.py key --lane dylint --base "${BASE}"
+          touch "${{ runner.temp }}/dylint-lane-proof"
+
+      - name: Local Gate (queue checks) 🧪
+        if: github.event_name == 'merge_group'
+        env:
+          OBS_GATE_SKIP_SELF_TEST: "1"
+          UV_CACHE_DIR: ${{ runner.temp }}/uv-fast-gate
+          UV_LINK_MODE: copy
+        run: uv run --no-project ci/local_gate.py --lane lint --queue-checks
+
+      - name: Upload Dylint Lane Proof 🧾
+        if: github.event_name != 'merge_group' && steps.local-gate-dylint.outputs.name != ''
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          overwrite: true
+          name: ${{ steps.local-gate-dylint.outputs.name }}
+          path: ${{ runner.temp }}/dylint-lane-proof
+          retention-days: 3
+          if-no-files-found: error
+
+      # Cache observability: nothing else in CI says whether the compiler cache
+      # is helping. Fail-open: an unavailable report prints one line.
+      - name: Report soldr cache 📊
+        if: always()
+        shell: bash
+        run: uv run --no-project ci/soldr_cache_report.py >> "$GITHUB_STEP_SUMMARY" || echo "soldr cache report unavailable" >> "$GITHUB_STEP_SUMMARY"
+
+      # Per-lane cache ledger; ci/cache_baseline.py rolls these up. Fail-open.
+      - name: Cache ledger 📒
+        if: always() && hashFiles('.github/actions/job-cache-ledger/action.yaml') != ''
+        uses: ./.github/actions/job-cache-ledger
+        with:
+          lane: fast-lint
+          setup-phase-summary: ${{ steps.setup-soldr.outputs.setup-phase-summary }}
+          # A remote-tier restore or Forge persistent-root cache makes the Rust counter warm (#7241, #8233).
+          warm: ${{ (steps.setup-soldr.outputs.build-cache-matched-key != '' || steps.setup-soldr.outputs.persistent-root != '') && 'rust' || '' }}
+          no-compile-reason: ${{ github.event_name == 'merge_group' && 'queue lint compiles nothing' || '' }}
+
+      # Soft-budget diagnostic: Dell runs have a 35m hard timeout so transient
+      # apt/setup-soldr/cold-slot slowdowns do not fail healthy jobs, while
+      # exceeding the 20m soft budget still surfaces a loud warning.
+      - name: Check Fast Lint Soft Budget ⏱️
+        if: always()
+        shell: bash
+        run: |
+          if [[ "${FAST_GATE_START_EPOCH:-}" =~ ^[0-9]+$ ]]; then
+            elapsed=$(( $(date +%s) - FAST_GATE_START_EPOCH ))
+            echo "Fast Lint elapsed: ${elapsed}s (soft budget: 1200s)"
+            if [[ -n "${GITHUB_STEP_SUMMARY:-}" ]]; then
+              echo "Fast Lint elapsed: ${elapsed}s (soft budget: 1200s)" >> "$GITHUB_STEP_SUMMARY"
+            fi
+            if (( elapsed > 1200 )); then
+              echo "::warning::Fast Lint exceeded 20m soft budget (${elapsed}s) — inspect apt/setup-soldr/network step timings"
+            fi
+          fi
+
   rust-tests-linux:
     # Fast Gate runs 7.7-11.3 min; hosted PR runs keep a 20m hard bound (#2593 A).
     # Master pushes run the whole lane, not a PR's touched crates, and get 35m (#7192).
@@ -1825,10 +2021,9 @@ jobs:
         with:
           clean: ${{ steps.compiled-seed.outputs.clean != 'false' }}
 
-      # Fast gate (#992): one runner for the PR path: format checks, rustfmt,
-      # clippy, Dylint, then the unit tests of the crates the diff touches
-      # (ci/rust_scope.py). No Qt: cargo test never needs it; the Qt job owns
-      # Qt. The full workspace tests and the windows-gnu link run on master.
+      # Unit tests of the crates the diff touches (ci/rust_scope.py); formatting,
+      # clippy and Dylint run in Fast Lint. No Qt: cargo test never needs it; the
+      # Qt job owns Qt. The full workspace tests run on master.
       # platform-nix.c includes uuid/uuid.h. This runner does not ship it.
       # The oracle compile and the Rust libuuid link both need the package.
       # The obs-util D-Bus and portal inhibitors link GIO. The portal oracle
@@ -1909,50 +2104,6 @@ jobs:
           FLEET_CACHE_URL: ${{ vars.FLEET_CACHE_URL }}
           FLEET_CACHE_TOKEN: ${{ (github.event_name != 'pull_request' || inputs.mq-heavy-labels == '') && secrets.FLEET_CACHE_TOKEN || '' }}
 
-      # GATE-001 mirror (local-gate.toml): exactly the local gate's lint and
-      # rust-test lanes (./lint, ./unittest), i.e. rustfmt, clippy -D warnings,
-      # clang-format, gersemi and soldr cargo test --workspace --locked.
-      # The ci/ self-tests run in the Checks job on the standard pool (#427).
-      - name: Local Gate (lint) 🧪
-        if: github.event_name != 'merge_group'
-        env:
-          OBS_GATE_SKIP_SELF_TEST: "1"
-          # Keep uvx formatter executables out of the shared runner cache (#7515).
-          UV_CACHE_DIR: ${{ runner.temp }}/uv-fast-gate
-          UV_LINK_MODE: copy
-        run: uv run --no-project ci/local_gate.py --lane lint
-
-      - name: Local Gate (dylint) 🦀
-        id: local-gate-dylint
-        if: github.event_name != 'merge_group'
-        env:
-          BASE: ${{ github.event.merge_group.base_sha || github.event.pull_request.base.sha || github.sha }}
-        run: |
-          uv run --no-project ci/local_gate.py --lane dylint
-          git fetch -q --depth=1 origin "${BASE}"
-          # Writes key=/name= to $GITHUB_OUTPUT; surfaces touched by the change
-          # leave name= empty, which skips the upload below.
-          uv run --no-project ci/lane_proof.py key --lane dylint --base "${BASE}"
-          touch "${{ runner.temp }}/dylint-lane-proof"
-
-      - name: Local Gate (queue checks) 🧪
-        if: github.event_name == 'merge_group'
-        env:
-          OBS_GATE_SKIP_SELF_TEST: "1"
-          UV_CACHE_DIR: ${{ runner.temp }}/uv-fast-gate
-          UV_LINK_MODE: copy
-        run: uv run --no-project ci/local_gate.py --lane lint --queue-checks
-
-      - name: Upload Dylint Lane Proof 🧾
-        if: github.event_name != 'merge_group' && steps.local-gate-dylint.outputs.name != ''
-        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
-        with:
-          overwrite: true
-          name: ${{ steps.local-gate-dylint.outputs.name }}
-          path: ${{ runner.temp }}/dylint-lane-proof
-          retention-days: 3
-          if-no-files-found: error
-
       - name: Unit Tests (changed crates) 🧪
         if: needs.check-event.outputs.deferred == 'true' && (github.event_name == 'merge_group' || needs.ci-mode.outputs.rust-test_hit != 'true')
         env:
@@ -1975,6 +2126,7 @@ jobs:
           path: ${{ github.workspace }}/.targets-ccache
           key: targets-ccache-linux-${{ github.sha }}-${{ github.event.pull_request.number && format('pr-{0}', github.event.pull_request.number) || '' }}
           restore-keys: targets-ccache-linux-
+
       # The host package set differs from the Tier 2 container. Keep only
       # host .debs in a workspace-relative archive; PRs restore, master saves.
       - name: Prepare Touched Target apt Directory
@@ -1983,6 +2135,7 @@ jobs:
         run: |
           mkdir -p "${GITHUB_WORKSPACE}/.targets-apt"
           echo "image=${ImageVersion:-ubuntu2604}" >> "$GITHUB_OUTPUT"
+
       - name: Restore Touched Target apt Downloads
         if: needs.check-event.outputs.linux_targets != '' && (needs.check-event.outputs.deferred == 'true' || (github.event_name == 'push' && github.ref == 'refs/heads/master'))
         uses: ./.github/actions/cache
@@ -1991,6 +2144,7 @@ jobs:
           path: ${{ github.workspace }}/.targets-apt/*.deb
           key: targets-apt-ubuntu2604-${{ steps.target-apt.outputs.image }}-${{ hashFiles('rust/tools/linux-validate/apt-packages.txt') }}-${{ github.sha }}-${{ github.event.pull_request.number && format('pr-{0}', github.event.pull_request.number) || '' }}
           restore-keys: targets-apt-ubuntu2604-${{ steps.target-apt.outputs.image }}-${{ hashFiles('rust/tools/linux-validate/apt-packages.txt') }}-
+
       - name: Build Touched Linux Targets 🧱
         if: needs.check-event.outputs.linux_targets != '' && (needs.check-event.outputs.deferred == 'true' || (github.event_name == 'push' && github.ref == 'refs/heads/master'))
         env:
@@ -2052,6 +2206,7 @@ jobs:
             echo '::warning::Host apt snapshot exceeds family bound; keeping prior remote entry'
             echo 'save=false' >> "$GITHUB_OUTPUT"
           fi
+
       - name: Save Touched Target apt Downloads
         if: github.event_name == 'push' && github.ref == 'refs/heads/master' && needs.check-event.outputs.linux_targets != '' && steps.target-apt-size.outputs.save == 'true'
         uses: ./.github/actions/cache
@@ -2081,6 +2236,7 @@ jobs:
       - name: Mark Lane Proof 🧾
         if: success() && needs.check-event.outputs.deferred != 'true' && needs.ci-mode.outputs.rust-test_name != '' && needs.ci-mode.outputs.rust-test_hit != 'true'
         run: touch "${{ runner.temp }}/lane-proof"
+
       - name: Upload Lane Proof 🧾
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
         if: success() && needs.check-event.outputs.deferred != 'true' && needs.ci-mode.outputs.rust-test_name != '' && needs.ci-mode.outputs.rust-test_hit != 'true'

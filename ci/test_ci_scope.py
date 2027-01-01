@@ -317,7 +317,7 @@ class CiScopeTest(unittest.TestCase):
         heavy = {
             "rust-cross-lint", "rust-cross-lint-release", "rust-tests-macos-build",
             "rust-linux-tier2-build", "rust-linux-tier2", "rust-windows-link", "cmocka-link",
-            "rust-tests-linux", "cross-compile", "linux-qt-frontend",
+            "rust-tests-linux", "rust-lint-linux", "cross-compile", "linux-qt-frontend",
             "rust-tier2-macos-build",
         }
         # macos-build routes only its arm64 leg (#7123); the x86_64 leg stays on macos-26.

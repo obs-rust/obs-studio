@@ -83,7 +83,7 @@ class RustCachePolicyTest(unittest.TestCase):
                         continue
                     self.assertIn("prebuild-deps-flags:", step)
                     self.assertNotIn("prebuild-deps: none", step)
-        self.assertEqual(found, 17, "Audit new setup-soldr consumers explicitly")
+        self.assertEqual(found, 18, "Audit new setup-soldr consumers explicitly")
         self.assertEqual(cook_free, 7, "Audit each consumer that skips cook explicitly")
 
     def test_every_rust_consumer_verifies_its_compile_cache(self):
@@ -98,7 +98,7 @@ class RustCachePolicyTest(unittest.TestCase):
                 found += 1
                 with self.subTest(workflow=name, callsite=found):
                     self.assertRegex(step, rf"(?m)^          verify-compile-cache: ((warn|error)|{re.escape(SCOPED_VERIFY)})$")
-        self.assertEqual(found, 17)
+        self.assertEqual(found, 18)
 
     def test_fast_gate_derives_verify_mode_from_its_rust_scope(self):
         """A merge-queue run whose diff has no Rust input runs `test scope:
@@ -150,7 +150,7 @@ class RustCachePolicyTest(unittest.TestCase):
 
     def test_every_rust_consumer_uses_fleet_cache_and_no_s3(self):
         """#8233: S3 build cache is retired across every setup-soldr callsite;
-        all 17 callsites retain build-cache: false and fleet-cache: auto."""
+        all 18 callsites retain build-cache: false and fleet-cache: auto."""
         for path in sorted((ROOT / ".github/workflows").glob("*.y*ml")):
             for index, step in enumerate(setup_soldr_steps(path.name), 1):
                 for token in RETIRED_S3_TOKENS:
@@ -171,7 +171,7 @@ class RustCachePolicyTest(unittest.TestCase):
                         line = re.search(rf"(?m)^          {var}: \$\{{\{{ (.*) \}}\}}$", step)
                         self.assertIsNotNone(line, f"{var} is not passed to the step")
                         self.assertIn(source, line[1])
-        self.assertEqual(found, 17)
+        self.assertEqual(found, 18)
 
     def test_cache_probe_retires_s3_phase(self):
         """#8233: cache-probe workflow and script no longer probe S3."""

@@ -202,7 +202,7 @@ class MergeQueue(unittest.TestCase):
 
     def test_queue_keeps_checks_and_lints_cross_targets(self):
         for job, step in (
-            ("rust-tests-linux", "Local Gate (lint) 🧪"),
+            ("rust-lint-linux", "Local Gate (lint) 🧪"),
             ("rust-tests-macos-build", "Run Clippy 📎"),
             ("rust-tests-windows", "Run Clippy 📎"),
         ):
@@ -210,8 +210,8 @@ class MergeQueue(unittest.TestCase):
                 block = job_block(BUILD, job).split(f"      - name: {step}\n", 1)[1]
                 block = block.split("      - ", 1)[0]
                 self.assertIn("if: github.event_name != 'merge_group'", block)
-        fast = job_block(BUILD, "rust-tests-linux")
-        self.assertIn("--lane lint --queue-checks", fast)
+        lint = job_block(BUILD, "rust-lint-linux")
+        self.assertIn("--lane lint --queue-checks", lint)
         cross = job_block(BUILD, "rust-cross-lint")
         self.assertRegex(cross, r"--lane cross --cross-target \$\{\{ matrix\.target \}\}\n")
         self.assertNotIn("--queue-checks", cross)

@@ -19,6 +19,7 @@ CI_TOOLING_DOC = ROOT / "docs/ci-tooling.md"
 NATIVE_LINUX_FORGE_JOBS = (
     "ubuntu-build",
     "rust-tests-linux",
+    "rust-lint-linux",
     "rust-linux-tier2-build",
 )
 

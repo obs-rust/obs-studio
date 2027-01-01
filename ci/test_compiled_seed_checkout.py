@@ -33,6 +33,7 @@ CLEAN = "clean: ${{ steps.compiled-seed.outputs.clean != 'false' }}"
 # The pool jobs that build with cargo in the workspace target/.
 SEEDED_JOBS = (
     "rust-tests-linux",
+    "rust-lint-linux",
     "cross-compile",
     "rust-cross-lint",
     "rust-windows-link",
