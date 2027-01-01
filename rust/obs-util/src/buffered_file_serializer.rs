@@ -1,5 +1,6 @@
 //! Intentional C difference: Large buffered recording chunks complete when the configured queue limit is smaller than a chunk.
 //! Intentional C difference: Buffered recording producers wake and report failure after a disk write error.
+//! Intentional C difference: A failed seek stops the writer before it can write at the wrong offset.
 //!
 //! Safe core for `libobs/util/buffered-file-serializer.c`.
 //!
@@ -354,14 +355,10 @@ impl Drop for Output {
     }
 }
 
-/// `os_fseeki64(..., SEEK_SET)` takes an `int64_t`. A wrapped position is
-/// negative and the seek fails, leaving the file offset where it was.
-fn seek_set<W: Seek>(file: &mut W, pos: u64) {
-    let off = pos as i64;
-    if off < 0 {
-        return;
-    }
-    let _ = file.seek(SeekFrom::Start(off as u64));
+/// `os_fseeki64(..., SEEK_SET)` takes an `int64_t`. Reject wrapped negative
+/// positions before passing the unsigned offset to the underlying file.
+fn seek_set<W: Seek>(file: &mut W, pos: u64) -> bool {
+    i64::try_from(pos).is_ok() && file.seek(SeekFrom::Start(pos)).is_ok()
 }
 
 fn write_full<W: Write>(file: &mut W, mut buf: &[u8]) -> bool {
@@ -426,16 +423,9 @@ fn io_thread<W: Write + Seek>(inner: Arc<Inner>, mut file: W) {
                     break 'chunks;
                 }
             }
-            if want_seek {
-                seek_set(&mut file, next_seek);
-                current_seek = next_seek.wrapping_add(chunk_used as u64);
-                want_seek = false;
-                if chunk_used == 0 {
-                    force_flush = false;
-                    continue;
-                }
-            }
-            if !write_full(&mut file, &chunk[..chunk_used]) {
+            if (want_seek && !seek_set(&mut file, next_seek))
+                || !write_full(&mut file, &chunk[..chunk_used])
+            {
                 // Pair error publication and the wake with the producer's
                 // check/reset under the queue lock to prevent lost wakeups.
                 let _shared = inner.shared.lock().unwrap();
@@ -443,6 +433,7 @@ fn io_thread<W: Write + Seek>(inner: Arc<Inner>, mut file: W) {
                 inner.space.signal_all();
                 return;
             }
+            want_seek = false;
             chunk_used = 0;
             force_flush = false;
         }
@@ -515,7 +506,7 @@ mod failure_tests {
     struct FailingWriter {
         entered: Option<mpsc::SyncSender<()>>,
         resume: mpsc::Receiver<()>,
-        wrote: Arc<AtomicBool>,
+        write_attempted: Arc<AtomicBool>,
     }
 
     impl FailingWriter {
@@ -524,7 +515,7 @@ mod failure_tests {
             // the following write must also fail without waiting again.
             if let Some(entered) = self.entered.take() {
                 entered.send(()).unwrap();
-                self.resume.recv().unwrap();
+                self.resume.recv_timeout(Duration::from_secs(5)).unwrap();
             }
             std::io::Error::other("disk error")
         }
@@ -532,7 +523,7 @@ mod failure_tests {
 
     impl Write for FailingWriter {
         fn write(&mut self, _: &[u8]) -> std::io::Result<usize> {
-            self.wrote.store(true, Ordering::SeqCst);
+            self.write_attempted.store(true, Ordering::SeqCst);
             Err(self.fail())
         }
         fn flush(&mut self) -> std::io::Result<()> {
@@ -566,16 +557,16 @@ mod failure_tests {
         }
     }
 
-    fn error_wakes_producers(producers: usize, seek: bool) {
+    fn error_wakes_producers(producers: usize, seek_first: bool) {
         let (entered_tx, entered_rx) = mpsc::sync_channel(1);
         let (resume_tx, resume_rx) = mpsc::sync_channel(1);
-        let wrote = Arc::new(AtomicBool::new(false));
+        let write_attempted = Arc::new(AtomicBool::new(false));
         let out = Arc::new(test_output(FailingWriter {
             entered: Some(entered_tx),
             resume: resume_rx,
-            wrote: Arc::clone(&wrote),
+            write_attempted: Arc::clone(&write_attempted),
         }));
-        if seek {
+        if seek_first {
             assert_eq!(out.seek(8, Some(SeekType::Start)), 8);
         }
         assert_eq!(out.write(&vec![1; SMALL_WRITE]), SMALL_WRITE);
@@ -616,7 +607,7 @@ mod failure_tests {
         assert_eq!(out.pos(), -1);
         assert_eq!(out.seek(0, Some(SeekType::Start)), -1);
         assert_eq!(out.write(b"more"), 0);
-        assert_eq!(wrote.load(Ordering::SeqCst), !seek);
+        assert_eq!(write_attempted.load(Ordering::SeqCst), !seek_first);
     }
 
     #[test]
@@ -644,7 +635,7 @@ mod failure_tests {
         fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
             if let Some(entered) = self.entered.take() {
                 entered.send(()).unwrap();
-                self.resume.recv().unwrap();
+                self.resume.recv_timeout(Duration::from_secs(5)).unwrap();
             }
             self.data.lock().unwrap().write(buf)
         }
