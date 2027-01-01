@@ -53,6 +53,9 @@ DYLIB_COMMANDS = {
 # Keys whose value is a version: compared as "<version>" so a new release does not differ.
 VERSION_KEYS = {"CFBundleShortVersionString", "CFBundleVersion", "OBSStudioRustVersion", "CFBundleGetInfoString"}
 NUMERIC_VERSION = re.compile(r"^[0-9]+(\.[0-9]+){1,2}$")
+# cmake/macos/helpers.cmake ends the copyright range with the build's calendar year.
+COPYRIGHT_KEY = "NSHumanReadableCopyright"
+COPYRIGHT_END_YEAR = re.compile(r"(\(c\) [0-9]{4})-[0-9]{4}\b")
 REQUIRED_APP_KEYS = (
     "CFBundleExecutable", "CFBundleIdentifier", "NSCameraUsageDescription",
     "NSMicrophoneUsageDescription", "NSAppleEventsUsageDescription",
@@ -295,6 +298,13 @@ def comparable_macho(arch: str, rel: str, key: str, value):
     return value
 
 
+def comparable_plist(key: str, value):
+    """The copyright's end year is not a difference; every other character is."""
+    if key == COPYRIGHT_KEY and isinstance(value, str):
+        return COPYRIGHT_END_YEAR.sub(r"\1-<year>", value)
+    return value
+
+
 def comparable(inv: dict, apply_known: bool) -> dict:
     """The inventory as compared: flat 'kind path[:key]' to value, known differences dropped."""
     flat = {}
@@ -302,7 +312,7 @@ def comparable(inv: dict, apply_known: bool) -> dict:
         flat[("file", rel)] = {k: v for k, v in record.items() if k != "mode"} | {"mode": record.get("mode")}
     for rel, data in inv["plists"].items():
         for key, value in data.items():
-            flat[("plist", f"{rel}:{key}")] = value
+            flat[("plist", f"{rel}:{key}")] = comparable_plist(key, value)
     for rel, info in inv["machos"].items():
         for key, value in info.items():
             flat[("macho", f"{rel}.{key}")] = comparable_macho(inv["arch"], rel, key, value) if apply_known else value
