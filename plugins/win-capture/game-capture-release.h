@@ -38,15 +38,16 @@ static inline bool obs_gc_should_release_target(const struct obs_gc_release_inpu
 	return *background_time >= OBS_GC_RELEASE_DELAY;
 }
 
-/* Ends the capture of a target that never presented. stop() signals the hook's
- * stop event if it is still open. The hook only consumes that signal while it
- * captures. Left pending, the plugin's next attempt on this process would take
- * it for a stop, end and signal it again. */
-static inline void obs_gc_release_target(void **hook_stop, void (*close_event)(void **), void (*stop)(void *),
+/* Ends the capture of a target that never presented. end_capture() signals the
+ * hook's stop event if it is still open. The hook only consumes that signal
+ * while it captures. Left pending, the plugin's next attempt on this process
+ * would take it for a stop, end and signal it again. (Not named stop: cmocka
+ * 2.x has a macro of that name.) */
+static inline void obs_gc_release_target(void **hook_stop, void (*close_event)(void **), void (*end_capture)(void *),
 					 void *capture)
 {
 	close_event(hook_stop);
-	stop(capture);
+	end_capture(capture);
 }
 
 #ifdef __cplusplus
