@@ -16,8 +16,6 @@ that name them:
 - LIFECYCLE: C that creates the mutex with the group and destroys it after the
   last thread used it.
 - IDENTITY: C that hands out which group an encoder is in, only to compare it.
-- LIVE_C: the GPU encode loop, still C, which reads the start timestamp under the
-  mutex.
 - CMOCKA_FIELD_USERS: the C tests that name the fields. They are why the fields
   are C-stored.
 """
@@ -65,14 +63,13 @@ REFERENCE = (
     "libobs/obs-encoder-stop.c.h",
     "libobs/obs-encoder-update-support.c.h",
     "libobs/obs-encoder-update.c.h",
+    "libobs/obs-gpu-encode-accept.c.h",
     "libobs/obs-video-start-ready-encoder-groups.c.h",
 )
 
 LIFECYCLE = ("libobs/obs-encoder-group-lifecycle-fields.c.h",)
 
 IDENTITY = ("libobs/obs-encoder-interleave-info-fields.c.h",)
-
-LIVE_C = ("libobs/obs-video-gpu-encode.c.h",)
 
 CMOCKA_FIELD_USERS = (
     "test/cmocka/output_interleave_fields_stub.c",
@@ -118,7 +115,7 @@ class EncoderGroupFieldAccess(unittest.TestCase):
         roots = ("libobs", "plugins", "frontend", "shared")
         sources = [p for d in roots for p in (ROOT / d).rglob("*.[ch]*") if p.is_file()]
         self.assertEqual(
-            sorted((OWNER, *REFERENCE, *LIFECYCLE, *IDENTITY, *LIVE_C)),
+            sorted((OWNER, *REFERENCE, *LIFECYCLE, *IDENTITY)),
             users(sources),
             "an encoder group is Rust-owned: go through "
             "rust/obs-core/src/ffi/encoder_group.rs (issue #7706)",

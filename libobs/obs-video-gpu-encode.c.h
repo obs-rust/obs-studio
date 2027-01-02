@@ -17,8 +17,6 @@
 
 #include "libobs/build/libobs.pch.h"
 
-void handle_encoder_group_reconfigure_request(obs_encoder_t *encoder);
-
 _Static_assert(OBS_ENCODER_GPU_GATES_WAIT_FRAMES_FLUSHED == NUM_ENCODE_TEXTURE_FRAMES_TO_WAIT,
 	       "NUM_ENCODE_TEXTURE_FRAMES_TO_WAIT");
 _Static_assert(OBS_ENCODER_GPU_GATES_FORMAT_P010 == VIDEO_FORMAT_P010, "VIDEO_FORMAT_P010");
@@ -254,77 +252,11 @@ static void *gpu_encode_thread(void *data)
 		da_resize(jobs, 0);
 
 		for (size_t i = 0; i < encoders.num; i++) {
-			uint32_t skip = 0;
-
 			obs_encoder_t *encoder = encoders.array[i];
-			obs_weak_encoder_t **paired = encoder->paired_encoders.array;
-			size_t num_paired = encoder->paired_encoders.num;
+			struct obs_encoder_packet_timebase timebase;
 
-			if (os_atomic_load_bool(&encoder->gpu_encode_failed))
+			if (!obs_gpu_encode_accept(encoder, timestamp, &timebase))
 				continue;
-
-			if (encoder->encoder_group && !encoder->start_ts) {
-				struct obs_encoder_group *group = encoder->encoder_group;
-				bool ready = false;
-				pthread_mutex_lock(&group->mutex);
-				ready = obs_encoder_audio_start_group_ready(group->start_timestamp, timestamp);
-				pthread_mutex_unlock(&group->mutex);
-				if (!ready)
-					continue;
-			}
-
-			if (!os_atomic_load_bool(&encoder->first_received) && num_paired) {
-				bool wait_for_audio = false;
-
-				for (size_t idx = 0; !wait_for_audio && idx < num_paired; idx++) {
-					obs_encoder_t *enc = obs_weak_encoder_get_encoder(paired[idx]);
-					if (!enc)
-						continue;
-
-					if (!os_atomic_load_bool(&enc->first_received) ||
-					    obs_encoder_audio_start_paired_late(enc->first_raw_ts, timestamp)) {
-						wait_for_audio = true;
-					}
-
-					obs_encoder_release(enc);
-				}
-
-				if (wait_for_audio)
-					continue;
-			}
-
-			if (video_pause_check(&encoder->pause, timestamp))
-				continue;
-
-			// an explicit counter is used instead of remainder calculation
-			// to allow multiple encoders started at the same time to start on
-			// the same frame
-			skip = encoder->frame_rate_divisor_counter;
-			encoder->frame_rate_divisor_counter = obs_encoder_gpu_gates_divisor_inc(skip);
-			if (obs_encoder_gpu_gates_divisor_wrap(encoder->frame_rate_divisor_counter,
-							       encoder->frame_rate_divisor))
-				encoder->frame_rate_divisor_counter = 0;
-			if (obs_encoder_gpu_gates_divisor_skip(skip))
-				continue;
-
-			handle_encoder_group_reconfigure_request(encoder);
-
-			if (encoder->reconfigure_requested) {
-				encoder->reconfigure_requested = false;
-				/* Timed for the source profiler (#6085), outside
-				 * the encode time */
-				const uint64_t start = obs_settings_profiler_begin();
-				encoder->info.update(encoder->context.data, encoder->context.settings);
-				obs_encoder_settings_profiler_end(encoder, SOURCE_PROFILER_SETTINGS_UPDATE, start);
-			}
-
-			if (!encoder->start_ts) {
-				encoder->start_ts = timestamp;
-				os_atomic_set_bool(&encoder->start_ts_set, true);
-			}
-
-			struct obs_encoder_packet_timebase timebase = obs_encoder_packet_ts_timebase(
-				encoder->timebase_num, encoder->timebase_den, encoder->frame_rate_divisor);
 
 			struct gpu_encode_job *job = da_push_back_new(jobs);
 			job->encoder = encoder;

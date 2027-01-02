@@ -3536,6 +3536,13 @@ extern video_t **obs_encoder_fps_override_of(obs_encoder_t *encoder);
 extern video_t *obs_encoder_fps_override_create(video_t *video, uint32_t divisor);
 extern void obs_encoder_fps_override_free(video_t *video);
 
+/* obs-gpu-encode-accept.c.h, in the hybrid obs-output (gpu_encode_accept.rs, #7706):
+ * whether an encoder takes the frame with this timestamp on the GPU encode thread, and
+ * the timebase of its packet. */
+struct obs_encoder_packet_timebase;
+extern bool obs_gpu_encode_accept(obs_encoder_t *encoder, uint64_t timestamp,
+				  struct obs_encoder_packet_timebase *packet_timebase);
+
 /* obs-encoder-media-fields.c.h: where the outputs that an encoder is bound to are,
  * for their Rust owner only (obs-core, ffi/encoder_media.rs, #7706). Every access is
  * atomic. */
