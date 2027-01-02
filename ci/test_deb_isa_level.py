@@ -18,17 +18,15 @@ import os
 import platform
 import shutil
 import stat
-import sys
 import tempfile
 import unittest
 from pathlib import Path
 from unittest import mock
 
-ROOT = Path(__file__).resolve().parent.parent
-sys.path.insert(0, str(ROOT / "ci"))
+import app_identity_check
+import build_ubuntu
 
-import app_identity_check  # noqa: E402
-import build_ubuntu  # noqa: E402
+ROOT = Path(__file__).resolve().parent.parent
 
 # `readelf -n usr/bin/obs-studio-rust` of OBS-Studio-Rust-1.1.2-ubuntu-26.04-x86_64.deb.
 NOTES_112_EXECUTABLE = """
