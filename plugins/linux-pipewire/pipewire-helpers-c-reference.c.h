@@ -785,3 +785,87 @@ uint32_t obs_pipewire_cursor_pitch(const struct obs_pipewire_cursor *cursor, uin
 
 #undef PW_REF_CURSOR_SIZE
 #undef PW_REF_BITMAP_SIZE
+
+/* The C backend's DMA-BUF modifier lists: drm_format_available() and
+ * remove_modifier_from_format() of pipewire.c.h (#7694). The original kept
+ * the last modifier from a server before 0.3.40, and wrote through a NULL
+ * list when it was empty. */
+
+bool obs_pipewire_drm_format_available(uint32_t drm_format, const uint32_t *drm_formats, size_t n_drm_formats)
+{
+	for (size_t i = 0; i < n_drm_formats; i++) {
+		if (drm_formats[i] == drm_format)
+			return true;
+	}
+	return false;
+}
+
+size_t obs_pipewire_modifiers_remove(uint64_t *modifiers, size_t n_modifiers, uint64_t modifier,
+				     const struct obs_pipewire_version *server_version)
+{
+	size_t kept = 0;
+
+	if (!obs_pipewire_version_at_least(server_version, 0, 3, 40))
+		return 0;
+	for (size_t i = 0; i < n_modifiers; i++) {
+		if (modifiers[i] != modifier)
+			modifiers[kept++] = modifiers[i];
+	}
+	return kept;
+}
+
+struct obs_pipewire_format_ranges obs_pipewire_format_ranges(const struct obs_pipewire_format_request *request)
+{
+	struct obs_pipewire_format_ranges ranges;
+
+	if (request->resolution_set) {
+		for (size_t i = 0; i < 3; i++)
+			ranges.size[i] = request->resolution;
+	} else {
+		ranges.size[0] = request->video_output;
+		ranges.size[1] = (struct obs_pipewire_rectangle){1, 1};
+		ranges.size[2] = (struct obs_pipewire_rectangle){8192, 4320};
+	}
+
+	if (request->framerate_set) {
+		for (size_t i = 0; i < 3; i++)
+			ranges.framerate[i] = request->framerate;
+	} else {
+		ranges.framerate[0] = request->video_fps;
+		ranges.framerate[1] = (struct obs_pipewire_fraction){0, 1};
+		ranges.framerate[2] = (struct obs_pipewire_fraction){360, 1};
+	}
+	return ranges;
+}
+
+/* The bytes of a format param's pod (obs_linux_pipewire::format_params::pod_size):
+ * 200 without modifiers, and the modifier prop of 32 with a long of 8 for
+ * each modifier and the preferred one. */
+static size_t format_param_pod_size(size_t modifiers)
+{
+	if (!modifiers)
+		return 200;
+	return 200 + 32 + 8 * (modifiers + 1);
+}
+
+uint32_t obs_pipewire_format_params(const size_t *modifier_counts, uint32_t n_formats,
+				    const struct obs_pipewire_version *server, struct obs_pipewire_format_param *params,
+				    size_t *size)
+{
+	uint32_t n = 0;
+
+	*size = 0;
+	if (obs_pipewire_version_at_least(server, 0, 3, 33)) {
+		for (uint32_t i = 0; i < n_formats; i++) {
+			if (!modifier_counts[i])
+				continue;
+			params[n++] = (struct obs_pipewire_format_param){i, true};
+			*size += format_param_pod_size(modifier_counts[i]);
+		}
+	}
+	for (uint32_t i = 0; i < n_formats; i++) {
+		params[n++] = (struct obs_pipewire_format_param){i, false};
+		*size += format_param_pod_size(0);
+	}
+	return n;
+}
