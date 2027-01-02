@@ -957,8 +957,8 @@ codes or mocked counters (#8157, #8158).
   and fails if `rust-toolchain.toml`, any `dylints/*/rust-toolchain.toml`,
   `allow_features = []`, the MSRV, or any active Dockerfile/workflow pin
   differs.
-- `soldr cargo clippy --all-targets -- -D warnings` and `soldr cargo fmt --check`
-  must be clean.
+- `soldr lint rust --check` (formatting, Clippy with `-D warnings`, the repo
+  Dylints) must be clean.
 - **Cargo feature sets** (#2056). `--workspace` runs unify features, so they
   build each crate only with the union of what its dependents enable (for
   example `obs-util/gio` always on). `./lint` also runs clippy for each entry
@@ -987,7 +987,7 @@ codes or mocked counters (#8157, #8158).
   (`windows`, `unix`, `target_os`, `target_env`, `target_arch`, ...) and native
   paths (`std::os::{unix,windows,..}`, `libc::`, `windows_sys`) are errors.
   `dylints/ban_platform_cfg_outside_boundary` enforces this in `./lint`
-  (`soldr cargo dylint --all -- --workspace --lib --bins`). It reads the
+  (`soldr lint rust`). It reads the
   source before cfg expansion, so code compiled out on Linux is checked too;
   that is what lets one Linux lint lane stand in for every OS. Out of scope:
   `obs-c-oracle`, `rust/tools`, and `tests/`. There is no allowlist: move the

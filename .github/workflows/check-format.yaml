@@ -101,7 +101,7 @@ jobs:
         with:
           job-status: ${{ job.status }}
           verdict-scope: check-format
-          version: 0.9.70
+          version: 0.9.73
           build-cache: false
           save-cache-remote: ${{ github.ref == 'refs/heads/master' }}
       # The resolve step runs before the action brings uv, so the job sets it

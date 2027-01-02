@@ -216,9 +216,13 @@ It is content-keyed, so it does not depend on the
 wrapper bypass above. `SOLDR_VERDICTS=off` forces a run; Build and Format set it for merge groups. The gate's source
 probe sets it, because before forge-ci/soldr#3913 a scratch crate in an ignored
 directory (`target/`) keyed on none of its files and replayed a stale pass.
-The lint lane runs the Dylints through `soldr dylint` with soldr's managed
-driver (`SOLDR_FORCE_MANAGED_CARGO_SUBCOMMANDS=1`) in `target-dylint/`, beside
-the stable Clippy steps (#2293).
+The `dylint` lane runs Clippy and the repo Dylints in **one compiler pass**
+(#7828) through `soldr lint rust`. soldr combines them by default since 0.9.72,
+whose managed driver contains Clippy (forge-ci/soldr#6015); where it cannot, it
+runs two passes. Clippy checks every target; `dylint_targets` in `Cargo.toml`
+holds the repo lints to lib and bins. `-D warnings` applies to both. The cross
+lanes and the client lint do the same once per target. The `FEATURE_SETS` runs
+are `soldr lint rust --only clippy`, in the same lane.
 This does not solve the separate
 restored-target fingerprint hazard documented in the cache audit. If a
 build behaves impossibly, retry with that variable set before debugging the
@@ -293,7 +297,7 @@ input header's recorded mtime before clang loads it; real content changes
 remain subject to clang's validation. This fixes `#pragma once` redefinitions
 after touches or checkouts without relaxing PCH validation.
 
-The pinned soldr 0.9.70 embeds zccache 1.15.29, including the wrapper
+The pinned soldr 0.9.73 embeds zccache 1.15.29, including the wrapper
 selected by the optional `ENABLE_ZCCACHE` CMake module. Updating the standalone
 installer alone does not update that embedded wrapper. Matching the versions
 does not establish Rust compiler-cache correctness: the Rust wrapper bypass

@@ -23,7 +23,7 @@ WORKFLOWS = ("build-project.yaml", "release-rust.yaml")
 # #823/#822/#821/#818/#817/#797/#795/#794 preserve remote-tier verification,
 # catalogue-v2 keys, solo-toolchain-v4, and SOLDR_CODEGEN_BACKEND.
 SETUP_SOLDR_PIN = "4e8ca709287ad3cb2d95284f3f582596d8de2d06"
-SOLDR_VERSION = "0.9.70"
+SOLDR_VERSION = "0.9.73"
 
 # Trust model (#7241, #7242, #8233): pull requests restore and never write a
 # remote tier. Master writes everything. A merge-queue run (its

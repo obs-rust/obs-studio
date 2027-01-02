@@ -52,7 +52,7 @@ gates:
   data/all/services-schema: {lane: client-checks}
   swift/all/fmt: {lane: client-swift}
   rust/all/fmt: {lane: lint}
-  rust/x86_64-unknown-linux-gnu/clippy: {lane: lint}
+  rust/x86_64-unknown-linux-gnu/clippy: {lane: dylint}
   rust/x86_64-unknown-linux-gnu/test: {lane: rust-test}
   rust/x86_64-unknown-linux-gnu/dylint: {lane: dylint}
   cpp/linux-x64/tier2: {lane: tier2-linux}

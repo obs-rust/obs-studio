@@ -31,7 +31,7 @@ def calls(value: str | None, action) -> list[list[str]]:
 
     env = {} if value is None else {SWITCH: value}
     with mock.patch.dict(os.environ, env), mock.patch.object(local_gate, "soldr_cargo", record), \
-            mock.patch.object(local_gate, "soldr_dylint", record), mock.patch.object(local_gate, "run", record), \
+            mock.patch.object(local_gate, "soldr_lint", record), mock.patch.object(local_gate, "run", record), \
             mock.patch.object(local_gate, "add_target"), \
             mock.patch.object(local_gate, "toolchain_gcc_ld", return_value="/ld"), \
             mock.patch.object(local_gate, "cross_target_codegen_env", return_value={}):
@@ -60,10 +60,13 @@ class SwitchTest(unittest.TestCase):
         self.assertEqual(links(seen), [])
         for target in local_gate.CROSS_TARGETS:
             with self.subTest(target=target):
-                clippy, = (a for a in seen if a[0] == "clippy" and target in a)
-                # With no link, clippy is what type-checks the test code.
-                self.assertIn("--all-targets", clippy)
-                self.assertTrue(any(a[0] == "--all" and target in a for a in seen), "dylint")
+                lint, = (a for a in seen if target in a)
+                # One pass is both Clippy and Dylint (#7828). With no link it
+                # is what type-checks the test code.
+                for check in ("clippy", "dylint"):
+                    self.assertIn(f"{check} --target {target}", lint)
+                # No target selector: soldr checks all targets, tests included.
+                self.assertFalse({"--lib", "--bins"} & set(lint))
 
     def test_on_and_unset_link(self):
         for value in ("true", None):

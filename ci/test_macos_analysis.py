@@ -36,7 +36,7 @@ class MacosAnalysis(unittest.TestCase):
             "local_gate.py", "--lane", "cross", "--cross-target", target, "--queue-checks"
         ]), mock.patch.object(local_gate, "add_target") as add_target, \
                 mock.patch.object(local_gate, "soldr_cargo") as cargo, \
-                mock.patch.object(local_gate, "soldr_dylint") as dylint:
+                mock.patch.object(local_gate, "soldr_lint") as dylint:
             local_gate.run_lane("cross", local_gate.parse_args())
         add_target.assert_called_once_with(target)
         cargo.assert_called_once_with(["test", "--workspace", "--no-run", "--locked", "--target", target])
@@ -46,22 +46,24 @@ class MacosAnalysis(unittest.TestCase):
         target = "aarch64-apple-darwin"
         with mock.patch.object(local_gate, "add_target"), \
                 mock.patch.object(local_gate, "soldr_cargo") as cargo, \
-                mock.patch.object(local_gate, "soldr_dylint") as dylint:
+                mock.patch.object(local_gate, "soldr_lint") as dylint:
             local_gate.cross_lint((target,), link=True)
+        # Test linking remains real.
         self.assertEqual(cargo.call_args_list, [
-            mock.call(["clippy", "--workspace", "--all-targets", "--locked", "--target", target, "--", "-D", "warnings"]),
             mock.call(["test", "--workspace", "--no-run", "--locked", "--target", target]),
         ])
-        # Dylint still checks the production boundary; test linking remains real.
-        dylint.assert_called_once_with(["--all", "--", "--workspace", "--exclude", "obs-c-oracle",
-                                       "--lib", "--bins", "--target", target])
+        # One pass: Clippy on every target, the repo lints on lib and bins (#7828).
+        self.assertEqual([c.args[0] for c in dylint.call_args_list], [
+            ["--cross-dylint", "--target", target, "--only", f"clippy --target {target}",
+             "--only", f"dylint --target {target}", "--workspace", "--locked"],
+        ])
 
     def test_failed_replacement_analysis_propagates(self):
         import subprocess
 
         with mock.patch.object(local_gate, "add_target"), \
-                mock.patch.object(local_gate, "soldr_cargo", side_effect=subprocess.CalledProcessError(1, "clippy")), \
-                mock.patch.object(local_gate, "soldr_dylint"):
+                mock.patch.object(local_gate, "soldr_cargo"), \
+                mock.patch.object(local_gate, "soldr_lint", side_effect=subprocess.CalledProcessError(1, "lint")):
             with self.assertRaises(subprocess.CalledProcessError):
                 local_gate.cross_lint(("aarch64-apple-darwin",), link=True)
 

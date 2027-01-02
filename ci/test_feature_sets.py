@@ -173,12 +173,13 @@ class FeatureSetLanesTest(unittest.TestCase):
         return calls, check
 
     def test_lint_checks_coverage_and_lints_each_set(self):
-        calls, check = self.cargo_calls(local_gate.lane_lint)
+        _, check = self.cargo_calls(local_gate.lane_lint)
         check.assert_called_once_with()
+        calls, _ = self.cargo_calls(local_gate.lane_dylint)
         self.assertTrue(local_gate.FEATURE_SETS)
         for args in local_gate.FEATURE_SETS:
             with self.subTest(args=args):
-                self.assertIn(["soldr", "cargo", "clippy", *args, "--all-targets", "--locked", "--", "-D", "warnings"], calls)
+                self.assertIn(["soldr", "lint", "rust", "--check", "--host-only", "--only", "clippy", *args, "--locked"], calls)
 
     def test_rust_test_tests_each_set(self):
         calls, _ = self.cargo_calls(local_gate.lane_rust_test)

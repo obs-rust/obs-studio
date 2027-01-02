@@ -76,7 +76,7 @@ jobs:
         with:
           job-status: ${{ job.status }}
           verdict-scope: analyze-project
-          version: 0.9.70
+          version: 0.9.73
           build-cache: false
           save-cache-remote: ${{ github.ref == 'refs/heads/master' }}
           shims: true

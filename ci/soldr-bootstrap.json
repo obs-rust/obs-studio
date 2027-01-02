@@ -1,31 +1,31 @@
 {
-  "version": "0.9.70",
-  "release_tag": "v0.9.70",
+  "version": "0.9.73",
+  "release_tag": "v0.9.73",
   "repo": "zackees/soldr",
   "targets": {
     "x86_64-unknown-linux-gnu": {
-      "sha256": "25935750b2019c9fcc8d0582086fd5214df7865e42fd3a72604a2b76bda519a4",
-      "archive": "soldr-v0.9.70-x86_64-unknown-linux-gnu.tar.zst"
+      "sha256": "4f59119e5c8e7b3bf0d5962b2c397c2e8a173aebcc6f9d361dca5364beffb00b",
+      "archive": "soldr-v0.9.73-x86_64-unknown-linux-gnu.tar.zst"
     },
     "aarch64-unknown-linux-gnu": {
-      "sha256": "c03a07d75dfb07a7b8a02bd571caff542acf058da5c0689204d5f5c44820136a",
-      "archive": "soldr-v0.9.70-aarch64-unknown-linux-gnu.tar.zst"
+      "sha256": "766502802c7b3320c01927b97809f6eff4a8f9726dcd8fd58b5219d8fdb58c90",
+      "archive": "soldr-v0.9.73-aarch64-unknown-linux-gnu.tar.zst"
     },
     "x86_64-apple-darwin": {
-      "sha256": "b067de8158af88de450d9a42d194ca05417a35f8242ea614ded3a7f05f2a6efc",
-      "archive": "soldr-v0.9.70-x86_64-apple-darwin.tar.zst"
+      "sha256": "c10e61d725ba6e11c00118a7139778f31a2b997f7eea9321a39be6a9fa6f8241",
+      "archive": "soldr-v0.9.73-x86_64-apple-darwin.tar.zst"
     },
     "aarch64-apple-darwin": {
-      "sha256": "a8fc300ac3194577c19cf4ae32ae5797f92122e605228f33f6c67cfc5f59ba22",
-      "archive": "soldr-v0.9.70-aarch64-apple-darwin.tar.zst"
+      "sha256": "af7c0d1f5f50489f6f103448ec8a5e30c6efb987f18b47e4b90ad805751eee73",
+      "archive": "soldr-v0.9.73-aarch64-apple-darwin.tar.zst"
     },
     "x86_64-pc-windows-msvc": {
-      "sha256": "9218424e19e22e40a91ac14bb3fe6b1d66b7cc30508470e5792eb460889539ac",
-      "archive": "soldr-v0.9.70-x86_64-pc-windows-msvc.tar.zst"
+      "sha256": "cea2ffb980005b34e0efbd0991ee1bb1720313603cb6ad13fe072cbf2e9fb8e6",
+      "archive": "soldr-v0.9.73-x86_64-pc-windows-msvc.tar.zst"
     },
     "aarch64-pc-windows-msvc": {
-      "sha256": "a6e90ab218c6f71cb956009a065f16a481ebb809dc0cf8aa1dd53456b0f700e4",
-      "archive": "soldr-v0.9.70-aarch64-pc-windows-msvc.tar.zst"
+      "sha256": "2d0fe422a4d98ee91602898fd26f10df1d1d464b0ba9a9a75f1416a8522fca05",
+      "archive": "soldr-v0.9.73-aarch64-pc-windows-msvc.tar.zst"
     }
   }
 }

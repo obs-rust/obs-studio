@@ -22,7 +22,7 @@ class WindowsClippyRetryTest(unittest.TestCase):
         self.assertIsNotNone(match)
         job = match.group(1)
         self.assertIn("ci/windows_clippy_retry.py", job)
-        self.assertIn("soldr cargo clippy --locked --workspace --all-targets -- -D warnings", job)
+        self.assertIn("soldr lint rust --check --host-only --only clippy --workspace --locked", job)
 
     def test_helper_retries_once_uncached_on_dep_info_escape_error(self):
         self.assertTrue(HELPER.exists(), "ci/windows_clippy_retry.py must exist")

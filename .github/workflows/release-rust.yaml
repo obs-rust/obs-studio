@@ -279,7 +279,7 @@ jobs:
         uses: zackees/setup-soldr@4e8ca709287ad3cb2d95284f3f582596d8de2d06 # forge-ci/setup-soldr main (setup-soldr#860 soldr 0.9.70, setup-soldr#859 isolated SOLDR_VERDICT_DIR, setup-soldr#850 retire setup-cache lookup, setup-soldr#848 portable verdicts, setup-soldr#846 empty cargo-registry guard, setup-soldr#826 symlinked workspace + S3 bundles, setup-soldr#824/#825 per-lane S3 generations)
         with:
           job-status: ${{ job.status }}
-          version: 0.9.70
+          version: 0.9.73
           build-cache: false
           verify-compile-cache: warn
           prebuild-deps-flags: --release

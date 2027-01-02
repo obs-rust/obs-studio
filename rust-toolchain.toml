@@ -1,7 +1,7 @@
 [toolchain]
 # Pinned (obs-rust/obs-studio#136, #6876, #6883) to the dated nightly shared
 # across the workspace and Dylint libraries that the CI soldr version supports
-# with Forge v0.2.0 and Dylint 6.6.0. Workspace crates stay stable-compatible
+# with Forge v0.2.0 and Dylint 6.8.0. Workspace crates stay stable-compatible
 # via `[workspace.metadata.soldr] allow_features = []` in Cargo.toml.
 channel = "nightly-2026-11-13"
 components = ["rustfmt", "clippy"]
