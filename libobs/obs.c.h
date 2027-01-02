@@ -419,6 +419,7 @@ static bool obs_init(const char *locale, const char *module_config_path, profile
 
 	pthread_mutex_init_value(&obs->audio.monitoring_mutex);
 	pthread_mutex_init_value(&obs->audio.task_mutex);
+	pthread_mutex_init_value(&obs->audio_reset_mutex);
 	pthread_mutex_init_value(&obs->video.reset_mutex);
 	pthread_mutex_init_value(&obs->video.task_mutex);
 	pthread_mutex_init_value(&obs->video.encoder_group_mutex);
@@ -429,8 +430,9 @@ static bool obs_init(const char *locale, const char *module_config_path, profile
 	if (pthread_mutex_init_recursive(&obs->video.reset_mutex) != 0 ||
 	    pthread_mutex_init(&obs->video.task_mutex, NULL) != 0 ||
 	    pthread_mutex_init(&obs->video.encoder_group_mutex, NULL) != 0 ||
-	    pthread_mutex_init(&obs->video.mixes_mutex, NULL) != 0) {
-		blog(LOG_ERROR, "obs_startup: failed to create the video core mutexes");
+	    pthread_mutex_init(&obs->video.mixes_mutex, NULL) != 0 ||
+	    pthread_mutex_init_recursive(&obs->audio_reset_mutex) != 0) {
+		blog(LOG_ERROR, "obs_startup: failed to create the core mutexes");
 		return false;
 	}
 
@@ -683,6 +685,7 @@ void obs_shutdown(void)
 	pthread_mutex_destroy(&obs->video.encoder_group_mutex);
 	pthread_mutex_destroy(&obs->video.task_mutex);
 	pthread_mutex_destroy(&obs->video.reset_mutex);
+	pthread_mutex_destroy(&obs->audio_reset_mutex);
 	proc_handler_destroy(obs->procs);
 	signal_handler_destroy(obs->signals);
 	obs->procs = NULL;

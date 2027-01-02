@@ -11,6 +11,20 @@ bool obs_reset_audio2_core(void)
 	return obs != NULL;
 }
 
+/* One reset at a time (#7715). The core owns the mutex, so it outlives every
+ * reset. Only called when the core is there. */
+void obs_reset_audio2_lock(void);
+void obs_reset_audio2_lock(void)
+{
+	pthread_mutex_lock(&obs->audio_reset_mutex);
+}
+
+void obs_reset_audio2_unlock(void);
+void obs_reset_audio2_unlock(void)
+{
+	pthread_mutex_unlock(&obs->audio_reset_mutex);
+}
+
 bool obs_reset_audio2_has_output(void);
 bool obs_reset_audio2_has_output(void)
 {

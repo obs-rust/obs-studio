@@ -1129,6 +1129,10 @@ struct obs_core {
 	obs_task_handler_t ui_task_handler;
 
 	bool core_modules_loaded;
+
+	/* One obs_reset_audio2() at a time (#7715). Not in `audio`, which every
+	 * reset zeroes. */
+	pthread_mutex_t audio_reset_mutex;
 };
 
 extern struct obs_core *obs;

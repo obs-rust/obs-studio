@@ -1,14 +1,28 @@
 #include "libobs/build/libobs.pch.h"
 
+void obs_reset_audio2_lock(void);
+void obs_reset_audio2_unlock(void);
+
+static bool obs_reset_audio2_locked(const struct obs_audio_info2 *oai);
+
 bool obs_reset_audio2(const struct obs_audio_info2 *oai)
 {
-	struct obs_core_audio *audio;
-	struct audio_output_info ai;
-
 	/* no core (before obs_startup): refused before &obs->audio (#3363) */
 	if (obs_core_setup_rules_audio_refused(OBS_CORE_SETUP_RULES_AUDIO_CORE, obs != NULL))
 		return false;
-	audio = &obs->audio;
+
+	/* A reset frees the core's audio and opens it again: a second one waits
+	 * here, and then reads the state the first one left (#7715). */
+	obs_reset_audio2_lock();
+	const bool ret = obs_reset_audio2_locked(oai);
+	obs_reset_audio2_unlock();
+	return ret;
+}
+
+static bool obs_reset_audio2_locked(const struct obs_audio_info2 *oai)
+{
+	struct obs_core_audio *const audio = &obs->audio;
+	struct audio_output_info ai;
 
 	/* don't allow changing of audio settings if active. */
 	if (audio->audio &&
