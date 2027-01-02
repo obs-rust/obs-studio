@@ -3955,7 +3955,7 @@ jobs:
 
       # The master save would grow without bound, so before the build that
       # saves it, zccache's own disk maintenance evicts least recently used
-      # entries down to the 2 GiB cap (#7243; it used to rm -rf the whole cache
+      # entries down to the 3 GiB cap (#7243; it used to rm -rf the whole cache
       # and save a cold one). PRs only report the size. In this container
       # ${{ github.workspace }} in a script is the unmounted host path (#3026):
       # use the container's $GITHUB_WORKSPACE.
@@ -3966,7 +3966,7 @@ jobs:
           : Bound zccache 🧹
           dir="${{ steps.pcache.outputs.zccache }}"
           [ -n "$dir" ] && { echo "persistent zccache is $(du -sm "$dir" | cut -f1) MiB; the runner hooks cap it"; exit 0; }
-          args=(--dir "$GITHUB_WORKSPACE/.tier2-zccache" --cap-mib 2048 --zccache "$HOME/.local/bin/zccache"
+          args=(--dir "$GITHUB_WORKSPACE/.tier2-zccache" --cap-mib 3072 --zccache "$HOME/.local/bin/zccache"
             --matched-key "$TIER2_ZCCACHE_MATCHED_KEY")
           [ "$GITHUB_EVENT_NAME" != pull_request ] && [ "$GITHUB_REF" = refs/heads/master ] && args+=(--prune)
           uv run --no-project ci/tier2_zccache_bound.py "${args[@]}"
@@ -4185,8 +4185,8 @@ jobs:
         if: github.event_name == 'merge_group' && steps.tier2-build.outcome == 'success' && steps.tier2-build.outputs.cache-healthy != 'false' && steps.pcache.outputs.zccache == ''
         run: >-
           uv run --no-project ci/tier2_zccache_bound.py
-          --dir "$GITHUB_WORKSPACE/.tier2-zccache" --cap-mib 2048 --zccache "$HOME/.local/bin/zccache" --prune
-      # Never publish more than the 2048 MiB cap (a prune that could not get
+          --dir "$GITHUB_WORKSPACE/.tier2-zccache" --cap-mib 3072 --zccache "$HOME/.local/bin/zccache" --prune
+      # Never publish more than the 3072 MiB cap (a prune that could not get
       # under it); the master build then stays the writer.
       - name: Measure Tier 2 zccache 📏
         id: zccache-size
@@ -4201,13 +4201,13 @@ jobs:
       # failed to spawn its daemon on every restore (job 155777152959).
       # A tarball keeps modes and owners, as actions/cache's own tar does.
       - name: Pack Tier 2 zccache for Hand-Over 📦
-        if: github.event_name == 'merge_group' && steps.tier2-build.outcome == 'success' && steps.tier2-build.outputs.cache-healthy != 'false' && steps.pcache.outputs.zccache == '' && steps.zccache-size.outputs.mib != '' && fromJSON(steps.zccache-size.outputs.mib) <= 2048
+        if: github.event_name == 'merge_group' && steps.tier2-build.outcome == 'success' && steps.tier2-build.outputs.cache-healthy != 'false' && steps.pcache.outputs.zccache == '' && steps.zccache-size.outputs.mib != '' && fromJSON(steps.zccache-size.outputs.mib) <= 3072
         run: |
           : Pack Tier 2 zccache for Hand-Over 📦
           mkdir -p "$RUNNER_TEMP/tier2-queue-zccache"
           tar -C "$GITHUB_WORKSPACE" -cf "$RUNNER_TEMP/tier2-queue-zccache/zccache.tar" .tier2-zccache
       - name: Hand Over Tier 2 zccache 🤝
-        if: github.event_name == 'merge_group' && steps.tier2-build.outcome == 'success' && steps.tier2-build.outputs.cache-healthy != 'false' && steps.pcache.outputs.zccache == '' && steps.zccache-size.outputs.mib != '' && fromJSON(steps.zccache-size.outputs.mib) <= 2048
+        if: github.event_name == 'merge_group' && steps.tier2-build.outcome == 'success' && steps.tier2-build.outputs.cache-healthy != 'false' && steps.pcache.outputs.zccache == '' && steps.zccache-size.outputs.mib != '' && fromJSON(steps.zccache-size.outputs.mib) <= 3072
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
         with:
           overwrite: true

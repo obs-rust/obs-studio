@@ -180,7 +180,9 @@ artifacts, evicts only once they reach it (then to 80%), and a Pressure pass may
 skip below half of it without logging. So the bound measures the directory as
 `du` does, gives the artifacts the cap minus everything else in the directory,
 and removes the daily-Full marker so the pass always runs (#7293). A budget of
-the whole 2 GiB cap never got the directory under it.
+the whole cap never got the directory under it. The cap is 3072 MiB: a pass
+evicts to 80% of the artifacts' budget, which must stay above what one build
+reads (about 1450 MiB), or the saved cache misses what the build just stored.
 Soldr 0.9.38 fixes source mtime truncation during archive replay (#1359).
 Regenerated local `obs-util` full and base plus delta archives preserve the
 exact nanosecond timestamp and report Fresh with the wrapper disabled. The
