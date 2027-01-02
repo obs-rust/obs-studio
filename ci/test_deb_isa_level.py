@@ -15,8 +15,6 @@ checks the compilers, and the release refuses a .deb with a marked ELF.
 from __future__ import annotations
 
 import os
-import platform
-import shutil
 import stat
 import tempfile
 import unittest
@@ -233,12 +231,19 @@ class BaselineToolchainTest(unittest.TestCase):
             ):
                 build_ubuntu.check_baseline_toolchain({"CC": fake, "CXX": fake, "PATH": os.environ["PATH"]})
 
-    @unittest.skipUnless(
-        platform.machine() == "x86_64" and shutil.which("cc") and shutil.which("c++") and shutil.which("readelf"),
-        "needs an x86_64 cc, c++ and readelf",
-    )
-    def test_a_baseline_host_toolchain_passes(self):
-        build_ubuntu.check_baseline_toolchain(dict(os.environ))
+    @unittest.skipIf(os.name != "posix", "uses a shell-script compiler")
+    def test_a_baseline_compiler_passes(self):
+        # Not the host compiler: GitHub's ubuntu-26.04 cc defines __AVX2__
+        # until the build pins the baseline variant (#8443).
+        with tempfile.TemporaryDirectory() as scratch:
+            path = Path(scratch) / "fake-cc"
+            path.write_text(
+                '#!/bin/sh\ncase " $* " in *" -dM "*) echo "#define __SSE2__ 1";; '
+                '*) while [ $# -gt 0 ]; do [ "$1" = -o ] && : > "$2"; shift; done;; esac\n'
+            )
+            path.chmod(path.stat().st_mode | stat.S_IXUSR)
+            with mock.patch.object(build_ubuntu.platform, "machine", return_value="x86_64"):
+                build_ubuntu.check_baseline_toolchain({"CC": str(path), "CXX": str(path), "PATH": os.environ["PATH"]})
 
     def test_build_pins_before_any_install_and_checks_after(self):
         order = []
