@@ -1,22 +1,22 @@
 //! The hidden `obs_encoder_start()` (#6282) over the live adapter
 //! `libobs/obs-encoder-start-fields.c.h`, which keeps the validity checks,
-//! the init mutex, the pause reset, `add_connection()` and the plugin's
+//! the pause reset, `add_connection()` and the plugin's
 //! `request_keyframe()` in C. The callback list goes through its owner
-//! ([`EncoderCallbacks`]), whose guard is the callbacks mutex.
+//! ([`EncoderCallbacks`]), whose guard is the callbacks mutex, and the init mutex
+//! through its guard ([`EncoderInitLock`]).
 use crate::encoder_start::{self as core, Encoder};
 use crate::ffi::output_delay::{address, encoded_callback_t};
 use ::core::ffi::c_void;
 use ::core::ptr::NonNull;
 use obs_core::ffi::encoder_callbacks::EncoderCallbacks;
 use obs_core::ffi::encoder_frames::EncoderFrames;
+use obs_core::ffi::encoder_init_lock::EncoderInitLock;
 use obs_core::ffi::encoder_media::EncoderMedia;
 use obs_core::ffi::encoder_state::EncoderState;
 
 unsafe extern "C" {
     fn obs_encoder_start_entry_valid(encoder: *const c_void) -> bool;
     fn obs_encoder_start_entry_callback_valid(new_packet: encoded_callback_t) -> bool;
-    fn obs_encoder_start_entry_lock_init(encoder: *mut c_void);
-    fn obs_encoder_start_entry_unlock_init(encoder: *mut c_void);
     fn obs_encoder_start_entry_has_data(encoder: *const c_void) -> bool;
     fn obs_encoder_start_entry_initialize(encoder: *mut c_void) -> bool;
     fn obs_encoder_start_entry_pause_reset(encoder: *mut c_void);
@@ -31,6 +31,8 @@ struct Live {
     encoder: *mut c_void,
     new_packet: encoded_callback_t,
     param: *mut c_void,
+    /// The init mutex, while the core holds it.
+    init: Option<EncoderInitLock>,
     /// The callback list, while the core holds its mutex.
     callbacks: Option<EncoderCallbacks>,
 }
@@ -51,12 +53,12 @@ impl Encoder for Live {
         unsafe { obs_encoder_start_entry_callback_valid(self.new_packet) }
     }
     fn lock_init(&mut self) {
-        // SAFETY: see the impl.
-        unsafe { obs_encoder_start_entry_lock_init(self.encoder) }
+        // SAFETY: see the impl; the encoder outlives the value, which unlock_init() drops.
+        self.init =
+            NonNull::new(self.encoder).map(|encoder| unsafe { EncoderInitLock::lock(encoder) });
     }
     fn unlock_init(&mut self) {
-        // SAFETY: see the impl.
-        unsafe { obs_encoder_start_entry_unlock_init(self.encoder) }
+        self.init = None;
     }
     fn has_data(&mut self) -> bool {
         // SAFETY: see the impl; the init mutex is held.
@@ -148,6 +150,7 @@ pub unsafe extern "C" fn obs_encoder_start(
         encoder,
         new_packet,
         param,
+        init: None,
         callbacks: None,
     });
 }

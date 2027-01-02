@@ -24,7 +24,7 @@
  * log gets every encoder's flag, pairings and decoy. Planted mutants of the
  * originals run through the same probe. */
 #define _NO_CRT_STDIO_INLINE
-#include "libobs/build/libobs.pch.h"
+#include "encoder_init_lock.h"
 #include <stdarg.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -522,6 +522,9 @@ static void original_body(obs_output_t *output)
 		oracle_pair_encoders(output);
 }
 
+/* The Rust guard of init_mutex locks through the same recorder. */
+static const struct oracle_encoder_init_lock_hooks init_hooks = {bh_lock, bh_unlock, NULL};
+
 static void run_script(struct bh_log *log, helper_fn fn, const struct bh_script *s)
 {
 	struct bh_run *run = calloc(1, sizeof(*run));
@@ -557,7 +560,9 @@ static void run_script(struct bh_log *log, helper_fn fn, const struct bh_script 
 		put_state(i, false);
 	}
 
+	oracle_encoder_init_lock_set(&init_hooks);
 	fn(run->output);
+	oracle_encoder_init_lock_set(NULL);
 
 	int64_t v[6] = {run->locks, batch_field(), 0, 0, 0, 0};
 	record(OP_RESULT, v);

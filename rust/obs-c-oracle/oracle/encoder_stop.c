@@ -19,6 +19,7 @@
 #define _NO_CRT_STDIO_INLINE
 #include "encoder_callbacks.h"
 #include "encoder_group.h"
+#include "encoder_init_lock.h"
 #include <stdlib.h>
 #include <string.h>
 
@@ -357,6 +358,9 @@ typedef void (*stop_fn)(obs_encoder_t *encoder, encoded_callback_t new_packet, v
 static const struct oracle_encoder_callbacks_hooks callbacks_hooks = {es_lock, es_unlock};
 static const struct oracle_encoder_group_hooks group_hooks = {es_lock, es_unlock};
 
+/* The Rust guard of init_mutex locks through the same recorder. */
+static const struct oracle_encoder_init_lock_hooks init_hooks = {es_lock, es_unlock, NULL};
+
 static void run(struct es_log *log, stop_fn stop, const struct es_script *s)
 {
 	struct obs_encoder *encoder = calloc(1, sizeof(*encoder));
@@ -373,6 +377,7 @@ static void run(struct es_log *log, stop_fn stop, const struct es_script *s)
 	state->script = s;
 	current_run = state;
 	oracle_encoder_callbacks_set(&callbacks_hooks);
+	oracle_encoder_init_lock_set(&init_hooks);
 	oracle_encoder_group_set(&group_hooks);
 
 	unsigned count = s->callbacks < ES_CALLBACKS ? s->callbacks : ES_CALLBACKS - 1;
@@ -400,6 +405,7 @@ static void run(struct es_log *log, stop_fn stop, const struct es_script *s)
 	       (int64_t)state->groups[0]->num_encoders_started * 1000 + state->groups[1]->num_encoders_started);
 
 	oracle_encoder_callbacks_set(NULL);
+	oracle_encoder_init_lock_set(NULL);
 	oracle_encoder_group_set(NULL);
 	current_run = NULL;
 	for (unsigned g = 0; g < 2; g++)

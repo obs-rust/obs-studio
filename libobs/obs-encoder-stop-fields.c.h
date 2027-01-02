@@ -2,10 +2,10 @@
 
 /* The encoder steps of obs_encoder_stop() (#6277). The Rust core runs them in
  * the original's order and asks the ported lifecycle decisions; C keeps the
- * validity checks and their debug lines, the init mutex, remove_connection()
- * and the group's destruction. The callback list and the group have their own
- * owners (obs-encoder-callbacks-fields.c.h and obs-encoder-group-fields.c.h,
- * #7706). Hidden in libobs: not EXPORT. remove_connection() (hidden,
+ * validity checks and their debug lines, remove_connection()
+ * and the group's destruction. The callback list, the group and the init
+ * mutex have their own owners (obs-encoder-callbacks-fields.c.h,
+ * obs-encoder-group-fields.c.h and obs-encoder-init-lock-fields.c.h, #7706). Hidden in libobs: not EXPORT. remove_connection() (hidden,
  * obs-output::encoder_remove_connection, #6296) is called as it is; the entry
  * for it also serves obs-encoder-stop-support.c.h, which lets the original run
  * in the C reference's isolated group. */
@@ -14,8 +14,6 @@ void obs_encoder_group_actually_destroy(obs_encoder_group_t *group);
 
 bool obs_encoder_stop_entry_valid(const obs_encoder_t *encoder);
 bool obs_encoder_stop_entry_callback_valid(encoded_callback_t new_packet);
-void obs_encoder_stop_entry_lock_init(obs_encoder_t *encoder);
-void obs_encoder_stop_entry_unlock_init(obs_encoder_t *encoder);
 void obs_encoder_stop_entry_remove_connection(obs_encoder_t *encoder, bool shutdown);
 void obs_encoder_stop_entry_destroy_group(obs_encoder_group_t *group);
 
@@ -35,16 +33,6 @@ bool obs_encoder_stop_entry_callback_valid(encoded_callback_t new_packet)
 	} new_packet_obj = {.fn = new_packet};
 
 	return obs_ptr_valid(new_packet_obj.obj, "obs_encoder_stop");
-}
-
-void obs_encoder_stop_entry_lock_init(obs_encoder_t *encoder)
-{
-	pthread_mutex_lock(&encoder->init_mutex);
-}
-
-void obs_encoder_stop_entry_unlock_init(obs_encoder_t *encoder)
-{
-	pthread_mutex_unlock(&encoder->init_mutex);
 }
 
 void obs_encoder_stop_entry_remove_connection(obs_encoder_t *encoder, bool shutdown)

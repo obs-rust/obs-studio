@@ -23,7 +23,7 @@
  * Nothing is really freed: the stand-ins only record, and the probe frees
  * its own allocations. */
 #define _NO_CRT_STDIO_INLINE
-#include "libobs/build/libobs.pch.h"
+#include "encoder_init_lock.h"
 #include <stdlib.h>
 #include <string.h>
 
@@ -390,6 +390,9 @@ static const struct mutant_shape shapes[SD_MUTANTS] = {
 
 typedef void (*shutdown_fn)(obs_encoder_t *encoder);
 
+/* The Rust guard of init_mutex locks through the same recorder. */
+static const struct oracle_encoder_init_lock_hooks init_hooks = {sd_mutex_lock, sd_mutex_unlock, NULL};
+
 static void run(struct sd_log *log, shutdown_fn fn, const struct sd_script *s)
 {
 	struct sd_run *state = calloc(1, sizeof(*state));
@@ -456,7 +459,9 @@ static void run(struct sd_log *log, shutdown_fn fn, const struct sd_script *s)
 	encoder->paired_encoders.num = paired;
 	encoder->paired_encoders.capacity = SD_PAIRED_MAX;
 
+	oracle_encoder_init_lock_set(&init_hooks);
 	fn(encoder);
+	oracle_encoder_init_lock_set(NULL);
 
 	record(OP_STATE,
 	       (encoder->context.data == &sd_plugin_data ? 1 : 0) | timing_bits(encoder) << 1 |

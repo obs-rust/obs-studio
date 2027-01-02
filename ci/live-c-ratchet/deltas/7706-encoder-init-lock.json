@@ -1,0 +1,11 @@
+{
+  "reason": "one adapter takes an encoder's init_mutex; the lock functions of seven callers go",
+  "areas": {
+    "core": {
+      "accessor": {
+        "files": 1,
+        "lines": -54
+      }
+    }
+  }
+}

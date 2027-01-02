@@ -13,6 +13,7 @@
  * gets the encoder's fields. Planted mutants of the original run through the
  * same probe. No intentional differences. */
 #define _NO_CRT_STDIO_INLINE
+#include "encoder_init_lock.h"
 #include "encoder_outputs_owner.h"
 #include <stdlib.h>
 
@@ -240,6 +241,9 @@ static const struct mutant_shape shapes[SU_MUTANTS] = {
 
 typedef void (*shutdown_fn)(obs_encoder_t *encoder);
 
+/* The Rust guard of init_mutex locks through the same recorder. */
+static const struct oracle_encoder_init_lock_hooks init_hooks = {NULL, su_unlock, su_trylock};
+
 static void run(struct su_log *log, shutdown_fn shutdown, const struct su_script *s)
 {
 	struct obs_encoder *encoder = calloc(1, sizeof(*encoder));
@@ -260,8 +264,10 @@ static void run(struct su_log *log, shutdown_fn shutdown, const struct su_script
 	encoder->outputs.capacity = SU_OUTPUTS;
 
 	oracle_encoder_outputs_set(&outputs_hooks);
+	oracle_encoder_init_lock_set(&init_hooks);
 	shutdown(encoder);
 	oracle_encoder_outputs_set(NULL);
+	oracle_encoder_init_lock_set(NULL);
 
 	record(OP_FIELDS, NULL,
 	       (os_atomic_load_bool(&encoder->active) ? 100 : 0) + (int64_t)encoder->outputs.num * 10 +
