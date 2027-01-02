@@ -15,8 +15,7 @@ pub const MOD_INVALID: u64 = 0x00ff_ffff_ffff_ffff;
 /// Whether `format`, a DRM fourcc, is one of the `formats` the GPU imports.
 #[must_use]
 pub fn drm_format_available(format: u32, formats: &[u32]) -> bool {
-    let _ = (format, formats);
-    todo!("RED: obs_linux_pipewire::modifiers::drm_format_available")
+    formats.contains(&format)
 }
 
 /// After the import of a frame with `modifier` failed: moves the modifiers
@@ -28,6 +27,15 @@ pub fn drm_format_available(format: u32, formats: &[u32]) -> bool {
 /// keeps none ("On failed import drop all modifiers", commit 13693bd199) and
 /// the next negotiation offers it without modifiers.
 pub fn remove(modifiers: &mut [u64], modifier: u64, server: &Version) -> usize {
-    let _ = (modifiers, modifier, server, version_at_least);
-    todo!("RED: obs_linux_pipewire::modifiers::remove")
+    if !version_at_least(server, 0, 3, 40) {
+        return 0;
+    }
+    let mut kept = 0;
+    for i in 0..modifiers.len() {
+        if modifiers[i] != modifier {
+            modifiers[kept] = modifiers[i];
+            kept += 1;
+        }
+    }
+    kept
 }

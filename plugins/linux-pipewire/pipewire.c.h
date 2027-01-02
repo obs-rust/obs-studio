@@ -393,16 +393,6 @@ build_shm:
 	return true;
 }
 
-static bool drm_format_available(uint32_t drm_format, uint32_t *drm_formats, size_t n_drm_formats)
-{
-	for (size_t j = 0; j < n_drm_formats; j++) {
-		if (drm_format == drm_formats[j]) {
-			return true;
-		}
-	}
-	return false;
-}
-
 static void init_format_info_async(obs_pipewire_stream *obs_pw_stream)
 {
 	da_init(obs_pw_stream->format_info);
@@ -445,7 +435,7 @@ static void init_format_info_sync(obs_pipewire_stream *obs_pw_stream)
 		info->drm_format = obs_pw_video_format.drm_format;
 
 		if (!capabilities_queried ||
-		    !drm_format_available(obs_pw_video_format.drm_format, drm_formats, n_drm_formats))
+		    !obs_pipewire_drm_format_available(obs_pw_video_format.drm_format, drm_formats, n_drm_formats))
 			continue;
 
 		size_t n_modifiers;
@@ -503,20 +493,14 @@ static void remove_modifier_from_format(obs_pipewire_stream *obs_pw_stream, uint
 	obs_pipewire *obs_pw = obs_pw_stream->obs_pw;
 
 	for (size_t i = 0; i < obs_pw_stream->format_info.num; i++) {
-		if (obs_pw_stream->format_info.array[i].spa_format != spa_format)
+		struct format_info *info = &obs_pw_stream->format_info.array[i];
+
+		if (info->spa_format != spa_format)
 			continue;
 
-		if (!obs_pipewire_version_at_least(&obs_pw->server_version, 0, 3, 40)) {
-			da_erase_range(obs_pw_stream->format_info.array[i].modifiers, 0,
-				       obs_pw_stream->format_info.array[i].modifiers.num - 1);
-			continue;
-		}
-
-		size_t idx = da_find(obs_pw_stream->format_info.array[i].modifiers, &modifier, 0);
-		while (idx != DARRAY_INVALID) {
-			da_erase(obs_pw_stream->format_info.array[i].modifiers, idx);
-			idx = da_find(obs_pw_stream->format_info.array[i].modifiers, &modifier, 0);
-		}
+		/* obs_pipewire_modifiers_remove (pipewire-helpers.h). */
+		info->modifiers.num = obs_pipewire_modifiers_remove(info->modifiers.array, info->modifiers.num,
+								    modifier, &obs_pw->server_version);
 	}
 }
 

@@ -11,6 +11,7 @@ use crate::audio_settings::{self, Node, Nodes};
 use crate::cursor::{self, Cursor};
 use crate::frame_layout::{self, Block, Frame, MAX_PLANES, Plane};
 use crate::frame_pacing::{FRAME_NONE, FramePacer};
+use crate::modifiers;
 use crate::reconnect::{self, Step, StreamState};
 use crate::video_view::{self, Rotation, Version, View};
 
@@ -605,4 +606,51 @@ pub unsafe extern "C" fn obs_pipewire_cursor_read(
 pub unsafe extern "C" fn obs_pipewire_cursor_pitch(cursor: *const Cursor, bpp: u32) -> u32 {
     // SAFETY: this function's own contract.
     cursor::pitch(unsafe { &*cursor }, bpp)
+}
+
+/// `bool obs_pipewire_drm_format_available(uint32_t drm_format, const
+/// uint32_t *drm_formats, size_t n_drm_formats)`.
+///
+/// # Safety
+///
+/// `drm_formats` is `n_drm_formats` readable values (or `n_drm_formats` is
+/// 0).
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn obs_pipewire_drm_format_available(
+    drm_format: u32,
+    drm_formats: *const u32,
+    n_drm_formats: usize,
+) -> bool {
+    let formats: &[u32] = if drm_formats.is_null() || n_drm_formats == 0 {
+        &[]
+    } else {
+        // SAFETY: this function's own contract.
+        unsafe { core::slice::from_raw_parts(drm_formats, n_drm_formats) }
+    };
+    modifiers::drm_format_available(drm_format, formats)
+}
+
+/// `size_t obs_pipewire_modifiers_remove(uint64_t *modifiers, size_t
+/// n_modifiers, uint64_t modifier, const struct obs_pipewire_version
+/// *server_version)`.
+///
+/// # Safety
+///
+/// `modifiers` is `n_modifiers` values valid for reads and writes (or
+/// `n_modifiers` is 0), `server_version` valid for a read.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn obs_pipewire_modifiers_remove(
+    modifiers: *mut u64,
+    n_modifiers: usize,
+    modifier: u64,
+    server_version: *const Version,
+) -> usize {
+    let list: &mut [u64] = if modifiers.is_null() || n_modifiers == 0 {
+        &mut []
+    } else {
+        // SAFETY: this function's own contract.
+        unsafe { core::slice::from_raw_parts_mut(modifiers, n_modifiers) }
+    };
+    // SAFETY: this function's own contract.
+    modifiers::remove(list, modifier, unsafe { &*server_version })
 }

@@ -785,3 +785,31 @@ uint32_t obs_pipewire_cursor_pitch(const struct obs_pipewire_cursor *cursor, uin
 
 #undef PW_REF_CURSOR_SIZE
 #undef PW_REF_BITMAP_SIZE
+
+/* The C backend's DMA-BUF modifier lists: drm_format_available() and
+ * remove_modifier_from_format() of pipewire.c.h (#7694). The original kept
+ * the last modifier from a server before 0.3.40, and wrote through a NULL
+ * list when it was empty. */
+
+bool obs_pipewire_drm_format_available(uint32_t drm_format, const uint32_t *drm_formats, size_t n_drm_formats)
+{
+	for (size_t i = 0; i < n_drm_formats; i++) {
+		if (drm_formats[i] == drm_format)
+			return true;
+	}
+	return false;
+}
+
+size_t obs_pipewire_modifiers_remove(uint64_t *modifiers, size_t n_modifiers, uint64_t modifier,
+				     const struct obs_pipewire_version *server_version)
+{
+	size_t kept = 0;
+
+	if (!obs_pipewire_version_at_least(server_version, 0, 3, 40))
+		return 0;
+	for (size_t i = 0; i < n_modifiers; i++) {
+		if (modifiers[i] != modifier)
+			modifiers[kept++] = modifiers[i];
+	}
+	return kept;
+}
