@@ -1,0 +1,17 @@
+{
+  "rows": [
+    {
+      "file": "test/cmocka/test_output_interleave.c",
+      "case": "premature_prune_uses_the_last_audio_track",
+      "kind": "private-function",
+      "checks": [
+        {
+          "check": "the prune decision used the delay of the last audio track only. That was characterized, not endorsed, and is the bug fixed for #8165. The same packets now give the same decision in either track order, by the largest delay; premature_prune_checks_every_audio_track replaces the case in C",
+          "rust_tests": [
+            "rust/obs-output/tests/output/interleave.rs::premature_prune_checks_every_audio_track"
+          ]
+        }
+      ]
+    }
+  ]
+}

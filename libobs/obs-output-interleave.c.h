@@ -285,7 +285,6 @@ static int prune_premature_packets(struct obs_output *output)
 	int max_idx;
 	int64_t duration_usec, max_audio_duration_usec = 0;
 	int64_t max_diff = 0;
-	int64_t diff = 0;
 	int audio_encoders = 0;
 
 	video_idx = find_first_packet_type_idx(output, OBS_ENCODER_VIDEO, first_video_track(output));
@@ -315,7 +314,7 @@ static int prune_premature_packets(struct obs_output *output)
 		if (audio_idx > max_idx)
 			max_idx = audio_idx;
 
-		diff = audio->dts_usec - video->dts_usec;
+		int64_t diff = audio->dts_usec - video->dts_usec;
 		if (diff > max_diff)
 			max_diff = diff;
 
@@ -334,7 +333,7 @@ static int prune_premature_packets(struct obs_output *output)
 		duration_usec = max_audio_duration_usec;
 	}
 
-	return diff > duration_usec ? max_idx + 1 : 0;
+	return max_diff > duration_usec ? max_idx + 1 : 0;
 }
 
 #define DEBUG_STARTING_PACKETS 0
