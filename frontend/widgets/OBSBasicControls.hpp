@@ -3,6 +3,7 @@
 #include "ui_OBSBasicControls.h"
 
 #include <QFrame>
+#include <QMenu>
 #include <QPointer>
 #include <QScopedPointer>
 

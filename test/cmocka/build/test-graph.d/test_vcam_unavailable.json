@@ -1,0 +1,48 @@
+{
+  "schema": 1,
+  "targets": {
+    "test_vcam_unavailable": {
+      "sources": [
+        "frontend/tests/test_vcam_unavailable.cpp",
+        "frontend/widgets/OBSBasicControls.cpp.hpp"
+      ],
+      "requires": {
+        "all": [
+          "OS_LINUX",
+          "HAVE_QT6_WIDGETS"
+        ]
+      },
+      "cpp_standard": "17",
+      "qt": {
+        "moc": [
+          "frontend/widgets/OBSBasicControls.hpp",
+          "test/cmocka/vcam-unavailable-stubs/frontend/build/frontend-widgets.pch.hpp"
+        ],
+        "uic": [
+          "frontend/forms/OBSBasicControls.ui"
+        ]
+      },
+      "definitions": [
+        "FRONTEND_LOCALE=\"${source}/frontend/data/locale/en-US.ini\""
+      ],
+      "includes_before": [
+        "test/cmocka/vcam-unavailable-stubs"
+      ],
+      "libraries": [
+        "Qt6::Widgets"
+      ],
+      "watch_inputs": [
+        "frontend/data/locale/en-US.ini",
+        "frontend/utility/VCamUnavailable.hpp"
+      ]
+    }
+  },
+  "tests": {
+    "test_vcam_unavailable": {
+      "target": "test_vcam_unavailable",
+      "suite": "qt",
+      "timeout_seconds": 60,
+      "qt_runtime": "Qt6::Core"
+    }
+  }
+}
