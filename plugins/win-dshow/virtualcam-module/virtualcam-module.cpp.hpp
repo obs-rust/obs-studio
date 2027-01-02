@@ -164,6 +164,27 @@ static bool RegServers(bool reg)
 	}
 }
 
+/* Upstream OBS Studio's camera has the same CLSID. Gets the DLL that is registered for it now. */
+static bool RegisteredServer(wchar_t (&file)[MAX_PATH])
+{
+	wchar_t cls_str[CHARS_IN_GUID];
+	wchar_t temp[MAX_PATH];
+	DWORD size = sizeof(file);
+
+	StringFromGUID2(CLSID_OBS_VirtualVideo, cls_str, CHARS_IN_GUID);
+	StringCbPrintf(temp, sizeof(temp), L"CLSID\\%s\\InprocServer32", cls_str);
+
+	return RegGetValueW(HKEY_CLASSES_ROOT, temp, nullptr, RRF_RT_REG_SZ, nullptr, file, &size) == ERROR_SUCCESS;
+}
+
+static bool IsThisModule(const wchar_t *file)
+{
+	wchar_t own[MAX_PATH];
+
+	return GetModuleFileNameW(dll_inst, own, MAX_PATH) &&
+	       CompareStringOrdinal(file, -1, own, -1, TRUE) == CSTR_EQUAL;
+}
+
 static bool RegFilters(bool reg)
 {
 	ComPtr<IFilterMapper2> fm;
@@ -228,8 +249,24 @@ STDAPI DllUnregisterServer()
 	return S_OK;
 }
 
-STDAPI DllInstall(BOOL install, LPCWSTR)
+/* `regsvr32 /i:shared`, as the MSI calls it: leave the camera of another installation alone. Without `shared`, the
+ * caller wants this DLL, whatever is registered. */
+STDAPI DllInstall(BOOL install, LPCWSTR cmd_line)
 {
+	if (cmd_line && wcscmp(cmd_line, L"shared") == 0) {
+		wchar_t file[MAX_PATH];
+		const bool registered = RegisteredServer(file);
+
+		if (install) {
+			/* A registration whose DLL is gone is dead: take it over. */
+			if (registered && !IsThisModule(file) && GetFileAttributesW(file) != INVALID_FILE_ATTRIBUTES) {
+				return S_OK;
+			}
+		} else if (!registered || !IsThisModule(file)) {
+			return S_OK;
+		}
+	}
+
 	if (!install) {
 		return DllUnregisterServer();
 	} else {

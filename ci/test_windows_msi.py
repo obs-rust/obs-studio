@@ -113,7 +113,11 @@ class VirtualCamera(unittest.TestCase):
         return fragment
 
     def actions(self) -> dict[str, ElementTree.Element]:
-        return {a.attrib["Id"]: a for a in self.product().iter("CustomAction")}
+        return {
+            a.attrib["Id"]: a
+            for a in self.product().iter("CustomAction")
+            if "ExeCommand" in a.attrib
+        }
 
     def scheduled(self) -> dict[str, ElementTree.Element]:
         sequence = self.product().find("InstallExecuteSequence")
@@ -128,7 +132,7 @@ class VirtualCamera(unittest.TestCase):
     def test_both_dlls_are_registered_and_unregistered(self):
         commands = {name: a.get("ExeCommand") for name, a in self.actions().items()}
         for bits, system in ((32, "SystemFolder"), (64, "System64Folder")):
-            dll = rf"[INSTALL_ROOT]core\win-dshow\data\obs-virtualcam-module{bits}.dll"
+            dll = rf"[CAMERA_ROOT]core\win-dshow\data\obs-virtualcam-module{bits}.dll"
             regsvr32 = f'"[{system}]regsvr32.exe" /s /n'
             self.assertEqual(
                 commands[f"RegisterCamera{bits}"], f'{regsvr32} /i:shared "{dll}"'
@@ -147,7 +151,10 @@ class VirtualCamera(unittest.TestCase):
 
     def test_dlls_are_present_when_the_actions_run(self):
         scheduled = self.scheduled()
-        self.assertEqual(set(scheduled), set(self.actions()))
+        self.assertEqual(
+            set(scheduled),
+            {*self.actions(), "SetCameraRoot"},
+        )
         for bits in (32, 64):
             register = scheduled[f"RegisterCamera{bits}"]
             self.assertEqual(register.get("After"), f"RollbackCamera{bits}")
@@ -158,6 +165,26 @@ class VirtualCamera(unittest.TestCase):
             unregister = scheduled[f"UnregisterCamera{bits}"]
             self.assertEqual(unregister.get("Before"), "RemoveFiles")
             self.assertEqual(unregister.get("Condition"), 'REMOVE="ALL"')
+            # A failed upgrade puts the old product back, and its camera.
+            restore = scheduled[f"RestoreCamera{bits}"]
+            self.assertEqual(restore.get("Before"), f"UnregisterCamera{bits}")
+            self.assertEqual(restore.get("Condition"), 'REMOVE="ALL"')
+
+    def test_an_uninstall_finds_the_folder_the_user_chose(self):
+        """INSTALL_ROOT is the default folder again on an uninstall."""
+        product = self.product()
+        values = {
+            a.attrib["Property"]: a.get("Value")
+            for a in product.iter("CustomAction")
+            if "Property" in a.attrib
+        }
+        self.assertEqual(values, {"CAMERA_ROOT": "[INSTALL_ROOT]"})
+        set_root = self.scheduled()["SetCameraRoot"]
+        self.assertEqual(set_root.get("After"), "CostFinalize")
+        self.assertEqual(set_root.get("Condition"), "NOT CAMERA_ROOT")
+        (search,) = product.iter("RegistrySearch")
+        self.assertEqual(search.get("Name"), "InstallLocation")
+        self.assertTrue(search.attrib["Key"].endswith(r"\Uninstall\[ProductCode]"))
 
     def test_roundtrip_checks_the_camera_obs_is_built_with(self):
         presets = json.loads((ROOT / "CMakePresets.json").read_text())

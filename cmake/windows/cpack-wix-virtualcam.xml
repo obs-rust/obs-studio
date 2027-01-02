@@ -1,0 +1,96 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- Registers the Virtual Camera in the MSI, and removes the registration again (#8460).
+
+     DllRegisterServer also adds the camera to the DirectShow video devices, which a registry table cannot do.
+     "/i:shared" (DllInstall in virtualcam-module.cpp.hpp) leaves the camera of another installation alone: upstream
+     OBS Studio uses the same CLSID. An upgrade removes the old product first, then registers the new DLLs.
+
+     Windows Installer does not keep a chosen folder: on an uninstall INSTALL_ROOT is the default one again. CPack
+     stores the folder as the product's InstallLocation, and the uninstall reads it back into CAMERA_ROOT.
+
+     RollbackCamera and RestoreCamera undo the change when the installation fails, for example during an upgrade.
+
+     The camera is optional, so a failure does not stop the installation. -->
+<CPackWiXPatch>
+  <CPackWiXFragment Id="#PRODUCT">
+    <StandardDirectory Id="SystemFolder"/>
+    <StandardDirectory Id="System64Folder"/>
+    <Property Id="CAMERA_ROOT" Secure="yes">
+      <RegistrySearch
+          Id="InstalledCameraRoot"
+          Root="HKLM"
+          Key="SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\[ProductCode]"
+          Name="InstallLocation"
+          Type="raw"
+          Bitness="always64"/>
+    </Property>
+    <CustomAction Id="SetCameraRoot" Property="CAMERA_ROOT" Value="[INSTALL_ROOT]"/>
+    <CustomAction
+        Id="RollbackCamera32"
+        Directory="SystemFolder"
+        ExeCommand="&quot;[SystemFolder]regsvr32.exe&quot; /s /n /u /i:shared &quot;[CAMERA_ROOT]core\win-dshow\data\obs-virtualcam-module32.dll&quot;"
+        Execute="rollback"
+        Impersonate="no"
+        Return="ignore"/>
+    <CustomAction
+        Id="RegisterCamera32"
+        Directory="SystemFolder"
+        ExeCommand="&quot;[SystemFolder]regsvr32.exe&quot; /s /n /i:shared &quot;[CAMERA_ROOT]core\win-dshow\data\obs-virtualcam-module32.dll&quot;"
+        Execute="deferred"
+        Impersonate="no"
+        Return="ignore"/>
+    <CustomAction
+        Id="RestoreCamera32"
+        Directory="SystemFolder"
+        ExeCommand="&quot;[SystemFolder]regsvr32.exe&quot; /s /n /i:shared &quot;[CAMERA_ROOT]core\win-dshow\data\obs-virtualcam-module32.dll&quot;"
+        Execute="rollback"
+        Impersonate="no"
+        Return="ignore"/>
+    <CustomAction
+        Id="UnregisterCamera32"
+        Directory="SystemFolder"
+        ExeCommand="&quot;[SystemFolder]regsvr32.exe&quot; /s /n /u /i:shared &quot;[CAMERA_ROOT]core\win-dshow\data\obs-virtualcam-module32.dll&quot;"
+        Execute="deferred"
+        Impersonate="no"
+        Return="ignore"/>
+    <CustomAction
+        Id="RollbackCamera64"
+        Directory="System64Folder"
+        ExeCommand="&quot;[System64Folder]regsvr32.exe&quot; /s /n /u /i:shared &quot;[CAMERA_ROOT]core\win-dshow\data\obs-virtualcam-module64.dll&quot;"
+        Execute="rollback"
+        Impersonate="no"
+        Return="ignore"/>
+    <CustomAction
+        Id="RegisterCamera64"
+        Directory="System64Folder"
+        ExeCommand="&quot;[System64Folder]regsvr32.exe&quot; /s /n /i:shared &quot;[CAMERA_ROOT]core\win-dshow\data\obs-virtualcam-module64.dll&quot;"
+        Execute="deferred"
+        Impersonate="no"
+        Return="ignore"/>
+    <CustomAction
+        Id="RestoreCamera64"
+        Directory="System64Folder"
+        ExeCommand="&quot;[System64Folder]regsvr32.exe&quot; /s /n /i:shared &quot;[CAMERA_ROOT]core\win-dshow\data\obs-virtualcam-module64.dll&quot;"
+        Execute="rollback"
+        Impersonate="no"
+        Return="ignore"/>
+    <CustomAction
+        Id="UnregisterCamera64"
+        Directory="System64Folder"
+        ExeCommand="&quot;[System64Folder]regsvr32.exe&quot; /s /n /u /i:shared &quot;[CAMERA_ROOT]core\win-dshow\data\obs-virtualcam-module64.dll&quot;"
+        Execute="deferred"
+        Impersonate="no"
+        Return="ignore"/>
+    <InstallExecuteSequence>
+      <Custom Action="SetCameraRoot" After="CostFinalize" Condition="NOT CAMERA_ROOT"/>
+      <Custom Action="UnregisterCamera32" Before="RemoveFiles" Condition="REMOVE=&quot;ALL&quot;"/>
+      <Custom Action="RestoreCamera32" Before="UnregisterCamera32" Condition="REMOVE=&quot;ALL&quot;"/>
+      <Custom Action="RollbackCamera32" After="InstallFiles" Condition="NOT Installed"/>
+      <Custom Action="RegisterCamera32" After="RollbackCamera32" Condition="NOT (REMOVE=&quot;ALL&quot;)"/>
+      <Custom Action="UnregisterCamera64" Before="RemoveFiles" Condition="REMOVE=&quot;ALL&quot;"/>
+      <Custom Action="RestoreCamera64" Before="UnregisterCamera64" Condition="REMOVE=&quot;ALL&quot;"/>
+      <Custom Action="RollbackCamera64" After="InstallFiles" Condition="NOT Installed"/>
+      <Custom Action="RegisterCamera64" After="RollbackCamera64" Condition="NOT (REMOVE=&quot;ALL&quot;)"/>
+    </InstallExecuteSequence>
+  </CPackWiXFragment>
+</CPackWiXPatch>
