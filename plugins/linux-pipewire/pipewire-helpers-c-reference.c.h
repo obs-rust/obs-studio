@@ -567,3 +567,143 @@ size_t obs_pipewire_audio_mix(int64_t raw)
 		raw = 0;
 	return (size_t)raw;
 }
+
+/* The C backend's video view, colour mapping and version checks: the crop,
+ * push_rotation, get_buffer_flip, the size getters, the colour mappings and
+ * parse_pw_version/check_pw_version of pipewire.c.h before the Rust port.
+ * The values are SPA_META_TRANSFORMATION_*, GS_FLIP_*, SPA_VIDEO_COLOR_* and
+ * VIDEO_CS_* and VIDEO_RANGE_* (pipewire.c.h checks them). */
+
+enum {
+	PW_REF_TRANSFORM_NONE,
+	PW_REF_TRANSFORM_90,
+	PW_REF_TRANSFORM_180,
+	PW_REF_TRANSFORM_270,
+	PW_REF_TRANSFORM_FLIPPED,
+	PW_REF_TRANSFORM_FLIPPED_90,
+	PW_REF_TRANSFORM_FLIPPED_180,
+	PW_REF_TRANSFORM_FLIPPED_270,
+};
+
+bool obs_pipewire_video_has_crop(const struct obs_pipewire_video_view *view)
+{
+	return view->crop_valid && (view->crop_x != 0 || view->crop_y != 0 || view->crop_width < view->width ||
+				    view->crop_height < view->height);
+}
+
+static void pw_ref_shown(const struct obs_pipewire_video_view *view, uint32_t *width, uint32_t *height)
+{
+	const bool has_crop = obs_pipewire_video_has_crop(view);
+	*width = has_crop ? view->crop_width : view->width;
+	*height = has_crop ? view->crop_height : view->height;
+}
+
+static uint32_t pw_ref_turned(const struct obs_pipewire_video_view *view, bool want_width)
+{
+	uint32_t width, height;
+	pw_ref_shown(view, &width, &height);
+
+	switch (view->transform) {
+	case PW_REF_TRANSFORM_NONE:
+	case PW_REF_TRANSFORM_FLIPPED:
+	case PW_REF_TRANSFORM_180:
+	case PW_REF_TRANSFORM_FLIPPED_180:
+		return want_width ? width : height;
+	case PW_REF_TRANSFORM_90:
+	case PW_REF_TRANSFORM_FLIPPED_90:
+	case PW_REF_TRANSFORM_270:
+	case PW_REF_TRANSFORM_FLIPPED_270:
+		return want_width ? height : width;
+	default:
+		return 0;
+	}
+}
+
+uint32_t obs_pipewire_video_width(const struct obs_pipewire_video_view *view)
+{
+	return pw_ref_turned(view, true);
+}
+
+uint32_t obs_pipewire_video_height(const struct obs_pipewire_video_view *view)
+{
+	return pw_ref_turned(view, false);
+}
+
+uint32_t obs_pipewire_video_flip(uint32_t transform)
+{
+	switch (transform) {
+	case PW_REF_TRANSFORM_FLIPPED:
+	case PW_REF_TRANSFORM_FLIPPED_180:
+		return 1; /* GS_FLIP_U */
+	case PW_REF_TRANSFORM_FLIPPED_90:
+	case PW_REF_TRANSFORM_FLIPPED_270:
+		return 2; /* GS_FLIP_V */
+	default:
+		return 0;
+	}
+}
+
+struct obs_pipewire_video_rotation obs_pipewire_video_rotation(const struct obs_pipewire_video_view *view)
+{
+	struct obs_pipewire_video_rotation rotation = {0};
+	uint32_t width, height;
+	pw_ref_shown(view, &width, &height);
+
+	switch (view->transform) {
+	case PW_REF_TRANSFORM_90:
+	case PW_REF_TRANSFORM_FLIPPED_90:
+		rotation = (struct obs_pipewire_video_rotation){90, 0, height};
+		break;
+	case PW_REF_TRANSFORM_180:
+	case PW_REF_TRANSFORM_FLIPPED_180:
+		rotation = (struct obs_pipewire_video_rotation){180, width, height};
+		break;
+	case PW_REF_TRANSFORM_270:
+	case PW_REF_TRANSFORM_FLIPPED_270:
+		rotation = (struct obs_pipewire_video_rotation){270, width, 0};
+		break;
+	default:
+		break;
+	}
+	return rotation;
+}
+
+int obs_pipewire_video_colorspace(uint32_t matrix)
+{
+	switch (matrix) {
+	case 4:           /* SPA_VIDEO_COLOR_MATRIX_BT601 */
+		return 1; /* VIDEO_CS_601 */
+	case 3:           /* SPA_VIDEO_COLOR_MATRIX_BT709 */
+		return 2; /* VIDEO_CS_709 */
+	default:
+		return 0; /* VIDEO_CS_DEFAULT */
+	}
+}
+
+int obs_pipewire_video_range(uint32_t range)
+{
+	switch (range) {
+	case 1:           /* SPA_VIDEO_COLOR_RANGE_0_255 */
+		return 2; /* VIDEO_RANGE_FULL */
+	case 2:           /* SPA_VIDEO_COLOR_RANGE_16_235 */
+		return 1; /* VIDEO_RANGE_PARTIAL */
+	default:
+		return 0; /* VIDEO_RANGE_DEFAULT */
+	}
+}
+
+bool obs_pipewire_version_parse(const char *text, struct obs_pipewire_version *version)
+{
+	if (!text)
+		return false;
+	return sscanf(text, "%d.%d.%d", &version->major, &version->minor, &version->micro) == 3;
+}
+
+bool obs_pipewire_version_at_least(const struct obs_pipewire_version *version, int major, int minor, int micro)
+{
+	if (version->major != major)
+		return version->major > major;
+	if (version->minor != minor)
+		return version->minor > minor;
+	return version->micro >= micro;
+}

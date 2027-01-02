@@ -193,6 +193,61 @@ uint32_t obs_pipewire_audio_channels(int64_t raw);
  * 0. */
 size_t obs_pipewire_audio_mix(int64_t raw);
 
+/* How a video stream is drawn (pipewire.c.h). The frame size of its format,
+ * and the crop region and transform of its last frame. `transform` is an
+ * enum spa_meta_videotransform_value, or anything else a server sends. */
+struct obs_pipewire_video_view {
+	uint32_t width;
+	uint32_t height;
+	uint32_t transform;
+	bool crop_valid;
+	int32_t crop_x;
+	int32_t crop_y;
+	uint32_t crop_width;
+	uint32_t crop_height;
+};
+
+/* Whether the crop region leaves out part of the frame. */
+bool obs_pipewire_video_has_crop(const struct obs_pipewire_video_view *view);
+
+/* The size a source reports: of the crop region or the frame, turned with the
+ * transform. 0 for a transform that is not one of SPA_META_TRANSFORMATION_*. */
+uint32_t obs_pipewire_video_width(const struct obs_pipewire_video_view *view);
+uint32_t obs_pipewire_video_height(const struct obs_pipewire_video_view *view);
+
+/* The GS_FLIP_* flags a draw of a frame with this transform uses. */
+uint32_t obs_pipewire_video_flip(uint32_t transform);
+
+/* The rotation a draw applies, counter-clockwise, and the offset it moves the
+ * frame by first. `degrees` 0 is no rotation. */
+struct obs_pipewire_video_rotation {
+	uint32_t degrees;
+	uint32_t offset_x;
+	uint32_t offset_y;
+};
+
+struct obs_pipewire_video_rotation obs_pipewire_video_rotation(const struct obs_pipewire_video_view *view);
+
+/* The enum video_colorspace of an enum spa_video_color_matrix, and the enum
+ * video_range_type of an enum spa_video_color_range. */
+int obs_pipewire_video_colorspace(uint32_t matrix);
+int obs_pipewire_video_range(uint32_t range);
+
+/* A PipeWire version. */
+struct obs_pipewire_version {
+	int major;
+	int minor;
+	int micro;
+};
+
+/* Reads "major.minor.micro" as sscanf(text, "%d.%d.%d") does, the numbers it
+ * read before it stopped included. True when it read all three. A NULL text
+ * reads nothing. */
+bool obs_pipewire_version_parse(const char *text, struct obs_pipewire_version *version);
+
+/* Whether `version` is major.minor.micro or newer. */
+bool obs_pipewire_version_at_least(const struct obs_pipewire_version *version, int major, int minor, int micro);
+
 #ifdef __cplusplus
 }
 #endif

@@ -12,3 +12,5 @@ mod frame_layout;
 mod frame_pacing;
 mod parity;
 mod reconnect;
+mod video_view;
+mod video_view_parity;

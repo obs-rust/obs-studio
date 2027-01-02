@@ -7,6 +7,7 @@
 
 /* pipewire-helpers-c-reference.c */
 #include <errno.h>
+#include <stdio.h>
 #include <string.h>
 #include <media-io/audio-io.h>
 #include <media-io/video-io.h>
