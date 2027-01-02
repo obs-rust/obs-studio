@@ -2173,6 +2173,7 @@ jobs:
           ccache --max-size=250M
           ccache --zero-stats
           cmake -S . -B "${RUNNER_TEMP}/targets" -G Ninja -DCMAKE_BUILD_TYPE=RelWithDebInfo \
+            -DCMAKE_EXPORT_COMPILE_COMMANDS=ON \
             -DCMAKE_C_COMPILER_LAUNCHER=ccache -DCMAKE_CXX_COMPILER_LAUNCHER=ccache \
             -DENABLE_FRONTEND=OFF -DENABLE_SCRIPTING=OFF -DENABLE_BROWSER=OFF -DENABLE_WEBSOCKET=OFF \
             -DENABLE_AJA=OFF -DENABLE_WEBRTC=OFF -DENABLE_QSV11=OFF -DENABLE_VST=OFF -DENABLE_WAYLAND=OFF \
@@ -2185,6 +2186,22 @@ jobs:
           [ "${#build[@]}" -eq 0 ] || cmake --build "${RUNNER_TEMP}/targets" --target "${build[@]}"
           ccache --show-stats --verbose
           du -sh "$CCACHE_DIR"
+
+      # gcc does not report every conversion AppleClang does, so a PR could break
+      # the macOS app build unseen (#8325). Parses only the groups whose files
+      # changed, a second or two; builds and links nothing. The nightly replays
+      # all groups (sanitizers.yaml).
+      - name: Replay the Changed Conversion Groups with clang 🔁
+        if: needs.check-event.outputs.linux_targets != '' && needs.check-event.outputs.deferred == 'true'
+        env:
+          BASE: ${{ github.event.merge_group.base_sha || github.event.pull_request.base.sha }}
+        run: |
+          if ! command -v clang > /dev/null; then
+            sudo apt-get update -qq
+            "${GITHUB_WORKSPACE}/.github/scripts/retry" sudo apt-get install -y --no-install-recommends clang
+          fi
+          git fetch -q --depth=1 origin "${BASE}"
+          uv run --no-project ci/conversion_clang_replay.py --compdb "${RUNNER_TEMP}/targets/compile_commands.json" --allow-uncovered --changed-since "${BASE}"
 
       - name: Save Touched Target ccache 💾
         if: github.event_name == 'push' && github.ref == 'refs/heads/master' && needs.check-event.outputs.linux_targets != ''
