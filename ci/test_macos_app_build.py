@@ -87,6 +87,22 @@ class PresetTest(unittest.TestCase):
         # no C++ modules in OBS; scanning would run the host clang-scan-deps with host headers (#7181)
         self.assertIs(variables["CMAKE_CXX_SCAN_FOR_MODULES"], False)
 
+    def test_the_virtual_camera_has_its_own_identity(self):
+        """Apps remember a camera by its UUID, so ours must not be upstream OBS Studio's (#7999 M5)."""
+        upstream = {"7626645E-4425-469E-9D8B-97E0FA59AC75", "A3F16177-7044-4DD8-B900-72E2419F7A9A",
+                    "A8D7B8AA-65AD-4D21-9C42-66480DBFA8E1"}
+        names = ("VIRTUALCAM_DEVICE_UUID", "VIRTUALCAM_SINK_UUID", "VIRTUALCAM_SOURCE_UUID")
+        presets = self.presets()
+        ids = {name: [presets[name]["cacheVariables"][key]["value"] for key in names] for name in ("macos", "macos-cross")}
+        self.assertEqual(ids["macos"], ids["macos-cross"], "both builds must present the same camera")
+        self.assertEqual(len(set(ids["macos"])), 3)
+        self.assertEqual(upstream & set(ids["macos"]), set())
+        for value in ids["macos"]:
+            self.assertRegex(value, r"^[0-9A-F]{8}(-[0-9A-F]{4}){3}-[0-9A-F]{12}$")
+        for arch in ("arm64", "x86_64"):
+            text = (ROOT / "ci" / "fixtures" / f"macos-app-inventory-{arch}.json").read_text()
+            self.assertEqual(re.findall(r'"OBSCameraDeviceUUID": "([^"]+)"', text), [ids["macos"][0]])
+
     def test_xcode_presets_are_unchanged(self):
         presets = self.presets()
         self.assertEqual(presets["macos"]["generator"], "Xcode")
