@@ -187,7 +187,18 @@ static void oracle_pw_cursor_swap(gs_texture_t *texture)
 #define swap_texture_red_blue oracle_pw_cursor_swap
 #define obs_pw_video_format_from_spa_format oracle_pw_cursor_format
 
+/* SPA_PTROFF adds a ptrdiff_t to a uintptr_t, as PipeWire's own macro does.
+ * The oracle builds with -Wsign-conversion and the plugin does not. */
+#if defined(__clang__) || defined(__GNUC__)
+#pragma GCC diagnostic push
+#pragma GCC diagnostic ignored "-Wsign-conversion"
+#endif
+
 #include "../legacy/linux-pipewire-cursor.h"
+
+#if defined(__clang__) || defined(__GNUC__)
+#pragma GCC diagnostic pop
+#endif
 
 /* Runs the block on a buffer whose one meta is the `size` bytes at `meta`,
  * for a stream that shows the cursor (`visible`) and already has one. */
