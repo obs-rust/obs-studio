@@ -5,6 +5,8 @@ Replaces `.github/scripts/build-ubuntu`, `.github/scripts/utils.zsh/setup_ubuntu
 `.github/actions/build-obs/action.yaml`.
 """
 
+from collections.abc import Iterator
+from contextlib import contextmanager
 from pathlib import Path
 import argparse
 import hashlib
@@ -110,6 +112,11 @@ UBUNTU_APT_PACKAGES = (
 # amd64 .deb would refuse to start on older CPUs (#8443). amd64v1 is baseline.
 BASELINE_VARIANT_CONF = Path("/etc/apt/apt.conf.d/99obs-rust-baseline-variant")
 BASELINE_VARIANT = 'APT::Architecture-Variants "amd64v1";\n'
+# Debian's switch for package scripts: exit code 101 means "do not start or
+# restart this service". The upgrade below reaches the image's own services, and
+# its systemd stops answering halfway, so a restart fails the build (#8481).
+SERVICE_POLICY = Path("/usr/sbin/policy-rc.d")
+NO_SERVICE_STARTS = "#!/bin/sh\nexit 101\n"
 # Installed packages whose compiler defaults, start files or static archives
 # end up in the binaries we build: compilers, binutils and every -dev package.
 BUILD_INPUT_PACKAGE_RE = re.compile(
@@ -233,6 +240,27 @@ def packages_to_reinstall_as_baseline(dpkg_rows: str) -> list[str]:
     return sorted(set(packages))
 
 
+@contextmanager
+def no_service_starts(env: dict[str, str]) -> Iterator[None]:
+    """Package scripts start no service in this block. Keeps a policy that is already there."""
+    if SERVICE_POLICY.exists():
+        yield
+        return
+    try:
+        subprocess.run(
+            ["sudo", "tee", str(SERVICE_POLICY)],
+            input=NO_SERVICE_STARTS,
+            text=True,
+            stdout=subprocess.DEVNULL,
+            env=env,
+            check=True,
+        )
+        run_checked(["sudo", "chmod", "755", str(SERVICE_POLICY)], env=env)
+        yield
+    finally:
+        run_checked(["sudo", "rm", "-f", str(SERVICE_POLICY)], env=env)
+
+
 def pin_baseline_apt_variant(env: dict[str, str]) -> None:
     """Build the amd64 .deb with the baseline variant of the toolchain (#8443)."""
     if platform.machine() != "x86_64":
@@ -259,10 +287,11 @@ def pin_baseline_apt_variant(env: dict[str, str]) -> None:
         run_checked(["sudo", "apt-get", "update", "-qq"], env=env)
         packages = packages_to_reinstall_as_baseline(rows)
         if packages:
-            run_checked(
-                ["sudo", "apt-get", "install", "-y", "--no-install-recommends", "--reinstall", *packages],
-                env=env,
-            )
+            with no_service_starts(env):
+                run_checked(
+                    ["sudo", "apt-get", "install", "-y", "--no-install-recommends", "--reinstall", *packages],
+                    env=env,
+                )
     finally:
         log_group()
 
