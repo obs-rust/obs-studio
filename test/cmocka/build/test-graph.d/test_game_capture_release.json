@@ -1,0 +1,28 @@
+{
+  "schema": 1,
+  "targets": {
+    "test_game_capture_release": {
+      "sources": [
+        "test/cmocka/test_game_capture_release.c"
+      ],
+      "includes": [
+        "."
+      ],
+      "watch_inputs": [
+        "plugins/win-capture/game-capture-release.h"
+      ],
+      "libraries": [
+        "OBS::native-test-cmocka"
+      ]
+    }
+  },
+  "tests": {
+    "test_game_capture_release": {
+      "target": "test_game_capture_release",
+      "command": [
+        "${target}"
+      ],
+      "timeout_seconds": 30
+    }
+  }
+}
