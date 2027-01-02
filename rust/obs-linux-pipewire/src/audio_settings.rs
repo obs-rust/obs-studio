@@ -22,8 +22,15 @@ pub const DEFAULT_LABEL: &CStr = c"Default";
 /// or the capture's: duplex nodes go in both, sinks in the output's and
 /// sources in the capture's. A node without a class goes in neither.
 pub fn matches_direction(media_class: Option<&CStr>, for_output: bool) -> bool {
-    let _ = (media_class, for_output);
-    todo!()
+    let Some(class) = media_class.map(CStr::to_bytes) else {
+        return false;
+    };
+    class.starts_with(b"Audio/Duplex")
+        || class.starts_with(if for_output {
+            b"Audio/Sink".as_slice()
+        } else {
+            b"Audio/Source".as_slice()
+        })
 }
 
 /// The label of a node: its description, its nick, or its name, the first
@@ -33,8 +40,11 @@ pub fn pick_label<'a>(
     nick: Option<&'a CStr>,
     name: Option<&'a CStr>,
 ) -> &'a CStr {
-    let _ = (description, nick, name);
-    todo!()
+    [description, nick, name]
+        .into_iter()
+        .flatten()
+        .find(|s| !s.is_empty())
+        .unwrap_or(DEFAULT_LABEL)
 }
 
 /// One entry of a device list.
@@ -56,8 +66,13 @@ pub struct Nodes {
 impl Nodes {
     /// A list that holds only "Default".
     pub fn new(for_output: bool) -> Self {
-        let _ = for_output;
-        todo!()
+        Self {
+            for_output,
+            items: vec![Node {
+                id: DEFAULT_ID.to_owned(),
+                label: DEFAULT_LABEL.to_owned(),
+            }],
+        }
     }
 
     /// Adds a node the server announced, unless it has no name, is not of a
@@ -70,8 +85,19 @@ impl Nodes {
         nick: Option<&CStr>,
         media_class: Option<&CStr>,
     ) -> bool {
-        let _ = (name, description, nick, media_class, self.for_output);
-        todo!()
+        let Some(name) = name.filter(|n| !n.is_empty()) else {
+            return false;
+        };
+        if !matches_direction(media_class, self.for_output)
+            || self.items.iter().any(|n| n.id.as_c_str() == name)
+        {
+            return false;
+        }
+        self.items.push(Node {
+            id: name.to_owned(),
+            label: pick_label(description, nick, Some(name)).to_owned(),
+        });
+        true
     }
 
     /// The entries in the order they were added, "Default" first.
@@ -82,12 +108,14 @@ impl Nodes {
 
 /// The channels of a capture or output setting: 1 to 8.
 pub fn channels(raw: i64) -> u32 {
-    let _ = (raw, MAX_CHANNELS);
-    todo!()
+    const MAX: i64 = MAX_CHANNELS as i64;
+    u32::try_from(raw.clamp(1, MAX)).unwrap_or(1)
 }
 
 /// The mix of an output setting: 0 to 5, otherwise 0.
 pub fn mix(raw: i64) -> usize {
-    let _ = raw;
-    todo!()
+    usize::try_from(raw)
+        .ok()
+        .filter(|&m| m < MAX_MIXES)
+        .unwrap_or(0)
 }

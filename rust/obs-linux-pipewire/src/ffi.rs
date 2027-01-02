@@ -1,11 +1,13 @@
 //! The C ABI of `plugins/linux-pipewire` in the hybrid build:
 //! `pipewire-helpers.h`, `frame-pacing.h` and `reconnect-policy.h`.
 
-use core::ffi::c_long;
+use core::ffi::{CStr, c_char, c_long};
+use core::ptr;
 
 use crate::audio_clock::{self, Clock};
 use crate::audio_format::{self, Buffers};
 use crate::audio_layout::{self, Capture, Layout};
+use crate::audio_settings::{self, Node, Nodes};
 use crate::frame_layout::{self, Block, Frame, MAX_PLANES, Plane};
 use crate::frame_pacing::{FRAME_NONE, FramePacer};
 use crate::reconnect::{self, Step, StreamState};
@@ -178,6 +180,135 @@ pub extern "C" fn obs_pipewire_audio_capture_buffers(src_channels: u32, planar: 
 #[unsafe(no_mangle)]
 pub extern "C" fn obs_pipewire_audio_output_buffers(channels: u32) -> Buffers {
     audio_format::output_buffers(channels)
+}
+
+/// A NUL-terminated string, or `None` for NULL.
+///
+/// # Safety
+///
+/// `s` is NULL or a NUL-terminated string that lives for `'a`.
+unsafe fn c_str<'a>(s: *const c_char) -> Option<&'a CStr> {
+    // SAFETY: this function's own contract.
+    (!s.is_null()).then(|| unsafe { CStr::from_ptr(s) })
+}
+
+/// `struct obs_pipewire_audio_nodes *obs_pipewire_audio_nodes_create(bool
+/// for_output)`: freed with [`obs_pipewire_audio_nodes_destroy`].
+#[unsafe(no_mangle)]
+pub extern "C" fn obs_pipewire_audio_nodes_create(for_output: bool) -> *mut Nodes {
+    Box::into_raw(Box::new(Nodes::new(for_output)))
+}
+
+/// `bool obs_pipewire_audio_nodes_add(struct obs_pipewire_audio_nodes *nodes,
+/// const char *name, const char *description, const char *nick,
+/// const char *media_class)`. With a NULL list it returns false.
+///
+/// # Safety
+///
+/// `nodes` is NULL or a list of [`obs_pipewire_audio_nodes_create`] that
+/// nothing else uses during the call; each string is NULL or NUL-terminated.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn obs_pipewire_audio_nodes_add(
+    nodes: *mut Nodes,
+    name: *const c_char,
+    description: *const c_char,
+    nick: *const c_char,
+    media_class: *const c_char,
+) -> bool {
+    // SAFETY: this function's own contract.
+    let Some(nodes) = (unsafe { nodes.as_mut() }) else {
+        return false;
+    };
+    // SAFETY: this function's own contract; the list copies the strings.
+    unsafe {
+        nodes.add(
+            c_str(name),
+            c_str(description),
+            c_str(nick),
+            c_str(media_class),
+        )
+    }
+}
+
+/// `size_t obs_pipewire_audio_nodes_count(const struct obs_pipewire_audio_nodes
+/// *nodes)`: 0 for NULL.
+///
+/// # Safety
+///
+/// `nodes` is NULL or a live list of [`obs_pipewire_audio_nodes_create`].
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn obs_pipewire_audio_nodes_count(nodes: *const Nodes) -> usize {
+    // SAFETY: this function's own contract.
+    unsafe { nodes.as_ref() }.map_or(0, |n| n.items().len())
+}
+
+/// The entry `i` of `nodes`, `None` when there is none.
+///
+/// # Safety
+///
+/// `nodes` is NULL or a live list of [`obs_pipewire_audio_nodes_create`].
+unsafe fn node<'a>(nodes: *const Nodes, i: usize) -> Option<&'a Node> {
+    // SAFETY: this function's own contract.
+    unsafe { nodes.as_ref() }.and_then(|n| n.items().get(i))
+}
+
+/// `const char *obs_pipewire_audio_nodes_id(const struct
+/// obs_pipewire_audio_nodes *nodes, size_t i)`: NULL past the end. It lives
+/// as long as the list.
+///
+/// # Safety
+///
+/// `nodes` is NULL or a live list of [`obs_pipewire_audio_nodes_create`].
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn obs_pipewire_audio_nodes_id(
+    nodes: *const Nodes,
+    i: usize,
+) -> *const c_char {
+    // SAFETY: this function's own contract.
+    unsafe { node(nodes, i) }.map_or(ptr::null(), |n| n.id.as_ptr())
+}
+
+/// `const char *obs_pipewire_audio_nodes_label(const struct
+/// obs_pipewire_audio_nodes *nodes, size_t i)`: NULL past the end. It lives
+/// as long as the list.
+///
+/// # Safety
+///
+/// `nodes` is NULL or a live list of [`obs_pipewire_audio_nodes_create`].
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn obs_pipewire_audio_nodes_label(
+    nodes: *const Nodes,
+    i: usize,
+) -> *const c_char {
+    // SAFETY: this function's own contract.
+    unsafe { node(nodes, i) }.map_or(ptr::null(), |n| n.label.as_ptr())
+}
+
+/// `void obs_pipewire_audio_nodes_destroy(struct obs_pipewire_audio_nodes
+/// *nodes)`: NULL is ignored.
+///
+/// # Safety
+///
+/// `nodes` is NULL or a list of [`obs_pipewire_audio_nodes_create`] that is
+/// not used again.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn obs_pipewire_audio_nodes_destroy(nodes: *mut Nodes) {
+    if !nodes.is_null() {
+        // SAFETY: this function's own contract: it came from Box::into_raw.
+        drop(unsafe { Box::from_raw(nodes) });
+    }
+}
+
+/// `uint32_t obs_pipewire_audio_channels(int64_t raw)`.
+#[unsafe(no_mangle)]
+pub extern "C" fn obs_pipewire_audio_channels(raw: i64) -> u32 {
+    audio_settings::channels(raw)
+}
+
+/// `size_t obs_pipewire_audio_mix(int64_t raw)`.
+#[unsafe(no_mangle)]
+pub extern "C" fn obs_pipewire_audio_mix(raw: i64) -> usize {
+    audio_settings::mix(raw)
 }
 
 /// `void obs_pw_frame_pacer_init(struct obs_pw_frame_pacer *pacer)`.
