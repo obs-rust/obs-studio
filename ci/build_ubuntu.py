@@ -10,10 +10,15 @@ import argparse
 import hashlib
 import json
 import os
+import platform
 import re
+import shlex
 import shutil
 import subprocess
 import sys
+import tempfile
+
+import app_identity_check
 
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -97,6 +102,25 @@ UBUNTU_APT_PACKAGES = (
     "libvpl-dev",
     "libvpl2",
 )
+
+
+# GitHub's ubuntu-26.04 image sets APT::Architecture-Variants so a CPU with
+# AVX2 installs the amd64v3 builds. Their gcc defaults to -march=x86-64-v3 and
+# their Scrt1.o marks every executable "x86 ISA needed: x86-64-v3", so the
+# amd64 .deb would refuse to start on older CPUs (#8443). amd64v1 is baseline.
+BASELINE_VARIANT_CONF = Path("/etc/apt/apt.conf.d/99obs-rust-baseline-variant")
+BASELINE_VARIANT = 'APT::Architecture-Variants "amd64v1";\n'
+# Installed packages whose compiler defaults, start files or static archives
+# end up in the binaries we build: compilers, binutils and every -dev package.
+BUILD_INPUT_PACKAGE_RE = re.compile(
+    r"^(?:.+-dev(?:-bin)?"
+    r"|(?:gcc|g\+\+|cpp)(?:-\d+)?(?:-x86-64-linux-gnu)?"
+    r"|libc6|libgcc-s1|libstdc\+\+6"
+    r"|(?:lib)?binutils.*|libctf.*|libsframe.*|libgprofng.*"
+    r"|lib(?:asan|tsan|lsan|ubsan|hwasan|itm|atomic|quadmath|gomp|cc1)\d*)$"
+)
+# Macros gcc defines only when it targets above x86-64-baseline.
+ABOVE_BASELINE_MACROS = ("__SSE4_2__", "__POPCNT__", "__AVX__", "__AVX2__", "__BMI2__", "__FMA__")
 
 
 def log_group(title: str | None = None) -> None:
@@ -196,6 +220,73 @@ def parse_aptfile(path: Path) -> list[tuple[str, str]]:
         pkg, binary = match.group(1), match.group(2) or match.group(1)
         entries.append((pkg, binary))
     return entries
+
+
+def packages_to_reinstall_as_baseline(dpkg_rows: str) -> list[str]:
+    """The build-input packages installed as a non-baseline variant, from
+    `dpkg-query -W` rows of package name and Architecture-Variant."""
+    packages: list[str] = []
+    for row in dpkg_rows.splitlines():
+        name, _, variant = row.strip().partition(" ")
+        if variant.strip() and BUILD_INPUT_PACKAGE_RE.match(name):
+            packages.append(name)
+    return sorted(set(packages))
+
+
+def pin_baseline_apt_variant(env: dict[str, str]) -> None:
+    """Build the amd64 .deb with the baseline variant of the toolchain (#8443)."""
+    if platform.machine() != "x86_64":
+        return
+    rows = subprocess.run(
+        ["dpkg-query", "-W", "-f=${Package} ${Architecture-Variant}\n"],
+        capture_output=True,
+        text=True,
+        check=False,
+        env=env,
+    ).stdout
+    if not any(row.strip().partition(" ")[2].strip() for row in rows.splitlines()):
+        return
+    log_group("Pin apt to the baseline amd64 variant (#8443)")
+    try:
+        subprocess.run(
+            ["sudo", "tee", str(BASELINE_VARIANT_CONF)],
+            input=BASELINE_VARIANT,
+            text=True,
+            stdout=subprocess.DEVNULL,
+            env=env,
+            check=True,
+        )
+        run_checked(["sudo", "apt-get", "update", "-qq"], env=env)
+        packages = packages_to_reinstall_as_baseline(rows)
+        if packages:
+            run_checked(
+                ["sudo", "apt-get", "install", "-y", "--no-install-recommends", "--reinstall", *packages],
+                env=env,
+            )
+    finally:
+        log_group()
+
+
+def check_baseline_toolchain(env: dict[str, str]) -> None:
+    """Fail when the compilers target more than x86-64-baseline or link an
+    executable marked as needing more (#8443)."""
+    if platform.machine() != "x86_64":
+        return
+    for compiler_var, default, lang in (("CC", "cc", "c"), ("CXX", "c++", "c++")):
+        command = shlex.split(env.get(compiler_var) or default)
+        compiler = " ".join(command)
+        macros = subprocess.run(
+            [*command, "-dM", "-E", "-x", lang, os.devnull], capture_output=True, text=True, env=env, check=True
+        ).stdout.split()
+        above = [macro for macro in ABOVE_BASELINE_MACROS if macro in macros]
+        if above:
+            raise RuntimeError(f"{compiler} targets more than x86-64-baseline by default: {' '.join(above)} (#8443)")
+        with tempfile.TemporaryDirectory(prefix="obs-isa-probe-") as scratch:
+            source = Path(scratch) / f"probe.{'c' if lang == 'c' else 'cpp'}"
+            source.write_text("int main(void) { return 0; }\n", encoding="utf-8")
+            probe = Path(scratch) / "probe"
+            run_checked([*command, str(source), "-o", str(probe)], env=env)
+            app_identity_check.check_x86_isa_baseline(app_identity_check.elf_notes(Path(scratch)))
 
 
 def check_ubuntu_requirements(project_root: Path, env: dict[str, str]) -> None:
@@ -336,9 +427,11 @@ def cmd_build(args: argparse.Namespace) -> int:
     if not args.skip_fetch:
         run_checked(["git", "fetch", "origin", "--no-tags", "--no-recurse-submodules", "-q"], cwd=project_root, env=env)
 
+    pin_baseline_apt_variant(env)
     check_ubuntu_requirements(project_root, env)
     setup_zccache(project_root, env)
     cef_dir = setup_ubuntu_deps(project_root, args.target, env)
+    check_baseline_toolchain(env)
 
     rust_libobs = env.get("ENABLE_RUST_LIBOBS", "")
     debug = args.debug or bool(env.get("RUNNER_DEBUG"))
