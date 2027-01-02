@@ -17,6 +17,12 @@
  * object answers both interfaces. */
 #pragma once
 
+/* The MSVC UCRT headers define snprintf and friends inline in every object
+ * that includes them, which lets a COFF link pull the three objects that
+ * include this header into an unrelated test, where the Rust names they call
+ * are missing (#8448); keep them declarations only. */
+#define _NO_CRT_STDIO_INLINE
+
 #include <stdarg.h>
 #include <stddef.h>
 
@@ -57,6 +63,10 @@
 #define audio_monitor_delay_stalled oracle_audio_monitor_delay_stalled
 #define audio_monitor_delay_judge_diff oracle_audio_monitor_delay_judge_diff
 #define audio_monitor_track_video_ts oracle_audio_monitor_track_video_ts
+/* The channel mask's speaker layout, also the oracle's own copy
+ * (oracle/speaker_layout.c): the Rust one lives in obs-audio-monitoring, which
+ * not every test binary that links the oracle links (#8448). */
+#define audio_monitor_speaker_layout oracle_audio_monitor_speaker_layout
 
 /* The monitor darray's lock. */
 #define pthread_mutex_lock oracle_wasapi_mutex_lock
