@@ -128,6 +128,8 @@ mod encoder_update;
 mod encoder_update_parity;
 mod gpu_encode_accept;
 mod gpu_encode_accept_parity;
+mod gpu_encode_job;
+mod gpu_encode_job_parity;
 mod info_lookup;
 mod info_lookup_parity;
 mod interleave;

@@ -848,6 +848,15 @@ struct gpu_encode_dispatch {
 };
 extern uint64_t obs_gpu_encode_dispatch(const struct gpu_encode_dispatch *dispatch);
 
+/* One job of that frame (#7706): obs_gpu_encode_run_job() encodes tf with the encoder,
+ * hands on the keyed mutex through sync (NULL: none) and sends off the packet, unless
+ * the thread has to do that after the join. */
+struct obs_tex_frame;
+extern void obs_gpu_encode_run_job(obs_encoder_t *encoder, const struct obs_tex_frame *tf, struct encoder_packet *pkt,
+				   struct gpu_encode_job_state *state, struct gpu_encode_sync *sync, size_t job_index);
+extern void obs_gpu_encode_send_off(obs_encoder_t *encoder, struct encoder_packet *pkt,
+				    const struct gpu_encode_job_state *state);
+
 /* Only installed while drawing a canvas view, on the graphics thread. */
 struct obs_backdrop_pass {
 	struct obs_core_video_mix *mix;

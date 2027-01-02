@@ -215,6 +215,7 @@ pub mod encoder_stop;
 pub mod encoder_unbind_video;
 pub mod encoder_update;
 pub mod gpu_encode_accept;
+pub mod gpu_encode_job;
 pub mod info_lookup;
 pub mod interleave;
 pub mod output_active;

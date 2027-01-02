@@ -1,0 +1,5 @@
+# obs-gpu-encode-job.c.h: one job of the GPU encode thread (obs-video-gpu-encode.c.h),
+# run on the thread or its pool (#7706). Declared only in obs-internal.h, not in a
+# public header, so the shims stay hidden.
+obs_gpu_encode_run_job
+obs_gpu_encode_send_off

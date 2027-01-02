@@ -1,0 +1,15 @@
+{
+  "reason": "the GPU encode thread's jobs run in Rust; two functions go, their adapter comes",
+  "areas": {
+    "core": {
+      "accessor": {
+        "files": 1,
+        "lines": 57
+      },
+      "other": {
+        "files": 0,
+        "lines": -63
+      }
+    }
+  }
+}
