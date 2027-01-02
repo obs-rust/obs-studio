@@ -6,18 +6,22 @@
 //!
 //! Reproduced from the C, including its quirks: a wait or stop marker found
 //! with tasks still behind it is re-queued once (it yields to exactly one
-//! task, not all of them), and `wait` reports whether a non-marker task ran
-//! while the `waiting` flag was set — a racy value callers may not rely on.
+//! task, not all of them), and `wait` reports whether a non-marker task began
+//! between the call and its marker — a racy value callers may not rely on.
+//!
+//! Several threads may wait at once: each marker carries its own [`Waiter`]
+//! (#8479). The C shared one auto-reset event between them, which lost a
+//! wakeup when two markers were handled before either thread woke.
 
 use std::cell::Cell;
 use std::collections::VecDeque;
 use std::pin::Pin;
 use std::sync::atomic::{AtomicI64, Ordering};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Condvar, Mutex};
 use std::thread::JoinHandle;
 
 use crate::ffi::tsan;
-use crate::threading::{Event, EventType, Sem};
+use crate::threading::Sem;
 
 /// Boxed task, the safe equivalent of `os_task_t` + `void *param`.
 pub type Task = Box<dyn FnOnce() + Send + 'static>;
@@ -44,14 +48,47 @@ fn sem_init_zero() -> Option<Pin<Box<Sem>>> {
 /// apply the C reorder rule (`ti.task == wait_for_thread` / `stop_thread`).
 enum Entry {
     Task(Task),
-    WaitMarker,
+    WaitMarker {
+        waiter: Arc<Waiter>,
+        /// `State::tasks_begun` when the wait began.
+        begun_before: u64,
+    },
     StopMarker,
+}
+
+/// One call of [`TaskQueue::wait`]: the worker answers it once.
+#[derive(Default)]
+struct Waiter {
+    /// Whether tasks were processed during the wait; `None` until the worker
+    /// reached the marker.
+    answer: Mutex<Option<bool>>,
+    answered: Condvar,
+}
+
+impl Waiter {
+    fn answer(&self, tasks_processed: bool) {
+        let mut answer = self.answer.lock().unwrap();
+        tsan::release(&self.answer);
+        *answer = Some(tasks_processed);
+        self.answered.notify_one();
+    }
+
+    fn wait(&self) -> bool {
+        let mut answer = self.answer.lock().unwrap();
+        loop {
+            if let Some(tasks_processed) = *answer {
+                tsan::acquire(&self.answer);
+                return tasks_processed;
+            }
+            answer = self.answered.wait(answer).unwrap();
+        }
+    }
 }
 
 struct State {
     tasks: VecDeque<Entry>,
-    waiting: bool,
-    tasks_processed: bool,
+    /// How many entries that are not wait markers the worker has taken.
+    tasks_begun: u64,
     /// The worker found the queue empty and is (or is about to be) blocked
     /// on the semaphore. Only a push that clears it posts, so a burst of
     /// pushes costs one wakeup instead of one futex call each (#3216).
@@ -61,7 +98,6 @@ struct State {
 struct Inner {
     id: i64,
     sem: Pin<Box<Sem>>,
-    wait_event: Event,
     state: Mutex<State>,
 }
 
@@ -75,18 +111,15 @@ impl TaskQueue {
     /// `os_task_queue_create`.
     pub fn new() -> Option<Self> {
         // The C returns NULL on any init failure — os_sem_init,
-        // os_event_init or pthread_create — after freeing the partial
-        // queue. Event::new panics only if the kernel object cannot be
-        // created. Sem::try_new and the thread spawn carry the C's NULL
+        // pthread_cond_init or pthread_create — after freeing the partial
+        // queue. Sem::try_new and the thread spawn carry the C's NULL
         // channel here.
         let inner = Arc::new(Inner {
             id: THREAD_ID_COUNTER.fetch_add(1, Ordering::SeqCst),
             sem: sem_init_zero()?,
-            wait_event: Event::new(EventType::Auto),
             state: Mutex::new(State {
                 tasks: VecDeque::new(),
-                waiting: false,
-                tasks_processed: false,
+                tasks_begun: 0,
                 worker_idle: true,
             }),
         });
@@ -105,20 +138,25 @@ impl TaskQueue {
 
     /// `os_task_queue_queue_task`.
     pub fn queue_task(&self, task: Task) -> bool {
-        self.inner.push(Entry::Task(task));
+        self.inner.push(|_| Entry::Task(task));
         true
     }
 
     /// `os_task_queue_wait`.
     pub fn wait(&self) -> bool {
-        self.inner.with_state(|state| {
-            state.waiting = true;
-            state.tasks_processed = false;
+        let waiter = Arc::new(Waiter::default());
+        self.inner.push(|state| Entry::WaitMarker {
+            waiter: Arc::clone(&waiter),
+            begun_before: state.tasks_begun,
         });
-        self.inner.push(Entry::WaitMarker);
-        self.inner.wait_event.wait();
+        waiter.wait()
+    }
 
-        self.inner.with_state(|state| state.tasks_processed)
+    /// How many entries, markers included, wait for the worker. For tests: it
+    /// shows that another thread's [`wait`](Self::wait) has begun.
+    #[doc(hidden)]
+    pub fn queued(&self) -> usize {
+        self.inner.with_state(|state| state.tasks.len())
     }
 
     /// `os_task_queue_inside`.
@@ -139,11 +177,12 @@ impl Inner {
         result
     }
 
-    /// Queues `entry` and wakes the worker only if it went idle. The flag
+    /// Queues the entry `make` returns (called under the lock) and wakes the worker only if it went idle. The flag
     /// is read and cleared under the same lock the worker sets it under, so
     /// no wakeup is lost and at most one post is outstanding.
-    fn push(&self, entry: Entry) {
+    fn push(&self, make: impl FnOnce(&State) -> Entry) {
         let wake = self.with_state(|state| {
+            let entry = make(state);
             state.tasks.push_back(entry);
             std::mem::replace(&mut state.worker_idle, false)
         });
@@ -177,7 +216,7 @@ fn run_next(inner: &Inner) -> bool {
             let mut entry = state.tasks.pop_front();
             // A marker with tasks still behind it is re-queued once and the
             // next entry runs first (faithful to the C push/pop pair).
-            if !state.tasks.is_empty() && matches!(entry, Some(Entry::WaitMarker)) {
+            if !state.tasks.is_empty() && matches!(entry, Some(Entry::WaitMarker { .. })) {
                 state.tasks.push_back(entry.take().unwrap());
                 entry = state.tasks.pop_front();
             }
@@ -185,19 +224,22 @@ fn run_next(inner: &Inner) -> bool {
                 state.tasks.push_back(entry.take().unwrap());
                 entry = state.tasks.pop_front();
             }
-            if state.waiting {
-                match entry {
-                    Some(Entry::WaitMarker) => state.waiting = false,
-                    _ => state.tasks_processed = true,
-                }
+            if !matches!(entry, Some(Entry::WaitMarker { .. })) {
+                state.tasks_begun = state.tasks_begun.wrapping_add(1);
             }
-            entry
+            entry.map(|entry| (entry, state.tasks_begun))
         });
 
         match entry {
-            Some(Entry::Task(task)) => task(),
-            Some(Entry::WaitMarker) => inner.wait_event.signal(),
-            Some(Entry::StopMarker) => EXIT_THREAD.with(|exit| exit.set(true)),
+            Some((Entry::Task(task), _)) => task(),
+            Some((
+                Entry::WaitMarker {
+                    waiter,
+                    begun_before,
+                },
+                begun,
+            )) => waiter.answer(begun != begun_before),
+            Some((Entry::StopMarker, _)) => EXIT_THREAD.with(|exit| exit.set(true)),
             None => return false,
         }
     }
@@ -208,7 +250,7 @@ impl Drop for TaskQueue {
     /// `os_task_queue_destroy`: queue the stop marker behind any pending
     /// tasks, then join the worker. Pending tasks run to completion first.
     fn drop(&mut self) {
-        self.inner.push(Entry::StopMarker);
+        self.inner.push(|_| Entry::StopMarker);
         if let Some(worker) = self.worker.take() {
             // Joining self would deadlock; the C API has the same constraint
             // (pthread_join on the caller's own thread).

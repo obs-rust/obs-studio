@@ -11,7 +11,7 @@
 //!
 //! Excluded from comparison, not generated here:
 //! - `os_task_queue_wait`'s return value in general: it is true only if a
-//!   non-marker task ran while the `waiting` flag was set, which races with
+//!   non-marker task began between the call and its marker, which races with
 //!   the worker draining the queue (see the C test's header comment). The
 //!   one deterministic case — a wait on a just-drained queue returns false —
 //!   *is* asserted on both sides.

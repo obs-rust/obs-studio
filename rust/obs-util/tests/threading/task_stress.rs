@@ -6,7 +6,7 @@
 //! `wait` and thread joins — never on sleeps or timing.
 
 use std::sync::atomic::{AtomicUsize, Ordering};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, mpsc};
 
 use obs_c_oracle as _; // links the test bmalloc/bfree (oracle/test_bmem.c)
 use obs_util::task::TaskQueue;
@@ -114,4 +114,66 @@ fn stress_nested_chains() {
         let _ = tq.wait();
     }
     assert_eq!(counter.load(Ordering::SeqCst), CHAINS * (DEPTH + 1));
+}
+
+/// Several threads wait on one queue: every wait returns (#8479).
+#[test]
+fn several_waiting_threads_all_return() {
+    const WAITERS: usize = 4;
+    const WAITS: usize = 500;
+
+    let tq = TaskQueue::new().unwrap();
+    let returned = AtomicUsize::new(0);
+    std::thread::scope(|scope| {
+        for _ in 0..WAITERS {
+            scope.spawn(|| {
+                for _ in 0..WAITS {
+                    let _ = tq.wait();
+                    returned.fetch_add(1, Ordering::SeqCst);
+                }
+            });
+        }
+    });
+    assert_eq!(returned.load(Ordering::SeqCst), WAITERS * WAITS);
+}
+
+/// Each waiting thread gets its own answer (#8479): a task begins during the
+/// first wait and before the second, so only the first one saw a task.
+#[test]
+fn each_waiting_thread_gets_its_own_answer() {
+    /// A task that reports its start and then blocks until told to end.
+    fn blocking_task(tq: &TaskQueue) -> (mpsc::Receiver<()>, mpsc::Sender<()>) {
+        let (started_tx, started) = mpsc::channel();
+        let (end, end_rx) = mpsc::channel();
+        assert!(tq.queue_task(Box::new(move || {
+            started_tx.send(()).unwrap();
+            end_rx.recv().unwrap();
+        })));
+        (started, end)
+    }
+    fn until_queued(tq: &TaskQueue, entries: usize) {
+        while tq.queued() != entries {
+            std::thread::yield_now();
+        }
+    }
+
+    let tq = TaskQueue::new().unwrap();
+    std::thread::scope(|scope| {
+        let (started, end_first) = blocking_task(&tq);
+        started.recv().unwrap();
+
+        let first = scope.spawn(|| tq.wait());
+        until_queued(&tq, 1);
+        // The marker yields to this task, which then begins during the wait.
+        let (started, end_second) = blocking_task(&tq);
+        end_first.send(()).unwrap();
+        started.recv().unwrap();
+
+        let second = scope.spawn(|| tq.wait());
+        until_queued(&tq, 2);
+        end_second.send(()).unwrap();
+
+        assert!(first.join().unwrap(), "a task began during the first wait");
+        assert!(!second.join().unwrap(), "no task began during the second");
+    });
 }
