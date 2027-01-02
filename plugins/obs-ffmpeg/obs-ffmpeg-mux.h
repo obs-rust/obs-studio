@@ -12,6 +12,14 @@
 
 typedef DARRAY(struct encoder_packet) mux_packets_t;
 
+/* How the HLS output ends, the more urgent the later. */
+enum hls_end {
+	HLS_END_NONE,
+	HLS_END_FINISH,  /* write what is queued, within a limit */
+	HLS_END_DISCARD, /* a forced stop */
+	HLS_END_CLOSE,   /* a discard that reports nothing: restart or destroy */
+};
+
 struct ffmpeg_muxer {
 	struct mux_writer *writer;
 	obs_output_t *output;
@@ -61,7 +69,11 @@ struct ffmpeg_muxer {
 	int keyint_sec;
 	pthread_mutex_t write_mutex;
 	os_sem_t *write_sem;
-	os_event_t *stop_event;
+	/* Under write_mutex: how the output ends, its error, and how long the queue may
+	 * take. The write thread does it and reports it (#8440). */
+	enum hls_end hls_end;
+	int hls_code;
+	uint64_t hls_deadline;
 	bool is_hls;
 	int dropped_frames;
 	int min_priority;
@@ -77,7 +89,6 @@ bool active(struct ffmpeg_muxer *stream);
 void start_pipe(struct ffmpeg_muxer *stream, const char *path);
 bool write_packet(struct ffmpeg_muxer *stream, struct encoder_packet *packet);
 bool send_headers(struct ffmpeg_muxer *stream);
-int deactivate(struct ffmpeg_muxer *stream, int code);
 void ffmpeg_mux_stop(void *data, uint64_t ts);
 uint64_t ffmpeg_mux_total_bytes(void *data);
 void replay_buffer_sort_packets(mux_packets_t *packets);

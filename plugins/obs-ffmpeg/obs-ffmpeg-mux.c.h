@@ -520,18 +520,9 @@ static bool ffmpeg_mux_start(void *data)
 	return success;
 }
 
-int deactivate(struct ffmpeg_muxer *stream, int code)
+static int deactivate(struct ffmpeg_muxer *stream, int code)
 {
 	int ret = -1;
-
-	if (stream->is_hls) {
-		if (stream->mux_thread_joinable) {
-			os_event_signal(stream->stop_event);
-			os_sem_post(stream->write_sem);
-			pthread_join(stream->mux_thread, NULL);
-			stream->mux_thread_joinable = false;
-		}
-	}
 
 	if (active(stream)) {
 		ret = os_process_pipe_destroy(stream->pipe);
@@ -555,18 +546,6 @@ int deactivate(struct ffmpeg_muxer *stream, int code)
 		obs_output_signal_stop(stream->output, code);
 	} else if (stopping(stream)) {
 		obs_output_end_data_capture(stream->output);
-	}
-
-	if (stream->is_hls) {
-		pthread_mutex_lock(&stream->write_mutex);
-
-		while (stream->packets.size) {
-			struct encoder_packet packet;
-			deque_pop_front(&stream->packets, &packet, sizeof(packet));
-			obs_encoder_packet_release(&packet);
-		}
-
-		pthread_mutex_unlock(&stream->write_mutex);
 	}
 
 	os_atomic_set_bool(&stream->stopping, false);
@@ -609,8 +588,8 @@ static void signal_failure(struct ffmpeg_muxer *stream)
 		obs_output_set_last_error(stream->output, error);
 	}
 
-	/* The regular writer reports exactly once after closing the helper. */
-	if (stream->writer)
+	/* The regular and the HLS writer report exactly once after closing the helper. */
+	if (stream->writer || stream->is_hls)
 		return;
 	ret = deactivate(stream, 0);
 
