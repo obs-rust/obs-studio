@@ -272,37 +272,17 @@ static void swap_texture_red_blue(gs_texture_t *texture)
 	glBindTexture(GL_TEXTURE_2D, 0);
 }
 
-static inline struct spa_pod *build_format(obs_pipewire_stream *obs_pw_stream, struct spa_pod_builder *b,
+/* The ranges come from obs_pipewire_format_ranges (pipewire-helpers.h). */
+static inline struct spa_pod *build_format(struct spa_pod_builder *b, const struct obs_pipewire_format_ranges *ranges,
 					   uint32_t format, uint64_t *modifiers, size_t modifier_count)
 {
-	struct spa_rectangle max_resolution = SPA_RECTANGLE(8192, 4320);
-	struct spa_rectangle min_resolution = SPA_RECTANGLE(1, 1);
-	struct spa_rectangle resolution;
+	struct spa_rectangle resolution = SPA_RECTANGLE(ranges->size[0].width, ranges->size[0].height);
+	struct spa_rectangle min_resolution = SPA_RECTANGLE(ranges->size[1].width, ranges->size[1].height);
+	struct spa_rectangle max_resolution = SPA_RECTANGLE(ranges->size[2].width, ranges->size[2].height);
+	struct spa_fraction framerate = SPA_FRACTION(ranges->framerate[0].num, ranges->framerate[0].denom);
+	struct spa_fraction min_framerate = SPA_FRACTION(ranges->framerate[1].num, ranges->framerate[1].denom);
+	struct spa_fraction max_framerate = SPA_FRACTION(ranges->framerate[2].num, ranges->framerate[2].denom);
 	struct spa_pod_frame format_frame;
-	struct spa_fraction max_framerate;
-	struct spa_fraction min_framerate;
-	struct spa_fraction framerate;
-
-	if (obs_pw_stream->framerate.set) {
-		framerate = obs_pw_stream->framerate.fraction;
-		min_framerate = obs_pw_stream->framerate.fraction;
-		max_framerate = obs_pw_stream->framerate.fraction;
-	} else {
-		framerate = SPA_FRACTION(obs_pw_stream->video_info.fps_num, obs_pw_stream->video_info.fps_den);
-		min_framerate = SPA_FRACTION(0, 1);
-		max_framerate = SPA_FRACTION(360, 1);
-	}
-
-	if (obs_pw_stream->resolution.set) {
-		resolution = obs_pw_stream->resolution.rect;
-		min_resolution = obs_pw_stream->resolution.rect;
-		max_resolution = obs_pw_stream->resolution.rect;
-	} else {
-		resolution =
-			SPA_RECTANGLE(obs_pw_stream->video_info.output_width, obs_pw_stream->video_info.output_height);
-		min_resolution = SPA_RECTANGLE(1, 1);
-		max_resolution = SPA_RECTANGLE(8192, 4320);
-	}
 
 	/* Make an object of type SPA_TYPE_OBJECT_Format and id SPA_PARAM_EnumFormat.
 	 * The object type is important because it defines the properties that are
@@ -350,44 +330,73 @@ static inline struct spa_pod *build_format(obs_pipewire_stream *obs_pw_stream, s
 	return spa_pod_builder_pop(b, &format_frame);
 }
 
-static bool build_format_params(obs_pipewire_stream *obs_pw_stream, struct spa_pod_builder *pod_builder,
+/* Builds the stream's format params into a buffer of their size, which
+ * obs_pipewire_format_params (pipewire-helpers.h) gives with their order.
+ * The caller frees `*buffer` and `*param_list` with bfree after handing the
+ * params to PipeWire, which copies them. */
+static bool build_format_params(obs_pipewire_stream *obs_pw_stream, uint8_t **buffer,
 				const struct spa_pod ***param_list, uint32_t *n_params)
 {
 	obs_pipewire *obs_pw = obs_pw_stream->obs_pw;
-	uint32_t params_count = 0;
-
+	const size_t n_formats = obs_pw_stream->format_info.num;
+	struct obs_pipewire_format_param *plan;
 	const struct spa_pod **params;
+	struct spa_pod_builder pod_builder;
+	uint32_t params_count;
+	size_t *modifier_counts;
+	size_t size = 0;
+	uint8_t *data;
+	bool ok = true;
 
-	if (!obs_pw_stream->format_info.num) {
+	if (!n_formats) {
 		blog(LOG_ERROR, "[pipewire] No format found while building param pointers");
 		return false;
 	}
 
-	params = bzalloc(2 * obs_pw_stream->format_info.num * sizeof(struct spa_pod *));
+	modifier_counts = bmalloc(n_formats * sizeof(*modifier_counts));
+	for (size_t i = 0; i < n_formats; i++)
+		modifier_counts[i] = obs_pw_stream->format_info.array[i].modifiers.num;
 
-	if (!params) {
-		blog(LOG_ERROR, "[pipewire] Failed to allocate memory for param pointers");
+	plan = bmalloc(2 * n_formats * sizeof(*plan));
+	params_count =
+		obs_pipewire_format_params(modifier_counts, (uint32_t)n_formats, &obs_pw->server_version, plan, &size);
+	bfree(modifier_counts);
+
+	const struct obs_pipewire_format_request request = {
+		.framerate_set = obs_pw_stream->framerate.set,
+		.framerate = {obs_pw_stream->framerate.fraction.num, obs_pw_stream->framerate.fraction.denom},
+		.resolution_set = obs_pw_stream->resolution.set,
+		.resolution = {obs_pw_stream->resolution.rect.width, obs_pw_stream->resolution.rect.height},
+		.video_fps = {obs_pw_stream->video_info.fps_num, obs_pw_stream->video_info.fps_den},
+		.video_output = {obs_pw_stream->video_info.output_width, obs_pw_stream->video_info.output_height},
+	};
+	const struct obs_pipewire_format_ranges ranges = obs_pipewire_format_ranges(&request);
+
+	params = bzalloc(params_count * sizeof(*params));
+	data = bmalloc(size);
+	pod_builder = SPA_POD_BUILDER_INIT(data, (uint32_t)size);
+
+	for (uint32_t i = 0; i < params_count; i++) {
+		struct format_info *info = &obs_pw_stream->format_info.array[plan[i].format];
+
+		params[i] = build_format(&pod_builder, &ranges, info->spa_format,
+					 plan[i].modifiers ? info->modifiers.array : NULL,
+					 plan[i].modifiers ? info->modifiers.num : 0);
+		if (!params[i]) {
+			blog(LOG_ERROR, "[pipewire] Format params do not fit in %zu bytes", size);
+			ok = false;
+			break;
+		}
+	}
+	bfree(plan);
+
+	if (!ok) {
+		bfree(params);
+		bfree(data);
 		return false;
 	}
 
-	if (!obs_pipewire_version_at_least(&obs_pw->server_version, 0, 3, 33))
-		goto build_shm;
-
-	for (size_t i = 0; i < obs_pw_stream->format_info.num; i++) {
-		if (obs_pw_stream->format_info.array[i].modifiers.num == 0) {
-			continue;
-		}
-		params[params_count++] = build_format(obs_pw_stream, pod_builder,
-						      obs_pw_stream->format_info.array[i].spa_format,
-						      obs_pw_stream->format_info.array[i].modifiers.array,
-						      obs_pw_stream->format_info.array[i].modifiers.num);
-	}
-
-build_shm:
-	for (size_t i = 0; i < obs_pw_stream->format_info.num; i++) {
-		params[params_count++] = build_format(obs_pw_stream, pod_builder,
-						      obs_pw_stream->format_info.array[i].spa_format, NULL, 0);
-	}
+	*buffer = data;
 	*param_list = params;
 	*n_params = params_count;
 	return true;
@@ -510,15 +519,14 @@ static void renegotiate_format(void *data, uint64_t expirations)
 	obs_pipewire_stream *obs_pw_stream = (obs_pipewire_stream *)data;
 	obs_pipewire *obs_pw = obs_pw_stream->obs_pw;
 	const struct spa_pod **params = NULL;
+	uint8_t *params_buffer = NULL;
 
 	blog(LOG_INFO, "[pipewire] Renegotiating stream");
 
 	pw_thread_loop_lock(obs_pw->thread_loop);
 
-	uint8_t params_buffer[4096];
-	struct spa_pod_builder pod_builder = SPA_POD_BUILDER_INIT(params_buffer, sizeof(params_buffer));
 	uint32_t n_params;
-	if (!build_format_params(obs_pw_stream, &pod_builder, &params, &n_params)) {
+	if (!build_format_params(obs_pw_stream, &params_buffer, &params, &n_params)) {
 		teardown_pipewire(obs_pw);
 		pw_thread_loop_unlock(obs_pw->thread_loop);
 		return;
@@ -527,6 +535,7 @@ static void renegotiate_format(void *data, uint64_t expirations)
 	pw_stream_update_params(obs_pw_stream->stream, params, n_params);
 	pw_thread_loop_unlock(obs_pw->thread_loop);
 	bfree(params);
+	bfree(params_buffer);
 }
 
 /* ------------------------------------------------- */
@@ -1408,11 +1417,10 @@ void obs_pipewire_destroy(obs_pipewire *obs_pw)
 obs_pipewire_stream *obs_pipewire_connect_stream(obs_pipewire *obs_pw, obs_source_t *source, uint32_t pipewire_node,
 						 const struct obs_pipewire_connect_stream_info *connect_info)
 {
-	struct spa_pod_builder pod_builder;
 	const struct spa_pod **params = NULL;
 	obs_pipewire_stream *obs_pw_stream;
+	uint8_t *params_buffer = NULL;
 	uint32_t n_params;
-	uint8_t params_buffer[4096];
 
 	assert(connect_info != NULL);
 
@@ -1445,11 +1453,9 @@ obs_pipewire_stream *obs_pipewire_connect_stream(obs_pipewire *obs_pw, obs_sourc
 	blog(LOG_INFO, "[pipewire] Created stream %p", (void *)obs_pw_stream->stream);
 
 	/* Stream parameters */
-	pod_builder = SPA_POD_BUILDER_INIT(params_buffer, sizeof(params_buffer));
-
 	obs_get_video_info(&obs_pw_stream->video_info);
 
-	if (!build_format_params(obs_pw_stream, &pod_builder, &params, &n_params)) {
+	if (!build_format_params(obs_pw_stream, &params_buffer, &params, &n_params)) {
 		pw_thread_loop_unlock(obs_pw->thread_loop);
 		bfree(obs_pw_stream);
 		return NULL;
@@ -1466,6 +1472,7 @@ obs_pipewire_stream *obs_pipewire_connect_stream(obs_pipewire *obs_pw, obs_sourc
 
 	pw_thread_loop_unlock(obs_pw->thread_loop);
 	bfree(params);
+	bfree(params_buffer);
 
 	g_ptr_array_add(obs_pw->streams, obs_pw_stream);
 

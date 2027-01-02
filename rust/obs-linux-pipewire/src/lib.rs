@@ -6,10 +6,11 @@
 //! try again. [`audio_layout`] finds the samples of an audio buffer for the
 //! capture and the output, [`audio_clock`] times the chunks the capture
 //! hands to libobs, and [`audio_settings`] lists the devices a user can pick
-//! and clamps the settings. [`format_params`] chooses the formats a video stream offers, [`video_view`] sizes, turns and flips a video
-//! stream as it is drawn and reads the server version, and [`cursor`] reads the
-//! cursor a server sends with a frame. None of them calls
-//! PipeWire. The C calls [`ffi`].
+//! and clamps the settings. [`format_params`] chooses the formats a video
+//! stream offers, [`video_view`] sizes, turns and flips a video stream as it
+//! is drawn and reads the server version, and [`cursor`] reads the cursor a
+//! server sends with a frame. None of them calls PipeWire. The C calls
+//! [`ffi`].
 
 #![deny(unsafe_code)]
 

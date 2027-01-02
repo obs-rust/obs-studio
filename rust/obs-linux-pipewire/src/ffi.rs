@@ -9,6 +9,7 @@ use crate::audio_format::{self, Buffers};
 use crate::audio_layout::{self, Capture, Layout};
 use crate::audio_settings::{self, Node, Nodes};
 use crate::cursor::{self, Cursor};
+use crate::format_params::{self, Param, Ranges, Request};
 use crate::frame_layout::{self, Block, Frame, MAX_PLANES, Plane};
 use crate::frame_pacing::{FRAME_NONE, FramePacer};
 use crate::modifiers;
@@ -653,4 +654,58 @@ pub unsafe extern "C" fn obs_pipewire_modifiers_remove(
     };
     // SAFETY: this function's own contract.
     modifiers::remove(list, modifier, unsafe { &*server_version })
+}
+
+/// `struct obs_pipewire_format_ranges obs_pipewire_format_ranges(const
+/// struct obs_pipewire_format_request *request)`.
+///
+/// # Safety
+///
+/// `request` is valid for a read.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn obs_pipewire_format_ranges(request: *const Request) -> Ranges {
+    // SAFETY: this function's own contract.
+    format_params::ranges(unsafe { &*request })
+}
+
+/// `uint32_t obs_pipewire_format_params(const size_t *modifier_counts,
+/// uint32_t n_formats, const struct obs_pipewire_version *server, struct
+/// obs_pipewire_format_param *params, size_t *size)`.
+///
+/// # Safety
+///
+/// `modifier_counts` is `n_formats` values valid for reads (or `n_formats`
+/// is 0), `server` and `size` valid for a read and a write, and `params`
+/// valid for `2 * n_formats` writes; none overlaps another.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn obs_pipewire_format_params(
+    modifier_counts: *const usize,
+    n_formats: u32,
+    server: *const Version,
+    params: *mut Param,
+    size: *mut usize,
+) -> u32 {
+    let counts: &[usize] = if modifier_counts.is_null() || n_formats == 0 {
+        &[]
+    } else {
+        // SAFETY: this function's own contract.
+        unsafe { core::slice::from_raw_parts(modifier_counts, n_formats as usize) }
+    };
+    // SAFETY: this function's own contract.
+    let list = format_params::params(counts, unsafe { &*server });
+    let mut bytes = 0usize;
+    for (i, param) in list.iter().enumerate() {
+        let modifiers = if param.modifiers {
+            counts[param.format as usize]
+        } else {
+            0
+        };
+        bytes = bytes.saturating_add(format_params::pod_size(modifiers));
+        // SAFETY: there are at most 2 * n_formats params, which `params`
+        // has room for.
+        unsafe { params.add(i).write(*param) };
+    }
+    // SAFETY: this function's own contract.
+    unsafe { size.write(bytes) };
+    u32::try_from(list.len()).unwrap_or(u32::MAX)
 }

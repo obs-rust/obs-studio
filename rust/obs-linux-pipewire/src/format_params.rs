@@ -73,8 +73,28 @@ pub const MAX_FRAMERATE: Fraction = Fraction { num: 360, denom: 1 };
 /// [`MAX_FRAMERATE`] and 1x1 to [`MAX_SIZE`], preferring OBS's own.
 #[must_use]
 pub fn ranges(request: &Request) -> Ranges {
-    let _ = request;
-    todo!()
+    let size = if request.resolution_set {
+        [request.resolution; 3]
+    } else {
+        [
+            request.video_output,
+            Rectangle {
+                width: 1,
+                height: 1,
+            },
+            MAX_SIZE,
+        ]
+    };
+    let framerate = if request.framerate_set {
+        [request.framerate; 3]
+    } else {
+        [
+            request.video_fps,
+            Fraction { num: 0, denom: 1 },
+            MAX_FRAMERATE,
+        ]
+    };
+    Ranges { size, framerate }
 }
 
 /// The params a stream offers for formats with `modifier_counts[i]`
@@ -82,8 +102,25 @@ pub fn ranges(request: &Request) -> Ranges {
 /// the server is 0.3.33 or newer; then every format without modifiers.
 #[must_use]
 pub fn params(modifier_counts: &[usize], server: &Version) -> Vec<Param> {
-    let _ = (modifier_counts, server, version_at_least);
-    todo!()
+    let index = |i: usize| u32::try_from(i).unwrap_or(u32::MAX);
+    let mut out = Vec::with_capacity(2 * modifier_counts.len());
+    if version_at_least(server, 0, 3, 33) {
+        out.extend(
+            modifier_counts
+                .iter()
+                .enumerate()
+                .filter(|&(_, &n)| n > 0)
+                .map(|(i, _)| Param {
+                    format: index(i),
+                    modifiers: true,
+                }),
+        );
+    }
+    out.extend((0..modifier_counts.len()).map(|i| Param {
+        format: index(i),
+        modifiers: false,
+    }));
+    out
 }
 
 /// The bytes the pod of a format param with `modifiers` modifiers takes:
@@ -92,6 +129,22 @@ pub fn params(modifier_counts: &[usize], server: &Version) -> Vec<Param> {
 /// preferred one and then all of them.
 #[must_use]
 pub fn pod_size(modifiers: usize) -> usize {
-    let _ = modifiers;
-    todo!()
+    if modifiers == 0 {
+        return POD_SIZE;
+    }
+    POD_SIZE
+        .saturating_add(MODIFIER_PROP_SIZE)
+        .saturating_add(modifiers.saturating_add(1).saturating_mul(LONG_SIZE))
 }
+
+/// A format param without modifiers: an object of 16 bytes (its header and
+/// type and id), three id props of 24 (key and flags, header, value and
+/// padding) and the size and framerate range choices of 56 each.
+const POD_SIZE: usize = 16 + 3 * 24 + 2 * 56;
+
+/// The modifier prop's key and flags, and its choice's header, type and
+/// flags and child header.
+const MODIFIER_PROP_SIZE: usize = 8 + 24;
+
+/// Each modifier in the choice.
+const LONG_SIZE: usize = 8;

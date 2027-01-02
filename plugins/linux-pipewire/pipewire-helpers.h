@@ -291,6 +291,57 @@ bool obs_pipewire_drm_format_available(uint32_t drm_format, const uint32_t *drm_
 size_t obs_pipewire_modifiers_remove(uint64_t *modifiers, size_t n_modifiers, uint64_t modifier,
 				     const struct obs_pipewire_version *server_version);
 
+/* struct spa_fraction and struct spa_rectangle. */
+struct obs_pipewire_fraction {
+	uint32_t num;
+	uint32_t denom;
+};
+
+struct obs_pipewire_rectangle {
+	uint32_t width;
+	uint32_t height;
+};
+
+/* What a video stream asks for: the framerate and the resolution it was
+ * connected with, when it was, and the frame rate and output size of OBS's
+ * video (struct obs_video_info). */
+struct obs_pipewire_format_request {
+	bool framerate_set;
+	struct obs_pipewire_fraction framerate;
+	bool resolution_set;
+	struct obs_pipewire_rectangle resolution;
+	struct obs_pipewire_fraction video_fps;
+	struct obs_pipewire_rectangle video_output;
+};
+
+/* The ranges each format param offers: the preferred value, the least and
+ * the most. */
+struct obs_pipewire_format_ranges {
+	struct obs_pipewire_rectangle size[3];
+	struct obs_pipewire_fraction framerate[3];
+};
+
+/* The ranges of a stream's format params: exactly the framerate and the
+ * resolution asked for, otherwise 0 to 360 fps and 1x1 to 8192x4320,
+ * preferring OBS's own. */
+struct obs_pipewire_format_ranges obs_pipewire_format_ranges(const struct obs_pipewire_format_request *request);
+
+/* One format param: the format at index `format` of the stream's list, with
+ * its DMA-BUF modifiers or without any (shared memory). */
+struct obs_pipewire_format_param {
+	uint32_t format;
+	bool modifiers;
+};
+
+/* The params a stream offers for `n_formats` formats with
+ * `modifier_counts[i]` modifiers each, written to `params` (room for
+ * 2 * n_formats): first each format that has modifiers, with them, when the
+ * server is 0.3.33 or newer, then every format without. Returns how many,
+ * and sets `size` to the bytes PipeWire's pod builder writes for them. */
+uint32_t obs_pipewire_format_params(const size_t *modifier_counts, uint32_t n_formats,
+				    const struct obs_pipewire_version *server, struct obs_pipewire_format_param *params,
+				    size_t *size);
+
 #ifdef __cplusplus
 }
 #endif

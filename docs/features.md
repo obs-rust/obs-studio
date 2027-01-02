@@ -362,6 +362,12 @@ not get a line.
   the modifier that had just failed, and a format the GPU has no
   modifiers for no longer crashes the capture. *Linux*, pending merge. Issue
   [#7694](https://github.com/obs-rust/obs-studio/issues/7694).
+- **PipeWire screen capture offers every format however many DMA-BUF
+  modifiers the GPU lists.** The formats a stream offers are built into a
+  buffer of their size instead of 4096 bytes, which ran out at 31 modifiers
+  for each of six formats and left the stream with no formats it could use,
+  not even shared memory. *Linux*, pending merge. Issue
+  [#7694](https://github.com/obs-rust/obs-studio/issues/7694).
 - **reject duplicate inputs after scaler reentry.** One disconnect removes a video input even when scaler creation reenters registration. *All*, 2026-10-20. Issue [#1529](https://github.com/obs-rust/obs-studio/issues/1529), PR [#1534](https://github.com/obs-rust/obs-studio/pull/1534).
 - A Video Capture Device (V4L2) saved by its stable `/dev/v4l/by-id/...` link lets the camera go when it is unplugged and captures it again when it comes back, also under another `/dev/videoN` or when it was away at startup; the setting keeps the link. *Linux*. Issue [#8369](https://github.com/obs-rust/obs-studio/issues/8369).
 - Virtual camera output resumes at the correct byte after a short device write. *Linux*.
