@@ -1,7 +1,7 @@
 //! The C ABI of `plugins/linux-pipewire` in the hybrid build:
 //! `pipewire-helpers.h`, `frame-pacing.h` and `reconnect-policy.h`.
 
-use core::ffi::{CStr, c_char, c_long};
+use core::ffi::{CStr, c_char, c_int, c_long};
 use core::ptr;
 
 use crate::audio_clock::{self, Clock};
@@ -11,6 +11,7 @@ use crate::audio_settings::{self, Node, Nodes};
 use crate::frame_layout::{self, Block, Frame, MAX_PLANES, Plane};
 use crate::frame_pacing::{FRAME_NONE, FramePacer};
 use crate::reconnect::{self, Step, StreamState};
+use crate::video_view::{self, Rotation, Version, View};
 
 /// `bool obs_pipewire_frame_layout(const struct obs_pipewire_frame *frame,
 /// const struct obs_pipewire_block *blocks, uint32_t n_blocks,
@@ -456,4 +457,110 @@ pub extern "C" fn obs_pipewire_reconnect_check_stream(
     showing: bool,
 ) -> StreamState {
     reconnect::check_stream(streamed, showing)
+}
+
+/// `bool obs_pipewire_video_has_crop(const struct obs_pipewire_video_view
+/// *view)`.
+///
+/// # Safety
+///
+/// `view` is valid for a read.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn obs_pipewire_video_has_crop(view: *const View) -> bool {
+    // SAFETY: this function's own contract.
+    video_view::has_crop(unsafe { &*view })
+}
+
+/// `uint32_t obs_pipewire_video_width(const struct obs_pipewire_video_view
+/// *view)`.
+///
+/// # Safety
+///
+/// As [`obs_pipewire_video_has_crop`].
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn obs_pipewire_video_width(view: *const View) -> u32 {
+    // SAFETY: this function's own contract.
+    video_view::width(unsafe { &*view })
+}
+
+/// `uint32_t obs_pipewire_video_height(const struct obs_pipewire_video_view
+/// *view)`.
+///
+/// # Safety
+///
+/// As [`obs_pipewire_video_has_crop`].
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn obs_pipewire_video_height(view: *const View) -> u32 {
+    // SAFETY: this function's own contract.
+    video_view::height(unsafe { &*view })
+}
+
+/// `uint32_t obs_pipewire_video_flip(uint32_t transform)`.
+#[unsafe(no_mangle)]
+pub extern "C" fn obs_pipewire_video_flip(transform: u32) -> u32 {
+    video_view::flip(transform)
+}
+
+/// `struct obs_pipewire_video_rotation obs_pipewire_video_rotation(const
+/// struct obs_pipewire_video_view *view)`.
+///
+/// # Safety
+///
+/// As [`obs_pipewire_video_has_crop`].
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn obs_pipewire_video_rotation(view: *const View) -> Rotation {
+    // SAFETY: this function's own contract.
+    video_view::rotation(unsafe { &*view })
+}
+
+/// `int obs_pipewire_video_colorspace(uint32_t matrix)`.
+#[unsafe(no_mangle)]
+pub extern "C" fn obs_pipewire_video_colorspace(matrix: u32) -> c_int {
+    video_view::colorspace(matrix)
+}
+
+/// `int obs_pipewire_video_range(uint32_t range)`.
+#[unsafe(no_mangle)]
+pub extern "C" fn obs_pipewire_video_range(range: u32) -> c_int {
+    video_view::range(range)
+}
+
+/// `bool obs_pipewire_version_parse(const char *text, struct
+/// obs_pipewire_version *version)`.
+///
+/// With a NULL `text` it returns false and leaves `version` as it is.
+///
+/// # Safety
+///
+/// `text` is NULL or a C string, and `version` is valid for a read and a
+/// write that nothing else does during the call.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn obs_pipewire_version_parse(
+    text: *const c_char,
+    version: *mut Version,
+) -> bool {
+    if text.is_null() {
+        return false;
+    }
+    // SAFETY: not NULL, and the caller guarantees a C string.
+    let text = unsafe { CStr::from_ptr(text) };
+    // SAFETY: this function's own contract.
+    video_view::parse_version(text.to_bytes(), unsafe { &mut *version })
+}
+
+/// `bool obs_pipewire_version_at_least(const struct obs_pipewire_version
+/// *version, int major, int minor, int micro)`.
+///
+/// # Safety
+///
+/// `version` is valid for a read.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn obs_pipewire_version_at_least(
+    version: *const Version,
+    major: c_int,
+    minor: c_int,
+    micro: c_int,
+) -> bool {
+    // SAFETY: this function's own contract.
+    video_view::version_at_least(unsafe { &*version }, major, minor, micro)
 }
