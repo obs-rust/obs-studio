@@ -1494,6 +1494,12 @@ not get a line.
   so `apt install` no longer fails over `/usr/bin/obs-nvenc-test` when
   Ubuntu's obs-studio is installed, in either order.
   *Linux*, 2026-10-24. Issue [#2296](https://github.com/obs-rust/obs-studio/issues/2296).
+- **The .deb starts on every x86-64 CPU.** The Ubuntu 26.04 package is
+  built for baseline x86-64 again, so CPUs without AVX2 (AMD FX, older
+  Intel) no longer stop at "CPU ISA level is lower than required", and a
+  release refuses a .deb whose programs need more (upstream obs-studio
+  issue 14417). *Linux*, 2027-01-02.
+  Issue [#8443](https://github.com/obs-rust/obs-studio/issues/8443).
 
 ## Fixed upstream bugs
 
