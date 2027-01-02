@@ -46,15 +46,21 @@ struct audio_monitor {
 	uint32_t delay_size;
 
 	DARRAY(float) buf;
+	/* The monitoring device id this monitor opened or will open, owned by the
+	 * monitor and protected by playback_mutex while the callback reads it
+	 * (#8045). */
+	char *device_id;
 	SRWLOCK playback_mutex;
 };
 
 /* The two halves of audio-monitoring/win32/wasapi-output.c.h are separate
  * files now, so the playback half's calls into the lifecycle half need these
- * declarations. In the hybrid the Rust shims define all three: the two
+ * declarations. In the hybrid the Rust shims define the public three: the two
  * audio_monitor_* entry points from wasapi_monitor.rs and on_audio_playback
  * from wasapi_playback.rs, and the adapter passes on_audio_playback to
- * obs_source_add/remove_audio_capture_callback(). */
+ * obs_source_add/remove_audio_capture_callback(). Only the C reference's
+ * playback half calls audio_monitor_init_wasapi_with_id(). */
 bool audio_monitor_init_wasapi(struct audio_monitor *monitor);
+bool audio_monitor_init_wasapi_with_id(struct audio_monitor *monitor, const char *id);
 void audio_monitor_free_for_reconnect(struct audio_monitor *monitor);
 void on_audio_playback(void *param, obs_source_t *source, const struct audio_data *audio_data, bool muted);

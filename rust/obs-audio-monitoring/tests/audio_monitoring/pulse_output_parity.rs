@@ -113,11 +113,40 @@ fn compare<T>(
 where
     T: PartialEq + std::fmt::Debug,
 {
+    compare_with_hook(
+        flags,
+        name,
+        device_id,
+        monitoring_device,
+        knobs,
+        None,
+        reference,
+        port,
+    )
+}
+
+/// `compare`, optionally installing a one-shot hook at the first stream
+/// connection on each side after the fixture is reset.
+#[allow(clippy::too_many_arguments)] // `compare` plus the optional connect hook
+fn compare_with_hook<T>(
+    flags: u32,
+    name: &CStr,
+    device_id: &CStr,
+    monitoring_device: &CStr,
+    knobs: &[(Knob, c_int)],
+    connect_hook: Option<unsafe extern "C" fn()>,
+    reference: impl FnOnce(*mut core::ffi::c_void) -> T,
+    port: impl FnOnce(*mut core::ffi::c_void) -> T,
+) -> T
+where
+    T: PartialEq + std::fmt::Debug,
+{
     let _serial = serial();
 
     // SAFETY: single-threaded test; the source is freed after each trace.
     unsafe {
         start_fixture(monitoring_device, knobs);
+        obs_c_oracle::pulse_wrapper::oracle_pulse_shim_set_connect_hook(connect_hook);
         let source = oracle_pulse_output_source_new(flags, name.as_ptr(), device_id.as_ptr());
         assert!(!source.is_null(), "fixture source");
         let c = reference(source);
@@ -126,6 +155,7 @@ where
         oracle_pulse_output_source_free(source);
 
         start_fixture(monitoring_device, knobs);
+        obs_c_oracle::pulse_wrapper::oracle_pulse_shim_set_connect_hook(connect_hook);
         let source = oracle_pulse_output_source_new(flags, name.as_ptr(), device_id.as_ptr());
         assert!(!source.is_null(), "fixture source");
         let r = port(source);
@@ -816,6 +846,45 @@ proptest! {
             },
         );
     }
+}
+
+#[test]
+fn device_change_during_create_retries_and_matches() {
+    unsafe extern "C" fn change_device() {
+        // SAFETY: points at a static C string that outlives the call.
+        unsafe { oracle_pulse_output_set_monitoring_device(c"new-device".as_ptr()) };
+    }
+    let created = compare_with_hook(
+        0,
+        &source_name(),
+        &default_device(),
+        &default_device(),
+        &[],
+        Some(change_device),
+        |source| {
+            // SAFETY: single-threaded test; the fixture lives for the call.
+            unsafe {
+                let monitor = oracle_audio_monitor_create(source);
+                let created = !monitor.is_null();
+                if created {
+                    oracle_audio_monitor_destroy(monitor);
+                }
+                created
+            }
+        },
+        |source| {
+            // SAFETY: single-threaded test; the fixture lives for the call.
+            unsafe {
+                let monitor = rust::audio_monitor_create(source);
+                let created = !monitor.is_null();
+                if created {
+                    rust::audio_monitor_destroy(monitor);
+                }
+                created
+            }
+        },
+    );
+    assert!(created, "the retry registers the monitor");
 }
 
 /// Runs the packets on one side and returns its libpulse calls.

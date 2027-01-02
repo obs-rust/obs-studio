@@ -110,11 +110,17 @@ pub struct Fake {
     pub playback_locked: bool,
     pub sink_locked: bool,
     pub monitors_locked: bool,
+    pub monitors_lock_depth: u32,
+    pub monitors_max_lock_depth: u32,
     pub next: u32,
     pub now: u64,
 
     // knobs
     pub monitoring_id: Option<Vec<u8>>,
+    pub monitoring_snapshots: u32,
+    pub device_current_checks: u32,
+    pub registration_checks: u32,
+    pub registration_rejections: u32,
     pub default_device: Option<Vec<u8>>,
     pub server_ok: bool,
     pub sink_ok: bool,
@@ -130,7 +136,12 @@ pub struct Fake {
     /// The monitors `reset()` noted, and whether each note held the lock.
     pub noted_resets: Vec<(M, u64, S)>,
     pub note_locked: Vec<bool>,
+    /// Runs after each duplicate, before a created monitor is registered.
+    pub during_duplicate: Option<fn(&mut Fake)>,
+    /// Runs before each playback connection opens.
+    pub during_connect: Option<fn(&mut Fake)>,
     pub openings: u64,
+    pub new_monitor_format: i32,
     pub sink_named: bool,
     pub create_resampler: bool,
     pub create_stream: bool,
@@ -161,6 +172,8 @@ pub struct Fake {
     pub sink_format_override: Option<i32>,
     pub sink_channels_override: Option<u8>,
     pub sink_result_override: Option<i32>,
+    /// Format the sink info gives on the fallback lookup.
+    pub fallback_format: Option<i32>,
 }
 
 impl Default for Fake {
@@ -189,9 +202,16 @@ impl Fake {
             playback_locked: false,
             sink_locked: false,
             monitors_locked: false,
+            monitors_lock_depth: 0,
+            monitors_max_lock_depth: 0,
             next: 1,
             now: 1_000_000_000,
             monitoring_id: Some(b"dev".to_vec()),
+            monitoring_snapshots: 0,
+            device_current_checks: 0,
+            registration_checks: 0,
+            registration_rejections: 0,
+            new_monitor_format: 0,
             default_device: Some(b"dev".to_vec()),
             server_ok: true,
             sink_ok: true,
@@ -202,6 +222,8 @@ impl Fake {
             sink_info_locked: Vec::new(),
             noted_resets: Vec::new(),
             note_locked: Vec::new(),
+            during_duplicate: None,
+            during_connect: None,
             openings: 0,
             sink_named: true,
             create_resampler: true,
@@ -230,6 +252,7 @@ impl Fake {
             sink_format_override: None,
             sink_channels_override: None,
             sink_result_override: None,
+            fallback_format: None,
         }
     }
 
@@ -286,8 +309,10 @@ impl Host for Fake {
     fn new_monitor(&mut self) -> M {
         self.step("new_monitor");
         self.openings += 1;
+        let format = self.new_monitor_format;
         self.add_monitor(Monitor {
             opening: self.openings,
+            format,
             ..Monitor::default()
         })
     }
@@ -296,6 +321,9 @@ impl Host for Fake {
         self.step("duplicate_monitor");
         if self.last_one_leaves_before_register {
             self.queue = None;
+        }
+        if let Some(during) = self.during_duplicate {
+            during(self);
         }
         let copy = self.monitors[monitor.0 as usize].clone();
         self.add_monitor(copy)
@@ -665,14 +693,22 @@ impl Host for Fake {
         self.step("get_server_info");
         if self.server_ok { 0 } else { -1 }
     }
-    fn get_sink_info(&mut self, _monitor: M, _device: Option<&[u8]>) -> i32 {
+    fn get_sink_info(&mut self, monitor: M, _device: Option<&[u8]>) -> i32 {
         self.step("get_sink_info");
         self.sink_info_locked.push(self.monitors_locked);
         if let Some(meanwhile) = self.during_sink_info.take() {
             let monitor = *self.registered.first().expect("a listed monitor");
             meanwhile(self, monitor);
         }
-        if self.sink_ok { 0 } else { -1 }
+        if !self.sink_ok {
+            return -1;
+        }
+        if self.m(monitor).fallback
+            && let Some(format) = self.fallback_format
+        {
+            self.mm(monitor).format = format;
+        }
+        0
     }
     fn find_sink(&mut self, device: Option<&[u8]>) -> Option<u32> {
         self.step("find_sink");
@@ -716,7 +752,18 @@ impl Host for Fake {
         self.step("init_mutex");
     }
     fn monitoring_device_id(&mut self) -> Option<Vec<u8>> {
-        self.monitoring_id.clone()
+        self.monitors_lock();
+        self.monitoring_snapshots += 1;
+        let id = self.monitoring_id.clone();
+        self.monitors_unlock();
+        id
+    }
+    fn device_id_is_current(&mut self, id: Option<&[u8]>) -> bool {
+        self.monitors_lock();
+        self.device_current_checks += 1;
+        let current = self.monitoring_id.as_deref() == id;
+        self.monitors_unlock();
+        current
     }
     fn source_output_flags(&mut self, source: S) -> u32 {
         self.sources.get(&source.0).map_or(0, |s| s.output_flags)
@@ -823,6 +870,9 @@ impl Host for Fake {
         _id: Option<&[u8]>,
     ) -> i32 {
         self.step("connect_playback");
+        if let Some(during) = self.during_connect {
+            during(self);
+        }
         self.connect
     }
 
@@ -903,10 +953,17 @@ impl Host for Fake {
         self.step("reset_audio_monitoring");
     }
     fn monitors_lock(&mut self) {
+        self.monitors_lock_depth += 1;
+        self.monitors_max_lock_depth = self.monitors_max_lock_depth.max(self.monitors_lock_depth);
         self.monitors_locked = true;
     }
     fn monitors_unlock(&mut self) {
-        self.monitors_locked = false;
+        assert!(
+            self.monitors_lock_depth > 0,
+            "monitors_unlock without a held lock"
+        );
+        self.monitors_lock_depth -= 1;
+        self.monitors_locked = self.monitors_lock_depth > 0;
     }
     fn monitor_count(&mut self) -> usize {
         self.registered.len()
@@ -914,8 +971,17 @@ impl Host for Fake {
     fn monitor_at(&mut self, index: usize) -> M {
         self.registered[index]
     }
-    fn register_monitor(&mut self, monitor: M) {
-        self.registered.push(monitor);
+    fn register_monitor_if_current(&mut self, monitor: M, id: Option<&[u8]>) -> bool {
+        self.monitors_lock();
+        self.registration_checks += 1;
+        let current = self.monitoring_id.as_deref() == id;
+        if current {
+            self.registered.push(monitor);
+        } else {
+            self.registration_rejections += 1;
+        }
+        self.monitors_unlock();
+        current
     }
     fn unregister_monitor(&mut self, monitor: M) {
         self.registered.retain(|m| *m != monitor);

@@ -24,7 +24,8 @@
 //! is `#[cfg(windows)]` and those hosts have no second definition to collide
 //! with.
 
-use core::ffi::{c_int, c_void};
+use std::ffi::{CStr, CString, c_char, c_int, c_void};
+use std::ptr;
 
 use crate::wasapi_monitor::{self, Host, Log, MixFormat, OutputInfo, ResampleFormat};
 use crate::wasapi_retry::Retry;
@@ -150,16 +151,20 @@ unsafe extern "C" {
     fn wasapi_monitor_init_playback_mutex(monitor: *mut c_void);
     fn wasapi_monitor_lock_playback(monitor: *mut c_void);
     fn wasapi_monitor_unlock_playback(monitor: *mut c_void);
-    fn wasapi_monitor_register(monitor: *mut c_void);
+    fn wasapi_monitor_set_device_id(monitor: *mut c_void, id: *const c_char);
+    fn wasapi_monitor_device_id(monitor: *const c_void) -> *const c_char;
+    fn wasapi_monitor_copy_device_id() -> *mut c_char;
+    fn wasapi_monitor_free_device_id(id: *mut c_char);
+    fn wasapi_monitor_device_id_is_current(id: *const c_char) -> bool;
+    fn wasapi_monitor_register_if_current(monitor: *mut c_void, id: *const c_char) -> bool;
     fn wasapi_monitor_unregister(monitor: *mut c_void);
     fn wasapi_monitor_set_device_format(monitor: *mut c_void, sample_rate: u32, channels: u32);
 
     fn wasapi_monitor_output_flags(source: *const c_void) -> u32;
-    fn wasapi_monitor_self_monitor_matches(source: *const c_void) -> bool;
+    fn wasapi_monitor_self_monitor_matches(source: *const c_void, id: *const c_char) -> bool;
     fn wasapi_monitor_add_capture_callback(monitor: *mut c_void);
     fn wasapi_monitor_remove_capture_callback(monitor: *mut c_void);
-    fn wasapi_monitor_has_device_id() -> bool;
-    fn wasapi_monitor_device_is_default() -> bool;
+    fn wasapi_monitor_device_is_default(id: *const c_char) -> bool;
     fn wasapi_monitor_log(
         monitor: *const c_void,
         kind: c_int,
@@ -170,7 +175,7 @@ unsafe extern "C" {
 
     fn wasapi_monitor_create_enumerator(host: *mut c_void) -> i32;
     fn wasapi_monitor_get_default_endpoint(host: *mut c_void) -> i32;
-    fn wasapi_monitor_get_device(host: *mut c_void) -> i32;
+    fn wasapi_monitor_get_device(host: *mut c_void, id: *const c_char) -> i32;
     fn wasapi_monitor_activate(host: *mut c_void, monitor: *mut c_void) -> i32;
     fn wasapi_monitor_get_mix_format(host: *mut c_void, monitor: *mut c_void) -> i32;
     fn wasapi_monitor_initialize_stream(host: *mut c_void, monitor: *mut c_void) -> bool;
@@ -198,6 +203,61 @@ unsafe extern "C" {
     fn wasapi_monitor_set_retry(monitor: *mut c_void, wait: u64, at: u64);
     fn wasapi_playback_set_stream_lost(monitor: *mut c_void, lost: bool);
     fn wasapi_playback_now_ns() -> u64;
+}
+
+/// The bytes of a NUL-terminated monitoring device id, copied while NULL and
+/// empty stay distinct.
+fn owned(string: *const c_char) -> Option<Vec<u8>> {
+    if string.is_null() {
+        return None;
+    }
+    // SAFETY: `string` is a NUL-terminated copy from the adapter.
+    Some(unsafe { CStr::from_ptr(string) }.to_bytes().to_vec())
+}
+
+/// Calls `f` with `id` as a C string, preserving NULL and empty.
+fn with_c_id<R>(id: Option<&[u8]>, f: impl FnOnce(*const c_char) -> R) -> R {
+    match id {
+        None => f(ptr::null()),
+        Some(id) => {
+            let id = CString::new(id).expect("monitoring device id contains NUL");
+            f(id.as_ptr())
+        }
+    }
+}
+
+/// Copies `obs->audio.monitoring_device_id` under `monitoring_mutex`.
+///
+/// # Safety
+///
+/// The monitor device id global is live; the adapter takes and releases
+/// `monitoring_mutex` itself.
+pub(crate) unsafe fn copy_monitoring_device_id() -> Option<Vec<u8>> {
+    // SAFETY: the adapter copies the id under `monitoring_mutex`; ownership
+    // of the copy passes to this call.
+    unsafe {
+        let id = wasapi_monitor_copy_device_id();
+        let out = owned(id);
+        wasapi_monitor_free_device_id(id);
+        out
+    }
+}
+
+/// Copies the monitor-owned monitoring device id without taking
+/// `monitoring_mutex` (#8045).
+///
+/// # Safety
+///
+/// `monitor` is a live monitor and its `playback_mutex` is held when the
+/// caller is the playback path, so the snapshot cannot be replaced while it
+/// is copied.
+pub(crate) unsafe fn monitor_device_id(monitor: *const c_void) -> Option<Vec<u8>> {
+    if monitor.is_null() {
+        return None;
+    }
+    // SAFETY: the adapter returns the monitor's snapshot, which is copied
+    // before the lock is released and never freed here.
+    unsafe { owned(wasapi_monitor_device_id(monitor)) }
 }
 
 /// The state of one `audio_monitor_init_wasapi()` call: the enumerator, the
@@ -293,9 +353,30 @@ impl Host for Adapter {
         unsafe { wasapi_monitor_unlock_playback(monitor) };
     }
 
-    fn register_monitor(&mut self, monitor: Self::Monitor) {
-        // SAFETY: a monitor the adapter returned.
-        unsafe { wasapi_monitor_register(monitor) };
+    fn set_device_id(&mut self, monitor: Self::Monitor, id: Option<&[u8]>) {
+        with_c_id(id, |id| {
+            // SAFETY: a monitor the adapter returned; the adapter copies `id`.
+            unsafe { wasapi_monitor_set_device_id(monitor, id) };
+        });
+    }
+
+    fn monitoring_device_id(&mut self) -> Option<Vec<u8>> {
+        // SAFETY: the adapter copies the id under `monitoring_mutex`.
+        unsafe { copy_monitoring_device_id() }
+    }
+
+    fn device_id_is_current(&mut self, id: Option<&[u8]>) -> bool {
+        with_c_id(id, |id| {
+            // SAFETY: the adapter compares the snapshot under `monitoring_mutex`.
+            unsafe { wasapi_monitor_device_id_is_current(id) }
+        })
+    }
+
+    fn register_monitor_if_current(&mut self, monitor: Self::Monitor, id: Option<&[u8]>) -> bool {
+        with_c_id(id, |id| {
+            // SAFETY: the adapter compares and pushes under `monitoring_mutex`.
+            unsafe { wasapi_monitor_register_if_current(monitor, id) }
+        })
     }
 
     fn unregister_monitor(&mut self, monitor: Self::Monitor) {
@@ -313,9 +394,11 @@ impl Host for Adapter {
         unsafe { wasapi_monitor_output_flags(source) }
     }
 
-    fn self_monitor_matches(&mut self, source: Self::Source) -> bool {
-        // SAFETY: a source the adapter handed out.
-        unsafe { wasapi_monitor_self_monitor_matches(source) }
+    fn self_monitor_matches(&mut self, source: Self::Source, id: Option<&[u8]>) -> bool {
+        with_c_id(id, |id| {
+            // SAFETY: a source the adapter handed out and the owned snapshot.
+            unsafe { wasapi_monitor_self_monitor_matches(source, id) }
+        })
     }
 
     fn add_capture_callback(&mut self, monitor: Self::Monitor) {
@@ -328,14 +411,11 @@ impl Host for Adapter {
         unsafe { wasapi_monitor_remove_capture_callback(monitor) };
     }
 
-    fn has_device_id(&mut self) -> bool {
-        // SAFETY: reads the global the adapter renames.
-        unsafe { wasapi_monitor_has_device_id() }
-    }
-
-    fn device_is_default(&mut self) -> bool {
-        // SAFETY: reads the global the adapter renames.
-        unsafe { wasapi_monitor_device_is_default() }
+    fn device_is_default(&mut self, id: Option<&[u8]>) -> bool {
+        with_c_id(id, |id| {
+            // SAFETY: compares the owned snapshot with "default".
+            unsafe { wasapi_monitor_device_is_default(id) }
+        })
     }
 
     fn log(&mut self, monitor: Self::Monitor, log: Log) {
@@ -374,9 +454,11 @@ impl Host for Adapter {
         unsafe { wasapi_monitor_get_default_endpoint(self.host) }
     }
 
-    fn get_device(&mut self) -> i32 {
-        // SAFETY: this call's own host, with its enumerator created.
-        unsafe { wasapi_monitor_get_device(self.host) }
+    fn get_device(&mut self, id: Option<&[u8]>) -> i32 {
+        with_c_id(id, |id| {
+            // SAFETY: this call's own host, with its enumerator created.
+            unsafe { wasapi_monitor_get_device(self.host, id) }
+        })
     }
 
     fn activate_client(&mut self, monitor: Self::Monitor) -> i32 {
@@ -482,6 +564,22 @@ fn with_host<R>(fallback: R, f: impl FnOnce(&mut Adapter) -> R) -> R {
         Some(mut adapter) => f(&mut adapter),
         None => fallback,
     }
+}
+
+/// `audio_monitor_init_wasapi_with_id()` over the monitor-owned snapshot,
+/// for the playback reconnect that reads it under `playback_mutex` (#8045).
+/// The snapshot is not replaced here; `playback_mutex` protects it.
+///
+/// # Safety
+///
+/// `monitor` is a monitor the adapter returned, with its source set, or null.
+pub(crate) unsafe fn init_wasapi_with_id(monitor: *mut c_void, id: Option<&[u8]>) -> bool {
+    if monitor.is_null() {
+        return false;
+    }
+    with_host(false, |adapter| {
+        wasapi_monitor::init_wasapi_with_id(adapter, monitor, id)
+    })
 }
 
 /// `audio_monitor_create()`: the monitor for `source`, owned by the caller

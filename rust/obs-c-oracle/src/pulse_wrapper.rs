@@ -149,6 +149,9 @@ unsafe extern "C" {
     /// empty and both scripts rewound.
     pub fn oracle_pulse_shim_reset();
     pub fn oracle_pulse_shim_set(knob: c_int, value: c_int);
+    /// Installs a hook that runs once at the next `pa_stream_connect_playback()`,
+    /// after its trace entry and before it returns.
+    pub fn oracle_pulse_shim_set_connect_hook(hook: Option<unsafe extern "C" fn()>);
     /// The states `pa_context_get_state()` reports, in order (clamped past
     /// the end); `count == 0` is a single `PA_CONTEXT_UNCONNECTED`.
     pub fn oracle_pulse_shim_context_states(states: *const c_int, count: usize);

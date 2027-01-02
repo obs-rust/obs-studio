@@ -99,6 +99,11 @@ struct obs_core *oracle_wasapi_obs;
 /* `monitoring_device_id` is a `char *`; the C compares it with strcmp. */
 static char default_id[] = "default";
 static char speaker_id[] = "speaker-id";
+static char new_device_id[] = "new-device";
+static char opened_device_id[128];
+static int device_change_on_get_device;
+static int device_change_on_start;
+static int device_fail_once;
 
 enum fail_step {
 	STEP_NONE = 0,
@@ -438,6 +443,18 @@ static HRESULT STDMETHODCALLTYPE enumerator_enum(IMMDeviceEnumerator *self, EDat
 	return E_NOTIMPL;
 }
 
+static void record_opened_device_id(LPCWSTR id)
+{
+	size_t i = 0;
+
+	if (!id) {
+		opened_device_id[0] = '\0';
+		return;
+	}
+	for (; i + 1 < sizeof(opened_device_id) && id[i]; i++)
+		opened_device_id[i] = (char)id[i];
+	opened_device_id[i] = '\0';
+}
 static HRESULT STDMETHODCALLTYPE enumerator_default_endpoint(IMMDeviceEnumerator *self, EDataFlow flow, ERole role,
 							     IMMDevice **out)
 {
@@ -445,6 +462,7 @@ static HRESULT STDMETHODCALLTYPE enumerator_default_endpoint(IMMDeviceEnumerator
 	UNUSED_PARAMETER(flow);
 	UNUSED_PARAMETER(role);
 	oracle_wasapi_trace("get_default_endpoint");
+	snprintf(opened_device_id, sizeof(opened_device_id), "default");
 	if (!out)
 		return E_POINTER;
 	if (fail_step == STEP_DEVICE)
@@ -456,12 +474,18 @@ static HRESULT STDMETHODCALLTYPE enumerator_default_endpoint(IMMDeviceEnumerator
 static HRESULT STDMETHODCALLTYPE enumerator_get_device(IMMDeviceEnumerator *self, LPCWSTR id, IMMDevice **out)
 {
 	UNUSED_PARAMETER(self);
-	UNUSED_PARAMETER(id);
 	oracle_wasapi_trace("get_device");
+	record_opened_device_id(id);
+	if (device_change_on_get_device) {
+		obs->audio.monitoring_device_id = new_device_id;
+		device_change_on_get_device = 0;
+	}
 	if (!out)
 		return E_POINTER;
-	if (fail_step == STEP_DEVICE)
+	if (fail_step == STEP_DEVICE || device_fail_once) {
+		device_fail_once = 0;
 		return E_FAIL;
+	}
 	*out = (IMMDevice *)&fake_device_object;
 	return S_OK;
 }
@@ -659,6 +683,10 @@ static HRESULT STDMETHODCALLTYPE client_start(IAudioClient3 *self)
 {
 	UNUSED_PARAMETER(self);
 	oracle_wasapi_trace("start");
+	if (device_change_on_start) {
+		obs->audio.monitoring_device_id = new_device_id;
+		device_change_on_start = 0;
+	}
 	return S_OK;
 }
 
@@ -990,6 +1018,10 @@ static void setup_host(void)
 	fake_monitor = NULL;
 	fake_callback = 0;
 	fail_step = STEP_NONE;
+	device_change_on_get_device = 0;
+	device_fail_once = 0;
+	device_change_on_start = 0;
+	opened_device_id[0] = '\0';
 	probe_window = 0;
 	probe_requested = 0;
 	init_vtables();
@@ -1043,6 +1075,18 @@ void oracle_wasapi_run(int scenario)
 		obs->audio.monitoring_device_id = speaker_id;
 		fail_step = STEP_DEVICE;
 		break;
+	case ORACLE_WASAPI_CREATE_RETRIES_ON_DEVICE_CHANGE:
+		obs->audio.monitoring_device_id = speaker_id;
+		device_change_on_start = 1;
+		break;
+	case ORACLE_WASAPI_RESET_RETRIES_ON_DEVICE_CHANGE:
+		obs->audio.monitoring_device_id = speaker_id;
+		break;
+	case ORACLE_WASAPI_CREATE_OPEN_FAILS_THEN_DEVICE_CHANGES:
+		obs->audio.monitoring_device_id = speaker_id;
+		device_fail_once = 1;
+		device_change_on_get_device = 1;
+		break;
 	default:
 		obs->audio.monitoring_device_id = default_id;
 		break;
@@ -1053,6 +1097,11 @@ void oracle_wasapi_run(int scenario)
 
 	if (fake_monitor) {
 		if (scenario == ORACLE_WASAPI_CREATE_AND_DESTROY) {
+			oracle_wasapi_monitor_reset(fake_monitor);
+			record();
+		} else if (scenario == ORACLE_WASAPI_RESET_RETRIES_ON_DEVICE_CHANGE) {
+			trace_len = 0;
+			device_change_on_start = 1;
 			oracle_wasapi_monitor_reset(fake_monitor);
 			record();
 		}
@@ -1124,6 +1173,7 @@ void oracle_wasapi_probe_run(int scenario)
 		monitor.render->lpVtbl->Release(monitor.render);
 	if (monitor.client)
 		monitor.client->lpVtbl->Release(monitor.client);
+	bfree(monitor.device_id);
 
 	teardown_host();
 }
@@ -1238,8 +1288,9 @@ void oracle_wasapi_playback_run(int scenario)
 	monitor.resampler = (audio_resampler_t *)fake_resampler;
 	monitor.sample_rate = 48000;
 	monitor.channels = PLAYBACK_CHANNELS;
+	/* The playback half reads the monitor-owned snapshot, not the global. */
+	monitor.device_id = default_id;
 	InitializeSRWLock(&monitor.playback_mutex);
-
 	switch (scenario) {
 	case ORACLE_WASAPI_PLAYBACK_VOLUME:
 		playback_user_volume = 0.5f;
@@ -1420,4 +1471,9 @@ int64_t oracle_wasapi_retry_wait(void)
 int64_t oracle_wasapi_retry_at(void)
 {
 	return field_retry_at;
+}
+
+const char *oracle_wasapi_opened_device_id(void)
+{
+	return opened_device_id;
 }

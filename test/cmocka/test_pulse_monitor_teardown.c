@@ -845,6 +845,30 @@ static void answer_hung_lookup_found(void)
 	pthread_mutex_unlock(&mainloop_mutex);
 }
 
+/* #8045: the start hangs in the server's sink lookup while the monitoring
+ * device changes. The answer is for the old sink, so that attempt is stale
+ * and must be discarded: the source plays on the new device, without using
+ * the replaced device id and without a stray stream left behind. */
+static void a_start_hung_in_the_server_plays_on_the_new_device(void **state)
+{
+	UNUSED_PARAMETER(state);
+	hang_next_lookup = true;
+	pthread_t starter;
+	assert_int_equal(pthread_create(&starter, NULL, start_monitoring, source), 0);
+	if (!wait_until(&lookup_hangs)) {
+		pthread_join(starter, NULL);
+		fail_msg("the new monitor did not look for its sink");
+	}
+
+	assert_true(obs_set_audio_monitoring_device("Sink B", SINK_B));
+	answer_hung_lookup_found();
+	pthread_join(starter, NULL);
+
+	wait_for_stream_on(SINK_B);
+	assert_int_equal(os_atomic_load_long(&streams_created), 2);
+	assert_int_equal(live_streams(), 1);
+}
+
 /* A listed monitor loses its sink, and the event queue opens it again. The
  * server does not answer that reopen's lookup. `other`, if any, monitors too,
  * listed after it. */
@@ -1306,6 +1330,8 @@ int main(void)
 						close_source),
 		cmocka_unit_test_setup_teardown(a_hung_lookup_blocks_no_other_monitor, open_source, close_source),
 		cmocka_unit_test_setup_teardown(a_monitor_reset_during_its_lookup_stays, open_source, close_source),
+		cmocka_unit_test_setup_teardown(a_start_hung_in_the_server_plays_on_the_new_device, open_source,
+						close_source),
 		cmocka_unit_test_setup_teardown(a_hung_reopen_blocks_no_other_monitor, open_source, close_source),
 		cmocka_unit_test_setup_teardown(a_monitor_stopped_during_its_reopen_stays_stopped, open_source,
 						close_source),

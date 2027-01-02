@@ -266,7 +266,9 @@ void coreaudio_buffer_audio(void *data, AudioQueueRef aq, AudioQueueBufferRef bu
 
 extern bool devices_match(const char *id1, const char *id2);
 
-static bool audio_monitor_init(struct audio_monitor *monitor, obs_source_t *source)
+#define COREAUDIO_MONITOR_CREATE_ATTEMPTS 8
+
+static bool audio_monitor_init_with_id(struct audio_monitor *monitor, obs_source_t *source, const char *uid)
 {
 	struct coreaudio_out_output_info info = coreaudio_out_output_info();
 	uint32_t channels = get_audio_channels((enum speaker_layout)info.speakers);
@@ -290,8 +292,7 @@ static bool audio_monitor_init(struct audio_monitor *monitor, obs_source_t *sour
 
 	coreaudio_out_init_mutex_value(monitor);
 
-	const char *uid = coreaudio_out_device_id();
-	if (!coreaudio_out_has_device_id()) {
+	if (!coreaudio_out_has_device_id(uid)) {
 		return false;
 	}
 
@@ -368,9 +369,9 @@ static bool audio_monitor_init(struct audio_monitor *monitor, obs_source_t *sour
 	return true;
 }
 
-static void audio_monitor_free(struct audio_monitor *monitor)
+static void audio_monitor_free_inner(struct audio_monitor *monitor, bool remove_callbacks)
 {
-	if (coreaudio_out_has_source(monitor)) {
+	if (remove_callbacks && coreaudio_out_has_source(monitor)) {
 		coreaudio_out_remove_callbacks(monitor);
 	}
 	if (coreaudio_out_use_hal(monitor)) {
@@ -403,6 +404,11 @@ static void audio_monitor_free(struct audio_monitor *monitor)
 	coreaudio_out_destroy_mutex(monitor);
 }
 
+static void audio_monitor_free(struct audio_monitor *monitor)
+{
+	audio_monitor_free_inner(monitor, true);
+}
+
 static void audio_monitor_init_final(struct audio_monitor *monitor)
 {
 	if (coreaudio_out_ignored(monitor))
@@ -413,31 +419,63 @@ static void audio_monitor_init_final(struct audio_monitor *monitor)
 
 struct audio_monitor *audio_monitor_create(obs_source_t *source)
 {
-	struct audio_monitor *monitor = coreaudio_out_new_monitor();
+	for (size_t attempt = 0; attempt < COREAUDIO_MONITOR_CREATE_ATTEMPTS; ++attempt) {
+		struct audio_monitor *monitor = coreaudio_out_new_monitor();
+		char *uid = coreaudio_out_copy_device_id();
 
-	if (!audio_monitor_init(monitor, source)) {
-		audio_monitor_free(monitor);
-		coreaudio_out_release_monitor(monitor);
-		return NULL;
+		if (!audio_monitor_init_with_id(monitor, source, uid)) {
+			bool changed = !coreaudio_out_device_id_is_current(uid);
+			coreaudio_out_free_device_id(uid);
+			audio_monitor_free(monitor);
+			coreaudio_out_release_monitor(monitor);
+			if (changed)
+				continue;
+			return NULL;
+		}
+
+		bool registered = coreaudio_out_register_monitor_if_current(monitor, uid);
+		coreaudio_out_free_device_id(uid);
+		if (!registered) {
+			audio_monitor_free_inner(monitor, false);
+			coreaudio_out_release_monitor(monitor);
+			continue;
+		}
+
+		audio_monitor_init_final(monitor);
+		return monitor;
 	}
-
-	coreaudio_out_register_monitor(monitor);
-
-	audio_monitor_init_final(monitor);
-	return monitor;
+	return NULL;
 }
 
 void audio_monitor_reset(struct audio_monitor *monitor)
 {
-	bool ok;
-
 	obs_source_t *source = coreaudio_out_source(monitor);
 	audio_monitor_free(monitor);
-	coreaudio_out_zero_monitor(monitor);
 
-	ok = audio_monitor_init(monitor, source);
-	if (ok)
+	for (size_t attempt = 0; attempt < COREAUDIO_MONITOR_CREATE_ATTEMPTS; ++attempt) {
+		coreaudio_out_zero_monitor(monitor);
+		char *uid = coreaudio_out_copy_device_id();
+		bool ok = audio_monitor_init_with_id(monitor, source, uid);
+		bool changed = !coreaudio_out_device_id_is_current(uid);
+		coreaudio_out_free_device_id(uid);
+
+		if (!ok) {
+			if (changed) {
+				audio_monitor_free_inner(monitor, false);
+				continue;
+			}
+			return;
+		}
+		if (changed) {
+			audio_monitor_free_inner(monitor, false);
+			continue;
+		}
 		audio_monitor_init_final(monitor);
+		return;
+	}
+	coreaudio_out_zero_monitor(monitor);
+	coreaudio_out_set_source(monitor, source);
+	coreaudio_out_init_mutex_value(monitor);
 }
 
 /* audio_monitor_reset() finished each reset already. */
@@ -453,3 +491,6 @@ void audio_monitor_destroy(struct audio_monitor *monitor)
 		coreaudio_out_release_monitor(monitor);
 	}
 }
+
+/* File-local macros: keep them out of the next source of a unity build. */
+#undef COREAUDIO_MONITOR_CREATE_ATTEMPTS

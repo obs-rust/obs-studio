@@ -130,11 +130,13 @@ void on_audio_playback(void *param, obs_source_t *source, const struct audio_dat
 		goto unlock;
 	}
 
-	if (!wasapi_playback_has_client(monitor)) {
+	while (!wasapi_playback_has_client(monitor)) {
+		if (wasapi_playback_is_ignored(monitor))
+			goto unlock;
 		if (too_early(monitor)) {
 			goto unlock;
 		}
-		if (!audio_monitor_init_wasapi(monitor)) {
+		if (!audio_monitor_init_wasapi_with_id(monitor, monitor->device_id)) {
 			wasapi_playback_set_stream_lost(monitor, true);
 			wait_longer(monitor);
 			goto free_for_reconnect;

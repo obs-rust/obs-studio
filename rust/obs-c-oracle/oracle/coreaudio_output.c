@@ -385,6 +385,24 @@ struct __oracle_cfstring {
 	char text[128];
 };
 
+#define ORACLE_CA_DEVICE_CHANGES_MAX 16
+static char *pending_device_ids[ORACLE_CA_DEVICE_CHANGES_MAX];
+static size_t pending_device_id_count;
+static size_t pending_device_id_next;
+
+static void queue_device_change(char *id)
+{
+	if (pending_device_id_count >= ORACLE_CA_DEVICE_CHANGES_MAX)
+		abort();
+	pending_device_ids[pending_device_id_count++] = id;
+}
+
+static void maybe_change_device_id(void)
+{
+	if (pending_device_id_next < pending_device_id_count)
+		fake_obs->audio.monitoring_device_id = pending_device_ids[pending_device_id_next++];
+}
+
 CFStringRef oracle_coreaudio_out_cfstring_create_with_bytes(const void *alloc, const UInt8 *bytes, CFIndex num_bytes,
 							    CFStringEncoding encoding,
 							    Boolean is_external_representation)
@@ -395,6 +413,7 @@ CFStringRef oracle_coreaudio_out_cfstring_create_with_bytes(const void *alloc, c
 	UNUSED_PARAMETER(encoding);
 	UNUSED_PARAMETER(is_external_representation);
 	trace_event("cfstring_create");
+	maybe_change_device_id();
 	if (!cfstring_ok)
 		return NULL;
 	cf = calloc(1, sizeof(*cf));
@@ -683,7 +702,9 @@ static void setup_world(void)
 	oracle_coreaudio_out_obs = fake_obs;
 	fake_obs->audio.audio = (audio_t *)fake_obs;
 	fake_obs->audio.monitoring_device_id = (char *)"default";
-	pthread_mutex_init(&fake_obs->audio.monitoring_mutex, NULL);
+	pthread_mutex_init_recursive(&fake_obs->audio.monitoring_mutex);
+	pending_device_id_count = 0;
+	pending_device_id_next = 0;
 
 	fake_source = calloc(1, sizeof(*fake_source));
 	fake_source->user_volume = 1.0f;
@@ -922,6 +943,33 @@ void oracle_coreaudio_out_run(int scenario)
 		capture_state(monitor);
 		oracle_coreaudio_out_audio_monitor_destroy(monitor);
 		break;
+
+	case ORACLE_COREAUDIO_OUT_CREATE_RETRIES_ON_DEVICE_CHANGE:
+		fake_obs->audio.monitoring_device_id = (char *)"dev-1";
+		queue_device_change((char *)"dev-2");
+		monitor = oracle_coreaudio_out_audio_monitor_create(fake_source);
+		created_flag = monitor != NULL;
+		capture_state(monitor);
+		oracle_coreaudio_out_audio_monitor_destroy(monitor);
+		break;
+
+	case ORACLE_COREAUDIO_OUT_RESET_EXHAUSTS_ON_DEVICE_CHANGE: {
+		static char reset_device_ids[ORACLE_CA_DEVICE_CHANGES_MAX][16];
+
+		fake_obs->audio.monitoring_device_id = (char *)"dev-1";
+		translate_status = -1;
+		stream_status = -1;
+		monitor = oracle_coreaudio_out_audio_monitor_create(fake_source);
+		created_flag = monitor != NULL;
+		for (int i = 0; i < ORACLE_CA_DEVICE_CHANGES_MAX; ++i) {
+			snprintf(reset_device_ids[i], sizeof(reset_device_ids[i]), "dev-%d", i + 2);
+			queue_device_change(reset_device_ids[i]);
+		}
+		oracle_coreaudio_out_audio_monitor_reset(monitor);
+		capture_state(monitor);
+		oracle_coreaudio_out_audio_monitor_destroy(monitor);
+		break;
+	}
 
 	default:
 		abort();

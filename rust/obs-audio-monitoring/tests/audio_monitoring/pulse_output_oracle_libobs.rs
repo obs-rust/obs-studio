@@ -12,12 +12,14 @@ use obs_media_io::ffi::audio_io::{audio_output_info, resample_info};
 
 unsafe extern "C" {
     fn oracle_pulse_output_blog(level: c_int, format: *const c_char, ...);
-    fn pulse_out_monitoring_device_id() -> *const c_char;
+    fn pulse_out_copy_monitoring_device_id() -> *mut c_char;
+    fn pulse_out_free_string(string: *mut c_char);
+    fn pulse_out_device_id_is_current(id: *const c_char) -> bool;
     fn pulse_out_monitors_lock();
     fn pulse_out_monitors_unlock();
     fn pulse_out_monitor_count() -> usize;
     fn pulse_out_monitor_at(index: usize) -> *mut c_void;
-    fn pulse_out_register_monitor(monitor: *mut c_void);
+    fn pulse_out_register_monitor_if_current(monitor: *mut c_void, id: *const c_char) -> bool;
     fn pulse_out_unregister_monitor(monitor: *mut c_void);
     fn pulse_out_source_output_flags(source: *const c_void) -> u32;
     fn pulse_out_activate_refs(source: *mut c_void) -> c_long;
@@ -82,9 +84,17 @@ unsafe impl Libobs for Oracle {
     const BLOG: unsafe extern "C" fn(level: c_int, format: *const c_char, ...) =
         oracle_pulse_output_blog;
 
-    fn monitoring_device_id() -> *const c_char {
+    fn copy_monitoring_device_id() -> *mut c_char {
         // SAFETY: see the impl.
-        unsafe { pulse_out_monitoring_device_id() }
+        unsafe { pulse_out_copy_monitoring_device_id() }
+    }
+    fn free_monitoring_device_id(id: *mut c_char) {
+        // SAFETY: see the impl.
+        unsafe { pulse_out_free_string(id) }
+    }
+    fn device_id_is_current(id: *const c_char) -> bool {
+        // SAFETY: see the impl.
+        unsafe { pulse_out_device_id_is_current(id) }
     }
     fn audio_output_info() -> *const audio_output_info {
         // SAFETY: see the impl.
@@ -110,9 +120,9 @@ unsafe impl Libobs for Oracle {
         // SAFETY: see the impl.
         unsafe { pulse_out_monitor_at(index) }
     }
-    fn register_monitor(monitor: *mut c_void) {
+    fn register_monitor_if_current(monitor: *mut c_void, id: *const c_char) -> bool {
         // SAFETY: see the impl.
-        unsafe { pulse_out_register_monitor(monitor) }
+        unsafe { pulse_out_register_monitor_if_current(monitor, id) }
     }
     fn unregister_monitor(monitor: *mut c_void) {
         // SAFETY: see the impl.

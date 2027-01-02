@@ -21,6 +21,9 @@ _Static_assert(PULSEAUDIO_MONITOR_DO_NOT_SELF_MONITOR == OBS_SOURCE_DO_NOT_SELF_
  * failure queues one pass, which opens the failed streams again; a server that
  * refuses them is asked at most once per interval. */
 #define STREAM_LOST_RETRY_NS 1000000000ULL
+/* Attempts allowed when the monitoring device changes while a monitor is
+ * being created (obs-rust/obs-studio#8045). */
+#define PULSEAUDIO_MONITOR_CREATE_ATTEMPTS 8
 
 static void sink_events_start(void);
 static void on_stream_lost(void);
@@ -228,13 +231,12 @@ static void pulseaudio_stop_playback(struct audio_monitor *monitor)
 	pulse_out_clear_counts(monitor);
 }
 
-static bool audio_monitor_init(struct audio_monitor *monitor, obs_source_t *source)
+static bool audio_monitor_init_with_id(struct audio_monitor *monitor, obs_source_t *source, const char *id)
 {
 	pulse_out_init_mutex(monitor);
 
 	pulse_out_set_source(monitor, source);
 
-	const char *id = pulse_out_monitoring_device_id();
 	if (!pulse_out_has_device(id))
 		return false;
 
@@ -315,6 +317,14 @@ static bool audio_monitor_init(struct audio_monitor *monitor, obs_source_t *sour
 	sink_events_start();
 	pulse_out_log_started(pulse_out_device(monitor), pulse_out_fallback(monitor));
 	return true;
+}
+
+static bool audio_monitor_init(struct audio_monitor *monitor, obs_source_t *source)
+{
+	char *id = pulse_out_copy_monitoring_device_id();
+	bool ok = audio_monitor_init_with_id(monitor, source, id);
+	pulse_out_free_string(id);
+	return ok;
 }
 
 static void handle_sink_event(void *param)
@@ -613,43 +623,58 @@ static void reopen_if_sink_changed(struct audio_monitor *monitor, long opening, 
 
 struct audio_monitor *audio_monitor_create(obs_source_t *source)
 {
-	struct audio_monitor *monitor = pulse_out_zero_monitor();
-	struct audio_monitor *out;
-	char *device = NULL;
-	uint32_t opened_for = PA_INVALID_INDEX;
-	long opening;
+	for (int attempt = 0; attempt < PULSEAUDIO_MONITOR_CREATE_ATTEMPTS; attempt++) {
+		struct audio_monitor *monitor = pulse_out_zero_monitor();
+		struct audio_monitor *out;
+		char *id = pulse_out_copy_monitoring_device_id();
 
-	if (!audio_monitor_init(monitor, source))
-		goto fail;
-
-	out = pulse_out_duplicate_monitor(monitor);
-	pulse_out_free_monitor(monitor);
-
-	pulse_out_monitors_lock();
-	pulse_out_register_monitor(out);
-	/* The last monitor may have left with the queue since the stream was
-	 * opened (obs-rust/obs-studio#7905). */
-	if (!pulse_out_ignore(out)) {
-		sink_events_create_queue();
-		/* Before the lock is released: a reset adds the callback too. */
-		audio_monitor_init_final(out);
-		if (pulse_out_fallback(out)) {
-			device = pulse_out_strdup(pulse_out_monitoring_device_id());
-		} else {
-			device = pulse_out_strdup(pulse_out_device(out));
-			opened_for = pulse_out_sink_idx(out);
+		if (!audio_monitor_init_with_id(monitor, source, id)) {
+			bool changed = !pulse_out_device_id_is_current(id);
+			audio_monitor_free(monitor);
+			pulse_out_free_monitor(monitor);
+			pulse_out_free_string(id);
+			if (changed)
+				continue;
+			return NULL;
 		}
+
+		out = pulse_out_duplicate_monitor(monitor);
+		pulse_out_free_monitor(monitor);
+
+		pulse_out_monitors_lock();
+		bool registered = pulse_out_register_monitor_if_current(out, id);
+		char *device = NULL;
+		uint32_t opened_for = PA_INVALID_INDEX;
+		long opening = 0;
+		if (registered) {
+			/* The last monitor may have left with the queue since the stream
+			 * was opened (obs-rust/obs-studio#7905). */
+			if (!pulse_out_ignore(out)) {
+				sink_events_create_queue();
+				/* Before the lock is released: a reset adds the callback too. */
+				audio_monitor_init_final(out);
+				if (pulse_out_fallback(out)) {
+					device = pulse_out_strdup(id);
+				} else {
+					device = pulse_out_strdup(pulse_out_device(out));
+					opened_for = pulse_out_sink_idx(out);
+				}
+			}
+			opening = pulse_out_opening(out);
+		}
+		pulse_out_monitors_unlock();
+		pulse_out_free_string(id);
+
+		if (!registered) {
+			audio_monitor_free(out);
+			pulse_out_free_monitor(out);
+			continue;
+		}
+
+		if (device)
+			reopen_if_sink_changed(out, opening, device, opened_for);
+		return out;
 	}
-	opening = pulse_out_opening(out);
-	pulse_out_monitors_unlock();
-
-	if (device)
-		reopen_if_sink_changed(out, opening, device, opened_for);
-	return out;
-
-fail:
-	audio_monitor_free(monitor);
-	pulse_out_free_monitor(monitor);
 	return NULL;
 }
 
@@ -714,6 +739,7 @@ void audio_monitor_destroy(struct audio_monitor *monitor)
 #undef SERVER_LOST_MAX_DELAY_MS
 #undef SERVER_LOST_SLEEP_MS
 #undef STREAM_LOST_RETRY_NS
+#undef PULSEAUDIO_MONITOR_CREATE_ATTEMPTS
 
 /* File-local macros (BUILD.md): out of the next file in the unity group. */
 #undef PULSE_DATA

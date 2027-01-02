@@ -85,8 +85,13 @@ pub unsafe trait Libobs: 'static {
     /// original one with its arguments.
     const BLOG: unsafe extern "C" fn(level: c_int, format: *const c_char, ...);
 
-    /// `obs->audio.monitoring_device_id`.
-    fn monitoring_device_id() -> *const c_char;
+    /// Copies `obs->audio.monitoring_device_id` under `monitoring_mutex`.
+    fn copy_monitoring_device_id() -> *mut c_char;
+    /// Frees a copy returned by [`Self::copy_monitoring_device_id`].
+    fn free_monitoring_device_id(id: *mut c_char);
+    /// Under `monitoring_mutex`, whether the current monitoring device id is
+    /// exactly `id` (NULL only matches NULL).
+    fn device_id_is_current(id: *const c_char) -> bool;
     /// `audio_output_get_info(obs->audio.audio)`.
     fn audio_output_info() -> *const audio_output_info;
     /// `obs_reset_audio_monitoring()`.
@@ -99,8 +104,9 @@ pub unsafe trait Libobs: 'static {
     fn monitor_count() -> usize;
     /// `obs->audio.monitors.array[index]`.
     fn monitor_at(index: usize) -> *mut c_void;
-    /// `da_push_back(obs->audio.monitors, &monitor)`.
-    fn register_monitor(monitor: *mut c_void);
+    /// Under `monitoring_mutex`, pushes `monitor` only while the current
+    /// monitoring device id is exactly `id`.
+    fn register_monitor_if_current(monitor: *mut c_void, id: *const c_char) -> bool;
     /// `da_erase_item(obs->audio.monitors, &monitor)`.
     fn unregister_monitor(monitor: *mut c_void);
 
@@ -264,6 +270,26 @@ fn c_ptr(string: &Option<CString>) -> *const c_char {
     string
         .as_ref()
         .map_or(ptr::null(), |string| string.as_ptr())
+}
+
+/// Exact comparison of two optional C strings, NULL only matching NULL.
+fn same_c_str(a: *const c_char, b: *const c_char) -> bool {
+    if a.is_null() || b.is_null() {
+        return a == b;
+    }
+    // SAFETY: both are NUL-terminated strings lent for this call.
+    unsafe { CStr::from_ptr(a) == CStr::from_ptr(b) }
+}
+
+/// Calls `f` with `id` as a C string, preserving NULL and empty.
+fn with_c_id<R>(id: Option<&[u8]>, f: impl FnOnce(*const c_char) -> R) -> R {
+    match id {
+        None => f(ptr::null()),
+        Some(id) => {
+            let id = CString::new(id).expect("monitoring device id contains NUL");
+            f(id.as_ptr())
+        }
+    }
 }
 
 /// Every `pa_*_cb_t` crosses the wrapper as [`Callback`].
@@ -848,7 +874,14 @@ impl<L: Libobs> Host for Adapter<L> {
     fn init_mutex(&mut self, _monitor: Monitor) {}
 
     fn monitoring_device_id(&mut self) -> Option<Vec<u8>> {
-        owned(L::monitoring_device_id())
+        let id = L::copy_monitoring_device_id();
+        let copy = owned(id);
+        L::free_monitoring_device_id(id);
+        copy
+    }
+
+    fn device_id_is_current(&mut self, id: Option<&[u8]>) -> bool {
+        with_c_id(id, L::device_id_is_current)
     }
 
     fn source_output_flags(&mut self, source: Source) -> u32 {
@@ -1176,8 +1209,10 @@ impl<L: Libobs> Host for Adapter<L> {
         Monitor(L::monitor_at(index).cast())
     }
 
-    fn register_monitor(&mut self, monitor: Monitor) {
-        L::register_monitor(monitor.0.cast());
+    fn register_monitor_if_current(&mut self, monitor: Monitor, id: Option<&[u8]>) -> bool {
+        with_c_id(id, |id| {
+            L::register_monitor_if_current(monitor.0.cast(), id)
+        })
     }
 
     fn unregister_monitor(&mut self, monitor: Monitor) {
@@ -1575,7 +1610,7 @@ extern "C" fn on_retiring_queue<L: Libobs>() -> bool {
 /// libobs itself, and the C names it calls.
 #[cfg(feature = "libobs-adapters")]
 mod live {
-    use super::{CaptureCallback, Libobs, SinkEvents, Task};
+    use super::{CaptureCallback, Libobs, SinkEvents, Task, same_c_str};
     use std::ffi::{c_char, c_int, c_long, c_void};
     use std::ptr;
 
@@ -1583,6 +1618,7 @@ mod live {
     use obs_media_io::ffi::audio_resampler::{
         audio_resampler_create, audio_resampler_destroy, audio_resampler_resample,
     };
+    use obs_util::ffi::bmem::{bfree, bmalloc};
     use obs_util::ffi::task::{
         os_task_queue_create, os_task_queue_destroy, os_task_queue_inside, os_task_queue_queue_task,
     };
@@ -1641,11 +1677,42 @@ mod live {
 
         const BLOG: unsafe extern "C" fn(level: c_int, format: *const c_char, ...) = blog;
 
-        fn monitoring_device_id() -> *const c_char {
-            let mut id = ptr::null();
-            // SAFETY: a local out parameter; the name is not asked for.
-            unsafe { obs_get_audio_monitoring_device(ptr::null_mut(), &mut id) };
-            id
+        fn copy_monitoring_device_id() -> *mut c_char {
+            // SAFETY: the monitoring lock keeps the device id alive while it
+            // is copied; the copy is released by `free_monitoring_device_id`.
+            unsafe {
+                obs_audio_monitoring_device_lock();
+                let mut id = ptr::null();
+                obs_get_audio_monitoring_device(ptr::null_mut(), &mut id);
+                let copy = if id.is_null() {
+                    ptr::null_mut()
+                } else {
+                    let len = std::ffi::CStr::from_ptr(id).to_bytes_with_nul().len();
+                    let copy = bmalloc(len).cast::<c_char>();
+                    ptr::copy_nonoverlapping(id, copy, len);
+                    copy
+                };
+                obs_audio_monitoring_device_unlock();
+                copy
+            }
+        }
+
+        fn free_monitoring_device_id(id: *mut c_char) {
+            // SAFETY: a copy from `copy_monitoring_device_id`, or NULL.
+            unsafe { bfree(id.cast()) };
+        }
+
+        fn device_id_is_current(id: *const c_char) -> bool {
+            // SAFETY: the monitoring lock guards the current device id while
+            // it is compared; `id` is a snapshot owned by the core.
+            unsafe {
+                obs_audio_monitoring_device_lock();
+                let mut current = ptr::null();
+                obs_get_audio_monitoring_device(ptr::null_mut(), &mut current);
+                let same = same_c_str(id, current);
+                obs_audio_monitoring_device_unlock();
+                same
+            }
         }
 
         fn audio_output_info() -> *const audio_output_info {
@@ -1678,9 +1745,20 @@ mod live {
             unsafe { obs_audio_monitoring_device_monitor_at(index) }
         }
 
-        fn register_monitor(monitor: *mut c_void) {
-            // SAFETY: with the monitors' lock held.
-            unsafe { obs_audio_monitoring_device_register_monitor(monitor) };
+        fn register_monitor_if_current(monitor: *mut c_void, id: *const c_char) -> bool {
+            // SAFETY: the monitoring lock serializes the comparison and push;
+            // `id` is a snapshot owned by the core.
+            unsafe {
+                obs_audio_monitoring_device_lock();
+                let mut current = ptr::null();
+                obs_get_audio_monitoring_device(ptr::null_mut(), &mut current);
+                let same = same_c_str(id, current);
+                if same {
+                    obs_audio_monitoring_device_register_monitor(monitor);
+                }
+                obs_audio_monitoring_device_unlock();
+                same
+            }
         }
 
         fn unregister_monitor(monitor: *mut c_void) {

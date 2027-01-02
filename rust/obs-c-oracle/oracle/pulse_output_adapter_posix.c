@@ -137,7 +137,11 @@ void oracle_pulse_output_host_reset(void)
 {
 	static bool mutex_initialized;
 	if (!mutex_initialized) {
-		pthread_mutex_init(&oracle_pulse_output_obs->audio.monitoring_mutex, NULL);
+		pthread_mutexattr_t attr;
+		pthread_mutexattr_init(&attr);
+		pthread_mutexattr_settype(&attr, PTHREAD_MUTEX_RECURSIVE);
+		pthread_mutex_init(&oracle_pulse_output_obs->audio.monitoring_mutex, &attr);
+		pthread_mutexattr_destroy(&attr);
 		mutex_initialized = true;
 	}
 

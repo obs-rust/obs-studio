@@ -184,8 +184,8 @@ pub trait Host {
     type Source: Copy;
     /// `AudioDeviceID`.
     type Device: Copy;
-    /// `const char *`: `obs->audio.monitoring_device_id`.
-    type DeviceId: Copy;
+    /// An owned copy of `obs->audio.monitoring_device_id`.
+    type DeviceId;
     /// `CFStringRef`.
     type CfString: Copy;
     /// `AudioQueueBufferRef`-sized call state: `struct coreaudio_out_call *`.
@@ -270,7 +270,7 @@ pub trait Host {
     /// `os_atomic_load_long(&source->activate_refs)`.
     fn activate_refs(&mut self, source: Self::Source) -> i64;
     /// `devices_match(settings device_id, monitoring_id)`.
-    fn self_monitor_matches(&mut self, source: Self::Source, uid: Self::DeviceId) -> bool;
+    fn self_monitor_matches(&mut self, source: Self::Source, uid: &Self::DeviceId) -> bool;
     /// `obs_source_add_audio_capture_callback()` and
     /// `obs_source_add_audio_pause_callback()` on the monitor's source.
     fn add_callbacks(&mut self, monitor: Self::Monitor);
@@ -280,12 +280,17 @@ pub trait Host {
     /// A line the C logs.
     fn log(&mut self, monitor: Self::Monitor, log: Log);
 
-    /// `obs->audio.monitoring_device_id`.
-    fn device_id(&mut self) -> Self::DeviceId;
+    /// `pthread_mutex_lock(&obs->audio.monitoring_mutex)`, `bstrdup(
+    /// obs->audio.monitoring_device_id)`, unlock.
+    fn copy_device_id(&mut self) -> Self::DeviceId;
+    /// `bfree(uid)` for the copy.
+    fn free_device_id(&mut self, uid: Self::DeviceId);
+    /// Whether the copied id is current, compared under `monitoring_mutex`.
+    fn device_id_is_current(&mut self, uid: &Self::DeviceId) -> bool;
     /// `!uid || !*uid` inverted: whether a device id is set at all.
-    fn has_device_id(&mut self) -> bool;
+    fn has_device_id(&mut self, uid: &Self::DeviceId) -> bool;
     /// `strcmp(uid, "default") == 0`.
-    fn device_id_is_default(&mut self, uid: Self::DeviceId) -> bool;
+    fn device_id_is_default(&mut self, uid: &Self::DeviceId) -> bool;
     /// `kAudioObjectUnknown`.
     fn unknown_device(&mut self) -> Self::Device;
     /// `device == kAudioObjectUnknown`.
@@ -293,7 +298,7 @@ pub trait Host {
     /// The default output device and its `OSStatus`.
     fn default_output_device(&mut self, device: &mut Self::Device) -> i32;
     /// `CFStringCreateWithBytes(NULL, uid, strlen(uid), kCFStringEncodingUTF8, false)`.
-    fn cfstring_from_uid(&mut self, uid: Self::DeviceId) -> Self::CfString;
+    fn cfstring_from_uid(&mut self, uid: &Self::DeviceId) -> Self::CfString;
     /// Whether the CFString came back NULL.
     fn cfstring_is_null(&mut self, cf_uid: Self::CfString) -> bool;
     /// `AudioObjectGetPropertyData` for `kAudioHardwarePropertyTranslateUIDToDevice`.
@@ -386,9 +391,10 @@ pub trait Host {
     /// `obs_monitoring_mix_ring_write(hal_rings[index], plane, frames)`.
     fn ring_write(&mut self, monitor: Self::Monitor, index: u32, call: Self::Call);
 
-    /// `pthread_mutex_lock()` on `obs->audio.monitoring_mutex`,
-    /// `da_push_back(obs->audio.monitors, &monitor)`, unlock.
-    fn register_monitor(&mut self, monitor: Self::Monitor);
+    /// Under `obs->audio.monitoring_mutex`, compare the current monitoring
+    /// device id with `uid` and push `monitor` only when they are equal.
+    fn register_monitor_if_current(&mut self, monitor: Self::Monitor, uid: &Self::DeviceId)
+    -> bool;
     /// `pthread_mutex_lock()`, `da_erase_item(obs->audio.monitors, &monitor)`, unlock.
     fn unregister_monitor(&mut self, monitor: Self::Monitor);
 }
@@ -459,9 +465,20 @@ fn init_hal_fail<H: Host>(host: &mut H, monitor: H::Monitor, prev_channels: u32)
 /// `resolve_hal_output_device()`: the device for `uid`, or `None` (the C's
 /// `false` with `*out_id` left at `kAudioObjectUnknown`).
 pub fn resolve_hal_output_device<H: Host>(host: &mut H, out: &mut H::Device) -> bool {
-    let uid = host.device_id();
+    let uid = host.copy_device_id();
+    let ok = resolve_hal_output_device_with_id(host, &uid, out);
+    host.free_device_id(uid);
+    ok
+}
+
+/// `resolve_hal_output_device()` with the monitoring device id already copied.
+fn resolve_hal_output_device_with_id<H: Host>(
+    host: &mut H,
+    uid: &H::DeviceId,
+    out: &mut H::Device,
+) -> bool {
     *out = host.unknown_device();
-    if !host.has_device_id() {
+    if !host.has_device_id(uid) {
         return false;
     }
 
@@ -487,8 +504,21 @@ pub fn resolve_hal_output_device<H: Host>(host: &mut H, out: &mut H::Device) -> 
 /// `audio_monitor_init_hal()`: the HAL device, rings, resampler and IOProc,
 /// or the C's `fail:` cleanup and `false`.
 pub fn init_hal<H: Host>(host: &mut H, monitor: H::Monitor, info: OutputInfo) -> bool {
+    let uid = host.copy_device_id();
+    let ok = init_hal_with_id(host, monitor, info, &uid);
+    host.free_device_id(uid);
+    ok
+}
+
+/// `audio_monitor_init_hal()` with the monitoring device id already copied.
+fn init_hal_with_id<H: Host>(
+    host: &mut H,
+    monitor: H::Monitor,
+    info: OutputInfo,
+    uid: &H::DeviceId,
+) -> bool {
     let mut dev_id = host.unknown_device();
-    if !resolve_hal_output_device(host, &mut dev_id) {
+    if !resolve_hal_output_device_with_id(host, uid, &mut dev_id) {
         return false;
     }
 
@@ -704,12 +734,28 @@ pub fn buffer_audio<H: Host>(host: &mut H, monitor: H::Monitor, buf: H::Buffer) 
     host.unlock(monitor);
 }
 
-/// `audio_monitor_init()`: the source, the sizes, the self-monitor rule,
-/// the HAL attempt and the AudioQueue build.
+/// Attempts allowed when the monitoring device changes while a monitor is
+/// being created.
+const MAX_MONITOR_CREATE_ATTEMPTS: usize = 8;
+
+/// `audio_monitor_init()`: snapshots the monitoring device id under the
+/// monitoring lock, then opens with that copy.
 pub fn init<H: Host>(host: &mut H, monitor: H::Monitor, source: H::Source) -> bool {
+    let uid = host.copy_device_id();
+    let ok = init_with_id(host, monitor, source, &uid);
+    host.free_device_id(uid);
+    ok
+}
+
+/// `audio_monitor_init()` with the monitoring device id already copied.
+fn init_with_id<H: Host>(
+    host: &mut H,
+    monitor: H::Monitor,
+    source: H::Source,
+    uid: &H::DeviceId,
+) -> bool {
     let info = host.output_info();
     let channels = speaker_layout_from_c(info.speakers).map_or(0, audio_channels);
-
     let desc = QueueFormat {
         sample_rate: f64::from(info.sample_rate),
         format_id: FORMAT_LINEAR_PCM,
@@ -730,8 +776,7 @@ pub fn init<H: Host>(host: &mut H, monitor: H::Monitor, source: H::Source) -> bo
 
     host.init_mutex_value(monitor);
 
-    let uid = host.device_id();
-    if !host.has_device_id() {
+    if !host.has_device_id(uid) {
         return false;
     }
 
@@ -742,7 +787,7 @@ pub fn init<H: Host>(host: &mut H, monitor: H::Monitor, source: H::Source) -> bo
         return true;
     }
 
-    if init_hal(host, monitor, info) {
+    if init_hal_with_id(host, monitor, info, uid) {
         return true;
     }
 
@@ -826,7 +871,13 @@ pub fn init_final<H: Host>(host: &mut H, monitor: H::Monitor) {
 /// `audio_monitor_free()`: callbacks off, HAL or queue torn down, resampler,
 /// deques and mutex freed.
 pub fn free<H: Host>(host: &mut H, monitor: H::Monitor) {
-    if host.has_source(monitor) {
+    free_inner(host, monitor, true);
+}
+
+/// Releases what init built. A monitor rejected before `init_final()` never
+/// installed callbacks, so that step is skipped for it.
+fn free_inner<H: Host>(host: &mut H, monitor: H::Monitor, remove_callbacks: bool) {
+    if remove_callbacks && host.has_source(monitor) {
         host.remove_callbacks(monitor);
     }
 
@@ -865,35 +916,69 @@ pub fn free<H: Host>(host: &mut H, monitor: H::Monitor) {
     host.destroy_mutex(monitor);
 }
 
-/// `audio_monitor_create()`: a monitor for `source`, or `None` (the C's
-/// NULL) after freeing what the init built.
+/// `audio_monitor_create()`: a monitor for `source` on the monitoring device
+/// current when it is registered, or `None` when the device keeps changing.
 #[must_use]
 pub fn create<H: Host>(host: &mut H, source: H::Source) -> Option<H::Monitor> {
-    let monitor = host.new_monitor();
+    for _ in 0..MAX_MONITOR_CREATE_ATTEMPTS {
+        let monitor = host.new_monitor();
+        let uid = host.copy_device_id();
 
-    if !init(host, monitor, source) {
-        free(host, monitor);
-        host.release_monitor(monitor);
-        return None;
+        if !init_with_id(host, monitor, source, &uid) {
+            let changed = !host.device_id_is_current(&uid);
+            host.free_device_id(uid);
+            free(host, monitor);
+            host.release_monitor(monitor);
+            if changed {
+                continue;
+            }
+            return None;
+        }
+
+        if !host.register_monitor_if_current(monitor, &uid) {
+            host.free_device_id(uid);
+            free_inner(host, monitor, false);
+            host.release_monitor(monitor);
+            continue;
+        }
+        host.free_device_id(uid);
+
+        init_final(host, monitor);
+        return Some(monitor);
     }
-
-    host.register_monitor(monitor);
-
-    init_final(host, monitor);
-    Some(monitor)
+    None
 }
 
-/// `audio_monitor_reset()`: free, zero, re-init in place, callbacks again on
-/// success.
+/// `audio_monitor_reset()`: free, zero, re-init in place on the current
+/// monitoring device, callbacks again on success.
 pub fn reset<H: Host>(host: &mut H, monitor: H::Monitor) {
     let source = host.source(monitor);
     free(host, monitor);
-    host.zero_monitor(monitor);
 
-    let ok = init(host, monitor, source);
-    if ok {
+    for _ in 0..MAX_MONITOR_CREATE_ATTEMPTS {
+        host.zero_monitor(monitor);
+        let uid = host.copy_device_id();
+        let ok = init_with_id(host, monitor, source, &uid);
+        let changed = !host.device_id_is_current(&uid);
+        host.free_device_id(uid);
+
+        if !ok {
+            if changed {
+                free_inner(host, monitor, false);
+                continue;
+            }
+            return;
+        }
+        if changed {
+            free_inner(host, monitor, false);
+            continue;
+        }
         init_final(host, monitor);
+        return;
     }
+    host.zero_monitor(monitor);
+    host.set_source(monitor, source);
+    host.init_mutex_value(monitor);
 }
 
 /// `audio_monitor_destroy()`: `None` is NULL and does nothing; otherwise
