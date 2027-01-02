@@ -148,7 +148,38 @@ Or install a local `.rpm` file directly:
 sudo dnf install -y ./obs-studio-rust-*.rpm
 ```
 
-For virtual camera support on Fedora, install `v4l2loopback` (or `akmod-v4l2loopback` from RPM Fusion).
+For the virtual camera, see [Linux: Virtual Camera](#linux-virtual-camera).
+
+---
+
+## Linux: Virtual Camera
+
+The virtual camera needs the `v4l2loopback` kernel module. No package of OBS-Studio-Rust contains it, because it must match the kernel of your computer. Without it, **Start Virtual Camera** shows what is missing instead of starting the camera.
+
+Install the module on the computer itself, also if you use the AppImage or the Flatpak:
+
+| Distribution | Command |
+|---|---|
+| Ubuntu, Linux Mint | `sudo apt install v4l2loopback-dkms` |
+| Debian | `sudo apt install v4l2loopback-dkms linux-headers-amd64` |
+| Fedora | `sudo dnf install akmod-v4l2loopback` |
+| Arch Linux | `sudo pacman -S v4l2loopback-dkms linux-headers` |
+
+- **Fedora:** the package is in [RPM Fusion](https://rpmfusion.org/Configuration) (free), so enable that repository first. The module is built for your kernel after the installation, which takes some minutes.
+- **Other kernels:** the module is compiled on your computer and needs the headers of the kernel you run. On Arch Linux, replace `linux-headers` with the package of your kernel, for example `linux-lts-headers` or `linux-zen-headers`.
+
+Then restart OBS. You do not have to load the module: when you start the virtual camera, OBS asks for your password and loads it.
+
+To check that the module is installed, run `modinfo v4l2loopback`.
+
+### Secure Boot
+
+With Secure Boot on, the kernel refuses a module that is not signed with a key that your computer trusts. The module is then installed, but it does not load (`Key was rejected by service`). `mokutil --sb-state` shows if Secure Boot is on.
+
+- **Ubuntu, Linux Mint:** if the installation asks for a password, choose one and restart. Select **Enroll MOK** on the blue screen and type the same password.
+- **Debian:** enroll the key that signs the module, as described in the [Debian wiki](https://wiki.debian.org/SecureBoot).
+- **Fedora:** make and enroll the key once, as described in [RPM Fusion: Secure Boot](https://rpmfusion.org/Howto/Secure%20Boot).
+- **Arch Linux:** sign the module with your own key, as described in the [Arch wiki](https://wiki.archlinux.org/title/Unified_Extensible_Firmware_Interface/Secure_Boot).
 
 ---
 

@@ -30,7 +30,14 @@ OBSBasicControls::OBSBasicControls(OBSBasic *main) : QFrame(nullptr), ui(new Ui:
 		ui->saveReplayButton, &QPushButton::clicked, this,
 		[this]() { emit this->SaveReplayBufferButtonClicked(); }, Qt::DirectConnection);
 	connect(
-		ui->virtualCamButton, &QPushButton::clicked, this, [this]() { emit this->VirtualCamButtonClicked(); },
+		ui->virtualCamButton, &QPushButton::clicked, this,
+		[this]() {
+			if (vcamUnavailable.text) {
+				ExplainUnavailableVirtualCam();
+			} else {
+				emit this->VirtualCamButtonClicked();
+			}
+		},
 		Qt::DirectConnection);
 	connect(
 		ui->virtualCamConfigButton, &QPushButton::clicked, this,
@@ -91,6 +98,7 @@ OBSBasicControls::OBSBasicControls(OBSBasic *main) : QFrame(nullptr), ui(new Ui:
 	connect(main, &OBSBasic::BroadcastFlowEnabled, this, &OBSBasicControls::EnableBroadcastFlow);
 	connect(main, &OBSBasic::ReplayBufEnabled, this, &OBSBasicControls::EnableReplayBufferButtons);
 	connect(main, &OBSBasic::VirtualCamEnabled, this, &OBSBasicControls::EnableVirtualCamButtons);
+	connect(main, &OBSBasic::VirtualCamUnavailable, this, &OBSBasicControls::SetVirtualCamUnavailable);
 }
 
 void OBSBasicControls::StreamingPreparing()
@@ -278,4 +286,24 @@ void OBSBasicControls::EnableVirtualCamButtons()
 {
 	ui->virtualCamButton->setVisible(true);
 	ui->virtualCamConfigButton->setVisible(true);
+}
+
+/* The button stays visible and explains what is missing; the settings have
+ * nothing to configure (#8466). */
+void OBSBasicControls::SetVirtualCamUnavailable(const VCamUnavailableHint &hint)
+{
+	vcamUnavailable = hint;
+	ui->virtualCamButton->setVisible(hint.text != nullptr);
+}
+
+void OBSBasicControls::ExplainUnavailableVirtualCam()
+{
+	const QString link = QTStr("Basic.VCam.Unavailable.Instructions").arg(vcamUnavailable.helpUrl);
+
+	QMessageBox box(QMessageBox::Information, QTStr("Basic.VCam.Unavailable.Title"),
+			QTStr(vcamUnavailable.text) + "<br><br>" + link, QMessageBox::Ok, this);
+	box.setTextFormat(Qt::RichText);
+	/* The commands can be copied, and the link opens in the browser. */
+	box.setTextInteractionFlags(Qt::TextBrowserInteraction);
+	box.exec();
 }
