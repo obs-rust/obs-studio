@@ -2,12 +2,13 @@
 
 /* Private adapters for the Rust do_encode() (#6690), one encode of one frame
  * that receive_video() and send_audio_data() in obs-encoder.c.h call: the
- * do_encode profiler scope, the encoder's encode(<name>) profiler name, its
- * reconfigure_requested flag and the timed info.update(), os_gettime_ns(), the
+ * do_encode profiler scope, the encoder's encode(<name>) profiler name, the timed
+ * info.update(), os_gettime_ns(), the
  * encode call in its own profiler scope and timed for the source profiler, the
- * frame's pts, and send_off_encoder_packet(). The packet times, and the timebase
- * and divisor, have their own owners (obs-encoder-frames-fields.c.h,
- * obs-encoder-timebase-fields.c.h, #7706). Rust decides which are used, in which
+ * frame's pts, and send_off_encoder_packet(). The packet times, the timebase and
+ * divisor, and the requested update have their own owners
+ * (obs-encoder-frames-fields.c.h, obs-encoder-timebase-fields.c.h,
+ * obs-encoder-loop-state-fields.c.h, #7706). Rust decides which are used, in which
  * order, and computes the packet's timebase. Hidden in libobs: not EXPORT. */
 
 static const char *obs_encoder_do_encode_name = "do_encode";
@@ -35,18 +36,6 @@ void obs_encoder_do_encode_store_profile_name(struct obs_encoder *encoder)
 {
 	encoder->profile_encoder_encode_name =
 		profile_store_name(obs_get_profiler_name_store(), "encode(%s)", encoder->context.name);
-}
-
-bool obs_encoder_do_encode_reconfigure_requested(const struct obs_encoder *encoder);
-bool obs_encoder_do_encode_reconfigure_requested(const struct obs_encoder *encoder)
-{
-	return encoder->reconfigure_requested;
-}
-
-void obs_encoder_do_encode_clear_reconfigure(struct obs_encoder *encoder);
-void obs_encoder_do_encode_clear_reconfigure(struct obs_encoder *encoder)
-{
-	encoder->reconfigure_requested = false;
 }
 
 /* Timed for the source profiler (#6085), outside the encode time. */

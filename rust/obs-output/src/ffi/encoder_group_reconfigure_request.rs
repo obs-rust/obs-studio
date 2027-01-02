@@ -1,37 +1,22 @@
 //! `handle_encoder_group_reconfigure_request()` (hidden, #6704) of
-//! `libobs/obs-encoder-group-reconfigure-request.c.h` over the private
-//! adapters of `libobs/obs-encoder-group-reconfigure-request-fields.c.h`,
-//! which keep the encoder, its group, the group mutex and the group
-//! reconfigure copies in C. The reconfigure fields cross as the
-//! `#[repr(C)]` mirrors of `obs-encoder-group-reconfig.h`. The steps are
-//! the safe core's
+//! `libobs/obs-encoder-group-reconfigure-request.c.h`. The fields of the encoder and its
+//! group stay in C, each behind its owner ([`EncoderGroup`], [`EncoderLoopState`],
+//! [`EncoderFrames`] and [`EncoderTimebase`], #7706). The steps are the safe core's
 //! ([`crate::encoder_group_reconfigure_request::handle_encoder_group_reconfigure_request`]).
 use crate::encoder_group_reconfig::{Encoder as EncoderReconfig, Group as GroupReconfig};
 use crate::encoder_group_reconfigure_request::{
     GroupReconfigureRequest, handle_encoder_group_reconfigure_request as core_handle,
 };
-use crate::ffi::encoder_group_reconfig::obs_encoder_reconfig;
 use core::ffi::c_void;
 use core::ptr;
 use core::ptr::NonNull;
 use obs_core::ffi::encoder_frames::EncoderFrames;
 use obs_core::ffi::encoder_group::{EncoderGroup, group_of};
+use obs_core::ffi::encoder_loop_state::{EncoderLoopState, ReconfigureTimes};
 use obs_core::ffi::encoder_timebase::EncoderTimebase;
 
 /// `struct obs_encoder`, opaque here.
 type Encoder = c_void;
-
-unsafe extern "C" {
-    fn obs_encoder_group_reconfigure_request_encoder_reconfig(
-        encoder: *const Encoder,
-        reconfig: *mut obs_encoder_reconfig,
-    );
-    fn obs_encoder_group_reconfigure_request_set_encoder_reconfig(
-        encoder: *mut Encoder,
-        reconfig: *const obs_encoder_reconfig,
-    );
-    fn obs_encoder_group_reconfigure_request_request_reconfigure(encoder: *mut Encoder);
-}
 
 /// The caller's encoder, and the group `load_group()` read.
 struct Live {
@@ -42,6 +27,12 @@ struct Live {
 }
 
 impl Live {
+    /// What the encode thread keeps from frame to frame.
+    fn loop_state(&self) -> EncoderLoopState {
+        // SAFETY: the live encoder of the impl below, which is never NULL.
+        unsafe { EncoderLoopState::of(NonNull::new_unchecked(self.encoder)) }
+    }
+
     /// The encoder's timebase and frame rate divisor.
     #[inline]
     fn timebase(&self) -> EncoderTimebase {
@@ -73,12 +64,11 @@ impl GroupReconfigureRequest for Live {
         reconfig.unwrap_or_default().into()
     }
     fn encoder_reconfig(&mut self) -> EncoderReconfig {
-        let mut reconfig = obs_encoder_reconfig::default();
-        // SAFETY: see the impl; the adapter writes the whole struct.
-        unsafe {
-            obs_encoder_group_reconfigure_request_encoder_reconfig(self.encoder, &mut reconfig)
-        };
-        reconfig.into()
+        let times = self.loop_state().reconfigure_times();
+        EncoderReconfig {
+            last_reconfigure_request: times.request,
+            last_handled_reconfigure_request: times.handled,
+        }
     }
     fn group_encoders(&mut self) -> usize {
         self.members.as_ref().map_or(0, EncoderGroup::len)
@@ -100,15 +90,13 @@ impl GroupReconfigureRequest for Live {
         self.timebase().divisor()
     }
     fn request_reconfigure(&mut self) {
-        // SAFETY: see the impl.
-        unsafe { obs_encoder_group_reconfigure_request_request_reconfigure(self.encoder) }
+        self.loop_state().set_reconfigure_requested(true);
     }
     fn set_encoder_reconfig(&mut self, reconfig: &EncoderReconfig) {
-        let reconfig = obs_encoder_reconfig::from(*reconfig);
-        // SAFETY: see the impl; the adapter only reads the struct.
-        unsafe {
-            obs_encoder_group_reconfigure_request_set_encoder_reconfig(self.encoder, &reconfig)
-        }
+        self.loop_state().set_reconfigure_times(ReconfigureTimes {
+            request: reconfig.last_reconfigure_request,
+            handled: reconfig.last_handled_reconfigure_request,
+        });
     }
     fn set_group_reconfig(&mut self, reconfig: &GroupReconfig) {
         if let Some(group) = &self.members {

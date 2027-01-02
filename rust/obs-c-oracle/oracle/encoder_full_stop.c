@@ -3,8 +3,7 @@
  * Rust export.
  *
  * Both run on the same real-layout encoder and outputs, through the same
- * recording stand-ins for gpu_encode_available(), the failure flag's atomic
- * store, the mutexes, obs_output_active(), obs_output_force_stop(), each
+ * recording stand-ins for gpu_encode_available(), the mutexes, obs_output_active(), obs_output_force_stop(), each
  * output's packet callback and remove_connection(); the export reaches them through the production adapter
  * (libobs/obs-encoder-full-stop-fields.c.h, compiled here under its own
  * names, the one definition of each step in the oracle library), and frees the
@@ -31,7 +30,6 @@
 
 enum fs_op {
 	OP_GPU = 1,
-	OP_FLAG,
 	OP_LOCK,
 	OP_UNLOCK,
 	OP_ACTIVE,
@@ -140,14 +138,6 @@ static inline bool fs_gpu(const struct obs_encoder *encoder)
 	return current_run->script->gpu != 0;
 }
 
-static inline void fs_set_bool(volatile bool *ptr, bool val)
-{
-	struct obs_encoder *encoder = current_run->encoder;
-	/* the encoder for its own flag, NULL for any other */
-	record(OP_FLAG, ptr == &encoder->gpu_encode_failed ? encoder : NULL, val);
-	*ptr = val;
-}
-
 int fs_lock(pthread_mutex_t *mutex)
 {
 	record(OP_LOCK, mutex, 0);
@@ -204,12 +194,10 @@ static void fs_remove_connection(struct obs_encoder *encoder, bool shutdown)
 #pragma push_macro("pthread_mutex_unlock")
 #undef pthread_mutex_lock
 #undef pthread_mutex_unlock
-#undef os_atomic_set_bool
 #define pthread_mutex_lock fs_lock
 #define pthread_mutex_unlock fs_unlock
 #define gpu_encode_available fs_gpu
 #define remove_connection fs_remove_connection
-#define os_atomic_set_bool fs_set_bool
 #define obs_output_active fs_output_active
 #define obs_output_force_stop fs_force_stop
 #include "libobs/obs-encoder-full-stop-fields.c.h"
@@ -261,7 +249,7 @@ static void mutant_full_stop(struct obs_encoder *encoder)
 
 	bool gpu_encode = fs_gpu(encoder);
 	if (gpu_encode && !m->no_flag && !m->flag_after_outputs)
-		fs_set_bool(&encoder->gpu_encode_failed, true);
+		os_atomic_set_bool(&encoder->gpu_encode_failed, true);
 
 	bool frees = !gpu_encode || m->gpu_goes_on;
 	if (frees && !m->free_after_outputs && !m->raw_returns)
@@ -294,7 +282,7 @@ static void mutant_full_stop(struct obs_encoder *encoder)
 		fs_unlock(&encoder->outputs_mutex);
 
 	if (gpu_encode && m->flag_after_outputs)
-		fs_set_bool(&encoder->gpu_encode_failed, true);
+		os_atomic_set_bool(&encoder->gpu_encode_failed, true);
 
 	if ((gpu_encode && !m->gpu_goes_on) || m->raw_returns) {
 		if (m->outputs_unlocked_late)

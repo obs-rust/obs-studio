@@ -16,6 +16,9 @@
 
 use core::ffi::c_void;
 use core::ptr::NonNull;
+use core::sync::atomic::{AtomicBool, Ordering};
+
+use obs_util::ffi::tsan;
 
 /// `struct obs_encoder_loop_state`: where the fields of an encoder are.
 #[repr(C)]
@@ -43,7 +46,6 @@ pub struct ReconfigureTimes {
 
 /// What the encode thread of one encoder keeps.
 #[derive(Debug)]
-#[expect(dead_code, reason = "stub")]
 pub struct EncoderLoopState(Fields);
 
 impl EncoderLoopState {
@@ -56,51 +58,78 @@ impl EncoderLoopState {
         Self(unsafe { obs_encoder_loop_state_of(encoder.as_ptr()) })
     }
 
+    /// One of the encoder's own flags.
+    #[inline]
+    fn flag(&self, flag: NonNull<bool>) -> &AtomicBool {
+        // SAFETY: a flag of the live encoder. Every other access to it is atomic too:
+        // through this module, or C's os_atomic_*.
+        unsafe { AtomicBool::from_ptr(flag.as_ptr()) }
+    }
+
     /// `gpu_encode_failed`: a GPU encode failed, and the encoder takes no more frames.
     #[must_use]
     pub fn gpu_encode_failed(&self) -> bool {
-        todo!()
+        let flag = self.flag(self.0.gpu_encode_failed);
+        let failed = flag.load(Ordering::SeqCst);
+        // TSan does not see a Rust load: it acquires what the store released (#7016).
+        tsan::acquire(flag);
+        failed
     }
 
     /// Stores whether a GPU encode failed.
     pub fn set_gpu_encode_failed(&self, failed: bool) {
-        let _ = failed;
-        todo!()
+        let flag = self.flag(self.0.gpu_encode_failed);
+        tsan::release(flag);
+        flag.store(failed, Ordering::SeqCst);
     }
 
     /// `frame_rate_divisor_counter`: the frames since the last one taken, 0 to take one.
     #[must_use]
     pub fn divisor_counter(&self) -> u32 {
-        todo!()
+        // SAFETY: a field of the live encoder, which only this thread uses.
+        unsafe { self.0.frame_rate_divisor_counter.read() }
     }
 
     /// Stores the divisor counter.
     pub fn set_divisor_counter(&self, counter: u32) {
-        let _ = counter;
-        todo!()
+        // SAFETY: as in `divisor_counter`.
+        unsafe { self.0.frame_rate_divisor_counter.write(counter) }
     }
 
     /// `reconfigure_requested`: the next frame applies the settings first.
     #[must_use]
     pub fn reconfigure_requested(&self) -> bool {
-        todo!()
+        let flag = self.flag(self.0.reconfigure_requested);
+        let requested = flag.load(Ordering::Acquire);
+        tsan::acquire(flag);
+        requested
     }
 
     /// Requests a settings update, or clears the request.
     pub fn set_reconfigure_requested(&self, requested: bool) {
-        let _ = requested;
-        todo!()
+        let flag = self.flag(self.0.reconfigure_requested);
+        tsan::release(flag);
+        flag.store(requested, Ordering::Release);
     }
 
     /// The times of the group reconfigure.
     #[must_use]
     pub fn reconfigure_times(&self) -> ReconfigureTimes {
-        todo!()
+        // SAFETY: fields of the live encoder, under the group's mutex.
+        unsafe {
+            ReconfigureTimes {
+                request: self.0.last_reconfigure_request.read(),
+                handled: self.0.last_handled_reconfigure_request.read(),
+            }
+        }
     }
 
     /// Stores the times of the group reconfigure.
     pub fn set_reconfigure_times(&self, times: ReconfigureTimes) {
-        let _ = times;
-        todo!()
+        // SAFETY: as in `reconfigure_times`.
+        unsafe {
+            self.0.last_reconfigure_request.write(times.request);
+            self.0.last_handled_reconfigure_request.write(times.handled);
+        }
     }
 }

@@ -28,7 +28,6 @@
 #include "libobs/obs-encoder-gpu-scaling-getters-fields.c.h"
 #include "libobs/obs-encoder-group-fields.c.h"
 #include "libobs/obs-encoder-group-lifecycle-fields.c.h"
-#include "libobs/obs-encoder-group-reconfigure-request-fields.c.h"
 #include "libobs/obs-encoder-init-fields.c.h"
 #include "libobs/obs-encoder-initialize-fields.c.h"
 #include "libobs/obs-encoder-interleave-info-fields.c.h"
