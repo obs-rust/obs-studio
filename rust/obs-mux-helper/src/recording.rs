@@ -12,6 +12,7 @@ use crate::host::{
 };
 use crate::queue::Queue;
 use crate::run::{ERROR, UNSUPPORTED};
+use crate::uploads::{Limits, Uploads};
 use crate::writer::Writer;
 
 /// The codec extradata OBS sends before the packets.
@@ -35,6 +36,8 @@ pub struct Recording<H: Host> {
     // Dropped in this order: the output uses the writer's queue.
     output: H::Output,
     writer: Option<Writer>,
+    /// HLS over HTTP.
+    uploads: Option<Arc<Uploads>>,
     video: Option<Stream>,
     audio: Vec<Stream>,
     /// For messages.
@@ -84,6 +87,7 @@ impl<H: Host> Recording<H> {
         let mut recording = Self {
             output,
             writer: None,
+            uploads: None,
             video: None,
             audio: Vec::new(),
             file: file.to_vec(),
@@ -96,6 +100,11 @@ impl<H: Host> Recording<H> {
         }
         if recording.output.needs_file() {
             recording.open_file(host, params, network, &file)?;
+        } else if params.file.to_bytes().starts_with(b"http") {
+            let uploads = Uploads::new(Arc::clone(&recording.log), Limits::default());
+            let uploads = Arc::new(uploads);
+            recording.output.upload_to(&uploads);
+            recording.uploads = Some(uploads);
         }
         recording.write_header(host, params, &file)?;
         Ok(recording)
@@ -263,6 +272,9 @@ impl<H: Host> Recording<H> {
     /// Write the trailer, everything queued, and close the file. False when
     /// the file is damaged (#7971).
     pub fn finish(mut self, host: &H) -> bool {
+        if let Some(uploads) = &self.uploads {
+            uploads.end();
+        }
         let held = match self.output.write_held() {
             // FFmpeg refused this packet only, as in `write_packet`.
             INVALID_DATA | INVALID_ARGUMENT => 0,
@@ -275,6 +287,12 @@ impl<H: Host> Recording<H> {
             if writer.queue().failed() {
                 return false;
             }
+        }
+        if let Some(uploads) = &self.uploads
+            && !uploads.end_arrived()
+        {
+            // It said why.
+            return false;
         }
         match if held < 0 { held } else { trailer } {
             0.. => true,

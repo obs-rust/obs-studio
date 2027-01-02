@@ -46,6 +46,16 @@ struct obs_mux_packet {
 	bool keyframe;
 };
 
+/* One file of an HLS stream. */
+struct obs_mux_file {
+	const char *url;
+	const char *method;
+	/* NULL: none. */
+	const char *user_agent;
+	const uint8_t *data;
+	size_t size;
+};
+
 /* An FFmpeg error is negative and never one of these. */
 #define OBS_MUX_NO_MUXER 1
 #define OBS_MUX_NO_PACKET 1
@@ -62,6 +72,8 @@ typedef int (*obs_mux_write_t)(void *opaque, const uint8_t *data, int size);
 typedef int64_t (*obs_mux_seek_t)(void *opaque, int64_t offset, int whence);
 /* Waits until everything written is in the file. */
 typedef bool (*obs_mux_sync_t)(void *opaque);
+/* Sends one file. `file` is only valid during the call. */
+typedef void (*obs_mux_upload_t)(void *opaque, const struct obs_mux_file *file);
 
 void obs_mux_stdio_init(void);
 void obs_mux_print(bool error, const char *text, size_t size);
@@ -81,6 +93,9 @@ int obs_mux_output_add_audio(struct AVFormatContext *output, const struct obs_mu
 			     const uint8_t *extradata, int extradata_size);
 bool obs_mux_output_set_writer(struct AVFormatContext *output, void *opaque, obs_mux_write_t write, obs_mux_seek_t seek,
 			       obs_mux_sync_t sync);
+/* For a muxer that opens its files itself, at HTTP addresses: each file is
+ * written to memory, and goes to `upload` when the muxer closes it. */
+void obs_mux_output_set_uploader(struct AVFormatContext *output, void *opaque, obs_mux_upload_t upload);
 int obs_mux_output_open_network(struct AVFormatContext *output, const char *url);
 /* Takes and frees `settings`, which may be NULL. */
 int obs_mux_output_write_header(struct AVFormatContext *output, struct AVDictionary *settings);
@@ -90,6 +105,13 @@ int obs_mux_output_write_packet(struct AVFormatContext *output, struct AVBufferR
  * return the first error of either. */
 int obs_mux_output_write_held(struct AVFormatContext *output);
 int obs_mux_output_write_trailer(struct AVFormatContext *output);
+
+/* A connection that the next file uses again. NULL without memory. */
+void *obs_mux_http_new(void);
+void obs_mux_http_free(void *http);
+/* Sends `file` and waits for the answer, `limit_ms` in all. On failure, `reason`
+ * gets a text without the address. */
+bool obs_mux_http_send(void *http, const struct obs_mux_file *file, int32_t limit_ms, char *reason, size_t reason_size);
 
 int obs_mux_settings_parse(const char *text, struct AVDictionary **settings);
 /* The entry after `previous` (NULL: the first), or NULL. */
