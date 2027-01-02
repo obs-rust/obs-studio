@@ -188,7 +188,7 @@ obs_properties_t *nvenc_properties_internal(enum codec_type codec)
 		add_profile("main");
 	} else {
 #ifdef NVENC_13_0_OR_LATER
-		if (caps->ten_bit)
+		if (nvenc_version_has_13_0(nvenc_version) && caps->ten_bit)
 			add_profile("high10");
 #endif
 		add_profile("high");
@@ -247,7 +247,7 @@ obs_properties_t *nvenc_properties_internal(enum codec_type codec)
 						  NV_ENC_SPLIT_THREE_FORCED_MODE);
 		}
 #ifdef NVENC_13_0_OR_LATER
-		if (caps->engines > 3) {
+		if (nvenc_version_has_13_0(nvenc_version) && caps->engines > 3) {
 			obs_property_list_add_int(p, obs_module_text("SplitEncode.FourWay"),
 						  NV_ENC_SPLIT_FOUR_FORCED_MODE);
 		}
