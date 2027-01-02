@@ -396,6 +396,7 @@ mod win_crash_handler_parity;
 mod win_crash_report;
 mod win_crash_report_alloc;
 mod win_crash_report_parity;
+mod win_paths;
 mod win_symbol_paths;
 mod win_symbol_paths_parity;
 mod win_system_info;
