@@ -47,9 +47,9 @@ unsafe extern "C" {
 type ModuleRecord = (Vec<u8>, Vec<u8>, Vec<u8>, c_int);
 type LegacyRecord = (Vec<u8>, Vec<u8>);
 
-// Standalone category binaries do not link a libobs host. Supply a working
-// synthetic host here, keeping production's platform implementation unchanged.
-#[unsafe(no_mangle)]
+// Only Windows links the real extension here. The synthetic hook below
+// always uses the fixture's suffix, including on Windows.
+#[cfg_attr(not(windows), unsafe(no_mangle))]
 unsafe extern "C" fn get_module_extension() -> *const c_char {
     c".probe".as_ptr()
 }

@@ -15,7 +15,7 @@
     along with this program.  If not, see <http://www.gnu.org/licenses/>.
 ******************************************************************************/
 
-#include "libobs/build/libobs-windows.pch.h"
+#include "libobs/build/libobs-ported-windows-paths.pch.h"
 
 const char *get_module_extension(void);
 const char *get_module_extension(void)

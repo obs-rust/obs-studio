@@ -66,7 +66,7 @@
 //! [`video_frame_timing`],
 //! [`shutdown_detach`],
 //! [`nix_system_info`], [`nix_system_log`], [`win_crash_report`],
-//! [`win_symbol_paths`], [`win_system_info`] and [`win_system_log`].
+//! [`win_paths`], [`win_symbol_paths`], [`win_system_info`] and [`win_system_log`].
 //! [`video_plan`] sizes the conversion textures; [`video_output_step`]
 //! decides, each frame, what is rendered, converted, staged, queued for the
 //! GPU encoders and downloaded; [`video_copy_plan`] plans the copies of a
@@ -90,6 +90,7 @@
 //! [`nix_system_log`] logs those lines, in order, on Linux and the BSDs; [`win_crash_report`] decides which module holds the
 //! crash address, which threads the report traces and in what order, how
 //! each frame is written and when the crash handler passes on;
+//! [`win_paths`] supplies the Windows module suffix and searches for built-in data files.
 //! [`win_symbol_paths`] cuts each module's directory, checks it against the
 //! listed ones and joins the DbgHelp search path;
 //! [`win_system_info`] packs the Windows version, sizes the memory lines,

@@ -34,7 +34,10 @@ fn find_data_file_falls_back_without_normalizing_the_path() {
     );
     assert_eq!(probes.len(), 2);
     assert_eq!(probes[0], b"../../data/libobs/../sub\\name\xff");
-    assert_eq!(probes[1], b"D:/OBS/bin/64bit/../../data/libobs/../sub\\name\xff");
+    assert_eq!(
+        probes[1],
+        b"D:/OBS/bin/64bit/../../data/libobs/../sub\\name\xff"
+    );
     assert_eq!(path.unwrap(), probes[1]);
 }
 

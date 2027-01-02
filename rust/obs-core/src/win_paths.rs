@@ -3,14 +3,24 @@
 use std::ffi::CStr;
 
 pub fn module_extension() -> &'static CStr {
-    todo!()
+    c".dll"
 }
 
-/// Return the first existing candidate, keeping the exact bytes we probed.
+/// Probe relative to the working directory first, then the executable.
+/// The returned spelling is visible to callers, including the `..` components.
 pub fn find_libobs_data_file(
-    _file: &[u8],
-    _exists: impl FnMut(&[u8]) -> bool,
-    _executable_path: impl FnOnce(&[u8]) -> Option<Vec<u8>>,
+    file: &[u8],
+    mut exists: impl FnMut(&[u8]) -> bool,
+    executable_path: impl FnOnce(&[u8]) -> Option<Vec<u8>>,
 ) -> Option<Vec<u8>> {
-    todo!()
+    const PREFIX: &[u8] = b"../../data/libobs/";
+
+    let path = [PREFIX, file].concat();
+    if exists(&path) {
+        return Some(path);
+    }
+
+    let mut path = executable_path(PREFIX)?;
+    path.extend_from_slice(file);
+    exists(&path).then_some(path)
 }

@@ -97,6 +97,10 @@ SYMBOLS = (
     "obs_output_delay_fields",
     "obs_output_delay_signal",
     "obs_output_delay_initialize_encoders",
+    "obs_output_delay_active",
+    "obs_output_delay_ready",
+    "obs_output_delay_reset_lock",
+    "obs_output_delay_reset_unlock",
     "obs_output_interleave_active",
     "obs_output_interleave_add_caption",
     "obs_output_interleave_encoder_name",
@@ -110,8 +114,11 @@ SYMBOLS = (
     # libobs's hidden seams) or the accessors are C-side, so the bench stands
     # in for each. The missing-files names are absent: that Rust crate is
     # cheap to link and the bench anchors the real unit (LINKED_REAL_EXPORTS).
-    "get_module_extension",
     "obs_host_add_module_extension",
+    "obs_windows_log_processor_info",
+    "obs_windows_log_admin_status",
+    "obs_windows_log_security_products",
+    "obs_windows_log_conflicting_software",
     "obs_hotkey_binding_count_fields",
     "obs_hotkey_identity_slot",
     "obs_source_get_volume",
@@ -270,6 +277,17 @@ class BenchStandInsTest(unittest.TestCase):
                     f"{symbol} is exported by linked crate(s) {', '.join(owners)}; "
                     f"drop its stand-in from {BENCH.relative_to(ROOT)} and from SYMBOLS",
                 )
+
+    def test_module_extension_uses_the_real_windows_host(self):
+        # The other platforms still supply this hook from libobs C.
+        shim = ROOT / "rust/obs-core/src/ffi/win_paths.rs"
+        self.assertIn("#![cfg(windows)]", shim.read_text())
+        self.assertIn("get_module_extension", _exports_by_crate()["obs-core"])
+        self.assertRegex(
+            BENCH.read_text(),
+            r'#\[cfg\(not\(windows\)\)\]\s*#\[unsafe\(no_mangle\)\]\s*'
+            r'pub extern "C" fn get_module_extension\(',
+        )
 
     def test_every_linked_real_unit_is_anchored(self):
         # #6150: the missing-files shims are cheap enough to link for real, so
