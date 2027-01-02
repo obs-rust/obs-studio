@@ -11,6 +11,7 @@ use core::mem::offset_of;
 use obs_linux_pipewire::audio_layout::{Capture, Layout, MAX_CHANNELS, capture, output_frames};
 use obs_linux_pipewire::frame_layout::Block;
 use proptest::prelude::*;
+use std::sync::Mutex;
 
 unsafe extern "C" {
     fn oracle_pipewire_audio_capture(
@@ -36,6 +37,11 @@ unsafe extern "C" {
 
 /// The samples a ring holds at most: the blocks below are smaller.
 const RING: usize = 1024;
+
+/// The oracle keeps the buffer it hands the original, and the frames it
+/// pulled, in file statics: a capture or output case holds this while it
+/// runs it (#8485).
+static ORACLE: Mutex<()> = Mutex::new(());
 
 #[test]
 fn the_audio_structs_have_the_layout_of_the_c() {
@@ -213,6 +219,9 @@ proptest! {
         let mut rings = vec![0f32; MAX_CHANNELS * RING];
         let mut ring_frames = [0u32; MAX_CHANNELS];
         let count = u32::try_from(blocks.len()).expect("few blocks");
+        let guard = ORACLE
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
         // SAFETY: each block's memory holds every sample the original reads,
         // and the rings have MAX_CHANNELS * RING samples.
         unsafe {
@@ -226,6 +235,7 @@ proptest! {
                 ring_frames.as_mut_ptr(),
             );
         }
+        drop(guard);
         let original: Vec<Vec<f32>> = (0..MAX_CHANNELS)
             .map(|ring| rings[ring * RING..ring * RING + ring_frames[ring] as usize].to_vec())
             .collect();
@@ -257,6 +267,9 @@ proptest! {
         let pointers: Vec<*mut f32> = memory.iter_mut().map(|block| block.as_mut_ptr()).collect();
         let mut chunk_sizes = vec![0u32; blocks.len()];
         let count = u32::try_from(blocks.len()).expect("few blocks");
+        let guard = ORACLE
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
         // SAFETY: each block's memory holds the quantum, the most the
         // original writes.
         let original = unsafe {
@@ -270,6 +283,7 @@ proptest! {
                 chunk_sizes.as_mut_ptr(),
             )
         };
+        drop(guard);
         // The plugin hands over at most MAX_CHANNELS blocks.
         let rust = output_frames(channels, quantum, requested, &blocks[..blocks.len().min(MAX_CHANNELS)]);
 
