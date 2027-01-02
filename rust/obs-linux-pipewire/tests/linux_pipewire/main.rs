@@ -8,6 +8,8 @@ mod audio_layout;
 mod audio_parity;
 mod audio_settings;
 mod audio_settings_parity;
+mod cursor;
+mod cursor_parity;
 mod frame_layout;
 mod frame_pacing;
 mod parity;
