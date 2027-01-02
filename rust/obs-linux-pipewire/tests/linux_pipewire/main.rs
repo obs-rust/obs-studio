@@ -12,6 +12,8 @@ mod cursor;
 mod cursor_parity;
 mod frame_layout;
 mod frame_pacing;
+mod modifiers;
+mod modifiers_parity;
 mod parity;
 mod reconnect;
 mod video_view;

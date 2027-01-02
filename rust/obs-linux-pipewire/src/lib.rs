@@ -22,5 +22,6 @@ pub mod cursor;
 pub mod ffi;
 pub mod frame_layout;
 pub mod frame_pacing;
+pub mod modifiers;
 pub mod reconnect;
 pub mod video_view;
