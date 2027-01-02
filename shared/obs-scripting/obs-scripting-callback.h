@@ -84,7 +84,10 @@ static inline void remove_script_callback(struct script_callback *cb)
  * until the callback is disconnected, also after its source is destroyed. The
  * disconnect runs on the deferred-call thread when the callback is removed, or
  * at obs_scripting_unload() when the deferred call did not run. Only those two
- * places, and the connect before them, touch `connected`.
+ * places, and the connect before them, touch `connected`. Python connects
+ * without the GIL, so the callback can be removed before the connect is done:
+ * the connect then posts the disconnect itself, after it set `connected`
+ * (finish_registration(), #7946).
  *
  * libobs takes the reference only when the handler has the signal, and says
  * so only in its log. So only a callback that libobs has called (`called`) is
