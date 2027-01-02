@@ -10,6 +10,7 @@
 from __future__ import annotations
 
 import json
+import plistlib
 import subprocess
 import tempfile
 import unittest
@@ -99,10 +100,14 @@ class SignTest(unittest.TestCase):
         with self.assertRaisesRegex(sign.SignError, r"\$\("):
             sign.check_plan(sign.load_manifest(write(self.dir, entries)))
 
-    def test_fails_when_a_provisioning_profile_is_configured(self):
+    def test_fails_when_the_configured_provisioning_profile_is_unusable(self):
+        """ci/test_macos_camera.py covers usable profiles and each reason to refuse one (#7997)."""
+        (self.app / "Contents").mkdir(parents=True)
+        (self.app / "Contents/Info.plist").write_bytes(plistlib.dumps({"CFBundleIdentifier": "io.example"}))
         runner = sign.Runner(dry_run=True)
-        with self.assertRaisesRegex(sign.SignError, sign.PROVISIONING_PROFILE):
-            sign.sign_app(runner, self.app, write(self.dir, MANIFEST), IDENT, env={sign.PROVISIONING_PROFILE: "abc"})
+        name = sign.macos_camera.APP_PROFILE
+        with self.assertRaisesRegex(sign.SignError, name):
+            sign.sign_app(runner, self.app, write(self.dir, MANIFEST), IDENT, env={name: "abc"})
         self.assertEqual(runner.commands, [], "nothing is signed before the refusal")
 
     def test_refuses_an_ad_hoc_identity(self):
