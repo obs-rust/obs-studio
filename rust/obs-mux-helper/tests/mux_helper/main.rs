@@ -8,4 +8,5 @@ mod queue;
 mod recording;
 mod run;
 mod stand_in;
+mod uploads;
 mod writer;

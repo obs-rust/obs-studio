@@ -6,6 +6,8 @@
 //! `ffmpeg_mux_helper/record.py` made the `.pipe` files: two seconds of
 //! testsrc2 with B-frames and a sine, as the plugin sends them.
 
+mod uploads;
+
 use std::fs;
 use std::io::{Read as _, Write as _};
 use std::net::{TcpListener, TcpStream};

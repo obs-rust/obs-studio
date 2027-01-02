@@ -15,6 +15,7 @@ use obs_mux_helper::host::{
     StreamError,
 };
 use obs_mux_helper::queue::Queue;
+use obs_mux_helper::uploads::Uploads;
 use obs_mux_protocol::message::{PacketInfo, PacketType};
 
 /// What to break.
@@ -36,6 +37,9 @@ pub enum Fault {
     PanicInTrailer,
     /// The trailer of the output with this number, from 1, gives this result.
     Trailer(usize, i32),
+    /// The uploads from this number on, from 0, fail. Each packet is one, and
+    /// so is the trailer.
+    Uploads(usize),
     /// Writing the held packets gives this result.
     Held(i32),
     /// The disk write with this number fails or panics.
@@ -150,6 +154,7 @@ pub struct Seen {
     pub outputs_made: Cell<usize>,
     pub containers: RefCell<Vec<Container>>,
     pub network_inits: Cell<usize>,
+    pub uploads: Cell<usize>,
     pub keys: RefCell<Vec<CString>>,
     pub videos: RefCell<Vec<(Video, Vec<u8>)>>,
     pub audios: RefCell<Vec<(CString, Audio, Vec<u8>)>>,
@@ -231,10 +236,23 @@ pub struct Muxer {
     held: Vec<Arc<Vec<u8>>>,
     streams: i32,
     queue: Option<Arc<Queue>>,
+    uploads: Option<Arc<Uploads>>,
     seen: Rc<Seen>,
 }
 
 impl Muxer {
+    fn upload(&self) {
+        let Some(uploads) = &self.uploads else {
+            return;
+        };
+        let number = self.seen.uploads.get();
+        self.seen.uploads.set(number + 1);
+        uploads.put(|_| match self.fault {
+            Fault::Uploads(first) if number >= first => Err(b"planted".to_vec()),
+            _ => Ok(()),
+        });
+    }
+
     fn write(&self, data: &[u8]) -> i32 {
         match &self.queue {
             Some(queue) if !queue.write(data) => -1,
@@ -285,6 +303,10 @@ impl Output for Muxer {
         }
     }
 
+    fn upload_to(&mut self, uploads: &Arc<Uploads>) {
+        self.uploads = Some(Arc::clone(uploads));
+    }
+
     fn parse_settings(&mut self, settings: &CStr) -> Result<Vec<Setting>, i32> {
         if self.fault == Fault::SettingsFail {
             return Err(INVALID_ARGUMENT);
@@ -314,6 +336,7 @@ impl Output for Muxer {
         {
             return result;
         }
+        self.upload();
         if self.holds.contains(&number) {
             self.held.push(Arc::clone(&buffer.0));
         }
@@ -331,6 +354,7 @@ impl Output for Muxer {
 
     fn write_trailer(&mut self) -> i32 {
         assert_ne!(self.fault, Fault::PanicInTrailer, "planted");
+        self.upload();
         let result = self.write(b"[tail]");
         match self.fault {
             Fault::Trailer(number, error) if number == self.number => error,
@@ -385,6 +409,7 @@ impl Host for StandIn {
             held: Vec::new(),
             streams: 0,
             queue: None,
+            uploads: None,
             seen: Rc::clone(&self.seen),
         })
     }

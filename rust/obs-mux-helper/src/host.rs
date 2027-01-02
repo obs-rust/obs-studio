@@ -8,6 +8,7 @@ use std::thread::JoinHandle;
 
 use crate::args::{Audio, Video};
 use crate::queue::Queue;
+use crate::uploads::Uploads;
 
 /// `AVERROR_INVALIDDATA`, `-MKTAG('I', 'N', 'D', 'A')`.
 pub const INVALID_DATA: i32 = -0x4144_4e49;
@@ -103,6 +104,8 @@ pub trait Output {
     /// file to read it waits for [`Queue::sync`] (#7970).
     fn write_to(&mut self, queue: &Arc<Queue>) -> bool;
     fn open_network(&mut self, url: &CStr) -> Result<(), i32>;
+    /// Send each file the muxer opens itself with [`Uploads::put`].
+    fn upload_to(&mut self, uploads: &Arc<Uploads>);
     /// Parse the muxer settings and keep them for [`Self::write_header`].
     /// Returns the keys and values.
     fn parse_settings(&mut self, settings: &CStr) -> Result<Vec<Setting>, i32>;

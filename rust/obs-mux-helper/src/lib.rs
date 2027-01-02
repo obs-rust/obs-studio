@@ -9,6 +9,7 @@
 //! - [`queue`] and [`writer`] are the file writer: FFmpeg's writes go to a
 //!   queue, and a thread writes them to the file in large pieces,
 //! - [`recording`] opens the output and writes packets,
+//! - [`uploads`] sends the files of an HLS stream,
 //! - [`run`] is the main loop,
 //! - [`host`] is what it needs from FFmpeg and the C library.
 //!
@@ -29,4 +30,5 @@ pub mod recording;
 pub mod run;
 #[allow(unsafe_code)] // libtsan
 mod tsan;
+pub mod uploads;
 pub mod writer;

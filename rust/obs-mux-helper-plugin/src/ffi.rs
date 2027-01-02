@@ -19,6 +19,7 @@ use obs_mux_helper::host::{
 };
 use obs_mux_helper::queue::Queue;
 use obs_mux_helper::run::{ERROR, run};
+use obs_mux_helper::uploads::Uploads;
 
 type Raw = *mut c_void;
 
@@ -414,6 +415,8 @@ impl Output for AvOutput {
         let result = unsafe { obs_mux_output_open_network(self.raw.as_ptr(), url.as_ptr()) };
         if result < 0 { Err(result) } else { Ok(()) }
     }
+
+    fn upload_to(&mut self, _uploads: &Arc<Uploads>) {}
 
     fn parse_settings(&mut self, text: &CStr) -> Result<Vec<Setting>, i32> {
         let mut settings = Settings::empty();
