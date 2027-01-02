@@ -1,10 +1,11 @@
 #!/usr/bin/env -S uv run --script
-"""Lint lane of the local gate (`ci/local_gate.py`). Pass `--fix` to rewrite files.
+"""Lint and dylint lanes of the local gate (`ci/local_gate.py`). Pass `--fix` to rewrite files.
 
     ./lint [--fix] [gate arguments]
 
 Kept as an entry point because AGENTS.md and the worker skill document it; the
-lane itself is `ci/local_gate.py --lane lint`. A Python (not `sh`) launcher, so
+lanes are `ci/local_gate.py --lane lint --lane dylint`: formatters and
+repo checks, then Clippy and the repo Dylints in one pass (#7828). A Python (not `sh`) launcher, so
 GEN-005 has no shell shebang to flag.
 
 This entry point runs the host lint lane. For complete six-target client
@@ -22,7 +23,7 @@ GATE = Path(__file__).resolve().parent / "ci" / "local_gate.py"
 
 
 def main() -> int:
-    os.execvp("uv", ["uv", "run", str(GATE), "--lane", "lint", *sys.argv[1:]])
+    os.execvp("uv", ["uv", "run", str(GATE), "--lane", "lint", "--lane", "dylint", *sys.argv[1:]])
     return 0  # unreachable: execvp replaces this process
 
 

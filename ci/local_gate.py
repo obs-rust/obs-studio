@@ -14,14 +14,15 @@ commit message (see local-gate.toml and ci-attestations.yml).
 
 Lanes:
   lint         clang-format 22.1.3 and gersemi 0.25.0 over the C/C++ and
-               CMake trees, plus rustfmt,
-               clippy -D warnings and the repo Dylints (dylints/*). Formatters are pinned through uvx, so no
+               CMake trees, plus rustfmt. Formatters are pinned through uvx, so no
                brew/zsh install is needed. Also ci/platform_ifdef_ratchet.py (#847),
                ci/live_c_ratchet.py (#7684), ci/retired_c_tests.py (#7813) and
                ci/perf_guard_lint.py (#1303), and the C++ lint report
-               ci/cpp_lint.py with OBS_CPP_LINT_BUILD (#5453, report only). Plus one clippy per Cargo
-               feature set in FEATURE_SETS (#2056), and a check that every
+               ci/cpp_lint.py with OBS_CPP_LINT_BUILD (#5453, report only). Plus a check that every
                workspace feature is built on and off by some clippy run.
+  dylint       clippy -D warnings and the repo Dylints (dylints/*) over the
+               workspace in one compiler pass (#7828), plus one clippy per
+               Cargo feature set in FEATURE_SETS (#2056).
   rust-test    soldr cargo test --workspace --locked (Tiers 1-3), the
                FEATURE_TEST_SETS runs, plus a --no-run build of the tests
                for x86_64-pc-windows-gnu. In CI that build, and the cross
@@ -410,37 +411,42 @@ def soldr_env(extra_env: dict[str, str] | None = None) -> dict[str, str]:
     return env
 
 
-def soldr_dylint(
-    args: list[str],
-    buffer: list[str] | None = None,
-    beside_clippy: bool = False,
-    extra_env: dict[str, str] | None = None,
-) -> None:
-    """Run the repo Dylints through soldr's native `soldr dylint` (#2293).
+def soldr_lint(args: list[str], extra_env: dict[str, str] | None = None) -> None:
+    """Run the Rust suite of `soldr lint`, verify only (#7828).
 
-    `soldr cargo dylint` defers to whatever cargo-dylint is on PATH, which
-    skips soldr's managed driver and its verdict ledger (soldr#3894): a
-    Dylint pass whose exact inputs already passed is replayed.
+    soldr plans the steps. Where Clippy and Dylint cover the same packages it
+    runs both in one compiler pass (forge-ci/soldr#6015), and otherwise keeps
+    two; Cargo.toml's [workspace.metadata.soldr.lint] holds the repo lints to
+    lib and bins. Its verdict ledger replays a pass whose exact inputs already
+    passed (soldr#3894).
     """
-    env = {
+    env = soldr_env({
         # soldr's managed driver even where a cargo-dylint is on PATH (it
         # defers to that one otherwise; CI runners have none).
         "SOLDR_FORCE_MANAGED_CARGO_SUBCOMMANDS": "1",
-    }
-    if beside_clippy:
-        # Its own target root: soldr's no-cache preflight refuses to touch a
-        # target dir while the Clippy that runs beside it holds a .cargo-lock.
-        # Run alone, Dylint shares target/ and its CI cache instead.
-        env["CARGO_TARGET_DIR"] = str(ROOT / "target-dylint")
-    if extra_env:
-        env.update(extra_env)
-    env = soldr_env(env)
+        **(extra_env or {}),
+    })
     # The lint libraries' rust-toolchain.toml (dylints/*) pins the Dylint
     # nightly (unified with root on nightly-2026-11-13, #6883), and soldr
     # reads it when RUSTUP_TOOLCHAIN is unset. SOLDR_DYLINT_TOOLCHAIN still
     # overrides the pin.
     env.pop("RUSTUP_TOOLCHAIN", None)
-    run(["soldr", "dylint", *args], buffer=buffer, env=env)
+    run(["soldr", "lint", "rust", "--check", *args], env=env)
+
+
+def lint_host() -> None:
+    """Clippy and the repo Dylints over the workspace, for this host."""
+    soldr_lint(["--host-only", "--only", "clippy", "--only", "dylint", "--workspace", "--locked"])
+
+
+def lint_target(target: str, scope: list[str], extra_env: dict[str, str] | None = None) -> None:
+    """Clippy and the repo Dylints for one cross target.
+
+    `--target` adds to the host's steps, so name this target's two steps: each
+    CI runner lints one target and the lint job lints the host.
+    """
+    soldr_lint(["--cross-dylint", "--target", target, "--only", f"clippy --target {target}",
+                "--only", f"dylint --target {target}", *scope, "--locked"], extra_env)
 
 
 def toolchain_gcc_ld() -> str:
@@ -926,7 +932,7 @@ def check_test_binary_inventory() -> None:
 # Cargo feature sets that the --workspace runs do not build (#2056): Cargo
 # unifies features across one build, so `clippy --workspace` sees each crate
 # only with the union of what its dependents enable.
-# The lint lane runs one clippy per FEATURE_SETS entry, the rust-test lane one
+# The dylint lane runs one clippy per FEATURE_SETS entry, the rust-test lane one
 # test per FEATURE_TEST_SETS entry. check_feature_sets() fails the lint lane
 # when a workspace feature is not built both on and off by some clippy run.
 FEATURE_SETS: tuple[tuple[str, ...], ...] = (
@@ -1352,7 +1358,7 @@ def _run_parallel_checks(checks: list[tuple[str, Callable[[], None]]]) -> None:
     raise subprocess.CalledProcessError(1, ["lint", *(name for name, _ in failed)])
 
 
-def lane_lint(fix: bool, *, self_tests: bool = True, clippy: bool = True) -> None:
+def lane_lint(fix: bool, *, self_tests: bool = True) -> None:
     files = tracked_files()
     in_ci = bool(os.environ.get("GITHUB_ACTIONS"))
     all_files = files if in_ci else files + untracked_files()
@@ -1393,17 +1399,14 @@ def lane_lint(fix: bool, *, self_tests: bool = True, clippy: bool = True) -> Non
             ("native-registration-fmt", lambda: native_registration_fmt(False)),
         ]
         _run_parallel_checks(checks)
-    if clippy:
-        soldr_cargo(["clippy", "--workspace", "--all-targets", "--locked", "--", "-D", "warnings"])
-        for args in FEATURE_SETS:
-            soldr_cargo(["clippy", *args, "--all-targets", "--locked", "--", "-D", "warnings"])
 
 
 def lane_dylint(fix: bool) -> None:
-    # Pre-expansion Dylints scan whole source files, including inline tests;
-    # lib + bins avoids integration tests requiring CARGO_BIN_EXE_* (#323).
-    # Preserve the host pass's dedicated target root and warm artifacts (#2293).
-    soldr_dylint(["--all", "--", "--workspace", "--lib", "--bins"], beside_clippy=True)
+    lint_host()
+    # The repo lints read source text, so the workspace pass covers them for
+    # every feature set; only Clippy sees the expanded code.
+    for args in FEATURE_SETS:
+        soldr_lint(["--host-only", "--only", "clippy", *args, "--locked"])
 
 
 # Cross targets linted from this host (#472, #955): soldr provides the
@@ -1446,10 +1449,8 @@ def client_gates(host: str) -> set[str]:
 def lane_client_lint(fix: bool) -> None:
     host = client_host()
     lane_lint(fix, self_tests=False)  # client-checks owns the identical full self-test command.
+    lane_dylint(fix)
     print(f"== client {host}: clippy passed", flush=True)
-    # Host Clippy has finished, so Dylint can reuse the caller's build directory.
-    # Dylint has no fix mode here.
-    soldr_dylint(["--all", "--", "--workspace", "--lib", "--bins"])
     print(f"== client {host}: dylint passed", flush=True)
     cross_lint(tuple(t for t in CLIENT_TARGETS if t != host), link=False)
 
@@ -1510,19 +1511,10 @@ def cross_lint(targets: tuple[str, ...], link: bool) -> None:
         add_target(target)
         # Both cross legs also type-check the tests and the oracle: without the
         # test link below, this is what catches a compile error in them on a PR
-        # (the macOS leg also replaces native queue Clippy, #4999). Keep Dylint
-        # and the release lint-only contract on their existing scope.
-        clippy_scope = ["--workspace", "--all-targets"] if link else scope
-        cross_env = cross_target_codegen_env()
-        if cross_env:
-            soldr_cargo(["clippy", *clippy_scope, "--locked", "--target", target, "--", "-D", "warnings"], cross_env)
-        else:
-            soldr_cargo(["clippy", *clippy_scope, "--locked", "--target", target, "--", "-D", "warnings"])
+        # (the macOS leg also replaces native queue Clippy, #4999). Keep the
+        # release lint-only contract on its existing scope.
+        lint_target(target, ["--workspace"] if link else scope, cross_target_codegen_env() or None)
         print(f"== client {target}: clippy passed", flush=True)
-        if cross_env:
-            soldr_dylint(["--all", "--", *scope, "--target", target], extra_env=cross_env)
-        else:
-            soldr_dylint(["--all", "--", *scope, "--target", target])
         print(f"== client {target}: dylint passed", flush=True)
         if link:
             # Every test binary, C oracle included, must also compile and link
@@ -1756,7 +1748,7 @@ def native_host(lane: str) -> bool:
 def native_rust_checks() -> None:
     """The Rust steps of both native jobs: tests, clippy, formatting."""
     soldr_cargo(["test", "--workspace", "--locked", *cargo_test_quiet_args()], native_linker_env())
-    soldr_cargo(["clippy", "--locked", "--workspace", "--all-targets", "--", "-D", "warnings"])
+    soldr_lint(["--host-only", "--only", "clippy", "--workspace", "--locked"])
     rust_workspace_fmt(tracked_files(), False)
     native_registration_fmt(False)
 
@@ -1847,7 +1839,7 @@ def run_lane(name: str, args: argparse.Namespace) -> None:
     if args.client_target and client_host() != args.client_target:
         raise NotApplicable(f"native {args.client_target} tests cannot run on this host")
     if name == "lint" and args.queue_checks:
-        lane_lint(args.fix, clippy=False)
+        lane_lint(args.fix)
     elif name == "cross" and args.cross_target:
         if args.queue_checks:
             add_target(args.cross_target)

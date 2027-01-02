@@ -243,8 +243,8 @@ inherits = "release"
 lto = "off"
 codegen-units = 16
 
-# Repo Dylints (dylints/*; obs-rust/obs-studio#323). Run by the lint lane:
-# `soldr cargo dylint --all -- --workspace --lib --bins`.
+# Repo Dylints (dylints/*; obs-rust/obs-studio#323). Run by the dylint lane in
+# one compiler pass with Clippy (#7828): `soldr lint rust`.
 [workspace.metadata.dylint]
 libraries = [{ path = "dylints/*" }]
 
@@ -256,3 +256,9 @@ libraries = [{ path = "dylints/*" }]
 [workspace.metadata.soldr]
 linker = "reld"
 allow_features = []
+
+# `soldr lint`: Clippy checks every target. The repo Dylints keep to lib and
+# bins: they read whole source files before expansion, inline tests included,
+# and integration tests may select hosts (#323).
+[workspace.metadata.soldr.lint]
+dylint_targets = ["lib", "bins"]
