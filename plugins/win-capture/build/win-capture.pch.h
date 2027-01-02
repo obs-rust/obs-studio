@@ -28,6 +28,7 @@
 #include "plugins/win-capture/compat-helpers.h"
 #include "plugins/win-capture/compat-format-ver.h"
 #include "plugins/win-capture/game-capture-offload.h"
+#include "plugins/win-capture/game-capture-release.h"
 
 /* cursor-capture.c */
 #include <obs.h>
