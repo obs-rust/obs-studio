@@ -11,16 +11,14 @@ compiles it last ran, which for a plugin target is a PR's Tier 2 or a platform
 lane, never the sanitizer build. Three ratchet slices reached master that way
 (`rist_sender_create` #2869/#2875, the Cocoa seams #2900, eight sites in #2923).
 
-`ratcheted_dirs` is the ratchet as `ci/ci_scope.py` reads it: the directories of
+`ratcheted_dirs` is the ratchet as the replay reads it: the directories of
 the CMakeLists files that name a group. `hit` says whether a changed path is a
 compile input below one of them (a source, or the CMakeLists that names the
-group), so the PR that touches a ratcheted target selects the sanitizer lane and
-pays for its own diagnostic (#2923) instead of leaving it to the night's
-schedule.
+group): `ci/conversion_clang_replay.py` uses it to choose what a PR replays (#8326).
 
 The list is read from the tree the PR builds, never a hand-kept copy, so the PR
-that adds a target to the ratchet selects the lane too: the flag is already in
-its own CMakeLists by the time the scope runs.
+that adds a target to the ratchet is checked too: the flag is already in its own
+CMakeLists by the time the replay runs.
 """
 
 from __future__ import annotations
@@ -102,9 +100,8 @@ def hit(path: str, dirs: tuple[str, ...] | frozenset[str]) -> bool:
 
     A source below a ratcheted directory is one (#2923). So is that target's own
     `CMakeLists.txt`: the PR that opts a target into a group changes only the
-    CMakeLists, and the sanitizer-only diagnostic the new flags can surface is
-    one only that PR's lane would report (#2956 left it to the night's
-    schedule). A nested CMakeLists is another target, and a directory the
+    CMakeLists, and the new flags can report something in any of its sources
+    (#2956). A nested CMakeLists is another target, and a directory the
     ratchet does not name opts nothing in.
     """
     if SOURCE.search(path):
