@@ -452,6 +452,27 @@ impl Fake {
             "{operation} took monitoring_mutex while playback_mutex was held"
         );
     }
+
+    /// A monitor's device id snapshot is freed when `set_device_id()` replaces
+    /// a `Some` one. The audio thread reads `monitor->device_id` in
+    /// `on_audio_playback()` while the capture callback runs and under the
+    /// playback lock, so a live monitor's snapshot may only be freed once its
+    /// callback is removed, or under the playback lock (`reset()` storing the
+    /// current id) (#8045).
+    fn assert_snapshot_free_is_safe(&self, monitor: MonitorId) {
+        let m = self.monitor(monitor);
+        if m.device_id.is_none() || m.ignore || m.locked {
+            return;
+        }
+        let registered = m
+            .source
+            .and_then(|source| self.sources.get(&source))
+            .is_some_and(|source| source.callback_monitor == Some(monitor));
+        assert!(
+            !registered,
+            "{monitor:?}'s device id was freed while its capture callback was still registered"
+        );
+    }
 }
 
 impl Host for Fake {
@@ -519,6 +540,7 @@ impl Host for Fake {
     }
 
     fn set_device_id(&mut self, monitor: Self::Monitor, id: Option<&[u8]>) {
+        self.assert_snapshot_free_is_safe(monitor);
         self.monitor_mut(monitor).device_id = id.map(<[u8]>::to_vec);
     }
 

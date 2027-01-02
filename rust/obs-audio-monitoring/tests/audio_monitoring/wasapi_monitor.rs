@@ -227,7 +227,7 @@ fn create_keeps_the_snapshot_when_the_open_fails_and_refuses_without_one() {
 }
 
 #[test]
-fn reset_stores_empty_and_raw_ids_and_keeps_the_old_snapshot_on_failure() {
+fn reset_stores_empty_and_raw_ids_and_a_failed_reset_stores_the_current_id() {
     let mut fake = Fake::new();
     fake.device_id = Some(b"old-device");
     let source = plain_source(&mut fake);
@@ -245,13 +245,20 @@ fn reset_stores_empty_and_raw_ids_and_keeps_the_old_snapshot_on_failure() {
     wasapi_monitor::reset(&mut fake, monitor);
     assert_eq!(fake.monitor(monitor).device_id.as_deref(), Some(&b""[..]));
 
+    // A reset that fails still leaves the monitor holding the current device
+    // id, so the playback path's next retry opens that device (#8045).
+    fake.device_id = Some(b"later\x80");
     fake.enumerator = E_FAIL;
     wasapi_monitor::reset(&mut fake, monitor);
+    let m = fake.monitor(monitor);
     assert_eq!(
-        fake.monitor(monitor).device_id.as_deref(),
-        Some(&b""[..]),
-        "a failed reset does not replace the installed monitor"
+        m.device_id.as_deref(),
+        Some(&b"later\x80"[..]),
+        "a failed reset stores the current id on the existing monitor"
     );
+    assert!(m.client, "the failed reset does not replace the monitor");
+    assert_eq!(fake.monitors.len(), 1);
+    assert_eq!(fake.registered, vec![monitor]);
 }
 
 #[test]
@@ -685,6 +692,33 @@ fn destroy_frees_unregisters_and_releases_the_shell() {
     );
     assert!(fake.registered.is_empty());
     assert!(fake.monitors.is_empty());
+    assert!(!fake.source(source).callback);
+}
+
+#[test]
+fn free_clears_the_device_id_after_removing_the_callback() {
+    let mut fake = Fake::new();
+    let source = plain_source(&mut fake);
+    let monitor = wasapi_monitor::create(&mut fake, source).expect("init succeeds");
+    fake.clear_trace();
+
+    // The fake host panics if a live monitor's snapshot is freed while its
+    // capture callback is still registered (#8045).
+    wasapi_monitor::free(&mut fake, monitor);
+
+    assert_eq!(
+        fake.trace,
+        vec![
+            "remove_callback",
+            "stop",
+            "release_client",
+            "release_render",
+            "resampler_destroy",
+            "deque_free",
+            "buffer_free",
+        ]
+    );
+    assert_eq!(fake.monitor(monitor).device_id, None);
     assert!(!fake.source(source).callback);
 }
 

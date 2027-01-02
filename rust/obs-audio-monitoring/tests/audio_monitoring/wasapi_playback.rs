@@ -1145,6 +1145,55 @@ fn a_reconnect_leaves_an_ignored_monitor_closed_under_monitoring_lock() {
 }
 
 #[test]
+fn a_failed_reset_to_a_new_device_retries_that_device() {
+    let mut fake = Fake::new();
+    fake.device_id = Some(b"device-A");
+    let source = fake.add_source(Source::default());
+    let monitor = wasapi_monitor::create(&mut fake, source).expect("the device is there");
+    call(&mut fake, monitor, source);
+    assert_eq!(fake.playback_output_frames, 64);
+
+    // The stream is lost and dropped for a reconnect.
+    fake.playback_padding = E_FAIL;
+    call(&mut fake, monitor, source);
+    assert!(!fake.monitor(monitor).client);
+
+    // The user picks device B, which cannot be opened yet: the failed reset
+    // stores B on the existing monitor and restarts its retry wait.
+    fake.device_id = Some(b"device-B");
+    fake.device = E_FAIL;
+    wasapi_monitor::reset(&mut fake, monitor);
+
+    let m = fake.monitor(monitor);
+    assert_eq!(m.device_id.as_deref(), Some(&b"device-B"[..]));
+    assert!(!m.client);
+    assert_eq!(
+        m.retry,
+        Retry {
+            wait_ns: SECOND,
+            at_ns: fake.playback_now_ns + SECOND,
+        }
+    );
+
+    // Device B is back: the next packet after the wait opens B, not A.
+    fake.device = 0;
+    fake.playback_padding = 0;
+    fake.opened_ids.clear();
+    fake.playback_now_ns += SECOND;
+    call(&mut fake, monitor, source);
+
+    assert_eq!(fake.opened_ids, vec![Some(b"device-B".to_vec())]);
+    assert_eq!(fake.count("get_default_endpoint"), 0);
+    let m = fake.monitor(monitor);
+    assert!(m.client);
+    assert!(m.render);
+    assert!(!m.stream_lost);
+    assert_eq!(m.retry, Retry::NONE);
+    assert_eq!(fake.playback_output_frames, 64);
+    assert_eq!(fake.plays_again_logs, 1);
+}
+
+#[test]
 fn the_device_padding_moves_the_front_packet_back() {
     // 24000 frames at 48 kHz is 500 ms of audio still to play: the packet's
     // front is 500 ms behind its timestamp, so a packet 400 ms ahead of the
