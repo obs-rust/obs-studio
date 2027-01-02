@@ -92,6 +92,43 @@ bool obs_pipewire_audio_capture_layout(const struct obs_pipewire_audio_capture *
 uint32_t obs_pipewire_audio_output_frames(uint32_t channels, uint32_t quantum, uint64_t requested,
 					  const struct obs_pipewire_block *blocks, uint32_t n_blocks);
 
+/* The timestamps an audio capture's consumer thread handed out
+ * (pipewire-audio.c.h), all zero before the first chunk. */
+struct obs_pipewire_audio_clock {
+	/* The end of the buffer the current batch is anchored to. */
+	uint64_t anchor_end_ts;
+	uint64_t last_chunk_ts;
+	/* Where the last chunk ended. */
+	uint64_t next_expected_ts;
+	bool has_emitted;
+	/* The batch has the anchor of the one before: no buffer came in
+	 * between, so its chunks follow the last one. */
+	bool stale_anchor;
+};
+
+/* Starts a batch of frames whose last one ended at `end_ts`. */
+void obs_pipewire_audio_clock_batch(struct obs_pipewire_audio_clock *clock, uint64_t end_ts);
+
+/* The timestamp of the next chunk of `frames` at `rate`, with `remaining`
+ * frames of the batch left, this chunk's included. It starts where the
+ * frames after it end before the anchor, and never at or before the last
+ * chunk: then, and after a stale anchor, where the last chunk ended. */
+uint64_t obs_pipewire_audio_clock_chunk(struct obs_pipewire_audio_clock *clock, uint64_t remaining, uint32_t frames,
+					uint32_t rate);
+
+/* The channels the consumer reads: the negotiated ones (read as uint32_t),
+ * no more than `configured`, or than libobs has when `configured` is not
+ * 1 to OBS_PIPEWIRE_MAX_AUDIO_CHANNELS. */
+uint32_t obs_pipewire_audio_consumer_channels(uint32_t configured, long negotiated);
+
+/* The enum speaker_layout of `channels`, SPEAKERS_UNKNOWN when libobs has
+ * none. */
+uint32_t obs_pipewire_audio_speakers(uint32_t channels);
+
+/* The quantum of a capture or output setting: 32, 64, 128, 256, 512 or 1024
+ * frames, otherwise 128. */
+uint32_t obs_pipewire_audio_quantum(int64_t raw);
+
 #ifdef __cplusplus
 }
 #endif

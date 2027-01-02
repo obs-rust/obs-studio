@@ -4,10 +4,12 @@
 //! server describes, [`frame_pacing`] chooses the captured frame each video
 //! tick draws, and [`reconnect`] decides what a lost connection is and when to
 //! try again. [`audio_layout`] finds the samples of an audio buffer for the
-//! capture and the output. None of them calls PipeWire. The C calls [`ffi`].
+//! capture and the output, and [`audio_clock`] times the chunks the capture
+//! hands to libobs. None of them calls PipeWire. The C calls [`ffi`].
 
 #![deny(unsafe_code)]
 
+pub mod audio_clock;
 pub mod audio_layout;
 #[allow(unsafe_code)] // the C ABI shim
 pub mod ffi;

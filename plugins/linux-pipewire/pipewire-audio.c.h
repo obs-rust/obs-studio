@@ -33,41 +33,10 @@ enum {
 	PW_AUDIO_MAX_SERVER_QUANTUM = 8192,
 };
 
-static enum speaker_layout pw_audio_channels_to_speakers(uint32_t channels)
-{
-	switch (channels) {
-	case 1:
-		return SPEAKERS_MONO;
-	case 2:
-		return SPEAKERS_STEREO;
-	case 3:
-		return SPEAKERS_2POINT1;
-	case 4:
-		return SPEAKERS_4POINT0;
-	case 5:
-		return SPEAKERS_4POINT1;
-	case 6:
-		return SPEAKERS_5POINT1;
-	case 8:
-		return SPEAKERS_7POINT1;
-	default:
-		return SPEAKERS_UNKNOWN;
-	}
-}
-
+/* The quantum of a setting; the Rust port owns it (pipewire-helpers.h). */
 static uint32_t pw_audio_clamp_quantum(int64_t raw)
 {
-	switch (raw) {
-	case 32:
-	case 64:
-	case 128:
-	case 256:
-	case 512:
-	case 1024:
-		return (uint32_t)raw;
-	default:
-		return PW_AUDIO_DEFAULT_QUANTUM;
-	}
+	return obs_pipewire_audio_quantum(raw);
 }
 
 /* ------------------------------------------------------------------------- */
@@ -98,14 +67,6 @@ struct pw_audio_capture {
 	pthread_t consumer_thread;
 	bool consumer_started;
 };
-
-static uint64_t pw_audio_chunk_timestamp_ns(uint64_t end_ts, uint64_t remaining_frames, uint32_t sample_rate)
-{
-	if (sample_rate == 0)
-		return end_ts;
-	const uint64_t remaining_ns = util_mul_div64(remaining_frames, 1000000000ULL, (uint64_t)sample_rate);
-	return end_ts >= remaining_ns ? end_ts - remaining_ns : 0ULL;
-}
 
 _Static_assert(OBS_PIPEWIRE_MAX_AUDIO_CHANNELS == MAX_AUDIO_CHANNELS, "pipewire-helpers.h");
 
@@ -280,10 +241,7 @@ static void *pw_capture_consumer_thread(void *arg)
 {
 	struct pw_audio_capture *cap = arg;
 	float planes[MAX_AUDIO_CHANNELS][PW_AUDIO_CHUNK_FRAMES];
-	uint64_t prev_anchor_end_ts = 0;
-	uint64_t last_chunk_ts = 0;
-	uint64_t next_expected_ts = 0;
-	bool has_emitted = false;
+	struct obs_pipewire_audio_clock clock = {0};
 
 	os_set_thread_name("linux-pipewire: audio consumer");
 
@@ -293,11 +251,8 @@ static void *pw_capture_consumer_thread(void *arg)
 		if (!os_atomic_load_bool(&cap->rt_running))
 			break;
 
-		const uint32_t max_ch = (cap->channels > 0 && cap->channels <= MAX_AUDIO_CHANNELS) ? cap->channels
-												   : MAX_AUDIO_CHANNELS;
-		uint32_t ch = (uint32_t)os_atomic_load_long(&cap->negotiated_channels);
-		if (ch > max_ch)
-			ch = max_ch;
+		const uint32_t ch = obs_pipewire_audio_consumer_channels(
+			cap->channels, os_atomic_load_long(&cap->negotiated_channels));
 		const uint32_t rate = (uint32_t)os_atomic_load_long(&cap->negotiated_rate);
 		if (ch == 0 || ch > MAX_AUDIO_CHANNELS || rate == 0)
 			continue;
@@ -322,20 +277,17 @@ static void *pw_capture_consumer_thread(void *arg)
 			if (batch_avail <= 0)
 				break;
 
-			const bool stale_anchor = has_emitted && end_ts == prev_anchor_end_ts;
+			obs_pipewire_audio_clock_batch(&clock, end_ts);
 			long remaining = batch_avail;
 			while (remaining > 0) {
 				const long chunk_frames = remaining > PW_AUDIO_CHUNK_FRAMES ? PW_AUDIO_CHUNK_FRAMES
 											    : remaining;
-				uint64_t chunk_ts =
-					stale_anchor ? next_expected_ts
-						     : pw_audio_chunk_timestamp_ns(end_ts, (uint64_t)remaining, rate);
-				if (has_emitted && chunk_ts <= last_chunk_ts)
-					chunk_ts = next_expected_ts;
+				const uint64_t chunk_ts = obs_pipewire_audio_clock_chunk(&clock, (uint64_t)remaining,
+											 (uint32_t)chunk_frames, rate);
 
 				struct obs_source_audio out;
 				memset(&out, 0, sizeof(out));
-				out.speakers = pw_audio_channels_to_speakers(ch);
+				out.speakers = (enum speaker_layout)obs_pipewire_audio_speakers(ch);
 				out.samples_per_sec = rate;
 				out.format = AUDIO_FORMAT_FLOAT_PLANAR;
 				out.frames = (uint32_t)chunk_frames;
@@ -347,14 +299,8 @@ static void *pw_capture_consumer_thread(void *arg)
 				}
 
 				obs_source_output_audio(cap->source, &out);
-
-				last_chunk_ts = chunk_ts;
-				next_expected_ts = chunk_ts + util_mul_div64((uint64_t)chunk_frames, 1000000000ULL,
-									     (uint64_t)rate);
-				has_emitted = true;
 				remaining -= chunk_frames;
 			}
-			prev_anchor_end_ts = end_ts;
 		}
 
 		const long overruns = os_atomic_load_long(&cap->rt_overruns);

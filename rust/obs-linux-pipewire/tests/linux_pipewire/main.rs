@@ -1,5 +1,7 @@
 //! Tier 1 and Tier 3 for `obs-linux-pipewire` (#7694).
 
+mod audio_clock;
+mod audio_clock_parity;
 mod audio_layout;
 mod audio_parity;
 mod frame_layout;
