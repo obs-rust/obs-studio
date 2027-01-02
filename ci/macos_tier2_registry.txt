@@ -311,6 +311,7 @@ test_libobs_reference_hosts
 test_lookup_unnamed_source
 test_lua_graphics_lock
 test_lua_graphics_lock_bounded
+test_mac_vcam_extension
 test_mac_vmic_clock
 test_mac_vmic_install
 test_mac_vmic_shm

@@ -30,6 +30,7 @@ struct virtualcam_data {
 	CMIOStreamID streamID;
 	CMFormatDescriptionRef formatDescription;
 	id extensionDelegate;
+	bool extensionBundled;
 
 	// Legacy DAL (deprecated since macOS 12.3)
 	OBSDALMachServer *machServer;
@@ -443,7 +444,15 @@ static void *virtualcam_output_create(obs_data_t *settings, obs_output_t *output
 
 	if (cmio_extension_supported()) {
 		vcam->extensionDelegate = [[SystemExtensionActivationDelegate alloc] initWithVcam:vcam];
-		install_cmio_system_extension(vcam);
+		vcam->extensionBundled = vcam_extension_bundled(
+			[[[NSBundle mainBundle] bundlePath] fileSystemRepresentation], OBS_CAMERA_EXTENSION_ID);
+		if (vcam->extensionBundled) {
+			install_cmio_system_extension(vcam);
+		} else {
+			blog(LOG_WARNING, "mac-camera-extension: " OBS_CAMERA_EXTENSION_ID
+					  " is not in this app, so its activation is not requested. "
+					  "This build has no virtual camera.");
+		}
 	} else {
 		vcam->machServer = [[OBSDALMachServer alloc] init];
 	}
@@ -478,6 +487,12 @@ static bool virtualcam_output_start(void *data)
 	dal_plugin_status dal_status = check_dal_plugin();
 
 	if (cmio_extension_supported()) {
+		if (!vcam->extensionBundled) {
+			blog(LOG_WARNING, "The virtual camera cannot start: this build does not include it.");
+			obs_output_set_last_error(vcam->output, obs_module_text("Error.SystemExtension.NotIncluded"));
+			return false;
+		}
+
 		if (dal_status != OBSDalPluginNotInstalled) {
 			if (!uninstall_dal_plugin()) {
 				obs_output_set_last_error(vcam->output, obs_module_text("Error.DAL.NotUninstalled"));

@@ -849,6 +849,12 @@ not get a line.
 
 ### Scenes and UI
 
+- **Virtual Camera says when a build does not include it.** An app without
+  the camera extension no longer asks macOS to install it. **Start Virtual
+  Camera** says that this build of OBS-Studio-Rust has no virtual camera,
+  instead of showing a system error or pointing to System Settings. *macOS*,
+  2027-01-02.
+  Issue [#8465](https://github.com/obs-rust/obs-studio/issues/8465).
 - **Compact transition controls in the portrait Studio Mode.** With the
   portrait/vertical Studio Mode layout, the Transition button, the quick
   transitions and the T-bar are one row between the two previews, so both
