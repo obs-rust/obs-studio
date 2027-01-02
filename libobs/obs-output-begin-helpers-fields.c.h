@@ -3,10 +3,11 @@
 /* Private adapters for the Rust pair_encoders() and calculate_batch_size()
  * (#6713), the two helpers obs_output_begin_data_capture() runs before it
  * hooks the encoders: the output's encoder slots, the first video encoder
- * index, each encoder's init_mutex, active flag and weak reference, the video
+ * index, each encoder's weak reference, the video
  * info, each encoder's frame rate divisor, sample rate and frame size, the
  * interleaver batch size store and its debug log line. The list of paired
- * encoders has its own owner (obs-encoder-timing-fields.c.h, #7706). Rust
+ * encoders and the init mutex have their own owners
+ * (obs-encoder-timing-fields.c.h, obs-encoder-init-lock-fields.c.h, #7706). Rust
  * decides which are used and in which order.
  * Hidden in libobs: not EXPORT.
  *
@@ -47,18 +48,6 @@ bool obs_output_begin_helpers_first_video_encoder_index(const obs_output_t *outp
 bool obs_output_begin_helpers_first_video_encoder_index(const obs_output_t *output, size_t *index)
 {
 	return get_first_video_encoder_index(output, index);
-}
-
-void obs_output_begin_helpers_lock(struct obs_encoder *encoder);
-void obs_output_begin_helpers_lock(struct obs_encoder *encoder)
-{
-	pthread_mutex_lock(&encoder->init_mutex);
-}
-
-void obs_output_begin_helpers_unlock(struct obs_encoder *encoder);
-void obs_output_begin_helpers_unlock(struct obs_encoder *encoder)
-{
-	pthread_mutex_unlock(&encoder->init_mutex);
 }
 
 obs_weak_encoder_t *obs_output_begin_helpers_weak(struct obs_encoder *encoder);

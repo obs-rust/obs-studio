@@ -1,15 +1,14 @@
 #include "libobs/build/libobs.pch.h"
 
 /* The encoder steps of obs_encoder_shutdown() (#6274). The Rust core runs
- * them in the original's order and decides which run; C keeps the init and
- * mixes mutexes, the plugin's destroy, the packet offset and the divisor
+ * them in the original's order and decides which run; C keeps the
+ * mixes mutex, the plugin's destroy, the packet offset and the divisor
  * counter, the GPU rescale decisions, the mix release and free, the paired
  * encoders' weak releases and the last error, so no layout is mirrored. The
- * pairing and start times have their own owner (obs-encoder-timing-fields.c.h,
- * #7706). Hidden in libobs: not EXPORT. */
+ * pairing and start times and the init mutex have their own owners
+ * (obs-encoder-timing-fields.c.h, obs-encoder-init-lock-fields.c.h, #7706). Hidden in libobs: not EXPORT. */
 void encoder_set_video(obs_encoder_t *encoder, video_t *video);
 
-void obs_encoder_shutdown_entry_lock_init(obs_encoder_t *encoder);
 bool obs_encoder_shutdown_entry_has_data(const obs_encoder_t *encoder);
 void obs_encoder_shutdown_entry_plugin_destroy(obs_encoder_t *encoder);
 void obs_encoder_shutdown_entry_clear_data(obs_encoder_t *encoder);
@@ -22,12 +21,6 @@ void obs_encoder_shutdown_entry_erase_mix(size_t idx);
 void obs_encoder_shutdown_entry_unlock_mixes(void);
 void obs_encoder_shutdown_entry_release_paired(obs_weak_encoder_t *paired);
 void obs_encoder_shutdown_entry_clear_last_error(obs_encoder_t *encoder);
-void obs_encoder_shutdown_entry_unlock_init(obs_encoder_t *encoder);
-
-void obs_encoder_shutdown_entry_lock_init(obs_encoder_t *encoder)
-{
-	pthread_mutex_lock(&encoder->init_mutex);
-}
 
 bool obs_encoder_shutdown_entry_has_data(const obs_encoder_t *encoder)
 {
@@ -93,9 +86,4 @@ void obs_encoder_shutdown_entry_release_paired(obs_weak_encoder_t *paired)
 void obs_encoder_shutdown_entry_clear_last_error(obs_encoder_t *encoder)
 {
 	obs_encoder_set_last_error(encoder, NULL);
-}
-
-void obs_encoder_shutdown_entry_unlock_init(obs_encoder_t *encoder)
-{
-	pthread_mutex_unlock(&encoder->init_mutex);
 }

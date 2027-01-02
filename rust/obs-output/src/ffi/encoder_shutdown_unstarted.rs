@@ -1,17 +1,17 @@
 //! The hidden `obs_encoder_shutdown_unstarted()` (#6193) over the live
 //! adapter `libobs/obs-encoder-shutdown-unstarted-fields.c.h`, which keeps
-//! every other field, the init mutex, `obs_output_needs_encoders()` and the
+//! every other field, `obs_output_needs_encoders()` and the
 //! shutdown in C. The output list goes through its owner ([`EncoderOutputs`],
-//! #7706), whose guard is the outputs mutex.
+//! #7706), whose guard is the outputs mutex, and the init mutex through its guard
+//! ([`EncoderInitLock`]).
 use crate::encoder_shutdown_unstarted::{self as core, Encoder};
-use ::core::ffi::{c_int, c_void};
+use ::core::ffi::c_void;
 use ::core::ptr::NonNull;
+use obs_core::ffi::encoder_init_lock::EncoderInitLock;
 use obs_core::ffi::encoder_outputs::EncoderOutputs;
 use obs_core::ffi::encoder_state::EncoderState;
 
 unsafe extern "C" {
-    fn obs_encoder_shutdown_unstarted_try_init(encoder: *mut c_void) -> c_int;
-    fn obs_encoder_shutdown_unstarted_unlock_init(encoder: *mut c_void);
     fn obs_encoder_shutdown_unstarted_output_needs(output: *const c_void) -> bool;
     fn obs_encoder_shutdown_unstarted_shut_down(encoder: *mut c_void);
 }
@@ -21,6 +21,8 @@ struct Live {
     encoder: NonNull<c_void>,
     /// The output list, while the core holds its mutex.
     outputs: Option<EncoderOutputs>,
+    /// The init mutex, while the core holds it.
+    init: Option<EncoderInitLock>,
 }
 
 impl Live {
@@ -47,13 +49,17 @@ impl Encoder for Live {
         self.outputs = None;
     }
     fn try_lock_init(&mut self) -> i32 {
-        // SAFETY: as in try_lock_outputs(), for the init mutex.
-        unsafe { obs_encoder_shutdown_unstarted_try_init(self.encoder.as_ptr()) }
+        // SAFETY: the caller's live encoder, which outlives the value.
+        match unsafe { EncoderInitLock::try_lock(self.encoder) } {
+            Ok(init) => {
+                self.init = Some(init);
+                0
+            }
+            Err(error) => error,
+        }
     }
     fn unlock_init(&mut self) {
-        // SAFETY: as in try_lock_outputs(); try_lock_init() took the mutex on
-        // this thread.
-        unsafe { obs_encoder_shutdown_unstarted_unlock_init(self.encoder.as_ptr()) }
+        self.init = None;
     }
     fn active(&mut self) -> bool {
         self.state().active()
@@ -92,6 +98,7 @@ pub unsafe extern "C" fn obs_encoder_shutdown_unstarted(encoder: *mut c_void) {
         core::shutdown_unstarted(&mut Live {
             encoder,
             outputs: None,
+            init: None,
         });
     }
 }

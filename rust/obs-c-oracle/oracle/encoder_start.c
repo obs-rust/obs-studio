@@ -18,6 +18,7 @@
  * run through the same probe. No intentional differences. */
 #define _NO_CRT_STDIO_INLINE
 #include "encoder_callbacks.h"
+#include "encoder_init_lock.h"
 #include <stdlib.h>
 #include <string.h>
 
@@ -355,6 +356,9 @@ typedef void (*start_fn)(obs_encoder_t *encoder, encoded_callback_t new_packet, 
 /* The Rust owner of the callback list locks through the same recorder. */
 static const struct oracle_encoder_callbacks_hooks callbacks_hooks = {estart_lock, estart_unlock};
 
+/* The Rust guard of init_mutex locks through the same recorder. */
+static const struct oracle_encoder_init_lock_hooks init_hooks = {estart_lock, estart_unlock, NULL};
+
 static void run(struct estart_log *log, start_fn start, const struct estart_script *s)
 {
 	struct obs_encoder *encoder = calloc(1, sizeof(*encoder));
@@ -365,6 +369,7 @@ static void run(struct estart_log *log, start_fn start, const struct estart_scri
 	state->encoder = encoder;
 	current_run = state;
 	oracle_encoder_callbacks_set(&callbacks_hooks);
+	oracle_encoder_init_lock_set(&init_hooks);
 
 	unsigned count = s->callbacks < ESTART_CALLBACKS ? s->callbacks : ESTART_CALLBACKS - 1;
 	for (unsigned i = 0; i < count; i++) {
@@ -398,6 +403,7 @@ static void run(struct estart_log *log, start_fn start, const struct estart_scri
 	record(OP_FIELDS, encoder->callbacks.array == state->list ? encoder : NULL, params, flags_ok);
 
 	oracle_encoder_callbacks_set(NULL);
+	oracle_encoder_init_lock_set(NULL);
 	current_run = NULL;
 	if (encoder->callbacks.array != state->list)
 		abort();

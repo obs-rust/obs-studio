@@ -1,17 +1,17 @@
 #include "libobs/build/libobs.pch.h"
 
 /* The encoder steps of obs_encoder_initialize() (#6285). The Rust core runs
- * them in the original's order and decides which run; C keeps the init
- * mutex, the log lines, the shutdown, the GPU rescale setup, the plugin's
+ * them in the original's order and decides which run; C keeps
+ * the log lines, the shutdown, the GPU rescale setup, the plugin's
  * create, the GPU texture check, the last error and the audio buffers, so no
  * layout is mirrored. The thread-local reroute admission flag the create
  * runs under is hybrid-only C (obs-encoder-initialize-reroute.c.h), as the
  * C reference keeps the original's. Hidden in libobs: not EXPORT. The
- * helpers it calls are defined later in the core-output unity group. */
+ * helpers it calls are defined later in the core-output unity group. The init
+ * mutex has its own guard (obs-encoder-init-lock-fields.c.h, #7706). */
 static inline bool gpu_encode_available(const struct obs_encoder *encoder);
 void obs_encoder_set_up_gpu_rescale(obs_encoder_t *encoder);
 
-void obs_encoder_initialize_entry_lock_init(obs_encoder_t *encoder);
 void obs_encoder_initialize_entry_log_no_media(const obs_encoder_t *encoder);
 void obs_encoder_initialize_entry_shutdown(obs_encoder_t *encoder);
 void obs_encoder_initialize_entry_gpu_rescale(obs_encoder_t *encoder);
@@ -27,12 +27,6 @@ void obs_encoder_initialize_entry_log_texture_only(const obs_encoder_t *encoder,
 void obs_encoder_initialize_entry_texture_only_error(obs_encoder_t *encoder, const char *format);
 int obs_encoder_initialize_entry_orig_type(const obs_encoder_t *encoder);
 void obs_encoder_initialize_entry_init_audio(obs_encoder_t *encoder);
-void obs_encoder_initialize_entry_unlock_init(obs_encoder_t *encoder);
-
-void obs_encoder_initialize_entry_lock_init(obs_encoder_t *encoder)
-{
-	pthread_mutex_lock(&encoder->init_mutex);
-}
 
 void obs_encoder_initialize_entry_log_no_media(const obs_encoder_t *encoder)
 {
@@ -119,9 +113,4 @@ int obs_encoder_initialize_entry_orig_type(const obs_encoder_t *encoder)
 void obs_encoder_initialize_entry_init_audio(obs_encoder_t *encoder)
 {
 	intitialize_audio_encoder(encoder);
-}
-
-void obs_encoder_initialize_entry_unlock_init(obs_encoder_t *encoder)
-{
-	pthread_mutex_unlock(&encoder->init_mutex);
 }

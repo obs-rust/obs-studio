@@ -1,20 +1,20 @@
 //! The hidden `obs_encoder_stop()` (#6277) over the live adapter
 //! `libobs/obs-encoder-stop-fields.c.h`, which keeps the validity checks,
-//! the init mutex, `remove_connection()`, the group's state and its destruction
+//! `remove_connection()`, the group's state and its destruction
 //! in C. The callback list and the group's lock go through their owners
-//! ([`EncoderCallbacks`], [`EncoderGroup`]), whose guards are the mutexes.
+//! ([`EncoderCallbacks`], [`EncoderGroup`]), whose guards are the mutexes, and the
+//! init mutex through its guard ([`EncoderInitLock`]).
 use crate::encoder_stop::{self as core, Encoder};
 use crate::ffi::output_delay::{address, encoded_callback_t};
 use ::core::ffi::c_void;
 use ::core::ptr::NonNull;
 use obs_core::ffi::encoder_callbacks::EncoderCallbacks;
 use obs_core::ffi::encoder_group::{EncoderGroup, group_of};
+use obs_core::ffi::encoder_init_lock::EncoderInitLock;
 
 unsafe extern "C" {
     fn obs_encoder_stop_entry_valid(encoder: *const c_void) -> bool;
     fn obs_encoder_stop_entry_callback_valid(new_packet: encoded_callback_t) -> bool;
-    fn obs_encoder_stop_entry_lock_init(encoder: *mut c_void);
-    fn obs_encoder_stop_entry_unlock_init(encoder: *mut c_void);
     fn obs_encoder_stop_entry_remove_connection(encoder: *mut c_void, shutdown: bool);
     fn obs_encoder_stop_entry_destroy_group(group: *mut c_void);
 }
@@ -25,6 +25,8 @@ struct Live {
     encoder: *mut c_void,
     new_packet: encoded_callback_t,
     param: *mut c_void,
+    /// The init mutex, while the core holds it.
+    init: Option<EncoderInitLock>,
     /// The callback list, while the core holds its mutex.
     callbacks: Option<EncoderCallbacks>,
     group: Option<NonNull<c_void>>,
@@ -48,12 +50,12 @@ impl Encoder for Live {
         unsafe { obs_encoder_stop_entry_callback_valid(self.new_packet) }
     }
     fn lock_init(&mut self) {
-        // SAFETY: see the impl.
-        unsafe { obs_encoder_stop_entry_lock_init(self.encoder) }
+        // SAFETY: see the impl; the encoder outlives the value, which unlock_init() drops.
+        self.init =
+            NonNull::new(self.encoder).map(|encoder| unsafe { EncoderInitLock::lock(encoder) });
     }
     fn unlock_init(&mut self) {
-        // SAFETY: see the impl.
-        unsafe { obs_encoder_stop_entry_unlock_init(self.encoder) }
+        self.init = None;
     }
     fn lock_callbacks(&mut self) {
         // SAFETY: see the impl; the encoder outlives the value, which
@@ -130,6 +132,7 @@ pub unsafe extern "C" fn obs_encoder_stop(
         encoder,
         new_packet,
         param,
+        init: None,
         callbacks: None,
         group: None,
         members: None,

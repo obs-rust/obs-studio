@@ -24,7 +24,7 @@
  * type and both reroute flags. Planted mutants of the original run through
  * the same probe. */
 #define _NO_CRT_STDIO_INLINE
-#include "libobs/build/libobs.pch.h"
+#include "encoder_init_lock.h"
 #include <stdarg.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -479,6 +479,9 @@ static const struct mutant_shape shapes[EI_MUTANTS] = {
 
 typedef bool (*initialize_fn)(obs_encoder_t *encoder);
 
+/* The Rust guard of init_mutex locks through the same recorder. */
+static const struct oracle_encoder_init_lock_hooks init_hooks = {ei_mutex_lock, ei_mutex_unlock, NULL};
+
 static void run(struct ei_log *log, initialize_fn fn, const struct ei_script *s)
 {
 	struct ei_run *state = calloc(1, sizeof(*state));
@@ -512,7 +515,9 @@ static void run(struct ei_log *log, initialize_fn fn, const struct ei_script *s)
 	encoder->info.type = OBS_ENCODER_VIDEO;
 	encoder->info.encode = NULL;
 
+	oracle_encoder_init_lock_set(&init_hooks);
 	bool result = fn(encoder);
+	oracle_encoder_init_lock_set(NULL);
 
 	record(OP_RESULT, result,
 	       (encoder->context.data == &ei_plugin_data ? 1 : 0) | (encoder->initialized ? 2 : 0) |

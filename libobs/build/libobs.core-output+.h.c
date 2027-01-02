@@ -29,6 +29,7 @@
 #include "libobs/obs-encoder-group-fields.c.h"
 #include "libobs/obs-encoder-group-lifecycle-fields.c.h"
 #include "libobs/obs-encoder-init-fields.c.h"
+#include "libobs/obs-encoder-init-lock-fields.c.h"
 #include "libobs/obs-encoder-initialize-fields.c.h"
 #include "libobs/obs-encoder-interleave-info-fields.c.h"
 #include "libobs/obs-encoder-last-error-fields.c.h"
