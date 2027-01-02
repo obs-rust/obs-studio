@@ -11,7 +11,9 @@ use std::ffi::CString;
 use std::io::BufReader;
 use std::mem::ManuallyDrop;
 use std::panic::{AssertUnwindSafe, catch_unwind};
+use std::rc::Rc;
 use std::sync::Arc;
+use std::time::Duration;
 
 use obs_mux_helper::args::{Audio, Video};
 use obs_mux_helper::host::{
@@ -19,6 +21,7 @@ use obs_mux_helper::host::{
 };
 use obs_mux_helper::queue::Queue;
 use obs_mux_helper::run::{ERROR, run};
+use obs_mux_helper::uploads::Uploads;
 
 type Raw = *mut c_void;
 
@@ -64,6 +67,16 @@ struct RawPacket {
     keyframe: bool,
 }
 
+/// `struct obs_mux_file`.
+#[repr(C)]
+struct RawFile {
+    url: *const c_char,
+    method: *const c_char,
+    user_agent: *const c_char,
+    data: *const u8,
+    size: usize,
+}
+
 const NO_MUXER: c_int = 1;
 const NO_PACKET: c_int = 1;
 const NO_DESCRIPTOR: c_int = -1;
@@ -72,6 +85,7 @@ const NO_ENCODER: c_int = -2;
 type WriteFn = unsafe extern "C" fn(Raw, *const u8, c_int) -> c_int;
 type SeekFn = unsafe extern "C" fn(Raw, i64, c_int) -> i64;
 type SyncFn = unsafe extern "C" fn(Raw) -> bool;
+type UploadFn = unsafe extern "C" fn(Raw, *const RawFile);
 
 unsafe extern "C" {
     fn obs_mux_stdio_init();
@@ -100,6 +114,16 @@ unsafe extern "C" {
         write: WriteFn,
         seek: SeekFn,
         sync: SyncFn,
+    ) -> bool;
+    fn obs_mux_output_set_uploader(output: Raw, opaque: Raw, upload: UploadFn);
+    fn obs_mux_http_new() -> Raw;
+    fn obs_mux_http_free(http: Raw);
+    fn obs_mux_http_send(
+        http: Raw,
+        file: *const RawFile,
+        limit_ms: i32,
+        reason: *mut c_char,
+        reason_size: usize,
     ) -> bool;
     fn obs_mux_output_open_network(output: Raw, url: *const c_char) -> c_int;
     fn obs_mux_output_write_header(output: Raw, settings: Raw) -> c_int;
@@ -292,6 +316,8 @@ pub struct AvOutput {
     settings: Settings,
     /// Keeps the callbacks' pointer valid as long as the context.
     queue: Option<Arc<Queue>>,
+    /// The same for an HLS stream.
+    uploader: Option<Rc<Uploader>>,
 }
 
 unsafe extern "C" fn write_queue(opaque: Raw, data: *const u8, size: c_int) -> c_int {
@@ -331,6 +357,58 @@ unsafe extern "C" fn sync_queue(opaque: Raw) -> bool {
     // SAFETY: as in `write_queue`.
     let queue = unsafe { &*opaque.cast_const().cast::<Queue>() };
     catch_unwind(AssertUnwindSafe(|| queue.sync())).unwrap_or(false)
+}
+
+/// The connection to the server. It stays open between files: a new one for
+/// each takes too long when the server is far away.
+struct Http(NonNull<c_void>);
+
+impl Http {
+    fn new() -> Option<Self> {
+        // SAFETY: no requirements.
+        NonNull::new(unsafe { obs_mux_http_new() }).map(Self)
+    }
+
+    /// # Safety
+    ///
+    /// `file` has valid C strings, and `size` readable bytes of data.
+    unsafe fn send(&self, file: *const RawFile, limit: Duration) -> Result<(), Vec<u8>> {
+        let limit = i32::try_from(limit.as_millis()).unwrap_or(i32::MAX);
+        let mut reason = Text::new();
+        let size = reason.size();
+        // SAFETY: the handle is valid until this value is dropped, `file` is
+        // the caller's guarantee, and `reason` is writable for its size.
+        let sent =
+            unsafe { obs_mux_http_send(self.0.as_ptr(), file, limit, reason.pointer(), size) };
+        sent.then_some(()).ok_or_else(|| reason.into_bytes())
+    }
+}
+
+impl Drop for Http {
+    fn drop(&mut self) {
+        // SAFETY: this value owns the handle, and this is its end.
+        unsafe { obs_mux_http_free(self.0.as_ptr()) }
+    }
+}
+
+/// What the upload callback needs. Only the thread that muxes uses it.
+struct Uploader {
+    uploads: Arc<Uploads>,
+    http: Option<Http>,
+}
+
+unsafe extern "C" fn upload(opaque: Raw, file: *const RawFile) {
+    // SAFETY: `opaque` is the uploader `upload_to` gave, alive in
+    // `AvOutput::uploader`.
+    let uploader = unsafe { &*opaque.cast_const().cast::<Uploader>() };
+    // `put` catches a panic of the closure; this is for its own.
+    let _ = catch_unwind(AssertUnwindSafe(|| {
+        uploader.uploads.put(|limit| match &uploader.http {
+            // SAFETY: the adapter passes a valid file.
+            Some(http) => unsafe { http.send(file, limit) },
+            None => Err(b"out of memory".to_vec()),
+        });
+    }));
 }
 
 /// The result of a function that adds a stream.
@@ -413,6 +491,18 @@ impl Output for AvOutput {
         // SAFETY: the context and `url` are valid.
         let result = unsafe { obs_mux_output_open_network(self.raw.as_ptr(), url.as_ptr()) };
         if result < 0 { Err(result) } else { Ok(()) }
+    }
+
+    fn upload_to(&mut self, uploads: &Arc<Uploads>) {
+        let uploader = Rc::new(Uploader {
+            uploads: Arc::clone(uploads),
+            http: Http::new(),
+        });
+        let opaque = Rc::as_ptr(&uploader).cast_mut().cast();
+        self.uploader = Some(uploader);
+        // SAFETY: `opaque` stays valid while `self.uploader` holds it, which
+        // is as long as the context, and the callback only takes a reference.
+        unsafe { obs_mux_output_set_uploader(self.raw.as_ptr(), opaque, upload) }
     }
 
     fn parse_settings(&mut self, text: &CStr) -> Result<Vec<Setting>, i32> {
@@ -514,6 +604,7 @@ impl Host for Ffmpeg {
                 network: false,
                 settings: Settings::empty(),
                 queue: None,
+                uploader: None,
             }),
             (error, _) => Err(OutputError::Failed(error)),
         }

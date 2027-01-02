@@ -278,3 +278,43 @@ fn a_held_keyframe_does_not_grow_later_buffers() {
     assert!(!prepare_buffer(&host, &mut buffer, i32::MAX as u32 - 63));
     assert_eq!(buffer.as_mut().unwrap().bytes().unwrap().as_ptr(), storage);
 }
+
+/// #8322: a muxer that opens its files itself, at an HTTP address.
+#[test]
+fn only_hls_over_http_is_uploaded() {
+    for (file, no_file, uploaded) in [
+        ("http://host/out.m3u8", true, 2),
+        ("https://host/out.m3u8", true, 2),
+        ("http://host/out.ts", false, 0),
+        ("srt://host", true, 0),
+        ("out.m3u8", true, 0),
+    ] {
+        let host = StandIn {
+            no_file,
+            ..StandIn::default()
+        };
+        let mut recording = open(&host, &AUDIO.replace("out.mkv", file)).unwrap();
+        assert!(write(&host, &mut recording, PacketType::Audio, 0, "x"));
+        assert!(recording.finish(&host), "{file}");
+        assert_eq!(host.seen.uploads.get(), uploaded, "{file}");
+    }
+}
+
+/// Packets 0 and 1 are uploads 0 and 1, and the trailer is upload 2.
+#[test]
+fn a_lost_end_of_the_stream_is_an_error() {
+    for (first_lost, arrived) in [(0, false), (1, false), (2, false), (3, true)] {
+        let host = StandIn {
+            no_file: true,
+            ..StandIn::with(Fault::Uploads(first_lost))
+        };
+        let mut recording = open(&host, &AUDIO.replace("out.mkv", "http://host/out.m3u8")).unwrap();
+        for _ in 0..2 {
+            let wrote = write(&host, &mut recording, PacketType::Audio, 0, "x");
+            assert!(wrote, "a lost file ended the stream");
+        }
+        assert_eq!(recording.finish(&host), arrived, "{first_lost}");
+        let end = "Couldn't upload the end of the stream: planted\n";
+        assert_eq!(host.errors().ends_with(end), !arrived, "{first_lost}");
+    }
+}

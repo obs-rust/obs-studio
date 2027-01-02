@@ -13,6 +13,7 @@
 #include "plugins/obs-ffmpeg/ffmpeg-mux/mux-ffmpeg.h"
 
 #include <util/bmem.h>
+#include <util/curl/curl-helper.h>
 #include <util/dstr.h>
 #include <util/platform.h>
 #include <libavcodec/avcodec.h>

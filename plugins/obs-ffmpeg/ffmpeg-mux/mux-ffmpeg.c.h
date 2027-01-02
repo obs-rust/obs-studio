@@ -126,11 +126,102 @@ int obs_mux_output_new(bool mpegts, const char *file, struct AVFormatContext **o
 	return ret < 0 ? ret : 0;
 }
 
-/* FFmpeg's own io_open, the caller's sync, and what it syncs: the output that
+/* FFmpeg's own io_open and io_close2, the caller's sync, and what it syncs: the output that
  * is open now. */
 static int (*open_file)(AVFormatContext *, AVIOContext **, const char *, int, AVDictionary **);
+static int (*close_file)(AVFormatContext *, AVIOContext *);
 static obs_mux_sync_t sync_writer;
 static AVIOContext *synced;
+
+/* A file of an HLS stream that the muxer has open. */
+struct open_upload {
+	struct open_upload *next;
+	AVIOContext *pb;
+	char *url;
+	char *method;
+	char *user_agent;
+};
+
+static struct open_upload *open_uploads;
+static obs_mux_upload_t send_upload;
+static void *send_upload_opaque;
+
+static void free_upload(struct open_upload *upload)
+{
+	av_free(upload->url);
+	av_free(upload->method);
+	av_free(upload->user_agent);
+	av_free(upload);
+}
+
+/* FFmpeg's strings are in its own memory, and a copy of NULL is NULL. */
+static char *copy_option(AVDictionary **options, const char *key)
+{
+	const AVDictionaryEntry *entry = options ? av_dict_get(*options, key, NULL, 0) : NULL;
+	return entry ? av_strdup(entry->value) : NULL;
+}
+
+static int open_upload(AVFormatContext *output, AVIOContext **pb, const char *url, int flags, AVDictionary **options)
+{
+	if (!(flags & AVIO_FLAG_WRITE) || strncmp(url, "http", 4) != 0)
+		return open_file(output, pb, url, flags, options);
+
+	struct open_upload *upload = av_mallocz(sizeof(*upload));
+	if (!upload)
+		return AVERROR(ENOMEM);
+
+	upload->url = av_strdup(url);
+	upload->method = copy_option(options, "method");
+	upload->user_agent = copy_option(options, "user_agent");
+	const int ret = upload->url ? avio_open_dyn_buf(&upload->pb) : AVERROR(ENOMEM);
+	if (ret < 0) {
+		free_upload(upload);
+		return ret;
+	}
+
+	upload->next = open_uploads;
+	open_uploads = upload;
+	*pb = upload->pb;
+	return 0;
+}
+
+/* Always succeeds: after an error the muxer would send the file again, in the
+ * time of the next one. */
+static int close_upload(AVFormatContext *output, AVIOContext *pb)
+{
+	struct open_upload **link = &open_uploads;
+	while (*link && (*link)->pb != pb)
+		link = &(*link)->next;
+
+	struct open_upload *const upload = *link;
+	if (!upload)
+		return close_file(output, pb);
+	*link = upload->next;
+
+	uint8_t *data = NULL;
+	const int size = avio_close_dyn_buf(pb, &data);
+	const struct obs_mux_file file = {
+		.url = upload->url,
+		.method = upload->method ? upload->method : "PUT",
+		.user_agent = upload->user_agent,
+		.data = data,
+		.size = size > 0 ? (size_t)size : 0,
+	};
+	send_upload(send_upload_opaque, &file);
+	av_free(data);
+	free_upload(upload);
+	return 0;
+}
+
+void obs_mux_output_set_uploader(struct AVFormatContext *output, void *opaque, obs_mux_upload_t upload)
+{
+	open_file = output->io_open;
+	close_file = output->io_close2;
+	send_upload = upload;
+	send_upload_opaque = opaque;
+	output->io_open = open_upload;
+	output->io_close2 = close_upload;
+}
 
 void obs_mux_output_free(struct AVFormatContext *output, bool network)
 {
@@ -334,6 +425,11 @@ int obs_mux_output_open_network(struct AVFormatContext *output, const char *url)
 
 int obs_mux_output_write_header(struct AVFormatContext *output, struct AVDictionary *settings)
 {
+	/* With it the muxer keeps a file open to use its connection again, which
+	 * obs_mux_http_send() does here. */
+	if (output->io_open == open_upload)
+		av_dict_set(&settings, "http_persistent", "0", 0);
+
 	const int ret = avformat_write_header(output, &settings);
 	av_dict_free(&settings);
 	return ret;
@@ -374,6 +470,97 @@ int obs_mux_output_write_held(struct AVFormatContext *output)
 int obs_mux_output_write_trailer(struct AVFormatContext *output)
 {
 	return av_write_trailer(output);
+}
+
+/* ------------------------------------------------------------------------- */
+
+/* What is left of a file's data. */
+struct upload_data {
+	const uint8_t *data;
+	size_t size;
+	size_t position;
+};
+
+static size_t read_upload(char *buffer, size_t size, size_t count, void *opaque)
+{
+	struct upload_data *const file = opaque;
+	const size_t left = file->size - file->position;
+	const size_t length = size * count < left ? size * count : left;
+	if (length)
+		memcpy(buffer, file->data + file->position, length);
+	file->position += length;
+	return length;
+}
+
+/* curl starts again when the server had closed the connection meanwhile. */
+static int seek_upload(void *opaque, curl_off_t offset, int origin)
+{
+	struct upload_data *const file = opaque;
+	if (origin != SEEK_SET || offset < 0 || (uint64_t)offset > file->size)
+		return CURL_SEEKFUNC_FAIL;
+	file->position = (size_t)offset;
+	return CURL_SEEKFUNC_OK;
+}
+
+static size_t ignore_answer(char *data, size_t size, size_t count, void *opaque)
+{
+	UNUSED_PARAMETER(data);
+	UNUSED_PARAMETER(opaque);
+	return size * count;
+}
+
+void *obs_mux_http_new(void)
+{
+	return curl_easy_init();
+}
+
+void obs_mux_http_free(void *http)
+{
+	curl_easy_cleanup(http);
+}
+
+bool obs_mux_http_send(void *http, const struct obs_mux_file *file, int32_t limit_ms, char *reason, size_t reason_size)
+{
+	CURL *const curl = http;
+	struct upload_data data = {file->data, file->size, 0};
+
+	/* Keeps the connection. */
+	curl_easy_reset(curl);
+
+	/* Without it curl first asks the server whether to send a large file. */
+	struct curl_slist *headers = curl_slist_append(NULL, "Expect:");
+
+	curl_easy_setopt(curl, CURLOPT_URL, file->url);
+	curl_easy_setopt(curl, CURLOPT_UPLOAD, 1L);
+	curl_easy_setopt(curl, CURLOPT_CUSTOMREQUEST, file->method);
+	curl_easy_setopt(curl, CURLOPT_INFILESIZE_LARGE, (curl_off_t)file->size);
+	curl_easy_setopt(curl, CURLOPT_READFUNCTION, read_upload);
+	curl_easy_setopt(curl, CURLOPT_READDATA, &data);
+	curl_easy_setopt(curl, CURLOPT_SEEKFUNCTION, seek_upload);
+	curl_easy_setopt(curl, CURLOPT_SEEKDATA, &data);
+	curl_easy_setopt(curl, CURLOPT_WRITEFUNCTION, ignore_answer);
+	curl_easy_setopt(curl, CURLOPT_HTTPHEADER, headers);
+	curl_easy_setopt(curl, CURLOPT_HTTP_VERSION, (long)CURL_HTTP_VERSION_1_1);
+	curl_easy_setopt(curl, CURLOPT_NOSIGNAL, 1L);
+	curl_easy_setopt(curl, CURLOPT_TIMEOUT_MS, (long)limit_ms);
+	if (file->user_agent)
+		curl_easy_setopt(curl, CURLOPT_USERAGENT, file->user_agent);
+	curl_obs_set_revoke_setting(curl);
+
+	const CURLcode code = curl_easy_perform(curl);
+	curl_slist_free_all(headers);
+	if (code != CURLE_OK) {
+		snprintf(reason, reason_size, "%s", curl_easy_strerror(code));
+		return false;
+	}
+
+	long status = 0;
+	curl_easy_getinfo(curl, CURLINFO_RESPONSE_CODE, &status);
+	if (status < 200 || status >= 300) {
+		snprintf(reason, reason_size, "the server answered %ld", status);
+		return false;
+	}
+	return true;
 }
 
 /* ------------------------------------------------------------------------- */
