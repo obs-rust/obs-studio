@@ -158,6 +158,7 @@ mod gpu_encode_dispatch;
 mod gpu_encode_dispatch_parity;
 mod gpu_encode_gate;
 mod gpu_encode_gate_parity;
+mod gpu_encode_outputs_parity;
 mod gpu_encode_pool;
 mod gpu_encode_pool_parity;
 mod gpu_encode_queue;

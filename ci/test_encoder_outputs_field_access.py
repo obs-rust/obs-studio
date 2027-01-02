@@ -13,8 +13,6 @@ ones that name them:
   oracle, never in the hybrid build.
 - LIFECYCLE: C that creates the mutex with the encoder, and frees the list and
   destroys the mutex with it.
-- STILL_C: the GPU encode loop, which reads the list under the mutex until the
-  loop is ported (#7707).
 - CMOCKA_FIELD_USERS: the C tests that name the fields. They are why the fields
   are C-stored.
 """
@@ -37,14 +35,13 @@ REFERENCE = (
     "libobs/obs-encoder-init.c.h",
     "libobs/obs-encoder-outputs.c.h",
     "libobs/obs-encoder-shutdown-unstarted.c.h",
+    "libobs/obs-gpu-encode-outputs.c.h",
 )
 
 LIFECYCLE = (
     "libobs/obs-encoder-destroy-fields.c.h",
     "libobs/obs-encoder-init-fields.c.h",
 )
-
-STILL_C = ("libobs/obs-video-gpu-encode.c.h",)
 
 CMOCKA_FIELD_USERS = (
     "test/cmocka/test_encoder_destroy.c",
@@ -80,7 +77,7 @@ class EncoderOutputsFieldAccess(unittest.TestCase):
     def test_only_the_owner_and_the_listed_c_name_the_fields(self) -> None:
         sources = [p for p in (ROOT / "libobs").rglob("*.[ch]*") if p.is_file()]
         self.assertEqual(
-            sorted((OWNER, *REFERENCE, *LIFECYCLE, *STILL_C)),
+            sorted((OWNER, *REFERENCE, *LIFECYCLE)),
             users(sources),
             "an encoder's output list is Rust-owned: go through "
             "rust/obs-core/src/ffi/encoder_outputs.rs (issue #7706)",

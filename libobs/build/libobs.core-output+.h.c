@@ -71,6 +71,7 @@
 #include "libobs/obs-encoder.c.h"
 #include "libobs/obs-gpu-encode-accept-fields.c.h"
 #include "libobs/obs-gpu-encode-job-fields.c.h"
+#include "libobs/obs-gpu-encode-outputs-fields.c.h"
 #include "libobs/obs-output-active-fields.c.h"
 #include "libobs/obs-output-actual-start-fields.c.h"
 #include "libobs/obs-output-actual-stop-fields.c.h"
