@@ -192,14 +192,65 @@ class BaselineToolchainTest(unittest.TestCase):
             mock.patch.object(build_ubuntu.subprocess, "run", side_effect=fake_run),
         ):
             build_ubuntu.pin_baseline_apt_variant({})
-        tee = [c for c in calls if c[0][:2] == ["sudo", "tee"]]
+        tee = [c for c in calls if c[0] == ["sudo", "tee", str(build_ubuntu.BASELINE_VARIANT_CONF)]]
         self.assertEqual(len(tee), 1)
         self.assertEqual(tee[0][1], 'APT::Architecture-Variants "amd64v1";\n')
         reinstall = [c[0] for c in calls if "--reinstall" in c[0]]
         self.assertEqual(len(reinstall), 1)
         self.assertIn("libc6-dev", reinstall[0])
         order = [c[0][1] if c[0][0] == "sudo" else c[0][0] for c in calls]
-        self.assertEqual(order, ["dpkg-query", "tee", "apt-get", "apt-get"])
+        self.assertEqual(order[:2], ["dpkg-query", "tee"])
+        self.assertEqual([name for name in order if name == "apt-get"], ["apt-get", "apt-get"])
+
+    def _pin_with_policy(self, policy: Path, *, fail: bool = False) -> list[str]:
+        """Run the pin step; for each apt-get install, what policy-rc.d answers."""
+        answers: list[str] = []
+
+        def fake_run(cmd, **kwargs):
+            if cmd[0] == "dpkg-query":
+                return mock.Mock(stdout=DPKG_ROWS_V3_RUNNER)
+            if cmd[1] == "tee" and cmd[2] == str(policy):
+                policy.write_text(kwargs["input"])
+            elif cmd[1] == "chmod":
+                policy.chmod(int(cmd[2], 8))
+            elif cmd[1] == "rm":
+                policy.unlink()
+            elif "install" in cmd:
+                answers.append(str(real_run([str(policy), "php8.5-fpm", "restart"], check=False).returncode))
+                if fail:
+                    raise build_ubuntu.subprocess.CalledProcessError(100, cmd)
+            return mock.Mock(stdout="", returncode=0)
+
+        real_run = build_ubuntu.subprocess.run
+        with (
+            mock.patch.object(build_ubuntu, "SERVICE_POLICY", policy),
+            mock.patch.object(build_ubuntu.platform, "machine", return_value="x86_64"),
+            mock.patch.object(build_ubuntu.subprocess, "run", side_effect=fake_run),
+        ):
+            build_ubuntu.pin_baseline_apt_variant({})
+        return answers
+
+    @unittest.skipIf(os.name != "posix", "runs a shell script")
+    def test_no_service_starts_while_apt_replaces_the_toolchain(self):
+        """The runner's systemd stops answering during the upgrade, and the
+        php8.5-fpm trigger then failed the build on its restart (#8481)."""
+        with tempfile.TemporaryDirectory() as scratch:
+            policy = Path(scratch) / "policy-rc.d"
+            self.assertEqual(self._pin_with_policy(policy), ["101"])
+            self.assertFalse(policy.exists(), "services stay disabled after the step")
+
+            with self.assertRaises(build_ubuntu.subprocess.CalledProcessError):
+                self._pin_with_policy(policy, fail=True)
+            self.assertFalse(policy.exists(), "services stay disabled after a failed step")
+
+    @unittest.skipIf(os.name != "posix", "runs a shell script")
+    def test_an_existing_service_policy_is_kept(self):
+        with tempfile.TemporaryDirectory() as scratch:
+            policy = Path(scratch) / "policy-rc.d"
+            policy.write_text("#!/bin/sh\nexit 104\n")
+            policy.chmod(0o755)
+            self.assertEqual(self._pin_with_policy(policy), ["104"])
+            self.assertEqual(policy.read_text(), "#!/bin/sh\nexit 104\n")
 
     def test_pin_is_a_no_op_without_variants(self):
         calls = []
