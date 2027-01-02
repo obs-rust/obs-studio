@@ -535,6 +535,9 @@ class MergeTest(unittest.TestCase):
             self.git(repo, "config", "user.email", "ports@example.invalid")
             self.git(repo, "config", "commit.gpgsign", "false")
             self.git(repo, "config", "core.autocrlf", "false")
+            # A commit otherwise starts a detached repack, which writes into
+            # .git/objects/pack while the directory is deleted.
+            self.git(repo, "config", "maintenance.auto", "false")
             self.git(repo, "add", "-A")
             self.git(repo, "commit", "-q", "-m", "base")
             self.assertEqual(self.git(repo, "status", "--porcelain"), "")

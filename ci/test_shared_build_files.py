@@ -19,12 +19,12 @@ so the set only shrinks.
 
 from __future__ import annotations
 
-import os
 import re
-import shutil
 import subprocess
+import tempfile
 import unittest
 from pathlib import Path
+from unittest import mock
 
 from ci_scope import HIDDEN_FRAGMENT, is_docs, is_shared
 
@@ -88,15 +88,16 @@ class SharedBuildFilesTest(unittest.TestCase):
         )
 
     def test_untracked_files_are_listed(self):
-        probe = ROOT / "rust" / f"obs-zz-probe-{os.getpid()}" / "src" / "platform" / "mod.rs"
-        probe.parent.mkdir(parents=True)
-        try:
+        # A scratch repository: a crate directory without a Cargo.toml in this
+        # tree breaks the tests and cargo commands that run beside this one.
+        rel = "rust/obs-zz-probe/src/platform/mod.rs"
+        with tempfile.TemporaryDirectory() as tmp, mock.patch(f"{__name__}.ROOT", Path(tmp)):
+            subprocess.run(["git", "init", "-q"], cwd=tmp, check=True)
+            probe = Path(tmp, rel)
+            probe.parent.mkdir(parents=True)
             probe.touch()
-            rel = probe.relative_to(ROOT).as_posix()
-            self.assertIn(rel, tracked_files())
-            self.assertIn(rel, shared_now(tracked_files()))
-        finally:
-            shutil.rmtree(probe.parents[2])
+            self.assertEqual(tracked_files(), [rel])
+            self.assertEqual(shared_now(tracked_files()), {rel})
 
     def test_no_stale_entry(self):
         stale = sorted(listed() - shared_now(tracked_files()))
