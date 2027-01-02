@@ -537,6 +537,11 @@ const char *GetPlatformOutputAudioSource()
 	return "coreaudio_output_capture";
 }
 
+VCamUnavailableHint GetPlatformVCamUnavailableHint()
+{
+	return {};
+}
+
 bool IsPortableModeAllowed()
 {
 #ifdef ENABLE_PORTABLE_CONFIG

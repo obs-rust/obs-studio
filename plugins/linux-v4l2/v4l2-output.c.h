@@ -1524,6 +1524,16 @@ static int scanfilter(const struct dirent *entry)
 	return !astrcmp_n(entry->d_name, "video", 5);
 }
 
+/* Translates a text of this module. obs_module_load() sets it, because
+ * obs_module_text() exists only where the module is declared. */
+const char *(*virtualcam_text)(const char *key) = NULL;
+
+/* What the user sees when the camera does not start. */
+static void virtualcam_start_error(struct virtualcam_data *vcam, const char *key)
+{
+	obs_output_set_last_error(vcam->output, virtualcam_text ? virtualcam_text(key) : key);
+}
+
 static bool virtualcam_start(void *data)
 {
 	struct virtualcam_data *vcam = (struct virtualcam_data *)data;
@@ -1533,8 +1543,17 @@ static bool virtualcam_start(void *data)
 
 #if defined(__linux__)
 	if (!loopback_module_loaded()) {
-		if (loopback_module_load() != 0)
+		int status = loopback_module_load();
+		if (status != 0) {
+			/* pkexec exits with 126 when the user closes the password prompt. */
+			bool cancelled = WIFEXITED(status) && WEXITSTATUS(status) == 126;
+			blog(LOG_WARNING, "Failed to start virtual camera: %s (status %d)",
+			     cancelled ? "the password prompt was cancelled" : "v4l2loopback could not be loaded",
+			     WIFEXITED(status) ? WEXITSTATUS(status) : status);
+			virtualcam_start_error(vcam, cancelled ? "VirtualCam.StartError.Cancelled"
+							       : "VirtualCam.StartError.ModuleLoad");
 			return false;
+		}
 	}
 #endif
 
@@ -1573,8 +1592,10 @@ static bool virtualcam_start(void *data)
 		free(list[n]);
 	free(list);
 
-	if (!success)
-		blog(LOG_WARNING, "Failed to start virtual camera");
+	if (!success) {
+		blog(LOG_WARNING, "Failed to start virtual camera: no usable v4l2loopback device");
+		virtualcam_start_error(vcam, "VirtualCam.StartError.NoDevice");
+	}
 
 	return success;
 }
