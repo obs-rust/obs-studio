@@ -1251,6 +1251,11 @@ not get a line.
 
 ### Platforms and packages
 
+- **Virtual Camera after a Windows install.** The `.msi` installer registers
+  the Virtual Camera, so OBS shows the Start Virtual Camera button and other
+  apps list the camera; an uninstall removes it again. The camera of another
+  OBS Studio installation stays as it is. *Windows*, pending merge. Issue
+  [#8460](https://github.com/obs-rust/obs-studio/issues/8460).
 - **Fedora RPM installer and packaging.** Fedora users can build, package, and
   install a native `.rpm` (`obs-studio-rust`) beside upstream `obs-studio` via
   `./build-aux/fedora/install-fedora.sh` or the `fedora` CMake preset

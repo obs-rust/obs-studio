@@ -51,6 +51,21 @@ Environment overrides (work with bare `irm ... | iex`): `OBS_RUST_CHANNEL=beta`,
 
 ---
 
+## Windows: Virtual Camera
+
+The `.msi` installer registers the Virtual Camera. If a different OBS Studio installation already registered its camera, the installer does not change it.
+
+The portable `.zip` does not register the camera, and OBS then shows no **Start Virtual Camera** button. To register it:
+
+1. Close OBS.
+2. In the OBS folder, open `core\win-dshow\data`.
+3. Right-click `virtualcam-install.bat` and select **Run as administrator**.
+4. Start OBS.
+
+Before you move or delete the folder, run `virtualcam-uninstall.bat` from the same folder as an administrator.
+
+---
+
 ## Verifying downloads manually
 
 Download the package and `SHA256SUMS` from [GitHub Releases](https://github.com/obs-rust/obs-studio/releases), then verify:

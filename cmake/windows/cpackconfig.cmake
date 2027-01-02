@@ -27,6 +27,8 @@ set(CPACK_WIX_PROGRAM_MENU_FOLDER "OBS-Studio-Rust BETA")
 set(CPACK_PACKAGE_INSTALL_DIRECTORY "OBS-Studio-Rust BETA")
 set(CPACK_PACKAGE_EXECUTABLES obs64 "OBS-Studio-Rust BETA")
 set(CPACK_WIX_PROPERTY_ARPURLINFOABOUT "https://github.com/obs-rust/obs-studio")
+# Registers the Virtual Camera; without it OBS has no Start Virtual Camera button (#8460).
+set(CPACK_WIX_PATCH_FILE "${CMAKE_CURRENT_LIST_DIR}/cpack-wix-virtualcam.xml")
 if(CMAKE_VS_PLATFORM_NAME MATCHES "^[Aa][Rr][Mm]64$")
   set(CPACK_WIX_ARCHITECTURE arm64)
 else()

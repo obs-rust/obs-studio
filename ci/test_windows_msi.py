@@ -13,11 +13,13 @@ from __future__ import annotations
 
 import importlib.util
 import io
+import json
 import shutil
 import subprocess
 import sys
 import tempfile
 import unittest
+import xml.etree.ElementTree as ElementTree
 from contextlib import redirect_stdout
 from pathlib import Path
 from unittest.mock import patch
@@ -96,6 +98,159 @@ class GeneratorConfig(unittest.TestCase):
             "set(CPACK_GENERATOR ZIP)",
         ):
             self.assertIn(needle, text)
+
+
+class VirtualCamera(unittest.TestCase):
+    """The MSI registers the camera, and only its own (#8460)."""
+
+    PATCH = ROOT / "cmake/windows/cpack-wix-virtualcam.xml"
+
+    def product(self) -> ElementTree.Element:
+        root = ElementTree.parse(self.PATCH).getroot()
+        self.assertEqual(root.tag, "CPackWiXPatch")
+        (fragment,) = root
+        self.assertEqual(fragment.get("Id"), "#PRODUCT")
+        return fragment
+
+    def actions(self) -> dict[str, ElementTree.Element]:
+        return {
+            a.attrib["Id"]: a
+            for a in self.product().iter("CustomAction")
+            if "ExeCommand" in a.attrib
+        }
+
+    def scheduled(self) -> dict[str, ElementTree.Element]:
+        sequence = self.product().find("InstallExecuteSequence")
+        assert sequence is not None
+        return {c.attrib["Action"]: c for c in sequence.iter("Custom")}
+
+    def test_cpack_uses_the_patch(self):
+        text = (ROOT / "cmake/windows/cpackconfig.cmake").read_text()
+        self.assertIn("CPACK_WIX_PATCH_FILE", text)
+        self.assertIn(self.PATCH.name, text)
+
+    def test_both_dlls_are_registered_and_unregistered(self):
+        commands = {name: a.get("ExeCommand") for name, a in self.actions().items()}
+        for bits, system in ((32, "SystemFolder"), (64, "System64Folder")):
+            dll = rf"[CAMERA_ROOT]core\win-dshow\data\obs-virtualcam-module{bits}.dll"
+            regsvr32 = f'"[{system}]regsvr32.exe" /s /n'
+            self.assertEqual(
+                commands[f"RegisterCamera{bits}"], f'{regsvr32} /i:shared "{dll}"'
+            )
+            self.assertEqual(
+                commands[f"UnregisterCamera{bits}"], f'{regsvr32} /u /i:shared "{dll}"'
+            )
+
+    def test_actions_run_elevated_and_never_fail_the_install(self):
+        self.assertTrue(self.actions())
+        for name, action in self.actions().items():
+            with self.subTest(name):
+                self.assertIn(action.get("Execute"), ("deferred", "rollback"))
+                self.assertEqual(action.get("Impersonate"), "no")
+                self.assertEqual(action.get("Return"), "ignore")
+
+    def test_dlls_are_present_when_the_actions_run(self):
+        scheduled = self.scheduled()
+        self.assertEqual(
+            set(scheduled),
+            {*self.actions(), "SetCameraRoot"},
+        )
+        for bits in (32, 64):
+            register = scheduled[f"RegisterCamera{bits}"]
+            self.assertEqual(register.get("After"), f"RollbackCamera{bits}")
+            self.assertEqual(register.get("Condition"), 'NOT (REMOVE="ALL")')
+            rollback = scheduled[f"RollbackCamera{bits}"]
+            self.assertEqual(rollback.get("After"), "InstallFiles")
+            self.assertEqual(rollback.get("Condition"), "NOT Installed")
+            unregister = scheduled[f"UnregisterCamera{bits}"]
+            self.assertEqual(unregister.get("Before"), "RemoveFiles")
+            self.assertEqual(unregister.get("Condition"), 'REMOVE="ALL"')
+            # A failed upgrade puts the old product back, and its camera.
+            restore = scheduled[f"RestoreCamera{bits}"]
+            self.assertEqual(restore.get("Before"), f"UnregisterCamera{bits}")
+            self.assertEqual(restore.get("Condition"), 'REMOVE="ALL"')
+
+    def test_an_uninstall_finds_the_folder_the_user_chose(self):
+        """INSTALL_ROOT is the default folder again on an uninstall."""
+        product = self.product()
+        values = {
+            a.attrib["Property"]: a.get("Value")
+            for a in product.iter("CustomAction")
+            if "Property" in a.attrib
+        }
+        self.assertEqual(values, {"CAMERA_ROOT": "[INSTALL_ROOT]"})
+        set_root = self.scheduled()["SetCameraRoot"]
+        self.assertEqual(set_root.get("After"), "CostFinalize")
+        self.assertEqual(set_root.get("Condition"), "NOT CAMERA_ROOT")
+        (search,) = product.iter("RegistrySearch")
+        self.assertEqual(search.get("Name"), "InstallLocation")
+        self.assertTrue(search.attrib["Key"].endswith(r"\Uninstall\[ProductCode]"))
+
+    def test_roundtrip_checks_the_camera_obs_is_built_with(self):
+        presets = json.loads((ROOT / "CMakePresets.json").read_text())
+        guids = {
+            variables["VIRTUALCAM_GUID"]["value"]
+            for preset in presets["configurePresets"]
+            if "VIRTUALCAM_GUID" in (variables := preset.get("cacheVariables", {}))
+        }
+        self.assertEqual({f"{{{guid}}}" for guid in guids}, {windows_msi.CAMERA_CLSID})
+
+    def roundtrip(self, install: str | None, uninstall: str | None) -> str:
+        """The output of a round trip after which the camera is as given."""
+        state = {"server": None}
+
+        def step(value):
+            def run(_msi, root, *_):
+                state["server"] = value and value.format(root=root)
+                return 0
+
+            return run
+
+        output = io.StringIO()
+        with (
+            tempfile.TemporaryDirectory() as directory,
+            patch.object(windows_msi, "signature_status", return_value="Valid"),
+            patch.object(windows_msi, "_install", side_effect=step(install)),
+            patch.object(
+                windows_msi,
+                "_uninstall",
+                side_effect=lambda msi, logs: step(uninstall)(msi, "C:/obs"),
+            ),
+            patch.object(windows_msi, "_install_failures", return_value=[]),
+            patch.object(windows_msi, "_uninstall_failures", return_value=[]),
+            patch.object(
+                windows_msi, "camera_server", side_effect=lambda bits: state["server"]
+            ),
+            patch.object(
+                windows_msi,
+                "camera_listed",
+                side_effect=lambda bits: state["server"] is not None,
+            ),
+            patch.object(
+                windows_msi, "_roundtrip_beside_another_camera", return_value=[]
+            ),
+            redirect_stdout(output),
+        ):
+            windows_msi.main(["roundtrip", "--msi", "a.msi", "--log-dir", directory])
+        return output.getvalue()
+
+    def test_roundtrip_reports_a_camera_that_is_not_registered(self):
+        output = self.roundtrip(None, None)
+        self.assertIn("32-bit Virtual Camera is None after install", output)
+        self.assertIn("64-bit apps do not list the Virtual Camera", output)
+
+    def test_roundtrip_reports_a_camera_that_stays_behind(self):
+        output = self.roundtrip(None, "C:/obs/camera.dll")
+        self.assertIn("still C:/obs/camera.dll after uninstall", output)
+
+    def test_roundtrip_reports_a_change_to_another_camera(self):
+        other = Path("other.dll")
+        with patch.object(windows_msi, "camera_server", return_value="ours.dll"):
+            self.assertEqual(
+                len(windows_msi._other_camera_failures(other, "install")), 2
+            )
+        with patch.object(windows_msi, "camera_server", return_value="OTHER.dll"):
+            self.assertEqual(windows_msi._other_camera_failures(other, "install"), [])
 
 
 class Signature(unittest.TestCase):
@@ -268,6 +423,7 @@ class MsiExecution(unittest.TestCase):
             patch.object(windows_msi, "signature_status", return_value="Valid"),
             patch.object(windows_msi, "_install", return_value=121),
             patch.object(windows_msi, "_uninstall", return_value=1605),
+            patch.object(windows_msi, "_roundtrip_beside_another_camera"),
             redirect_stdout(io.StringIO()),
         ):
             self.assertEqual(
