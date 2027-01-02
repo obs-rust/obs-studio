@@ -1776,7 +1776,7 @@ jobs:
     # Format checks, clippy and Dylint, beside Fast Gate (the tests) instead of
     # before it: in one job they added up to the 20 minute bound (#8353).
     # Same condition and admission decision as Fast Gate.
-    timeout-minutes: ${{ (inputs.mq-heavy-labels != '' || github.event_name == 'push') && 35 || 20 }}
+    timeout-minutes: ${{ (inputs.mq-heavy-labels != '' || github.event_name == 'push' || github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') && 35 || 30 }}
     name: Fast Lint 🔎
     runs-on: ${{ inputs.mq-heavy-labels != '' && fromJSON(inputs.mq-heavy-labels) || 'ubuntu-26.04' }}
     needs: [check-event, ci-mode]
@@ -1969,12 +1969,14 @@ jobs:
           fi
 
   rust-tests-linux:
-    # Fast Gate runs 7.7-11.3 min; hosted PR runs keep a 20m hard bound (#2593 A).
-    # Master pushes run the whole lane, not a PR's touched crates, and get 35m (#7192).
+    # A PR's Fast Gate usually takes 8-12 min, and up to 19 when it touches the core
+    # crates: 20m cancelled healthy runs, so hosted PR runs get 30m (#8353).
+    # Master pushes, the nightly and dispatched runs take the whole lane, not a PR's
+    # touched crates, and get 35m (#7192, #8353).
     # Dell/self-hosted pool runs get 35m headroom so transient network/cold-slot
     # slowdowns don't fail a healthy job, while the soft-budget check below still
     # emits a ::warning:: whenever elapsed time exceeds 20m.
-    timeout-minutes: ${{ (inputs.mq-heavy-labels != '' || github.event_name == 'push') && 35 || 20 }}
+    timeout-minutes: ${{ (inputs.mq-heavy-labels != '' || github.event_name == 'push' || github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') && 35 || 30 }}
     name: Fast Gate ⚡
     runs-on: ${{ inputs.mq-heavy-labels != '' && fromJSON(inputs.mq-heavy-labels) || 'ubuntu-26.04' }}
     needs: [check-event, ci-mode]
