@@ -489,13 +489,15 @@ pub fn init_wasapi_with_id<H: Host>(host: &mut H, monitor: H::Monitor, id: Optio
     true
 }
 
-/// `audio_monitor_free()`: removes the callback, stops and releases the client
-/// and the render client, destroys the resampler and frees the queue, the
-/// buffer and the device id snapshot. An ignored monitor has none of those and
-/// returns after freeing the snapshot.
+/// `audio_monitor_free()`: removes the callback, frees the device id snapshot,
+/// stops and releases the client and the render client, and destroys the
+/// resampler and frees the queue and the buffer. The snapshot is freed only
+/// after the callback is removed, since the audio thread reads it while the
+/// callback runs (#8045). An ignored monitor has none of those and returns
+/// after freeing the snapshot.
 pub fn free<H: Host>(host: &mut H, monitor: H::Monitor) {
-    host.set_device_id(monitor, None);
     if host.is_ignored(monitor) {
+        host.set_device_id(monitor, None);
         return;
     }
 
@@ -503,6 +505,9 @@ pub fn free<H: Host>(host: &mut H, monitor: H::Monitor) {
         host.remove_capture_callback(monitor);
     }
 
+    // The audio thread can read the id until the callback is removed above,
+    // so the snapshot is freed only now (#8045).
+    host.set_device_id(monitor, None);
     if host.has_client(monitor) {
         host.stop_client(monitor);
     }
@@ -593,12 +598,14 @@ pub fn create<H: Host>(host: &mut H, source: H::Source) -> Option<H::Monitor> {
 /// `audio_monitor_reset()`: re-inits the monitor on a second one while the
 /// playback lock covers the candidate's open. The monitoring device id is
 /// copied before that lock is taken and checked after it is released, so
-/// `monitoring_mutex` is never acquired under `playback_mutex`. On success the
-/// old state is freed and the new one installed once the callback is removed.
-/// On failure the new monitor is freed and the monitor keeps playing. If the
-/// monitoring device changes while the new monitor opens, the stale candidate
-/// is freed outside the lock and a fresh attempt is made, at most
-/// [`MAX_MONITOR_CREATE_ATTEMPTS`] times (#8045).
+/// `monitoring_mutex` is never acquired under `playback_mutex`; the lock is
+/// released after every attempt. On success the old state is freed and the new
+/// one installed once the callback is removed. On failure the new monitor is
+/// freed, the current device id is stored on the existing monitor under the
+/// playback lock and the monitor keeps playing, so its next retry opens the
+/// current device (#8045). If the monitoring device changes while the new
+/// monitor opens, the stale candidate is freed outside the lock and a fresh
+/// attempt is made, at most [`MAX_MONITOR_CREATE_ATTEMPTS`] times.
 pub fn reset<H: Host>(host: &mut H, monitor: H::Monitor) {
     let mut cleanup: Vec<H::Monitor> = Vec::new();
     let mut chosen: Option<H::Monitor> = None;
@@ -622,6 +629,9 @@ pub fn reset<H: Host>(host: &mut H, monitor: H::Monitor) {
             break;
         }
         host.lock_playback(monitor);
+        // The next retry opens the device that is current now, not the one
+        // this monitor was opened with (#8045).
+        host.set_device_id(monitor, id.as_deref());
         if !host.has_client(monitor) {
             // This was a try as well, so the monitor's wait starts again.
             let retry = Retry::first(host.clock_ns());

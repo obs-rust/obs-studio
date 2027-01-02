@@ -259,13 +259,18 @@ void audio_monitor_free_for_reconnect(struct audio_monitor *monitor)
 
 static inline void audio_monitor_free(struct audio_monitor *monitor)
 {
-	wasapi_ref_set_device_id(monitor, NULL);
-	if (monitor->ignore)
+	if (monitor->ignore) {
+		wasapi_ref_set_device_id(monitor, NULL);
 		return;
+	}
 
 	if (monitor->source) {
 		obs_source_remove_audio_capture_callback(monitor->source, on_audio_playback, monitor);
 	}
+
+	/* The audio thread can read the id until the callback is removed above,
+	 * so the snapshot is freed only now (#8045). */
+	wasapi_ref_set_device_id(monitor, NULL);
 
 	if (monitor->client)
 		monitor->client->lpVtbl->Stop(monitor->client);
@@ -397,23 +402,28 @@ void audio_monitor_reset(struct audio_monitor *monitor)
 		opened = result == AUDIO_MONITOR_INIT_STARTED || result == AUDIO_MONITOR_INIT_IGNORED;
 
 		current = wasapi_ref_device_id_is_current(id);
-		wasapi_ref_free_device_id(id);
 		if (!current) {
+			wasapi_ref_free_device_id(id);
 			cleanup[cleanup_count++] = candidate;
 			continue;
 		}
 		if (opened) {
+			wasapi_ref_free_device_id(id);
 			new_monitor = candidate;
 			success = true;
 			break;
 		}
 		AcquireSRWLockExclusive(&monitor->playback_mutex);
+		/* The next retry opens the device that is current now, not the one
+		 * this monitor was opened with (#8045). */
+		wasapi_ref_set_device_id(monitor, id);
 		if (!monitor->client) {
 			/* This was a try as well, so the monitor's wait starts again. */
 			monitor->retry_wait = AUDIO_MONITOR_FIRST_WAIT_NS;
 			monitor->retry_at = os_gettime_ns() + AUDIO_MONITOR_FIRST_WAIT_NS;
 		}
 		ReleaseSRWLockExclusive(&monitor->playback_mutex);
+		wasapi_ref_free_device_id(id);
 		cleanup[cleanup_count++] = candidate;
 		break;
 	}

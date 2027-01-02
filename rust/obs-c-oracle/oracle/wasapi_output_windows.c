@@ -1024,6 +1024,7 @@ static void setup_host(void)
 	opened_device_id[0] = '\0';
 	probe_window = 0;
 	probe_requested = 0;
+	init_vtables();
 
 	fake_core = calloc(1, sizeof(struct obs_core));
 	obs = fake_core;

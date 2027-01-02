@@ -479,6 +479,15 @@ not get a line.
   given up. *Linux, FreeBSD*, pending merge.
   Issue [#7981](https://github.com/obs-rust/obs-studio/issues/7981).
 
+- **Changing the monitoring device while a source starts monitoring no
+  longer leaves it on the old one.** If the audio monitoring device was
+  changed at the same moment a source started monitoring, or a monitor whose
+  device had been lost reopened, OBS could keep playing that source to the
+  old device until the next device change, or crash. Now the monitor opened
+  for the old device is dropped and the source plays on the one selected
+  last. *All*, pending merge.
+  Issue [#8045](https://github.com/obs-rust/obs-studio/issues/8045).
+
 ### Encoding, streaming and recording
 
 - Simple streaming offers hardware VAAPI H.264 when registered and supported
