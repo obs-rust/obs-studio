@@ -568,7 +568,13 @@ not get a line.
   HEVC when it was disabled at build time. *Linux*, pending merge. PR
   [#1333](https://github.com/obs-rust/obs-studio/pull/1333).
 
-- **wake buffered producers after disk errors.** Buffered recording producers wake and report failure after a disk write error. *All*, 2026-10-20. Issue [#1533](https://github.com/obs-rust/obs-studio/issues/1533), PR [#1536](https://github.com/obs-rust/obs-studio/pull/1536).
+- **Buffered recording errors.** Buffered recordings stop if a disk write
+  fails or the file cannot seek to the requested position. This prevents
+  a failed seek from putting a header update in the wrong place. *All*,
+  2026-10-20. Issues [#1533](https://github.com/obs-rust/obs-studio/issues/1533)
+  and [#8165](https://github.com/obs-rust/obs-studio/issues/8165), PRs
+  [#1536](https://github.com/obs-rust/obs-studio/pull/1536) and
+  [#8393](https://github.com/obs-rust/obs-studio/pull/8393).
 
 - **Enhanced Broadcasting encoder controls.** Enhanced Broadcasting stream
   settings can turn off B-frames and lookahead and set the preset and

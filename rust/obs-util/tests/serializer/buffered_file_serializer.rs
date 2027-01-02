@@ -149,6 +149,23 @@ fn test_buffered_seek_past_end() {
     assert_eq!(&back[6..], b"cd");
 }
 
+/// A seek is virtual until data is queued. A negative target must not
+/// append the patch to the last good bytes, even during the final flush.
+#[test]
+fn negative_seek_does_not_write_at_the_previous_offset() {
+    let scratch = Scratch::new();
+    let path = scratch.join("buf.bin");
+    let out = Output::create(&path, 64, 8).unwrap();
+    assert_eq!(out.write(b"data"), 4);
+    assert_eq!(
+        out.seek(5, Some(obs_util::buffered_file_serializer::SeekType::End)),
+        -1
+    );
+    assert_eq!(out.write(b"patch"), 5);
+    drop(out);
+    assert_eq!(read_file(&path), b"data");
+}
+
 /// `test_output_unwritable_path`, buffered inits only.
 #[test]
 fn test_output_unwritable_path() {
