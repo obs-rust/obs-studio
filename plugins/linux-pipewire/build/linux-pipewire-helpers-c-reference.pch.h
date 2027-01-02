@@ -13,5 +13,6 @@
 #include <util/util_uint64.h>
 #include <pipewire/core.h>
 #include "plugins/linux-pipewire/frame-pacing.h"
+#include "plugins/linux-pipewire/pipewire-audio-nodes.h"
 #include "plugins/linux-pipewire/pipewire-helpers.h"
 #include "plugins/linux-pipewire/reconnect-policy.h"

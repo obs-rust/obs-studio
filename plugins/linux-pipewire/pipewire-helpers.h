@@ -6,6 +6,7 @@
 #pragma once
 
 #include <stdbool.h>
+#include <stddef.h>
 #include <stdint.h>
 
 #ifdef __cplusplus
@@ -154,6 +155,43 @@ struct obs_pipewire_audio_buffers obs_pipewire_audio_capture_buffers(uint32_t sr
 
 /* The buffers an output of `channels` planar channels asks for. */
 struct obs_pipewire_audio_buffers obs_pipewire_audio_output_buffers(uint32_t channels);
+
+/* The mixes libobs has (MAX_AUDIO_MIXES). */
+#define OBS_PIPEWIRE_MAX_AUDIO_MIXES 6
+
+/* The device list of a capture (its sources) or an output (its sinks), both
+ * with the duplex nodes: "default" first, then one entry for each node name,
+ * in the order the server announced them. */
+struct obs_pipewire_audio_nodes;
+
+/* A list that holds only "default", freed with
+ * obs_pipewire_audio_nodes_destroy. */
+struct obs_pipewire_audio_nodes *obs_pipewire_audio_nodes_create(bool for_output);
+
+/* Adds a node the server announced, labelled by its description, its nick
+ * or its name, the first that is not empty, unless it has no name, is not of
+ * a media class the list shows, or a node of that name is in it. Returns
+ * whether it was added. The list copies the strings; each may be NULL. */
+bool obs_pipewire_audio_nodes_add(struct obs_pipewire_audio_nodes *nodes, const char *name, const char *description,
+				  const char *nick, const char *media_class);
+
+/* The entries in the list. */
+size_t obs_pipewire_audio_nodes_count(const struct obs_pipewire_audio_nodes *nodes);
+
+/* What the setting stores for entry `i`, and what the list shows: NULL past
+ * the end. They live as long as the list. */
+const char *obs_pipewire_audio_nodes_id(const struct obs_pipewire_audio_nodes *nodes, size_t i);
+const char *obs_pipewire_audio_nodes_label(const struct obs_pipewire_audio_nodes *nodes, size_t i);
+
+void obs_pipewire_audio_nodes_destroy(struct obs_pipewire_audio_nodes *nodes);
+
+/* The channels of a capture or output setting: 1 to
+ * OBS_PIPEWIRE_MAX_AUDIO_CHANNELS. */
+uint32_t obs_pipewire_audio_channels(int64_t raw);
+
+/* The mix of an output setting: below OBS_PIPEWIRE_MAX_AUDIO_MIXES, otherwise
+ * 0. */
+size_t obs_pipewire_audio_mix(int64_t raw);
 
 #ifdef __cplusplus
 }

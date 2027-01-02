@@ -67,6 +67,7 @@ struct pw_audio_capture {
 };
 
 _Static_assert(OBS_PIPEWIRE_MAX_AUDIO_CHANNELS == MAX_AUDIO_CHANNELS, "pipewire-helpers.h");
+_Static_assert(OBS_PIPEWIRE_MAX_AUDIO_MIXES == MAX_AUDIO_MIXES, "pipewire-helpers.h");
 
 /* What the server says about the first blocks of a buffer. It can write to a
  * chunk at any time, so each value is read once, and what was checked is what
@@ -427,8 +428,7 @@ static void pw_capture_defaults(obs_data_t *settings)
 }
 
 struct pw_audio_discovery_ctx {
-	struct pw_audio_node_list nodes;
-	bool for_output;
+	struct obs_pipewire_audio_nodes *nodes;
 	int sync_seq;
 	bool done;
 };
@@ -447,7 +447,7 @@ static void pw_audio_discovery_global(void *data, uint32_t id, uint32_t permissi
 	const char *node_name = spa_dict_lookup(props, PW_KEY_NODE_NAME);
 	const char *node_desc = spa_dict_lookup(props, PW_KEY_NODE_DESCRIPTION);
 	const char *node_nick = spa_dict_lookup(props, PW_KEY_NODE_NICK);
-	pw_audio_node_list_add(&ctx->nodes, node_name, node_desc, node_nick, media_class, ctx->for_output);
+	obs_pipewire_audio_nodes_add(ctx->nodes, node_name, node_desc, node_nick, media_class);
 }
 
 static void pw_audio_discovery_core_done(void *data, uint32_t id, int seq)
@@ -472,8 +472,7 @@ static void pw_audio_populate_device_list(obs_property_t *prop, bool for_output)
 {
 	struct pw_audio_discovery_ctx ctx;
 	memset(&ctx, 0, sizeof(ctx));
-	ctx.for_output = for_output;
-	pw_audio_node_list_init(&ctx.nodes);
+	ctx.nodes = obs_pipewire_audio_nodes_create(for_output);
 
 	pw_init(NULL, NULL);
 	struct pw_main_loop *loop = pw_main_loop_new(NULL);
@@ -514,10 +513,12 @@ static void pw_audio_populate_device_list(obs_property_t *prop, bool for_output)
 		pw_main_loop_destroy(loop);
 	}
 
-	for (size_t i = 0; i < ctx.nodes.count; ++i) {
-		obs_property_list_add_string(prop, ctx.nodes.items[i].label, ctx.nodes.items[i].id);
+	const size_t count = obs_pipewire_audio_nodes_count(ctx.nodes);
+	for (size_t i = 0; i < count; ++i) {
+		obs_property_list_add_string(prop, obs_pipewire_audio_nodes_label(ctx.nodes, i),
+					     obs_pipewire_audio_nodes_id(ctx.nodes, i));
 	}
-	pw_audio_node_list_free(&ctx.nodes);
+	obs_pipewire_audio_nodes_destroy(ctx.nodes);
 }
 
 static obs_properties_t *pw_capture_properties(void *unused)
@@ -552,12 +553,7 @@ static void pw_capture_update(void *vptr, obs_data_t *settings)
 	const char *dev = obs_data_get_string(settings, "device_id");
 	cap->device_id = bstrdup(dev ? dev : "default");
 
-	int64_t ch = obs_data_get_int(settings, "channels");
-	if (ch < 1)
-		ch = 1;
-	if (ch > MAX_AUDIO_CHANNELS)
-		ch = MAX_AUDIO_CHANNELS;
-	cap->channels = (uint32_t)ch;
+	cap->channels = obs_pipewire_audio_channels(obs_data_get_int(settings, "channels"));
 	cap->quantum = pw_audio_clamp_quantum(obs_data_get_int(settings, "quantum"));
 
 	pw_capture_start_stream(cap);
@@ -919,18 +915,10 @@ static void pw_output_update(void *vptr, obs_data_t *settings)
 	const char *dev = obs_data_get_string(settings, "device_id");
 	out->target_object = bstrdup(dev ? dev : "default");
 
-	int64_t ch = obs_data_get_int(settings, "channels");
-	if (ch < 1)
-		ch = 1;
-	if (ch > MAX_AUDIO_CHANNELS)
-		ch = MAX_AUDIO_CHANNELS;
-	out->channels = (uint32_t)ch;
+	out->channels = obs_pipewire_audio_channels(obs_data_get_int(settings, "channels"));
 	out->quantum = pw_audio_clamp_quantum(obs_data_get_int(settings, "quantum"));
 	out->use_monitoring = obs_data_get_bool(settings, "use_monitoring");
-	int64_t mix = obs_data_get_int(settings, "mix_idx");
-	if (mix < 0 || mix >= MAX_AUDIO_MIXES)
-		mix = 0;
-	out->mix_idx = (size_t)mix;
+	out->mix_idx = obs_pipewire_audio_mix(obs_data_get_int(settings, "mix_idx"));
 }
 
 static void *pw_output_create(obs_data_t *settings, obs_output_t *output)

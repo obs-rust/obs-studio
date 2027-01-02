@@ -504,3 +504,66 @@ struct obs_pipewire_audio_buffers obs_pipewire_audio_output_buffers(uint32_t cha
 	};
 	return buffers;
 }
+
+/* The C backend's device list and settings: pipewire-audio-nodes.h and the
+ * update callbacks of pipewire-audio.c.h before the Rust port (#7694). */
+
+struct obs_pipewire_audio_nodes {
+	struct pw_audio_node_list list;
+	bool for_output;
+};
+
+struct obs_pipewire_audio_nodes *obs_pipewire_audio_nodes_create(bool for_output)
+{
+	struct obs_pipewire_audio_nodes *nodes = malloc(sizeof(*nodes));
+	if (nodes) {
+		pw_audio_node_list_init(&nodes->list);
+		nodes->for_output = for_output;
+	}
+	return nodes;
+}
+
+bool obs_pipewire_audio_nodes_add(struct obs_pipewire_audio_nodes *nodes, const char *name, const char *description,
+				  const char *nick, const char *media_class)
+{
+	return nodes && pw_audio_node_list_add(&nodes->list, name, description, nick, media_class, nodes->for_output);
+}
+
+size_t obs_pipewire_audio_nodes_count(const struct obs_pipewire_audio_nodes *nodes)
+{
+	return nodes ? nodes->list.count : 0;
+}
+
+const char *obs_pipewire_audio_nodes_id(const struct obs_pipewire_audio_nodes *nodes, size_t i)
+{
+	return nodes && i < nodes->list.count ? nodes->list.items[i].id : NULL;
+}
+
+const char *obs_pipewire_audio_nodes_label(const struct obs_pipewire_audio_nodes *nodes, size_t i)
+{
+	return nodes && i < nodes->list.count ? nodes->list.items[i].label : NULL;
+}
+
+void obs_pipewire_audio_nodes_destroy(struct obs_pipewire_audio_nodes *nodes)
+{
+	if (nodes) {
+		pw_audio_node_list_free(&nodes->list);
+		free(nodes);
+	}
+}
+
+uint32_t obs_pipewire_audio_channels(int64_t raw)
+{
+	if (raw < 1)
+		raw = 1;
+	if (raw > OBS_PIPEWIRE_MAX_AUDIO_CHANNELS)
+		raw = OBS_PIPEWIRE_MAX_AUDIO_CHANNELS;
+	return (uint32_t)raw;
+}
+
+size_t obs_pipewire_audio_mix(int64_t raw)
+{
+	if (raw < 0 || raw >= OBS_PIPEWIRE_MAX_AUDIO_MIXES)
+		raw = 0;
+	return (size_t)raw;
+}
