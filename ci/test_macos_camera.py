@@ -173,6 +173,7 @@ class CameraTest(unittest.TestCase):
         cases = {
             "not base64": "%%%",
             "no property list": base64.b64encode(b"junk").decode(),
+            "cannot be read": base64.b64encode(b"<?xml version='1.0'?><plist><dict></plist>").decode(),
             "another team": profile(team="OTHER12345"),
             "not for the App ID": profile(EXTENSION_ID),
             "not for the App ID io": profile("*"),

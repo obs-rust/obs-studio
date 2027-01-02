@@ -62,8 +62,8 @@ set(
   "ignored:CODE_SIGN_INJECT_BASE_ENTITLEMENTS: entitlements are applied by the sign step from sign-manifest.json"
   "ignored:CODE_SIGNING_ALLOWED: ad-hoc signing at link time"
   "ignored:DEVELOPMENT_TEAM: no team on the cross build"
-  "ignored:PROVISIONING_PROFILE_NAME: no provisioning profile, so no camera extension"
-  "ignored:PROVISIONING_PROFILE_SPECIFIER: no provisioning profile, so no camera extension"
+  "ignored:PROVISIONING_PROFILE_NAME: ci/macos_sign.py embeds the profiles and the camera extension"
+  "ignored:PROVISIONING_PROFILE_SPECIFIER: ci/macos_sign.py embeds the profiles and the camera extension"
   "ignored:STRIP_STYLE: stripping is left to the packager"
   "ignored:INFOPLIST_FILE: an empty value only blocks Xcode's own merge"
   "ignored:DEFINES_MODULE: no Clang module map is consumed outside Xcode"
@@ -218,7 +218,10 @@ function(_obs_bundle_plist target)
     set(build "${OBS_BUILD_NUMBER}")
   endif()
 
-  if(is_bundle)
+  get_property(bundle_extension TARGET ${target} PROPERTY BUNDLE_EXTENSION)
+  if(bundle_extension STREQUAL systemextension)
+    set(package_type SYSX)
+  elseif(is_bundle)
     set(package_type APPL)
   elseif(is_framework)
     set(package_type FMWK)
@@ -253,6 +256,7 @@ function(_obs_bundle_plist target)
     NSMicrophoneUsageDescription
     NSAppleEventsUsageDescription
     NSPrincipalClass
+    NSSystemExtensionUsageDescription
     LSApplicationCategoryType
     LSUIElement
   )
@@ -329,6 +333,10 @@ function(_obs_bundle_plist target)
       DEFINITION OBS_RUST_VERSION
     )
     string(REPLACE "\${OBS_RUST_RELEASE_VERSION}" "${OBS_RUST_RELEASE_VERSION}" plist "${plist}")
+  endif()
+  if(package_type STREQUAL SYSX)
+    # Only $(TeamIdentifierPrefix) stays: ci/macos_sign.py knows the team, this build does not.
+    string(REPLACE "$(PRODUCT_BUNDLE_IDENTIFIER)" "${identifier}" plist "${plist}")
   endif()
   string(CONFIGURE "${plist}" plist @ONLY)
   file(MAKE_DIRECTORY "${plist_dir}")

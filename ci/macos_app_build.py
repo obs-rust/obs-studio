@@ -9,7 +9,9 @@
 
 Steps: `soldr toolchain darwin --json` -> configure the `macos-cross-ci` preset with the toolchain file ->
 build -> ci/macos_app_bundle.py verify -> dsymutil (Release only) -> pack
-OBS-Studio-Rust-<arch>.app.tar.gz with its .sha256 and sign-manifest.json. Rust goes through soldr, never bare
+OBS-Studio-Rust-<arch>.app.tar.gz with its .sha256 and sign-manifest.json. The camera extension is packed on its
+own as OBS-Studio-Rust-<arch>.systemextension.tar.gz, never into the app: only ci/macos_sign.py knows whether there
+is a provisioning profile, and an app without one must ship without the extension (#7997). Rust goes through soldr, never bare
 cargo or rustc. The Xcode path (`cmake --preset macos` on a Mac) is a different, unchanged route.
 """
 from __future__ import annotations
@@ -176,6 +178,17 @@ def verify_argv(arch: str, app: Path, manifest: Path) -> list[str]:
     ]
 
 
+def verify_extension_argv(arch: str, extension: Path) -> list[str]:
+    return ["uv", "run", "--no-project", str(ROOT / "ci" / "macos_app_bundle.py"), "verify-extension", str(extension),
+            "--arch", arch]
+
+
+def find_extension(build: Path) -> Path | None:
+    """The camera extension beside the app; one inside an app would ship without a profile."""
+    found = [path for path in sorted((build / "plugins" / "mac-virtualcam").rglob("*.systemextension")) if path.is_dir()]
+    return found[0] if len(found) == 1 else None
+
+
 def dsymutil_argv(toolchain: dict, app: Path, output: Path) -> list[str]:
     tool = toolchain.get("dsymutil", "dsymutil")
     return [str(tool), str(app / "Contents" / "MacOS" / app.stem), "-o", str(output)]
@@ -191,6 +204,14 @@ def cmake_env(environ: dict[str, str], toolchain: dict) -> dict[str, str]:
     when an agent harness set SOLDR_PORCELAIN=1; cc-rs build scripts find the Darwin SDK through SDKROOT,
     as xcrun is not there on Linux (#7181)."""
     return {**environ, "SOLDR_PORCELAIN": "0", "SOLDR_VERDICTS": "off", "SDKROOT": str(toolchain["sdk"])}
+
+
+def pack(bundle: Path, archive: Path) -> str:
+    """Pack a bundle and write the .sha256 the signing job checks; returns the digest."""
+    run(pack_argv(bundle, archive))
+    digest = hashlib.sha256(archive.read_bytes()).hexdigest()
+    Path(f"{archive}.sha256").write_text(f"{digest}  {archive.name}\n")
+    return digest
 
 
 def run(argv: list[str], **kwargs) -> subprocess.CompletedProcess:
@@ -246,14 +267,18 @@ def main(argv: list[str]) -> int:
         return 1
     manifest = app.parent / "sign-manifest.json"
     run(verify_argv(args.arch, app, manifest))
+    extension = find_extension(build)
+    if extension is None:
+        print("the build produced no single mac-camera-extension bundle", file=sys.stderr)
+        return 1
+    run(verify_extension_argv(args.arch, extension))
 
     args.output.mkdir(parents=True, exist_ok=True)
     if args.config == "Release":
         run(dsymutil_argv(toolchain, app, args.output / f"{APP}.dSYM"))
     archive = args.output / f"OBS-Studio-Rust-{args.arch}.app.tar.gz"
-    run(pack_argv(app, archive))
-    digest = hashlib.sha256(archive.read_bytes()).hexdigest()
-    Path(f"{archive}.sha256").write_text(f"{digest}  {archive.name}\n")
+    digest = pack(app, archive)
+    pack(extension, args.output / f"OBS-Studio-Rust-{args.arch}.systemextension.tar.gz")
     if manifest.exists():
         shutil.copy2(manifest, args.output / "sign-manifest.json")
     print(f"wrote {archive} ({digest})")

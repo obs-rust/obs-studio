@@ -15,6 +15,8 @@ Linux-built app passes before a Mac sees it (#7104).
 
 `--hfs-symlinks` is for an app extracted from a DMG with `7z x`: 7z writes an
 HFS+ symlink as a small regular file holding its target, and loses modes.
+`verify-extension` checks the camera extension the Linux build packs beside the app,
+and `camera` that an app holds the whole virtual camera or nothing of it (#7997).
 `verify --reference` checks the Xcode-built (Developer ID signed) app itself:
 no known differences are applied and any valid CodeDirectory is accepted.
 """
@@ -42,6 +44,14 @@ SCHEMA = "obs-macos-app-inventory/v1"
 SYSTEM_PREFIXES = ("/usr/lib/", "/System/Library/")
 LOADABLE_FILETYPES = (2, 6, 8)  # execute, dylib, bundle
 BUNDLE_SUFFIXES = (".app", ".framework", ".plugin", ".driver", ".xpc", ".bundle")
+# The virtual camera (#7997): a system extension, the entitlement to install it and the profile that grants it.
+EXTENSIONS_DIR = "Contents/Library/SystemExtensions"
+EXTENSION_SUFFIX = ".mac-camera-extension"
+PROFILE = "Contents/embedded.provisionprofile"
+INSTALL_ENTITLEMENT = "com.apple.developer.system-extension.install"
+APP_GROUPS = "com.apple.security.application-groups"
+SANDBOX = "com.apple.security.app-sandbox"
+CAMERA_UUID_KEYS = ("OBSCameraDeviceUUID", "OBSCameraSourceUUID", "OBSCameraSinkUUID")
 CPU_NAMES = {value: name for name, value in CPU_TYPES.items()}
 FILETYPES = {1: "object", 2: "execute", 6: "dylib", 7: "dylinker", 8: "bundle"}
 
@@ -525,6 +535,94 @@ def check_identity(root: Path, tree: Tree, version: str | None) -> list[str]:
     return problems
 
 
+def bundle_entitlements(root: Path) -> dict:
+    """The entitlements in the signature of a bundle's main executable."""
+    info = read_plist(root / "Contents/Info.plist") or {}
+    executable = root / "Contents/MacOS" / str(info.get("CFBundleExecutable"))
+    macho = read_macho(executable) if executable.is_file() else None
+    if macho is None:
+        return {}
+    slices = macho["slices"].values() if macho["arch"] == "fat" else (macho,)
+    found: dict = {}
+    for part in slices:
+        found |= part["entitlements"] or {}
+    return found
+
+
+def check_extension_plist(root: Path, extension_id: str, info: dict) -> list[str]:
+    problems = []
+    if root.name != f"{extension_id}.systemextension":
+        problems.append(f"camera extension is named {root.name}, want {extension_id}.systemextension")
+    wanted = {"CFBundleIdentifier": extension_id, "CFBundleExecutable": extension_id, "CFBundlePackageType": "SYSX"}
+    for key, want in wanted.items():
+        if info.get(key) != want:
+            problems.append(f"camera extension {key} is {info.get(key)!r}, want {want!r}")
+    for key in ("NSSystemExtensionUsageDescription", *CAMERA_UUID_KEYS):
+        if not info.get(key) or "$" in str(info.get(key)):
+            problems.append(f"camera extension lacks {key}")
+    return problems
+
+
+def check_extension_service(root: Path, extension_id: str, info: dict, signed: bool) -> list[str]:
+    """The Mach service must lie in the app group; before signing its team prefix is still a build variable."""
+    service = info.get("CMIOExtension")
+    service = str(service.get("CMIOExtensionMachServiceName")) if isinstance(service, dict) else ""
+    if not signed:
+        return [] if service == f"$(TeamIdentifierPrefix){extension_id}" else [f"camera extension Mach service is {service!r}"]
+    granted = bundle_entitlements(root)
+    groups = granted.get(APP_GROUPS) or []
+    problems = [] if granted.get(SANDBOX) is True else ["camera extension is not sandboxed"]
+    if not service.endswith(f".{extension_id}") or not any(service.startswith(f"{group}.") for group in groups):
+        problems.append(f"camera extension Mach service {service!r} is not in its app group {groups}")
+    return problems
+
+
+def check_extension(root: Path, app_id: str, signed: bool, arch: str | None = None) -> list[str]:
+    """The camera extension bundle itself, as the Linux build leaves it or as it sits in a signed app."""
+    extension_id = app_id + EXTENSION_SUFFIX
+    info = read_plist(root / "Contents/Info.plist") or {}
+    problems = check_extension_plist(root, extension_id, info)
+    if not (root / "Contents/Resources/placeholder.png").is_file():
+        problems.append("camera extension lacks placeholder.png")
+    tree = Tree(root)
+    machos = inventory(tree)["machos"]
+    main = f"Contents/MacOS/{extension_id}"
+    if list(machos) != [main]:
+        problems.append(f"camera extension must hold one Mach-O, {main}; it holds {sorted(machos)}")
+    elif arch is not None:
+        problems += check_macho(tree, machos, main, machos[main], arch, reference=signed)
+    return problems + check_extension_service(root, extension_id, info, signed)
+
+
+def check_camera(root: Path) -> list[str]:
+    """The extension, the entitlement and the profile come together or not at all.
+
+    The entitlement without a profile keeps macOS from launching the app; the other halves give a camera that
+    cannot be installed. An app with none of them is complete: it is what ships until Apple profiles exist.
+    """
+    extensions = sorted((root / EXTENSIONS_DIR).glob("*")) if (root / EXTENSIONS_DIR).is_dir() else []
+    granted = bundle_entitlements(root)
+    parts = {
+        f"an extension in {EXTENSIONS_DIR}": bool(extensions),
+        f"the entitlement {INSTALL_ENTITLEMENT}": granted.get(INSTALL_ENTITLEMENT) is True,
+        PROFILE: (root / PROFILE).is_file(),
+    }
+    if not any(parts.values()):
+        return []
+    missing = [name for name, there in parts.items() if not there]
+    if missing:
+        have = [name for name, there in parts.items() if there]
+        return [f"virtual camera is incomplete: has {', '.join(have)} but not {', '.join(missing)}"]
+    if len(extensions) != 1:
+        return [f"virtual camera needs exactly one extension, found {[path.name for path in extensions]}"]
+    app_id = str((read_plist(root / "Contents/Info.plist") or {}).get("CFBundleIdentifier"))
+    problems = check_extension(extensions[0], app_id, signed=True)
+    shared = set(granted.get(APP_GROUPS) or ()) & set(bundle_entitlements(extensions[0]).get(APP_GROUPS) or ())
+    if not shared:
+        problems.append("the app and the camera extension share no app group")
+    return problems
+
+
 def verify(root: Path, arch: str, reference_inventory: dict, sign_manifest: object | None = None,
            hfs_symlinks: bool = False, reference: bool = False, version: str | None = None) -> list[str]:
     tree = Tree(root, hfs_symlinks)
@@ -533,6 +631,7 @@ def verify(root: Path, arch: str, reference_inventory: dict, sign_manifest: obje
     for rel, info in sorted(actual["machos"].items()):
         problems += check_macho(tree, actual["machos"], rel, info, arch, reference)
     problems += check_identity(root, tree, version)
+    problems += check_camera(root)
     problems += compare(actual, reference_inventory, apply_known=not reference)
     if sign_manifest is not None:
         problems += check_manifest(tree, actual["machos"], sign_manifest)
@@ -541,6 +640,13 @@ def verify(root: Path, arch: str, reference_inventory: dict, sign_manifest: obje
             if info.get("filetype") == "execute" and rel.startswith("Contents/MacOS/") and tree.entries[rel].mode != "755":
                 problems.append(f"{rel}: executable is not executable")
     return problems
+
+
+def report(path: Path, problems: list[str]) -> int:
+    for problem in problems:
+        print(f"::error::{problem}")
+    print(f"{path}: {len(problems)} problem(s)")
+    return 1 if problems else 0
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -558,7 +664,16 @@ def main(argv: list[str] | None = None) -> int:
     ver.add_argument("--sign-manifest", type=Path)
     ver.add_argument("--version", help="the OBSStudioRustVersion the bundle must carry")
     ver.add_argument("--reference", action="store_true", help="the app is the Xcode-built reference itself")
+    extension = sub.add_parser("verify-extension", help="fail unless the unsigned camera extension is complete")
+    extension.add_argument("extension", type=Path)
+    extension.add_argument("--arch", required=True, choices=sorted(CPU_TYPES))
+    camera = sub.add_parser("camera", help="fail unless the signed app has the whole virtual camera or nothing of it")
+    camera.add_argument("app", type=Path)
     args = parser.parse_args(argv)
+    if args.command == "camera":
+        return report(args.app, check_camera(args.app))
+    if args.command == "verify-extension":
+        return report(args.extension, check_extension(args.extension, app_identity_check.APP_ID, False, args.arch))
     if args.command == "inventory":
         tree = Tree(args.app, args.hfs_symlinks)
         json.dump(inventory(tree, args.release, args.source), sys.stdout, indent=1, sort_keys=True)
@@ -567,10 +682,7 @@ def main(argv: list[str] | None = None) -> int:
     manifest = json.loads(args.sign_manifest.read_text()) if args.sign_manifest else None
     problems = verify(args.app, args.arch, json.loads(args.inventory.read_text()), manifest,
                       args.hfs_symlinks, args.reference, args.version)
-    for problem in problems:
-        print(f"::error::{problem}")
-    print(f"{args.app}: {len(problems)} problem(s)")
-    return 1 if problems else 0
+    return report(args.app, problems)
 
 
 if __name__ == "__main__":
