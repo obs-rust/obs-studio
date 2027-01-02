@@ -61,12 +61,6 @@ void obs_output_begin_helpers_unlock(struct obs_encoder *encoder)
 	pthread_mutex_unlock(&encoder->init_mutex);
 }
 
-bool obs_output_begin_helpers_active(const struct obs_encoder *encoder);
-bool obs_output_begin_helpers_active(const struct obs_encoder *encoder)
-{
-	return encoder->active;
-}
-
 obs_weak_encoder_t *obs_output_begin_helpers_weak(struct obs_encoder *encoder);
 obs_weak_encoder_t *obs_output_begin_helpers_weak(struct obs_encoder *encoder)
 {

@@ -20,8 +20,6 @@ bool obs_encoder_remove_connection_entry_gpu_encode(const obs_encoder_t *encoder
 void obs_encoder_remove_connection_entry_stop_gpu_encode(obs_encoder_t *encoder);
 void obs_encoder_remove_connection_entry_stop_raw_video(obs_encoder_t *encoder);
 void obs_encoder_remove_connection_entry_shutdown(obs_encoder_t *encoder);
-void obs_encoder_remove_connection_entry_clear_initialized(obs_encoder_t *encoder);
-void obs_encoder_remove_connection_entry_set_inactive(obs_encoder_t *encoder);
 
 int obs_encoder_remove_connection_entry_type(const obs_encoder_t *encoder)
 {
@@ -51,14 +49,4 @@ void obs_encoder_remove_connection_entry_stop_raw_video(obs_encoder_t *encoder)
 void obs_encoder_remove_connection_entry_shutdown(obs_encoder_t *encoder)
 {
 	obs_encoder_shutdown(encoder);
-}
-
-void obs_encoder_remove_connection_entry_clear_initialized(obs_encoder_t *encoder)
-{
-	encoder->initialized = false;
-}
-
-void obs_encoder_remove_connection_entry_set_inactive(obs_encoder_t *encoder)
-{
-	os_atomic_set_bool(&encoder->active, false);
 }

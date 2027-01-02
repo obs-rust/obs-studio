@@ -6,7 +6,8 @@
  * recording stand-ins for get_audio_info(), audio_output_connect(),
  * get_video_info(), gpu_encode_available(), start_gpu_encode(),
  * start_raw_video(), receive_audio() and receive_video() (by address), the
- * group mutex, add_ready_encoder_group() and the active flag's atomic store;
+ * group mutex and add_ready_encoder_group(); the active flag is read at each of
+ * them and at the end;
  * the export reaches them through the production adapter
  * (libobs/obs-encoder-add-connection-fields.c.h, compiled here under its own
  * names, the one definition of each step in the oracle library). The
@@ -39,7 +40,6 @@ enum ac_op {
 	OP_LOCK,
 	OP_UNLOCK,
 	OP_READY,
-	OP_SET_BOOL,
 	OP_FIELDS,
 };
 
@@ -232,21 +232,13 @@ static void ac_ready(obs_encoder_t *encoder)
 	record(OP_READY, encoder, 0, 0);
 }
 
-static inline void ac_set_bool(volatile bool *ptr, bool val)
-{
-	record_idx(OP_SET_BOOL, ptr == &current_run->encoder->active ? 5u : 99u, val, 0);
-	*ptr = val;
-}
-
 /* The production adapter the Rust export calls, under its real names. */
 #pragma push_macro("pthread_mutex_lock")
 #pragma push_macro("pthread_mutex_unlock")
 #undef pthread_mutex_lock
 #undef pthread_mutex_unlock
-#undef os_atomic_set_bool
 #define pthread_mutex_lock ac_lock
 #define pthread_mutex_unlock ac_unlock
-#define os_atomic_set_bool ac_set_bool
 #define get_audio_info ac_audio_info
 #define get_video_info ac_video_info
 #define audio_output_connect ac_connect_audio
@@ -332,7 +324,7 @@ static void mutant_add_connection(struct obs_encoder *encoder)
 	const struct mutant_shape *m = current_shape;
 
 	if (m->active_first)
-		ac_set_bool(&encoder->active, true);
+		os_atomic_set_bool(&encoder->active, true);
 	if (m->group_first)
 		mutant_group(encoder);
 
@@ -362,7 +354,7 @@ static void mutant_add_connection(struct obs_encoder *encoder)
 		mutant_group(encoder);
 
 	if (!m->active_kept && !m->active_first)
-		ac_set_bool(&encoder->active, true);
+		os_atomic_set_bool(&encoder->active, true);
 }
 
 #define AC_MUTANTS 15

@@ -19,8 +19,8 @@ unsafe extern "C" {
 }
 #[test]
 fn real_header_layout() {
-    let mut c = [0; 10];
-    // SAFETY: the oracle writes exactly 10 size_t entries.
+    let mut c = [0; 8];
+    // SAFETY: the oracle writes exactly 8 size_t entries.
     unsafe {
         oracle_encoder_configuration_layout(c.as_mut_ptr());
     }
@@ -30,8 +30,6 @@ fn real_header_layout() {
             size_of::<Fields>(),
             align_of::<Fields>(),
             offset_of!(Fields, kind),
-            offset_of!(Fields, active),
-            offset_of!(Fields, initialized),
             offset_of!(Fields, media),
             offset_of!(Fields, name),
             size_of::<c_int>(),

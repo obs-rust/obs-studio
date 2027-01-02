@@ -1,13 +1,14 @@
 //! `pair_encoders()` and `calculate_batch_size()` (hidden, #6713) over the
 //! live adapter `libobs/obs-output-begin-helpers-fields.c.h`, which keeps
 //! the output, its encoder slots, the first video encoder index, each
-//! encoder's `init_mutex`, `active` and `paired_encoders`, the weak
+//! encoder's `init_mutex` and `paired_encoders`, the weak
 //! references, the video info, the encoder getters, the batch size field and
 //! the log line in C. libobs reaches them as `obs_output_begin_helpers_pair()`
 //! and `obs_output_begin_helpers_batch_size()`.
 use crate::output_begin_helpers::{BeginHelpers, calculate_batch_size, pair_encoders};
 use ::core::ffi::c_void;
 use ::core::ptr::NonNull;
+use obs_core::ffi::encoder_state::EncoderState;
 use obs_core::ffi::encoder_timing::EncoderTiming;
 
 unsafe extern "C" {
@@ -19,7 +20,6 @@ unsafe extern "C" {
     ) -> bool;
     fn obs_output_begin_helpers_lock(encoder: *mut c_void);
     fn obs_output_begin_helpers_unlock(encoder: *mut c_void);
-    fn obs_output_begin_helpers_active(encoder: *const c_void) -> bool;
     fn obs_output_begin_helpers_weak(encoder: *mut c_void) -> *mut c_void;
     fn obs_output_begin_helpers_set_batch_size(output: *mut c_void, size: usize);
     fn obs_output_begin_helpers_video_info(fps_num: *mut u32, fps_den: *mut u32);
@@ -66,7 +66,7 @@ impl BeginHelpers for Live {
     }
     fn active(&mut self, encoder: NonNull<c_void>) -> bool {
         // SAFETY: see the impl.
-        unsafe { obs_output_begin_helpers_active(encoder.as_ptr()) }
+        unsafe { EncoderState::of(encoder) }.active()
     }
     fn paired_count(&mut self, encoder: NonNull<c_void>) -> usize {
         // SAFETY: a live encoder whose init mutex the core holds.

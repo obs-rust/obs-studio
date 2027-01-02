@@ -7,7 +7,6 @@
  * (obs-encoder-timebase-fields.c.h, #7706). */
 bool obs_encoder_set_audio_valid(obs_encoder_t *encoder);
 int obs_encoder_set_audio_type(const obs_encoder_t *encoder);
-bool obs_encoder_set_audio_active(const obs_encoder_t *encoder);
 const char *obs_encoder_set_audio_name(const obs_encoder_t *encoder);
 void obs_encoder_set_audio_media(obs_encoder_t *encoder, audio_t *audio);
 uint32_t obs_encoder_set_audio_sample_rate(const audio_t *audio);
@@ -20,11 +19,6 @@ bool obs_encoder_set_audio_valid(obs_encoder_t *encoder)
 int obs_encoder_set_audio_type(const obs_encoder_t *encoder)
 {
 	return (int)encoder->info.type;
-}
-
-bool obs_encoder_set_audio_active(const obs_encoder_t *encoder)
-{
-	return os_atomic_load_bool(&encoder->active);
 }
 
 const char *obs_encoder_set_audio_name(const obs_encoder_t *encoder)

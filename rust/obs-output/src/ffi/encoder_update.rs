@@ -1,19 +1,20 @@
 //! `obs_encoder_update()` (#6329) over the live adapter
 //! `libobs/obs-encoder-update-fields.c.h`, which keeps the settings object,
-//! the codec data, the type's callback and its profiler timing, the active
-//! flag, the group mutex and fields and the reconfigure copies in C.
+//! the codec data, the type's callback and its profiler timing, the group
+//! mutex and fields and the reconfigure copies in C. The active flag goes
+//! through its owner ([`EncoderState`], #7706).
 use crate::encoder_group_reconfig::Group;
 use crate::encoder_update::{Encoder, update as core};
 use ::core::ffi::{c_char, c_int, c_void};
 use ::core::ptr;
 use ::core::ptr::NonNull;
 use obs_core::ffi::encoder_group::{EncoderGroup, group_of};
+use obs_core::ffi::encoder_state::EncoderState;
 
 unsafe extern "C" {
     fn obs_encoder_update_entry_settings(encoder: *const c_void) -> *mut c_void;
     fn obs_encoder_update_entry_has_data(encoder: *const c_void) -> bool;
     fn obs_encoder_update_entry_has_callback(encoder: *const c_void) -> bool;
-    fn obs_encoder_update_entry_active(encoder: *const c_void) -> bool;
     fn obs_encoder_update_entry_call(encoder: *mut c_void);
     fn obs_encoder_update_entry_request_reconfigure(encoder: *mut c_void);
     fn obs_encoder_update_entry_last_handled(encoder: *const c_void) -> u64;
@@ -29,6 +30,14 @@ struct Live {
     group: *mut c_void,
     /// The group's members, while the core holds its mutex.
     members: Option<EncoderGroup>,
+}
+
+impl Live {
+    /// The encoder's state flags.
+    fn state(&self) -> EncoderState {
+        // SAFETY: the live encoder of the impl below, which is never NULL.
+        unsafe { EncoderState::of(NonNull::new_unchecked(self.encoder)) }
+    }
 }
 
 // SAFETY (every method below): the encoder is the caller's live one, which
@@ -56,8 +65,7 @@ impl Encoder for Live {
         unsafe { obs_encoder_update_entry_has_callback(self.encoder) }
     }
     fn active(&mut self) -> bool {
-        // SAFETY: see the impl.
-        unsafe { obs_encoder_update_entry_active(self.encoder) }
+        self.state().active()
     }
     fn call_update(&mut self) {
         // SAFETY: see the impl; the core calls this only with codec data

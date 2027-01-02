@@ -3536,6 +3536,15 @@ extern video_t **obs_encoder_fps_override_of(obs_encoder_t *encoder);
 extern video_t *obs_encoder_fps_override_create(video_t *video, uint32_t divisor);
 extern void obs_encoder_fps_override_free(video_t *video);
 
+/* obs-encoder-state-fields.c.h: where an encoder's state flags are, for their Rust
+ * owner only (obs-core, ffi/encoder_state.rs, #7706). Every access is atomic. */
+struct obs_encoder_state {
+	volatile bool *active;
+	volatile bool *paused;
+	bool *initialized;
+};
+extern struct obs_encoder_state obs_encoder_state_of(obs_encoder_t *encoder);
+
 /* obs-encoder-timebase-fields.c.h: where an encoder's timebase and frame rate
  * divisor are, for their Rust owner only (obs-core, ffi/encoder_timebase.rs,
  * #7706). */
@@ -3654,12 +3663,6 @@ struct obs_weak_encoder_identity_fields {
 	struct obs_encoder *const *encoder;
 };
 struct obs_weak_encoder_identity_fields obs_weak_encoder_identity_fields(const obs_weak_encoder_t *weak);
-
-struct obs_encoder_state_queries_fields {
-	const volatile bool *active;
-	const volatile bool *paused;
-};
-struct obs_encoder_state_queries_fields obs_encoder_state_queries_fields(const obs_encoder_t *encoder);
 
 /* Borrowed dimension field addresses, with no allocation or value conversion. */
 struct obs_encoder_dimensions_fields {
@@ -3849,8 +3852,6 @@ struct obs_encoder_frame_rate_divisor_fields obs_encoder_frame_rate_divisor_fiel
 /* Borrowed writable configuration fields. Caller rejects NULL first. */
 struct obs_encoder_configuration_fields {
 	const enum obs_encoder_type *kind;
-	volatile bool *active;
-	const bool *initialized;
 	void *media;
 	const char *name;
 };

@@ -6,6 +6,7 @@ use crate::encoder_set_video::{self as core, Encoder};
 use ::core::ffi::{CStr, c_char, c_int, c_void};
 use ::core::ptr::NonNull;
 use obs_core::ffi::encoder_fps_override::EncoderFpsOverride;
+use obs_core::ffi::encoder_state::EncoderState;
 use obs_core::ffi::encoder_timebase::EncoderTimebase;
 
 /// `LOG_WARNING`.
@@ -14,8 +15,6 @@ const LOG_WARNING: c_int = 200;
 unsafe extern "C" {
     fn obs_encoder_set_video_valid(encoder: *mut c_void) -> bool;
     fn obs_encoder_set_video_type(encoder: *const c_void) -> c_int;
-    fn obs_encoder_set_video_active(encoder: *const c_void) -> bool;
-    fn obs_encoder_set_video_initialized(encoder: *const c_void) -> bool;
     fn obs_encoder_set_video_name(encoder: *const c_void) -> *const c_char;
     fn obs_encoder_set_video_fps(video: *mut c_void, fps_num: *mut u32, fps_den: *mut u32);
     fn obs_encoder_set_video_media(encoder: *mut c_void, video: *mut c_void);
@@ -34,6 +33,12 @@ impl Live {
     fn fps_override(&self) -> EncoderFpsOverride {
         // SAFETY: as in timebase().
         unsafe { EncoderFpsOverride::of(NonNull::new_unchecked(self.0)) }
+    }
+
+    /// The encoder's state flags.
+    fn state(&self) -> EncoderState {
+        // SAFETY: the caller's live encoder, which valid() found not to be NULL.
+        unsafe { EncoderState::of(NonNull::new_unchecked(self.0)) }
     }
 
     /// The encoder's timebase and frame rate divisor.
@@ -57,12 +62,10 @@ impl Encoder for Live {
         unsafe { obs_encoder_set_video_type(self.0) }
     }
     fn active(&mut self) -> bool {
-        // SAFETY: as in kind(); the adapter loads the atomic flag.
-        unsafe { obs_encoder_set_video_active(self.0) }
+        self.state().active()
     }
     fn initialized(&mut self) -> bool {
-        // SAFETY: as in kind().
-        unsafe { obs_encoder_set_video_initialized(self.0) }
+        self.state().initialized()
     }
     fn warn(&mut self, format: &'static CStr) {
         // SAFETY: as in kind(); the name is borrowed for this synchronous

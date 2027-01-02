@@ -7,13 +7,12 @@ use crate::encoder_shutdown_unstarted::{self as core, Encoder};
 use ::core::ffi::{c_int, c_void};
 use ::core::ptr::NonNull;
 use obs_core::ffi::encoder_outputs::EncoderOutputs;
+use obs_core::ffi::encoder_state::EncoderState;
 
 unsafe extern "C" {
     fn obs_encoder_shutdown_unstarted_try_init(encoder: *mut c_void) -> c_int;
     fn obs_encoder_shutdown_unstarted_unlock_init(encoder: *mut c_void);
-    fn obs_encoder_shutdown_unstarted_active(encoder: *const c_void) -> bool;
     fn obs_encoder_shutdown_unstarted_output_needs(output: *const c_void) -> bool;
-    fn obs_encoder_shutdown_unstarted_initialized(encoder: *const c_void) -> bool;
     fn obs_encoder_shutdown_unstarted_shut_down(encoder: *mut c_void);
 }
 
@@ -22,6 +21,14 @@ struct Live {
     encoder: NonNull<c_void>,
     /// The output list, while the core holds its mutex.
     outputs: Option<EncoderOutputs>,
+}
+
+impl Live {
+    /// The encoder's state flags.
+    fn state(&self) -> EncoderState {
+        // SAFETY: the caller's live encoder.
+        unsafe { EncoderState::of(self.encoder) }
+    }
 }
 
 impl Encoder for Live {
@@ -49,9 +56,7 @@ impl Encoder for Live {
         unsafe { obs_encoder_shutdown_unstarted_unlock_init(self.encoder.as_ptr()) }
     }
     fn active(&mut self) -> bool {
-        // SAFETY: as in try_lock_outputs(); the adapter loads the atomic
-        // flag.
-        unsafe { obs_encoder_shutdown_unstarted_active(self.encoder.as_ptr()) }
+        self.state().active()
     }
     fn output_count(&mut self) -> usize {
         self.outputs.as_ref().map_or(0, EncoderOutputs::len)
@@ -65,13 +70,13 @@ impl Encoder for Live {
         })
     }
     fn initialized(&mut self) -> bool {
-        // SAFETY: as in try_lock_outputs(); the init mutex is held.
-        unsafe { obs_encoder_shutdown_unstarted_initialized(self.encoder.as_ptr()) }
+        self.state().initialized()
     }
     fn shut_down(&mut self) {
         // SAFETY: as in initialized(); obs_encoder_shutdown() expects the
         // init mutex held, as the original holds it.
-        unsafe { obs_encoder_shutdown_unstarted_shut_down(self.encoder.as_ptr()) }
+        unsafe { obs_encoder_shutdown_unstarted_shut_down(self.encoder.as_ptr()) };
+        self.state().set_initialized(false);
     }
 }
 

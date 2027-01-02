@@ -6,7 +6,8 @@
  * recording stand-ins for audio_output_disconnect(), gpu_encode_available(),
  * stop_gpu_encode(), stop_raw_video(), receive_audio() and receive_video()
  * (by address), the group mutex,
- * obs_encoder_shutdown() and the active flag's atomic store; the export
+ * obs_encoder_shutdown(); the state flags are read at each of them and at the end;
+ * the export
  * reaches them through the production adapter
  * (libobs/obs-encoder-remove-connection-fields.c.h, compiled here under its
  * own names, the one definition of each step in the oracle library). The
@@ -37,7 +38,6 @@ enum rc_op {
 	OP_LOCK,
 	OP_UNLOCK,
 	OP_SHUTDOWN,
-	OP_SET_BOOL,
 	OP_FIELDS,
 };
 
@@ -213,21 +213,13 @@ static void rc_shutdown(obs_encoder_t *encoder)
 	record(OP_SHUTDOWN, encoder, 0, 0);
 }
 
-static inline void rc_set_bool(volatile bool *ptr, bool val)
-{
-	record_idx(OP_SET_BOOL, ptr == &current_run->encoder->active ? 5u : 99u, val, 0);
-	*ptr = val;
-}
-
 /* The production adapter the Rust export calls, under its real names. */
 #pragma push_macro("pthread_mutex_lock")
 #pragma push_macro("pthread_mutex_unlock")
 #undef pthread_mutex_lock
 #undef pthread_mutex_unlock
-#undef os_atomic_set_bool
 #define pthread_mutex_lock rc_lock
 #define pthread_mutex_unlock rc_unlock
-#define os_atomic_set_bool rc_set_bool
 #define audio_output_disconnect rc_disconnect_audio
 #define gpu_encode_available rc_gpu
 #define stop_gpu_encode rc_stop_gpu
@@ -334,7 +326,7 @@ static void mutant_remove_connection(struct obs_encoder *encoder, bool shutdown)
 		rc_shutdown(encoder);
 
 	if (!m->active_kept)
-		rc_set_bool(&encoder->active, false);
+		os_atomic_set_bool(&encoder->active, false);
 }
 
 #define RC_MUTANTS 15

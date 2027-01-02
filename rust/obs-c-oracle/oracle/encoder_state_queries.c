@@ -1,4 +1,4 @@
-/* Original extracted getters and discovered field adapter over real C layouts. */
+/* Original extracted getters over real C layouts. */
 #include <stddef.h>
 #include <stdlib.h>
 #include <stdio.h>
@@ -8,7 +8,6 @@
 #include "obs-encoder-state-queries.c.h"
 #undef obs_encoder_paused
 #undef obs_encoder_active
-#include "encoder_state_queries_fields.inc"
 
 struct encoder_state_queries_fixture {
 	struct obs_encoder encoder;
@@ -39,24 +38,6 @@ void oracle_encoder_state_queries_free(void *handle);
 void oracle_encoder_state_queries_free(void *handle)
 {
 	free(handle);
-}
-
-bool oracle_encoder_state_queries_addresses(const obs_encoder_t *encoder);
-bool oracle_encoder_state_queries_addresses(const obs_encoder_t *encoder)
-{
-	struct obs_encoder_state_queries_fields fields = obs_encoder_state_queries_fields(encoder);
-	return fields.active == &encoder->active && fields.paused == &encoder->paused;
-}
-
-void oracle_encoder_state_queries_layout(size_t *layout);
-void oracle_encoder_state_queries_layout(size_t *layout)
-{
-	layout[0] = sizeof(struct obs_encoder_state_queries_fields);
-	layout[1] = _Alignof(struct obs_encoder_state_queries_fields);
-	layout[2] = offsetof(struct obs_encoder_state_queries_fields, active);
-	layout[3] = offsetof(struct obs_encoder_state_queries_fields, paused);
-	layout[4] = sizeof(((struct obs_encoder *)0)->active);
-	layout[5] = _Alignof(bool);
 }
 
 struct encoder_state_queries_log {

@@ -7,6 +7,7 @@
 use crate::output_pause_bodies::{PauseBodies, Record, encoded_pause, raw_pause};
 use ::core::ffi::c_void;
 use ::core::ptr::NonNull;
+use obs_core::ffi::encoder_state::EncoderState;
 use obs_core::ffi::pause_record::{PausePtr, PauseRecord};
 
 unsafe extern "C" {
@@ -18,7 +19,6 @@ unsafe extern "C" {
     ) -> bool;
     fn obs_output_pause_bodies_frame_interval() -> u64;
     fn obs_output_pause_bodies_now() -> u64;
-    fn obs_output_pause_bodies_set_encoder_paused(encoder: *mut c_void, paused: bool);
 }
 
 /// The caller's output.
@@ -139,8 +139,8 @@ impl PauseBodies for Live {
         }
     }
     fn set_encoder_paused(&mut self, encoder: NonNull<c_void>, paused: bool) {
-        // SAFETY: see the impl; an atomic store.
-        unsafe { obs_output_pause_bodies_set_encoder_paused(encoder.as_ptr(), paused) }
+        // SAFETY: see the impl.
+        unsafe { EncoderState::of(encoder) }.set_paused(paused);
     }
 }
 

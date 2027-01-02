@@ -4,10 +4,10 @@
  * original's order; C keeps the type, the audio and video info
  * (get_audio_info() and get_video_info(), which may call the plugin), the media
  * calls with receive_audio() and receive_video(), gpu_encode_available() and
- * start_gpu_encode(), add_ready_encoder_group() and the active flag, so no
- * layout is mirrored beyond struct video_scale_info, a public struct the core
- * passes back unchanged. The group has its own owner
- * (obs-encoder-group-fields.c.h, #7706). Hidden in libobs: not EXPORT.
+ * start_gpu_encode() and add_ready_encoder_group(), so no layout is mirrored
+ * beyond struct video_scale_info, a public struct the core passes back unchanged.
+ * The group and the state flags have their own owners
+ * (obs-encoder-group-fields.c.h, obs-encoder-state-fields.c.h, #7706). Hidden in libobs: not EXPORT.
  * get_audio_info(), get_video_info() and gpu_encode_available() stay in
  * obs-encoder.c.h; the entries for them also serve
  * obs-encoder-add-connection-support.c.h, which lets the original run in the C
@@ -28,7 +28,6 @@ void obs_encoder_add_connection_entry_start_gpu_encode(obs_encoder_t *encoder);
 void obs_encoder_add_connection_entry_start_raw_video(obs_encoder_t *encoder, const struct video_scale_info *info,
 						      uint32_t divisor);
 void obs_encoder_add_connection_entry_add_ready_group(obs_encoder_t *encoder);
-void obs_encoder_add_connection_entry_set_active(obs_encoder_t *encoder);
 
 int obs_encoder_add_connection_entry_type(const obs_encoder_t *encoder)
 {
@@ -73,9 +72,4 @@ void obs_encoder_add_connection_entry_start_raw_video(obs_encoder_t *encoder, co
 void obs_encoder_add_connection_entry_add_ready_group(obs_encoder_t *encoder)
 {
 	add_ready_encoder_group(encoder);
-}
-
-void obs_encoder_add_connection_entry_set_active(obs_encoder_t *encoder)
-{
-	os_atomic_set_bool(&encoder->active, true);
 }

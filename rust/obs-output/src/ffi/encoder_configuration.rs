@@ -1,20 +1,18 @@
 //! C ABI conversion over borrowed encoder fields; caller retains ownership. The
-//! scaled size, the scale type, the divisor and the frame rate override go through
-//! their owners ([`EncoderVideoRequest`], [`EncoderTimebase`] and
-//! [`EncoderFpsOverride`], #7706).
+//! scaled size, the scale type, the divisor, the frame rate override and the state
+//! flags go through their owners ([`EncoderVideoRequest`], [`EncoderTimebase`],
+//! [`EncoderFpsOverride`] and [`EncoderState`], #7706).
 use crate::encoder_configuration::{self as core, Configuration, Effects, Request};
 use ::core::ffi::{CStr, c_char, c_int, c_void};
 use ::core::ptr::NonNull;
-use ::core::sync::atomic::{AtomicBool, Ordering};
 use obs_core::ffi::encoder_fps_override::EncoderFpsOverride;
+use obs_core::ffi::encoder_state::EncoderState;
 use obs_core::ffi::encoder_timebase::EncoderTimebase;
 use obs_core::ffi::encoder_video_request::EncoderVideoRequest;
 
 #[repr(C)]
 pub struct Fields {
     pub kind: *const c_int,
-    pub active: *mut bool,
-    pub initialized: *const bool,
     pub media: *mut c_void,
     pub name: *const c_char,
 }
@@ -29,6 +27,7 @@ struct Live {
     request: EncoderVideoRequest,
     timebase: EncoderTimebase,
     fps_override: EncoderFpsOverride,
+    state: EncoderState,
 }
 /// None for a NULL encoder, for which the core only logs.
 struct Encoder(Option<Live>);
@@ -84,14 +83,15 @@ unsafe fn configure(encoder: *mut c_void, request: Request) -> bool {
             request: EncoderVideoRequest::of(encoder),
             timebase: EncoderTimebase::of(encoder),
             fps_override: EncoderFpsOverride::of(encoder),
+            state: EncoderState::of(encoder),
         }
     });
-    // SAFETY: the addresses are of fields of the live encoder.
+    // SAFETY: the address is of a field of the live encoder.
     let state = live.as_ref().map(|live| unsafe {
         Configuration {
             kind: *live.fields.kind,
-            active: AtomicBool::from_ptr(live.fields.active).load(Ordering::SeqCst),
-            initialized: *live.fields.initialized,
+            active: live.state.active(),
+            initialized: live.state.initialized(),
             has_override: live.fps_override.get().is_some(),
             has_media: !live.fields.media.is_null(),
         }

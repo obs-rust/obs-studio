@@ -1,17 +1,17 @@
 //! The hidden `obs_encoder_unbind_video()` and `obs_encoder_rebind_video()`
 //! (#6166) over the live adapter
-//! `libobs/obs-encoder-unbind-video-fields.c.h`, which keeps every field,
+//! `libobs/obs-encoder-unbind-video-fields.c.h`, which keeps the other fields,
 //! the init lock, the shutdown and the call into `encoder_set_video()` in C.
 use crate::encoder_unbind_video::{self as core, Encoder};
 use ::core::ffi::{c_int, c_void};
+use ::core::ptr::NonNull;
+use obs_core::ffi::encoder_state::EncoderState;
 
 unsafe extern "C" {
     fn obs_encoder_unbind_video_type(encoder: *const c_void) -> c_int;
     fn obs_encoder_unbind_video_lock(encoder: *mut c_void);
     fn obs_encoder_unbind_video_unlock(encoder: *mut c_void);
     fn obs_encoder_unbind_video_media(encoder: *const c_void) -> *mut c_void;
-    fn obs_encoder_unbind_video_active(encoder: *const c_void) -> bool;
-    fn obs_encoder_unbind_video_initialized(encoder: *const c_void) -> bool;
     fn obs_encoder_unbind_video_shut_down(encoder: *mut c_void);
     fn obs_encoder_unbind_video_set(encoder: *mut c_void, video: *mut c_void);
     fn obs_encoder_unbind_video_clear_original(encoder: *mut c_void);
@@ -24,6 +24,14 @@ pub struct Video(*mut c_void);
 
 /// The caller's live encoder, never NULL.
 struct Live(*mut c_void);
+
+impl Live {
+    /// The encoder's state flags.
+    fn state(&self) -> EncoderState {
+        // SAFETY: the caller's live encoder, never NULL.
+        unsafe { EncoderState::of(NonNull::new_unchecked(self.0)) }
+    }
+}
 
 impl Encoder for Live {
     type Video = Video;
@@ -46,17 +54,16 @@ impl Encoder for Live {
         (!media.is_null()).then_some(Video(media))
     }
     fn active(&mut self) -> bool {
-        // SAFETY: as in kind(); the adapter loads the atomic flag.
-        unsafe { obs_encoder_unbind_video_active(self.0) }
+        self.state().active()
     }
     fn initialized(&mut self) -> bool {
-        // SAFETY: as in media().
-        unsafe { obs_encoder_unbind_video_initialized(self.0) }
+        self.state().initialized()
     }
     fn shut_down(&mut self) {
         // SAFETY: as in media(); obs_encoder_shutdown() expects the init
         // mutex held, as the original holds it.
-        unsafe { obs_encoder_unbind_video_shut_down(self.0) }
+        unsafe { obs_encoder_unbind_video_shut_down(self.0) };
+        self.state().set_initialized(false);
     }
     fn set_video(&mut self, video: Option<Video>) {
         let video = video.map_or(::core::ptr::null_mut(), |video| video.0);

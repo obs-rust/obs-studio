@@ -9,6 +9,7 @@ use ::core::ffi::c_void;
 use ::core::ptr::NonNull;
 use obs_core::ffi::encoder_callbacks::EncoderCallbacks;
 use obs_core::ffi::encoder_frames::EncoderFrames;
+use obs_core::ffi::encoder_state::EncoderState;
 
 unsafe extern "C" {
     fn obs_encoder_start_entry_valid(encoder: *const c_void) -> bool;
@@ -18,7 +19,6 @@ unsafe extern "C" {
     fn obs_encoder_start_entry_has_data(encoder: *const c_void) -> bool;
     fn obs_encoder_start_entry_has_media(encoder: *const c_void) -> bool;
     fn obs_encoder_start_entry_initialize(encoder: *mut c_void) -> bool;
-    fn obs_encoder_start_entry_unpause(encoder: *mut c_void);
     fn obs_encoder_start_entry_pause_reset(encoder: *mut c_void);
     fn obs_encoder_start_entry_add_connection(encoder: *mut c_void);
     fn obs_encoder_start_entry_type(encoder: *const c_void) -> i32;
@@ -95,8 +95,8 @@ impl Encoder for Live {
         }
     }
     fn unpause(&mut self) {
-        // SAFETY: see the impl.
-        unsafe { obs_encoder_start_entry_unpause(self.encoder) }
+        // SAFETY: see the impl. The core checked that the encoder is not NULL.
+        unsafe { EncoderState::of(NonNull::new_unchecked(self.encoder)) }.set_paused(false);
     }
     fn pause_reset(&mut self) {
         // SAFETY: see the impl; pause_reset() takes the pause mutex itself.

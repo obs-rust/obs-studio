@@ -8,8 +8,6 @@
  * obs-encoder-fps-override-fields.c.h, #7706). */
 bool obs_encoder_set_video_valid(obs_encoder_t *encoder);
 int obs_encoder_set_video_type(const obs_encoder_t *encoder);
-bool obs_encoder_set_video_active(const obs_encoder_t *encoder);
-bool obs_encoder_set_video_initialized(const obs_encoder_t *encoder);
 const char *obs_encoder_set_video_name(const obs_encoder_t *encoder);
 void obs_encoder_set_video_fps(video_t *video, uint32_t *fps_num, uint32_t *fps_den);
 void obs_encoder_set_video_media(obs_encoder_t *encoder, video_t *video);
@@ -22,16 +20,6 @@ bool obs_encoder_set_video_valid(obs_encoder_t *encoder)
 int obs_encoder_set_video_type(const obs_encoder_t *encoder)
 {
 	return (int)encoder->info.type;
-}
-
-bool obs_encoder_set_video_active(const obs_encoder_t *encoder)
-{
-	return os_atomic_load_bool(&encoder->active);
-}
-
-bool obs_encoder_set_video_initialized(const obs_encoder_t *encoder)
-{
-	return encoder->initialized;
 }
 
 const char *obs_encoder_set_video_name(const obs_encoder_t *encoder)
