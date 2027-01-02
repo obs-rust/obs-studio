@@ -2,6 +2,7 @@
 
 mod audio_clock;
 mod audio_clock_parity;
+mod audio_format;
 mod audio_layout;
 mod audio_parity;
 mod frame_layout;

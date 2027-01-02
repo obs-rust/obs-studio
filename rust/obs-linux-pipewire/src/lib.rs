@@ -10,6 +10,7 @@
 #![deny(unsafe_code)]
 
 pub mod audio_clock;
+pub mod audio_format;
 pub mod audio_layout;
 #[allow(unsafe_code)] // the C ABI shim
 pub mod ffi;
