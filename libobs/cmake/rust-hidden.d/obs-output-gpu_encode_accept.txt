@@ -1,0 +1,4 @@
+# obs_gpu_encode_accept(): obs-gpu-encode-accept.c.h, which the GPU encode thread
+# (obs-video-gpu-encode.c.h) calls for each encoder and frame (#7706). Declared only
+# in obs-internal.h, not in a public header, so the shim stays hidden.
+obs_gpu_encode_accept

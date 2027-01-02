@@ -3,15 +3,15 @@
 //! every frame. In this order:
 //! - an encoder whose encode failed takes no more frames;
 //! - a grouped encoder that has not started (`start_ts` 0) waits until the group's
-//!   start timestamp is reached ([`crate::encoder_audio_start::group_ready`]), read under the group
+//!   start timestamp is reached ([`audio_start::group_ready`]), read under the group
 //!   mutex;
 //! - before its first frame (`first_received`), an encoder with paired encoders waits
 //!   until every one still alive has received its first frame and is not late
-//!   ([`crate::encoder_audio_start::paired_late`]); each is a strong reference taken from its weak one
+//!   ([`audio_start::paired_late`]); each is a strong reference taken from its weak one
 //!   and released. Their count is read once, before everything else;
 //! - `video_pause_check()` can drop the frame;
 //! - the divisor counter steps and wraps, and only a frame that finds it at 0 is taken
-//!   ([`crate::encoder_gpu_gates`]), so encoders that start together take the same frames;
+//!   ([`gates`]), so encoders that start together take the same frames;
 //! - `handle_encoder_group_reconfigure_request()` runs, and a requested settings update
 //!   is cleared and applied;
 //! - the first frame stores its timestamp as `start_ts` and then sets `start_ts_set`.
@@ -26,10 +26,13 @@
     clippy::unwrap_used,
     clippy::expect_used,
     clippy::panic,
+    clippy::todo,
     clippy::unimplemented,
     clippy::unreachable
 )]
 
+use crate::encoder_audio_start as audio_start;
+use crate::encoder_gpu_gates as gates;
 use crate::encoder_packet_ts as ts;
 pub use crate::encoder_receive_video::Paired;
 
@@ -81,9 +84,63 @@ pub trait GpuEncodeAccept {
     fn timebase_den(&mut self) -> u32;
 }
 
+/// Whether one of `count` paired encoders holds the first frame back.
+fn paired_waits<E: GpuEncodeAccept>(encoder: &mut E, count: usize, timestamp: u64) -> bool {
+    (0..count).any(|index| {
+        if encoder.paired_get(index) == Paired::Gone {
+            return false;
+        }
+        let first_raw_ts = encoder.paired_first_raw_ts();
+        encoder.paired_release();
+        first_raw_ts.is_none_or(|first| audio_start::paired_late(first, timestamp))
+    })
+}
+
 /// The timebase of the packet when the encoder takes the frame stamped `timestamp`,
 /// else `None`.
 pub fn accept<E: GpuEncodeAccept>(encoder: &mut E, timestamp: u64) -> Option<ts::Timebase> {
-    let _ = (encoder, timestamp);
-    todo!()
+    let paired = encoder.paired_count();
+    if encoder.failed() {
+        return None;
+    }
+
+    if encoder.has_group()
+        && encoder.start_ts() == 0
+        && !audio_start::group_ready(encoder.group_start_timestamp(), timestamp)
+    {
+        return None;
+    }
+
+    if !encoder.first_received() && paired != 0 && paired_waits(encoder, paired, timestamp) {
+        return None;
+    }
+
+    if encoder.pause_check(timestamp) {
+        return None;
+    }
+
+    let skip = encoder.counter();
+    let next = gates::divisor_inc(skip);
+    let wrapped = gates::divisor_wrap(next, encoder.frame_rate_divisor());
+    encoder.set_counter(if wrapped { 0 } else { next });
+    if gates::divisor_skip(skip) {
+        return None;
+    }
+
+    encoder.group_reconfigure();
+    if encoder.reconfigure_requested() {
+        encoder.clear_reconfigure_requested();
+        encoder.update();
+    }
+
+    if encoder.start_ts() == 0 {
+        encoder.set_start_ts(timestamp);
+        encoder.mark_start_ts_set();
+    }
+
+    Some(ts::timebase(
+        encoder.timebase_num(),
+        encoder.timebase_den(),
+        encoder.frame_rate_divisor(),
+    ))
 }

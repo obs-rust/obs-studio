@@ -68,6 +68,7 @@
 #include "libobs/obs-encoder-video-request-fields.c.h"
 #include "libobs/obs-encoder-video-tex-active-fields.c.h"
 #include "libobs/obs-encoder.c.h"
+#include "libobs/obs-gpu-encode-accept-fields.c.h"
 #include "libobs/obs-output-active-fields.c.h"
 #include "libobs/obs-output-actual-start-fields.c.h"
 #include "libobs/obs-output-actual-stop-fields.c.h"

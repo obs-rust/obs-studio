@@ -44,6 +44,7 @@ REFERENCE = (
     "libobs/obs-encoder-receive-video.c.h",
     "libobs/obs-encoder-set-audio.c.h",
     "libobs/obs-encoder-set-video.c.h",
+    "libobs/obs-gpu-encode-accept.c.h",
 )
 
 LIVE_C = ("libobs/obs-video-gpu-encode.c.h",)
