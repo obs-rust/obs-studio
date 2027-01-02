@@ -334,7 +334,7 @@ static log_handler_t default_log_handler;
 static void *default_log_param;
 
 static const void *pin_target;
-static bool pin_armed;
+static volatile bool pin_armed;
 static bool pinned;
 static void *held[MAX_HELD];
 static size_t num_held;
@@ -371,8 +371,8 @@ static void pin_log_handler(int lvl, const char *msg, va_list args, void *param)
 	vsnprintf(text, sizeof(text), msg, copy);
 	va_end(copy);
 
-	if (pin_armed && strstr(text, "video settings reset")) {
-		pin_armed = false;
+	if (os_atomic_load_bool(&pin_armed) && strstr(text, "video settings reset")) {
+		os_atomic_set_bool(&pin_armed, false);
 		pin_freed_target();
 	}
 
@@ -382,7 +382,7 @@ static void pin_log_handler(int lvl, const char *msg, va_list args, void *param)
 
 static void release_pins(void)
 {
-	pin_armed = false;
+	os_atomic_set_bool(&pin_armed, false);
 	for (size_t i = 0; i < num_held; i++)
 		free(held[i]);
 	num_held = 0;
@@ -419,7 +419,7 @@ static void reset_to(uint32_t width, uint32_t height)
 {
 	pin_target = obs_get_video();
 	pinned = false;
-	pin_armed = true;
+	os_atomic_set_bool(&pin_armed, true);
 	int ret = reset_video(width, height);
 	if (ret != OBS_VIDEO_SUCCESS) {
 		release_pins();
