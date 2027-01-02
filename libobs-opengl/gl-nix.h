@@ -50,6 +50,9 @@ struct gl_winsys_vtable {
 
 	void (*device_present)(gs_device_t *device);
 
+	/* NULL where presents stay on the graphics thread. */
+	bool (*device_is_present_ready)(gs_device_t *device);
+
 	struct gs_texture *(*device_texture_create_from_dmabuf)(gs_device_t *device, unsigned int width,
 								unsigned int height, uint32_t drm_format,
 								enum gs_color_format color_format, uint32_t n_planes,

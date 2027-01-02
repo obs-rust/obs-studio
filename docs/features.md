@@ -4713,6 +4713,10 @@ area.
   before, the source could write its older value over it, and OBS could read
   freed memory. *All*, pending merge. Issue
   [#8143](https://github.com/obs-rust/obs-studio/issues/8143).
+- A preview or projector window whose buffer swap blocks no longer holds back
+  program output, recording and streaming; that window skips frames instead.
+  *Linux* (X11 and XWayland), pending merge. Issue
+  [#7275](https://github.com/obs-rust/obs-studio/issues/7275).
 - **A plugin's audio capture callback can add or remove callbacks.** When a plugin did that from inside the callback, for the same source, the audio of that source stopped for good and OBS could freeze. *All platforms*, pending merge. Issue [#7708](https://github.com/obs-rust/obs-studio/issues/7708).
 
 ### Security hardening

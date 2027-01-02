@@ -121,8 +121,8 @@ extern void device_load_swapchain(gs_device_t *device, gs_swapchain_t *swap)
 
 extern bool device_is_present_ready(gs_device_t *device)
 {
-	UNUSED_PARAMETER(device);
-	return true;
+	/* A winsys that presents on the graphics thread is always ready. */
+	return !gl_vtable->device_is_present_ready || gl_vtable->device_is_present_ready(device);
 }
 
 extern void device_present(gs_device_t *device)
