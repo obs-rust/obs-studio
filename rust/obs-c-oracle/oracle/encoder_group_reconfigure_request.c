@@ -4,10 +4,8 @@
  * export.
  *
  * Both run over the same real-layout struct obs_encoder and struct
- * obs_encoder_group (or none). The export reaches them through the
- * production adapter (libobs/obs-encoder-group-reconfigure-request-fields.c.h,
- * compiled here under its own names, the one definition of each adapter in
- * the oracle library); the original asks the C decision of
+ * obs_encoder_group (or none). The export reaches them through their
+ * owners (obs-core); the original asks the C decision of
  * oracle/encoder_group_reconfig.c, the export the Rust one. Recording
  * stand-ins take the place of the group mutex's lock and unlock.
  *
@@ -179,9 +177,6 @@ static inline void gr_reconfig_set(struct obs_encoder_group *group, const struct
 #define pthread_mutex_unlock gr_unlock
 #define group_reconfig_get gr_reconfig_get
 #define group_reconfig_set gr_reconfig_set
-
-/* The production adapter the Rust export calls, under its real names. */
-#include "libobs/obs-encoder-group-reconfigure-request-fields.c.h"
 
 /* The original, on the C decision. */
 bool oracle_obs_encoder_group_reconfig_frame(struct obs_encoder_group_reconfig *group, size_t num_encoders,

@@ -7,6 +7,7 @@ use crate::shutdown::{Encoder, MixStep, shutdown};
 use ::core::ffi::{c_int, c_void};
 use ::core::ptr::NonNull;
 use obs_core::ffi::encoder_frames::EncoderFrames;
+use obs_core::ffi::encoder_loop_state::EncoderLoopState;
 use obs_core::ffi::encoder_media::EncoderMedia;
 use obs_core::ffi::encoder_timing::EncoderTiming;
 
@@ -15,7 +16,6 @@ unsafe extern "C" {
     fn obs_encoder_shutdown_entry_has_data(encoder: *const c_void) -> bool;
     fn obs_encoder_shutdown_entry_plugin_destroy(encoder: *mut c_void);
     fn obs_encoder_shutdown_entry_clear_data(encoder: *mut c_void);
-    fn obs_encoder_shutdown_entry_reset_timing(encoder: *mut c_void);
     fn obs_encoder_shutdown_entry_lock_mixes();
     fn obs_encoder_shutdown_entry_mix_count() -> usize;
     fn obs_encoder_shutdown_entry_mix_step(video: *const c_void, idx: usize) -> c_int;
@@ -77,8 +77,10 @@ impl Encoder for Live {
         unsafe { obs_encoder_shutdown_entry_clear_data(self.0) }
     }
     fn reset_timing(&mut self) {
-        // SAFETY: see the impl.
-        unsafe { obs_encoder_shutdown_entry_reset_timing(self.0) };
+        // SAFETY: see the impl; a shutdown has no encode thread.
+        let state = unsafe { EncoderLoopState::of(NonNull::new_unchecked(self.0)) };
+        state.set_divisor_counter(0);
+        state.set_gpu_encode_failed(false);
         // SAFETY: see the impl; under the init mutex, without a connection.
         unsafe { EncoderFrames::of(NonNull::new_unchecked(self.0)) }.set_offset_usec(0);
         self.timing().reset();

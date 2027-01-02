@@ -1,19 +1,20 @@
 //! `full_stop()` (hidden, #6293) over the live adapter
 //! `libobs/obs-encoder-full-stop-fields.c.h`, which keeps
-//! `gpu_encode_available()`, the failure flag, the interleaved mutex,
+//! `gpu_encode_available()`, the interleaved mutex,
 //! `obs_output_active()`, `obs_output_force_stop()`, the output's packet
 //! callback and `remove_connection()` in C. The output list and the callback
 //! list go through their owners ([`EncoderOutputs`], [`EncoderCallbacks`]),
-//! whose guards are the two mutexes.
+//! whose guards are the two mutexes, and so does the failure flag
+//! ([`EncoderLoopState`], #7706).
 use crate::full_stop::{Encoder, full_stop as stop};
 use ::core::ffi::c_void;
 use ::core::ptr::{NonNull, null_mut};
 use obs_core::ffi::encoder_callbacks::EncoderCallbacks;
+use obs_core::ffi::encoder_loop_state::EncoderLoopState;
 use obs_core::ffi::encoder_outputs::EncoderOutputs;
 
 unsafe extern "C" {
     fn obs_encoder_full_stop_entry_gpu_encode(encoder: *const c_void) -> bool;
-    fn obs_encoder_full_stop_entry_set_gpu_failed(encoder: *mut c_void);
     fn obs_encoder_full_stop_entry_output_active(output: *const c_void) -> bool;
     fn obs_encoder_full_stop_entry_force_stop(output: *mut c_void);
     fn obs_encoder_full_stop_entry_lock_interleaved(output: *mut c_void);
@@ -47,8 +48,10 @@ impl Encoder for Live {
         unsafe { obs_encoder_full_stop_entry_gpu_encode(self.encoder) }
     }
     fn set_gpu_encode_failed(&mut self) {
-        // SAFETY: see the impl.
-        unsafe { obs_encoder_full_stop_entry_set_gpu_failed(self.encoder) }
+        if let Some(encoder) = NonNull::new(self.encoder) {
+            // SAFETY: see the impl; only the atomic flag is used.
+            unsafe { EncoderLoopState::of(encoder) }.set_gpu_encode_failed(true);
+        }
     }
     fn lock_outputs(&mut self) {
         // SAFETY: see the impl; the encoder outlives the value, which

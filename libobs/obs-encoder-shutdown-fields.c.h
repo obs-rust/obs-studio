@@ -13,7 +13,6 @@ void obs_encoder_shutdown_entry_lock_init(obs_encoder_t *encoder);
 bool obs_encoder_shutdown_entry_has_data(const obs_encoder_t *encoder);
 void obs_encoder_shutdown_entry_plugin_destroy(obs_encoder_t *encoder);
 void obs_encoder_shutdown_entry_clear_data(obs_encoder_t *encoder);
-void obs_encoder_shutdown_entry_reset_timing(obs_encoder_t *encoder);
 void obs_encoder_shutdown_entry_lock_mixes(void);
 size_t obs_encoder_shutdown_entry_mix_count(void);
 int obs_encoder_shutdown_entry_mix_step(const video_t *video, size_t idx);
@@ -43,12 +42,6 @@ void obs_encoder_shutdown_entry_plugin_destroy(obs_encoder_t *encoder)
 void obs_encoder_shutdown_entry_clear_data(obs_encoder_t *encoder)
 {
 	encoder->context.data = NULL;
-}
-
-void obs_encoder_shutdown_entry_reset_timing(obs_encoder_t *encoder)
-{
-	encoder->frame_rate_divisor_counter = 0;
-	os_atomic_set_bool(&encoder->gpu_encode_failed, false);
 }
 
 void obs_encoder_shutdown_entry_lock_mixes(void)

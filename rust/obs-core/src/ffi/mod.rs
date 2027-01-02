@@ -59,6 +59,7 @@ pub mod encoder_callbacks;
 pub mod encoder_fps_override;
 pub mod encoder_frames;
 pub mod encoder_group;
+pub mod encoder_loop_state;
 pub mod encoder_media;
 pub mod encoder_outputs;
 pub mod encoder_state;

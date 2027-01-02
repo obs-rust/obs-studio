@@ -11,6 +11,7 @@ use crate::encoder_do_encode::{DoEncode, Encoded, do_encode as core_do_encode};
 use core::ffi::c_void;
 use core::ptr::NonNull;
 use obs_core::ffi::encoder_frames::EncoderFrames;
+use obs_core::ffi::encoder_loop_state::EncoderLoopState;
 use obs_core::ffi::encoder_timebase::EncoderTimebase;
 
 /// `struct obs_encoder`, opaque here.
@@ -23,8 +24,6 @@ unsafe extern "C" {
     fn obs_encoder_do_encode_profile_end();
     fn obs_encoder_do_encode_profile_name_set(encoder: *const Encoder) -> bool;
     fn obs_encoder_do_encode_store_profile_name(encoder: *mut Encoder);
-    fn obs_encoder_do_encode_reconfigure_requested(encoder: *const Encoder) -> bool;
-    fn obs_encoder_do_encode_clear_reconfigure(encoder: *mut Encoder);
     fn obs_encoder_do_encode_update(encoder: *mut Encoder);
     fn obs_encoder_do_encode_now() -> u64;
     fn obs_encoder_do_encode_encode(
@@ -52,6 +51,12 @@ struct Live {
 }
 
 impl Live {
+    /// What the encode thread keeps from frame to frame.
+    fn loop_state(&self) -> EncoderLoopState {
+        // SAFETY: the live encoder of the impl below, which is never NULL.
+        unsafe { EncoderLoopState::of(NonNull::new_unchecked(self.encoder)) }
+    }
+
     /// The encoder's timebase and frame rate divisor.
     #[inline]
     fn timebase(&self) -> EncoderTimebase {
@@ -77,12 +82,10 @@ impl DoEncode for Live {
         unsafe { obs_encoder_do_encode_store_profile_name(self.encoder) }
     }
     fn reconfigure_requested(&mut self) -> bool {
-        // SAFETY: see the impl.
-        unsafe { obs_encoder_do_encode_reconfigure_requested(self.encoder) }
+        self.loop_state().reconfigure_requested()
     }
     fn clear_reconfigure_requested(&mut self) {
-        // SAFETY: see the impl.
-        unsafe { obs_encoder_do_encode_clear_reconfigure(self.encoder) }
+        self.loop_state().set_reconfigure_requested(false);
     }
     fn update(&mut self) {
         // SAFETY: see the impl; the plugin's update on its encode thread.

@@ -1,14 +1,14 @@
 //! `obs_gpu_encode_accept()` (hidden, #7706) of `libobs/obs-gpu-encode-accept.c.h`
 //! over the private adapters of `libobs/obs-gpu-encode-accept-fields.c.h`, which keep
-//! the failed flag, the paired references, the pause check, the divisor counter, the
-//! group reconfigure and the settings update in C. The group, the pairing and start
-//! times, and the timebase and divisor go through their owners ([`EncoderGroup`],
-//! [`EncoderTiming`] and [`EncoderTimebase`]). The decisions are the safe core's
+//! the paired references, the pause check, the group reconfigure and the settings update
+//! in C. The fields go through their owners ([`EncoderGroup`], [`EncoderTiming`],
+//! [`EncoderTimebase`] and [`EncoderLoopState`]). The decisions are the safe core's
 //! ([`crate::gpu_encode_accept::accept`]).
 use crate::gpu_encode_accept::{GpuEncodeAccept, Paired, accept};
 use core::ffi::c_void;
 use core::ptr::NonNull;
 use obs_core::ffi::encoder_group::{EncoderGroup, group_of};
+use obs_core::ffi::encoder_loop_state::EncoderLoopState;
 use obs_core::ffi::encoder_timebase::EncoderTimebase;
 use obs_core::ffi::encoder_timing::{EncoderTiming, PairedTiming};
 
@@ -23,15 +23,10 @@ pub struct PacketTimebase {
 }
 
 unsafe extern "C" {
-    fn obs_gpu_encode_accept_failed(encoder: *const c_void) -> bool;
     fn obs_gpu_encode_accept_paired_get(paired: *mut c_void) -> *mut c_void;
     fn obs_gpu_encode_accept_paired_release(paired: *mut c_void);
     fn obs_gpu_encode_accept_pause_check(encoder: *mut c_void, timestamp: u64) -> bool;
-    fn obs_gpu_encode_accept_counter(encoder: *const c_void) -> u32;
-    fn obs_gpu_encode_accept_set_counter(encoder: *mut c_void, counter: u32);
     fn obs_gpu_encode_accept_group_reconfigure(encoder: *mut c_void);
-    fn obs_gpu_encode_accept_reconfigure_requested(encoder: *const c_void) -> bool;
-    fn obs_gpu_encode_accept_clear_reconfigure(encoder: *mut c_void);
     fn obs_gpu_encode_accept_update(encoder: *mut c_void);
 }
 
@@ -56,6 +51,12 @@ impl Live {
         unsafe { EncoderTimebase::of(self.encoder) }
     }
 
+    /// What the encode thread keeps from frame to frame.
+    fn loop_state(&self) -> EncoderLoopState {
+        // SAFETY: as in `timing`.
+        unsafe { EncoderLoopState::of(self.encoder) }
+    }
+
     fn group(&self) -> Option<NonNull<c_void>> {
         // SAFETY: as in `timing`.
         unsafe { group_of(self.encoder) }
@@ -66,8 +67,7 @@ impl Live {
 // on its GPU encode thread, which holds a strong reference to it, for the whole call.
 impl GpuEncodeAccept for Live {
     fn failed(&mut self) -> bool {
-        // SAFETY: see the impl.
-        unsafe { obs_gpu_encode_accept_failed(self.encoder.as_ptr()) }
+        self.loop_state().gpu_encode_failed()
     }
     fn has_group(&mut self) -> bool {
         self.group().is_some()
@@ -111,12 +111,10 @@ impl GpuEncodeAccept for Live {
         unsafe { obs_gpu_encode_accept_pause_check(self.encoder.as_ptr(), timestamp) }
     }
     fn counter(&mut self) -> u32 {
-        // SAFETY: see the impl.
-        unsafe { obs_gpu_encode_accept_counter(self.encoder.as_ptr()) }
+        self.loop_state().divisor_counter()
     }
     fn set_counter(&mut self, counter: u32) {
-        // SAFETY: see the impl.
-        unsafe { obs_gpu_encode_accept_set_counter(self.encoder.as_ptr(), counter) }
+        self.loop_state().set_divisor_counter(counter);
     }
     fn frame_rate_divisor(&mut self) -> u32 {
         self.timebase().divisor()
@@ -126,12 +124,10 @@ impl GpuEncodeAccept for Live {
         unsafe { obs_gpu_encode_accept_group_reconfigure(self.encoder.as_ptr()) }
     }
     fn reconfigure_requested(&mut self) -> bool {
-        // SAFETY: see the impl.
-        unsafe { obs_gpu_encode_accept_reconfigure_requested(self.encoder.as_ptr()) }
+        self.loop_state().reconfigure_requested()
     }
     fn clear_reconfigure_requested(&mut self) {
-        // SAFETY: see the impl.
-        unsafe { obs_gpu_encode_accept_clear_reconfigure(self.encoder.as_ptr()) }
+        self.loop_state().set_reconfigure_requested(false);
     }
     fn update(&mut self) {
         // SAFETY: see the impl; the plugin's update on its encode thread.
