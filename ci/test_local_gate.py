@@ -45,7 +45,7 @@ class SoldrCacheTest(unittest.TestCase):
             mock.patch.object(local_gate, "gersemi"),
             mock.patch.object(local_gate, "ruff_ratchet"),
             mock.patch.object(local_gate, "self_test", create=True),
-            mock.patch.object(local_gate, "check_test_binary_inventory") as inventory,
+            mock.patch.object(local_gate, "check_test_binary_inventory"),
             mock.patch.object(local_gate, "toolchain_gcc_ld", return_value="/sysroot/gcc-ld"),
         ):
             # The caller's own setting must not leak into the check.
@@ -54,14 +54,12 @@ class SoldrCacheTest(unittest.TestCase):
             if "OBS_GATE_ZCCACHE" not in (env or {}):
                 os.environ.pop("OBS_GATE_ZCCACHE", None)
             lane(False)
-            if lane is local_gate.lane_lint:
-                inventory.assert_called_once_with()
-        return [(cmd, e) for cmd, e in calls if cmd[:2] == ["soldr", "cargo"]]
+        return [(cmd, e) for cmd, e in calls if cmd[:2] in (["soldr", "cargo"], ["soldr", "lint"])]
 
     def test_lanes_use_soldr_rustc_wrapper_by_default(self):
-        for lane in (local_gate.lane_lint, local_gate.lane_rust_test):
+        for lane in (local_gate.lane_dylint, local_gate.lane_rust_test):
             calls = self.cargo_calls(lane)
-            self.assertTrue(calls, f"{lane.__name__} runs no soldr cargo command")
+            self.assertTrue(calls, f"{lane.__name__} runs no soldr command")
             for cmd, env in calls:
                 with self.subTest(lane=lane.__name__, cmd=" ".join(cmd)):
                     self.assertIsNotNone(env, "cargo runs with the caller's environment")
@@ -675,25 +673,28 @@ class CrossTargetsTest(unittest.TestCase):
                 "local_gate.py", "--lane", "cross", "--cross-target", target,
             ]), mock.patch.object(local_gate, "add_target") as add, \
                     mock.patch.object(local_gate, "soldr_cargo") as cargo, \
-                    mock.patch.object(local_gate, "soldr_dylint") as dylint:
+                    mock.patch.object(local_gate, "soldr_lint") as dylint:
                 self.assertEqual(local_gate.main(), 0)
             add.assert_called_once_with(target)
-            scope = ["--workspace", "--exclude", "obs-c-oracle", "--lib", "--bins"]
             self.assertEqual(cargo.call_args_list, [
-                mock.call(["clippy", "--workspace", "--all-targets", "--locked", "--target", target, "--", "-D", "warnings"]),
                 mock.call(["test", "--workspace", "--no-run", "--locked", "--target", target]),
             ])
-            dylint.assert_called_once_with(["--all", "--", *scope, "--target", target])
+            # Clippy and Dylint in one pass (#7828).
+            self.assertEqual([c.args[0] for c in dylint.call_args_list], [
+                ["--cross-dylint", "--target", target, "--only", f"clippy --target {target}",
+                 "--only", f"dylint --target {target}", "--workspace", "--locked"],
+            ])
 
     def test_extra_cross_targets_lint_without_linking(self):
         with mock.patch.object(local_gate, "add_target") as add, \
                 mock.patch.object(local_gate, "soldr_cargo") as cargo, \
-                mock.patch.object(local_gate, "soldr_dylint") as dylint:
+                mock.patch.object(local_gate, "soldr_lint") as dylint:
             local_gate.lane_cross_release(False)
         self.assertEqual([c.args[0] for c in add.call_args_list], list(local_gate.RELEASE_CROSS_TARGETS))
-        self.assertEqual(len(cargo.call_args_list), 3)
-        self.assertTrue(all(c.args[0][0] == "clippy" for c in cargo.call_args_list))
+        cargo.assert_not_called()
         self.assertEqual(len(dylint.call_args_list), 3)
+        for target, call in zip(local_gate.RELEASE_CROSS_TARGETS, dylint.call_args_list):
+            self.assertTrue({f"clippy --target {target}", f"dylint --target {target}"} <= set(call.args[0]))
 
     def test_release_gate_targets(self):
         self.assertEqual(
@@ -888,12 +889,14 @@ class ClientLanesTest(unittest.TestCase):
                 stack.enter_context(mock.patch.object(local_gate, "run", side_effect=capture))
                 local_gate.LANES["client-lint"](False)
             for target in self.TARGETS:
-                clippy = [c for c in calls if c[:3] == ["soldr", "cargo", "clippy"]
-                          and (c[c.index("--target") + 1] if "--target" in c else host) == target]
-                dylint = [c for c in calls if c[:2] == ["soldr", "dylint"]
-                          and (c[c.index("--target") + 1] if "--target" in c else host) == target]
-                self.assertEqual(len(clippy), 1 + (len(local_gate.FEATURE_SETS) if target == host else 0))
+                lints = [c for c in calls if c[:2] == ["soldr", "lint"]
+                         and (c[c.index("--target") + 1] if "--target" in c else host) == target]
+                dylint = [c for c in lints if any(arg.startswith("dylint") for arg in c)]
+                clippy = [c for c in lints if c not in dylint]
+                # One pass per target is both Clippy and Dylint (#7828).
+                self.assertEqual(len(clippy), len(local_gate.FEATURE_SETS) if target == host else 0)
                 self.assertEqual(len(dylint), 1)
+                self.assertTrue(any(arg.startswith("clippy") for arg in dylint[0]))
                 for command in clippy + dylint:
                     if target != host:
                         self.assertIn("obs-c-oracle", command)
@@ -902,18 +905,18 @@ class ClientLanesTest(unittest.TestCase):
     def test_host_features_and_shared_dylint_are_preserved(self):
         with mock.patch.object(local_gate, "host_target", return_value=self.TARGETS[0], create=True), \
                 mock.patch.object(local_gate, "lane_lint") as lint, \
-                mock.patch.object(local_gate, "soldr_dylint") as dylint, \
+                mock.patch.object(local_gate, "lane_dylint") as dylint, \
                 mock.patch.object(local_gate, "cross_lint") as cross:
             local_gate.LANES["client-lint"](False)
         lint.assert_called_once_with(False, self_tests=False)
-        dylint.assert_called_once_with(["--all", "--", "--workspace", "--lib", "--bins"])
+        dylint.assert_called_once_with(False)
         cross.assert_called_once_with(self.TARGETS[1:], link=False)
 
     def test_failed_target_fails_client_lane(self):
         with mock.patch.object(local_gate, "host_target", return_value=self.TARGETS[0], create=True), \
-                mock.patch.object(local_gate, "lane_lint"), mock.patch.object(local_gate, "soldr_dylint"), \
+                mock.patch.object(local_gate, "lane_lint"), mock.patch.object(local_gate, "lane_dylint"), \
                 mock.patch.object(local_gate, "add_target"), \
-                mock.patch.object(local_gate, "soldr_cargo", side_effect=subprocess.CalledProcessError(1, "clippy")):
+                mock.patch.object(local_gate, "soldr_lint", side_effect=subprocess.CalledProcessError(1, "dylint")):
             with self.assertRaises(subprocess.CalledProcessError):
                 local_gate.LANES["client-lint"](False)
 
@@ -1491,7 +1494,7 @@ class ParallelLaneLintTest(unittest.TestCase):
                     stack.enter_context(mock.patch.object(local_gate, name, side_effect=lambda: barrier.wait()))
                 else:
                     stack.enter_context(mock.patch.object(local_gate, name))
-            local_gate.lane_lint(False, clippy=False)
+            local_gate.lane_lint(False)
 
     def test_read_only_lane_lint_aggregates_failures_with_deterministic_output(self):
         def fail_clang(_files, _fix):
@@ -1518,7 +1521,7 @@ class ParallelLaneLintTest(unittest.TestCase):
                 else:
                     stack.enter_context(mock.patch.object(local_gate, name))
             with self.assertRaises(subprocess.CalledProcessError) as raised:
-                local_gate.lane_lint(False, clippy=False)
+                local_gate.lane_lint(False)
 
         text = output.getvalue()
         self.assertIn("clang-out", text)
@@ -1555,7 +1558,7 @@ class ParallelLaneLintTest(unittest.TestCase):
             self._patch_base(stack)
             for name in self.ALL_CHECKS:
                 stack.enter_context(mock.patch.object(local_gate, name, side_effect=make_hook(name, name in with_fix)))
-            local_gate.lane_lint(True, clippy=False)
+            local_gate.lane_lint(True)
 
         self.assertEqual(max_active, 1)
         self.assertEqual(fix_flags, {name: True for name in with_fix})
