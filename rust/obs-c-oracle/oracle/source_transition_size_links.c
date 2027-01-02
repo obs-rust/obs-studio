@@ -14,13 +14,22 @@
 
 #include "obs.h"
 
-uint32_t obs_source_get_width(obs_source_t *source)
+/* Weak outside Windows: where the real Rust export is also linked it must win,
+ * even when the backend emits its whole crate as one object and this member was
+ * pulled first (Forge, 0xtlt/forge#1911). */
+#ifdef _WIN32
+#define ORACLE_FALLBACK
+#else
+#define ORACLE_FALLBACK __attribute__((weak))
+#endif
+
+ORACLE_FALLBACK uint32_t obs_source_get_width(obs_source_t *source)
 {
 	UNUSED_PARAMETER(source);
 	return 0;
 }
 
-uint32_t obs_source_get_height(obs_source_t *source)
+ORACLE_FALLBACK uint32_t obs_source_get_height(obs_source_t *source)
 {
 	UNUSED_PARAMETER(source);
 	return 0;
