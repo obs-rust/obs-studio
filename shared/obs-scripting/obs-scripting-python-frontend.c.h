@@ -23,66 +23,79 @@
 
 /* ----------------------------------- */
 
-static PyObject *get_scene_names(PyObject *self, PyObject *args)
-{
-	char **names = obs_frontend_get_scene_names();
-	char **name = names;
+/* The frontend's functions can wait for the UI thread, which may need the GIL,
+ * so all of them run without it (#7946). */
 
+static PyObject *take_names(char **names)
+{
 	PyObject *list = PyList_New(0);
 
-	while (name && *name) {
+	for (char **name = names; list && name && *name; name++) {
 		PyObject *py_name = PyUnicode_FromString(*name);
-		if (py_name) {
-			PyList_Append(list, py_name);
-			Py_DECREF(py_name);
+		if (!py_name || PyList_Append(list, py_name) != 0) {
+			Py_DECREF(list);
+			list = NULL;
 		}
-		name++;
+		Py_XDECREF(py_name);
 	}
-
-	UNUSED_PARAMETER(self);
-	UNUSED_PARAMETER(args);
 
 	bfree(names);
 	return list;
 }
 
-static PyObject *get_scenes(PyObject *self, PyObject *args)
+static PyObject *take_sources(struct obs_frontend_source_list *list)
 {
-	struct obs_frontend_source_list list = {0};
-	obs_frontend_get_scenes(&list);
+	PyObject *ret = py_take_list_("obs_source_t *", (void *const *)list->sources.array, list->sources.num,
+				      py_release_source);
+	da_free(list->sources);
+	return ret;
+}
 
-	PyObject *ret = PyList_New(0);
+static PyObject *take_source(obs_source_t *source)
+{
+	PyObject *py_source;
+	if (libobs_to_py(obs_source_t, source, false, &py_source))
+		return py_source;
 
-	for (size_t i = 0; i < list.sources.num; i++) {
-		obs_source_t *source = list.sources.array[i];
-		PyObject *py_source;
+	release_python();
+	obs_source_release(source);
+	reacquire_python();
+	return python_none();
+}
 
-		if (libobs_to_py(obs_source_t, source, false, &py_source)) {
-			PyList_Append(ret, py_source);
-			Py_DECREF(py_source);
-		}
-	}
-
+static PyObject *get_scene_names(PyObject *self, PyObject *args)
+{
 	UNUSED_PARAMETER(self);
 	UNUSED_PARAMETER(args);
 
-	da_free(list.sources);
-	return ret;
+	release_python();
+	char **names = obs_frontend_get_scene_names();
+	reacquire_python();
+	return take_names(names);
+}
+
+static PyObject *get_scenes(PyObject *self, PyObject *args)
+{
+	UNUSED_PARAMETER(self);
+	UNUSED_PARAMETER(args);
+
+	struct obs_frontend_source_list list = {0};
+
+	release_python();
+	obs_frontend_get_scenes(&list);
+	reacquire_python();
+	return take_sources(&list);
 }
 
 static PyObject *get_current_scene(PyObject *self, PyObject *args)
 {
-	obs_source_t *source = obs_frontend_get_current_scene();
-
-	PyObject *py_source;
-	if (!libobs_to_py(obs_source_t, source, false, &py_source)) {
-		obs_source_release(source);
-		return python_none();
-	}
-
 	UNUSED_PARAMETER(self);
 	UNUSED_PARAMETER(args);
-	return py_source;
+
+	release_python();
+	obs_source_t *source = obs_frontend_get_current_scene();
+	reacquire_python();
+	return take_source(source);
 }
 
 static PyObject *set_current_scene(PyObject *self, PyObject *args)
@@ -97,47 +110,34 @@ static PyObject *set_current_scene(PyObject *self, PyObject *args)
 
 	UNUSED_PARAMETER(self);
 
+	release_python();
 	obs_frontend_set_current_scene(source);
+	reacquire_python();
 	return python_none();
 }
 
 static PyObject *get_transitions(PyObject *self, PyObject *args)
 {
-	struct obs_frontend_source_list list = {0};
-	obs_frontend_get_transitions(&list);
-
-	PyObject *ret = PyList_New(0);
-
-	for (size_t i = 0; i < list.sources.num; i++) {
-		obs_source_t *source = list.sources.array[i];
-		PyObject *py_source;
-
-		if (libobs_to_py(obs_source_t, source, false, &py_source)) {
-			PyList_Append(ret, py_source);
-			Py_DECREF(py_source);
-		}
-	}
-
 	UNUSED_PARAMETER(self);
 	UNUSED_PARAMETER(args);
 
-	da_free(list.sources);
-	return ret;
+	struct obs_frontend_source_list list = {0};
+
+	release_python();
+	obs_frontend_get_transitions(&list);
+	reacquire_python();
+	return take_sources(&list);
 }
 
 static PyObject *get_current_transition(PyObject *self, PyObject *args)
 {
-	obs_source_t *source = obs_frontend_get_current_transition();
-
-	PyObject *py_source;
-	if (!libobs_to_py(obs_source_t, source, false, &py_source)) {
-		obs_source_release(source);
-		return python_none();
-	}
-
 	UNUSED_PARAMETER(self);
 	UNUSED_PARAMETER(args);
-	return py_source;
+
+	release_python();
+	obs_source_t *source = obs_frontend_get_current_transition();
+	reacquire_python();
+	return take_source(source);
 }
 
 static PyObject *set_current_transition(PyObject *self, PyObject *args)
@@ -152,13 +152,18 @@ static PyObject *set_current_transition(PyObject *self, PyObject *args)
 
 	UNUSED_PARAMETER(self);
 
+	release_python();
 	obs_frontend_set_current_transition(source);
+	reacquire_python();
 	return python_none();
 }
 
 static PyObject *get_transition_duration(PyObject *self, PyObject *args)
 {
+	release_python();
 	int duration = obs_frontend_get_transition_duration();
+	reacquire_python();
+
 	PyObject *ret = PyLong_FromLong(duration);
 	UNUSED_PARAMETER(self);
 	UNUSED_PARAMETER(args);
@@ -171,42 +176,35 @@ static PyObject *set_transition_duration(PyObject *self, PyObject *args)
 	if (!parse_args(args, "i", &duration))
 		return python_none();
 
+	release_python();
 	obs_frontend_set_transition_duration(duration);
+	reacquire_python();
 	UNUSED_PARAMETER(self);
 	return python_none();
 }
 
 static PyObject *get_scene_collections(PyObject *self, PyObject *args)
 {
-	char **names = obs_frontend_get_scene_collections();
-	char **name = names;
-
-	PyObject *list = PyList_New(0);
-
-	while (name && *name) {
-		PyObject *py_name = PyUnicode_FromString(*name);
-		if (py_name) {
-			PyList_Append(list, py_name);
-			Py_DECREF(py_name);
-		}
-		name++;
-	}
-
 	UNUSED_PARAMETER(self);
 	UNUSED_PARAMETER(args);
 
-	bfree(names);
-	return list;
+	release_python();
+	char **names = obs_frontend_get_scene_collections();
+	reacquire_python();
+	return take_names(names);
 }
 
 static PyObject *get_current_scene_collection(PyObject *self, PyObject *args)
 {
-	char *name = obs_frontend_get_current_scene_collection();
-	PyObject *ret = PyUnicode_FromString(name);
-	bfree(name);
-
 	UNUSED_PARAMETER(self);
 	UNUSED_PARAMETER(args);
+
+	release_python();
+	char *name = obs_frontend_get_current_scene_collection();
+	reacquire_python();
+
+	PyObject *ret = PyUnicode_FromString(name);
+	bfree(name);
 	return ret;
 }
 
@@ -218,41 +216,34 @@ static PyObject *set_current_scene_collection(PyObject *self, PyObject *args)
 
 	UNUSED_PARAMETER(self);
 
+	release_python();
 	obs_frontend_set_current_scene_collection(name);
+	reacquire_python();
 	return python_none();
 }
 
 static PyObject *get_profiles(PyObject *self, PyObject *args)
 {
-	char **names = obs_frontend_get_profiles();
-	char **name = names;
-
-	PyObject *list = PyList_New(0);
-
-	while (name && *name) {
-		PyObject *py_name = PyUnicode_FromString(*name);
-		if (py_name) {
-			PyList_Append(list, py_name);
-			Py_DECREF(py_name);
-		}
-		name++;
-	}
-
 	UNUSED_PARAMETER(self);
 	UNUSED_PARAMETER(args);
 
-	bfree(names);
-	return list;
+	release_python();
+	char **names = obs_frontend_get_profiles();
+	reacquire_python();
+	return take_names(names);
 }
 
 static PyObject *get_current_profile(PyObject *self, PyObject *args)
 {
-	char *name = obs_frontend_get_current_profile();
-	PyObject *ret = PyUnicode_FromString(name);
-	bfree(name);
-
 	UNUSED_PARAMETER(self);
 	UNUSED_PARAMETER(args);
+
+	release_python();
+	char *name = obs_frontend_get_current_profile();
+	reacquire_python();
+
+	PyObject *ret = PyUnicode_FromString(name);
+	bfree(name);
 	return ret;
 }
 
@@ -264,7 +255,9 @@ static PyObject *set_current_profile(PyObject *self, PyObject *args)
 
 	UNUSED_PARAMETER(self);
 
+	release_python();
 	obs_frontend_set_current_profile(name);
+	reacquire_python();
 	return python_none();
 }
 
