@@ -141,6 +141,7 @@ struct _obs_pipewire_stream {
 	bool negotiated;
 	bool streamed;
 	bool bad_frame_layout_logged;
+	bool bad_cursor_logged;
 
 	DARRAY(struct format_info) format_info;
 
@@ -743,7 +744,8 @@ static gs_texture_t *copy_dmabuf_frame(struct obs_pw_frame *frame, gs_texture_t 
 static void process_video_sync(obs_pipewire_stream *obs_pw_stream)
 {
 	obs_pipewire *obs_pw = obs_pw_stream->obs_pw;
-	struct spa_meta_cursor *cursor;
+	struct spa_meta *cursor_meta;
+	struct obs_pipewire_cursor cursor;
 	struct spa_meta_header *header;
 	struct spa_meta_region *region;
 	struct spa_meta_videotransform *video_transform;
@@ -961,40 +963,53 @@ static void process_video_sync(obs_pipewire_stream *obs_pw_stream)
 
 read_metadata:
 
-	/* Cursor */
-	cursor = spa_buffer_find_meta_data(buffer, SPA_META_Cursor, sizeof(*cursor));
-	obs_pw_stream->cursor.valid = cursor && spa_meta_cursor_is_valid(cursor);
+	/* Cursor: the meta and its bitmap are read only inside the meta
+	 * (obs_pipewire_cursor_read, pipewire-helpers.h). */
+	cursor_meta = spa_buffer_find_meta(buffer, SPA_META_Cursor);
+	obs_pw_stream->cursor.valid = cursor_meta && cursor_meta->data &&
+				      obs_pipewire_cursor_read(cursor_meta->data, cursor_meta->size, &cursor);
 	if (obs_pw_stream->cursor.visible && obs_pw_stream->cursor.valid) {
-		struct spa_meta_bitmap *bitmap = NULL;
+		uint32_t pitch = 0;
 
-		if (cursor->bitmap_offset)
-			bitmap = SPA_MEMBER(cursor, cursor->bitmap_offset, struct spa_meta_bitmap);
-
-		if (bitmap)
+		if (cursor.has_bitmap)
 			g_clear_pointer(&obs_pw_stream->cursor.texture, gs_texture_destroy);
 
-		if (bitmap && bitmap->size.width > 0 && bitmap->size.height > 0 &&
-		    obs_pw_video_format_from_spa_format(bitmap->format, &obs_pw_video_format) &&
-		    obs_pw_video_format.gs_format != GS_UNKNOWN) {
-			const uint8_t *bitmap_data;
+		if (cursor.has_bitmap && obs_pw_video_format_from_spa_format(cursor.format, &obs_pw_video_format) &&
+		    obs_pw_video_format.gs_format != GS_UNKNOWN)
+			pitch = obs_pipewire_cursor_pitch(&cursor, obs_pw_video_format.bpp);
 
-			bitmap_data = SPA_MEMBER(bitmap, bitmap->offset, uint8_t);
-			obs_pw_stream->cursor.hotspot_x = cursor->hotspot.x;
-			obs_pw_stream->cursor.hotspot_y = cursor->hotspot.y;
-			obs_pw_stream->cursor.width = bitmap->size.width;
-			obs_pw_stream->cursor.height = bitmap->size.height;
+		if (pitch) {
+			const uint8_t *bitmap_data = (const uint8_t *)cursor_meta->data + cursor.data_offset;
+
+			obs_pw_stream->cursor.hotspot_x = cursor.hotspot_x;
+			obs_pw_stream->cursor.hotspot_y = cursor.hotspot_y;
+			obs_pw_stream->cursor.width = cursor.width;
+			obs_pw_stream->cursor.height = cursor.height;
 
 			assert(obs_pw_stream->cursor.texture == NULL);
-			obs_pw_stream->cursor.texture =
-				gs_texture_create(obs_pw_stream->cursor.width, obs_pw_stream->cursor.height,
-						  obs_pw_video_format.gs_format, 1, &bitmap_data, GS_DYNAMIC);
+			if (pitch == cursor.width * obs_pw_video_format.bpp) {
+				obs_pw_stream->cursor.texture = gs_texture_create(cursor.width, cursor.height,
+										  obs_pw_video_format.gs_format, 1,
+										  &bitmap_data, GS_DYNAMIC);
+			} else {
+				/* Padded rows: copied one by one. */
+				obs_pw_stream->cursor.texture = gs_texture_create(cursor.width, cursor.height,
+										  obs_pw_video_format.gs_format, 1,
+										  NULL, GS_DYNAMIC);
+				if (obs_pw_stream->cursor.texture)
+					gs_texture_set_image(obs_pw_stream->cursor.texture, bitmap_data, pitch, false);
+			}
 
-			if (obs_pw_video_format.swap_red_blue)
+			if (obs_pw_stream->cursor.texture && obs_pw_video_format.swap_red_blue)
 				swap_texture_red_blue(obs_pw_stream->cursor.texture);
+		} else if (cursor.has_bitmap && cursor.width && cursor.height && !obs_pw_stream->bad_cursor_logged) {
+			blog(LOG_WARNING, "[pipewire] Hiding the cursor: its %ux%u bitmap does not fit in its meta",
+			     cursor.width, cursor.height);
+			obs_pw_stream->bad_cursor_logged = true;
 		}
 
-		obs_pw_stream->cursor.x = cursor->position.x;
-		obs_pw_stream->cursor.y = cursor->position.y;
+		obs_pw_stream->cursor.x = cursor.x;
+		obs_pw_stream->cursor.y = cursor.y;
 	}
 
 	if (release_point_exported)

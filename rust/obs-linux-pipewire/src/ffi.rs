@@ -8,6 +8,7 @@ use crate::audio_clock::{self, Clock};
 use crate::audio_format::{self, Buffers};
 use crate::audio_layout::{self, Capture, Layout};
 use crate::audio_settings::{self, Node, Nodes};
+use crate::cursor::{self, Cursor};
 use crate::frame_layout::{self, Block, Frame, MAX_PLANES, Plane};
 use crate::frame_pacing::{FRAME_NONE, FramePacer};
 use crate::reconnect::{self, Step, StreamState};
@@ -563,4 +564,45 @@ pub unsafe extern "C" fn obs_pipewire_version_at_least(
 ) -> bool {
     // SAFETY: this function's own contract.
     video_view::version_at_least(unsafe { &*version }, major, minor, micro)
+}
+
+/// `bool obs_pipewire_cursor_read(const void *meta, uint32_t size, struct
+/// obs_pipewire_cursor *cursor)`.
+///
+/// # Safety
+///
+/// `meta` is `size` readable bytes (or `size` is 0), `cursor` valid for a
+/// write.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn obs_pipewire_cursor_read(
+    meta: *const u8,
+    size: u32,
+    cursor: *mut Cursor,
+) -> bool {
+    let meta: &[u8] = if meta.is_null() || size == 0 {
+        &[]
+    } else {
+        // SAFETY: this function's own contract.
+        unsafe { core::slice::from_raw_parts(meta, size as usize) }
+    };
+    match cursor::read(meta) {
+        Some(read) => {
+            // SAFETY: this function's own contract.
+            unsafe { cursor.write(read) };
+            true
+        }
+        None => false,
+    }
+}
+
+/// `uint32_t obs_pipewire_cursor_pitch(const struct obs_pipewire_cursor
+/// *cursor, uint32_t bpp)`.
+///
+/// # Safety
+///
+/// `cursor` is valid for a read.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn obs_pipewire_cursor_pitch(cursor: *const Cursor, bpp: u32) -> u32 {
+    // SAFETY: this function's own contract.
+    cursor::pitch(unsafe { &*cursor }, bpp)
 }

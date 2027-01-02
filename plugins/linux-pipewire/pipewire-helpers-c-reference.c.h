@@ -707,3 +707,81 @@ bool obs_pipewire_version_at_least(const struct obs_pipewire_version *version, i
 		return version->minor > minor;
 	return version->micro >= micro;
 }
+
+/* The C backend's cursor read: the cursor block of process_video_sync() in
+ * pipewire.c.h, with its offsets checked against the meta (#7694). The
+ * original read a bitmap wherever the offsets pointed. */
+
+#define PW_REF_CURSOR_SIZE 28u
+#define PW_REF_BITMAP_SIZE 20u
+
+static uint32_t pw_ref_u32_at(const uint8_t *meta, uint32_t at)
+{
+	uint32_t value;
+	memcpy(&value, meta + at, sizeof(value));
+	return value;
+}
+
+static int32_t pw_ref_i32_at(const uint8_t *meta, uint32_t at)
+{
+	int32_t value;
+	memcpy(&value, meta + at, sizeof(value));
+	return value;
+}
+
+bool obs_pipewire_cursor_read(const void *meta_data, uint32_t size, struct obs_pipewire_cursor *cursor)
+{
+	const uint8_t *meta = meta_data;
+	struct obs_pipewire_cursor read = {0};
+
+	if (!meta || size < PW_REF_CURSOR_SIZE)
+		return false;
+	read.id = pw_ref_u32_at(meta, 0);
+	if (read.id == 0)
+		return false;
+	read.x = pw_ref_i32_at(meta, 8);
+	read.y = pw_ref_i32_at(meta, 12);
+	read.hotspot_x = pw_ref_i32_at(meta, 16);
+	read.hotspot_y = pw_ref_i32_at(meta, 20);
+
+	const uint32_t bitmap_offset = pw_ref_u32_at(meta, 24);
+	read.has_bitmap = bitmap_offset != 0;
+	if (read.has_bitmap && bitmap_offset <= size && size - bitmap_offset >= PW_REF_BITMAP_SIZE) {
+		const uint32_t width = pw_ref_u32_at(meta, bitmap_offset + 4);
+		const uint32_t height = pw_ref_u32_at(meta, bitmap_offset + 8);
+		const uint32_t offset = pw_ref_u32_at(meta, bitmap_offset + 16);
+
+		if (width && height && offset <= UINT32_MAX - bitmap_offset && bitmap_offset + offset <= size) {
+			read.format = pw_ref_u32_at(meta, bitmap_offset);
+			read.width = width;
+			read.height = height;
+			read.stride = pw_ref_i32_at(meta, bitmap_offset + 12);
+			read.data_offset = bitmap_offset + offset;
+			read.data_room = size - read.data_offset;
+		}
+	}
+
+	*cursor = read;
+	return true;
+}
+
+uint32_t obs_pipewire_cursor_pitch(const struct obs_pipewire_cursor *cursor, uint32_t bpp)
+{
+	if (!cursor->width || !cursor->height || !bpp)
+		return 0;
+
+	const uint64_t row = (uint64_t)cursor->width * bpp;
+	uint64_t pitch = cursor->stride > 0 ? (uint64_t)cursor->stride : 0;
+	if (pitch < row)
+		pitch = row;
+	/* pitch is below 2^35 and height below 2^32: no overflow before the
+	 * division. */
+	if (cursor->height - 1 > 0 && pitch > (UINT64_MAX - row) / (cursor->height - 1))
+		return 0;
+	if (pitch * (cursor->height - 1) + row > cursor->data_room)
+		return 0;
+	return (uint32_t)pitch;
+}
+
+#undef PW_REF_CURSOR_SIZE
+#undef PW_REF_BITMAP_SIZE
