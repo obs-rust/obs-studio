@@ -5,12 +5,22 @@ struct os_task_queue {
 	os_sem_t *sem;
 	long id;
 
-	bool waiting;
-	bool tasks_processed;
-	os_event_t *wait_event;
+	/* How many entries that are not wait markers the thread has taken. */
+	uint64_t tasks_begun;
+	/* A wait marker was reached; each waiting thread checks its own. */
+	pthread_cond_t wait_cond;
 
 	pthread_mutex_t mutex;
 	struct deque tasks;
+};
+
+/* One os_task_queue_wait(), on its stack: several threads may wait at once.
+ * Guarded by the queue's mutex. */
+struct os_task_wait {
+	struct os_task_queue *tq;
+	uint64_t begun_before;
+	bool tasks_processed;
+	bool done;
 };
 
 struct os_task_info {
@@ -33,7 +43,7 @@ os_task_queue_t *os_task_queue_create(void)
 		goto fail1;
 	if (os_sem_init(&tq->sem, 0) != 0)
 		goto fail2;
-	if (os_event_init(&tq->wait_event, OS_EVENT_TYPE_AUTO) != 0)
+	if (pthread_cond_init(&tq->wait_cond, NULL) != 0)
 		goto fail3;
 	if (pthread_create(&tq->thread, NULL, tiny_tubular_task_thread, tq) != 0)
 		goto fail4;
@@ -41,7 +51,7 @@ os_task_queue_t *os_task_queue_create(void)
 	return tq;
 
 fail4:
-	os_event_destroy(tq->wait_event);
+	pthread_cond_destroy(&tq->wait_cond);
 fail3:
 	os_sem_destroy(tq->sem);
 fail2:
@@ -70,8 +80,14 @@ bool os_task_queue_queue_task(os_task_queue_t *tq, os_task_t task, void *param)
 
 static void wait_for_thread(void *data)
 {
-	os_task_queue_t *tq = data;
-	os_event_signal(tq->wait_event);
+	struct os_task_wait *wait = data;
+	struct os_task_queue *tq = wait->tq;
+
+	/* `wait` is gone once the mutex is released. */
+	pthread_mutex_lock(&tq->mutex);
+	wait->done = true;
+	pthread_cond_broadcast(&tq->wait_cond);
+	pthread_mutex_unlock(&tq->mutex);
 }
 
 static void stop_thread(void *unused)
@@ -87,7 +103,7 @@ void os_task_queue_destroy(os_task_queue_t *tq)
 
 	os_task_queue_queue_task(tq, stop_thread, NULL);
 	pthread_join(tq->thread, NULL);
-	os_event_destroy(tq->wait_event);
+	pthread_cond_destroy(&tq->wait_cond);
 	os_sem_destroy(tq->sem);
 	pthread_mutex_destroy(&tq->mutex);
 	deque_free(&tq->tasks);
@@ -99,25 +115,25 @@ bool os_task_queue_wait(os_task_queue_t *tq)
 	if (!tq)
 		return false;
 
+	struct os_task_wait wait = {.tq = tq};
 	struct os_task_info ti = {
 		wait_for_thread,
-		tq,
+		&wait,
 	};
 
 	pthread_mutex_lock(&tq->mutex);
-	tq->waiting = true;
-	tq->tasks_processed = false;
+	wait.begun_before = tq->tasks_begun;
 	deque_push_back(&tq->tasks, &ti, sizeof(ti));
 	pthread_mutex_unlock(&tq->mutex);
 
 	os_sem_post(tq->sem);
-	os_event_wait(tq->wait_event);
 
 	pthread_mutex_lock(&tq->mutex);
-	bool tasks_processed = tq->tasks_processed;
+	while (!wait.done)
+		pthread_cond_wait(&tq->wait_cond, &tq->mutex);
 	pthread_mutex_unlock(&tq->mutex);
 
-	return tasks_processed;
+	return wait.tasks_processed;
 }
 
 bool os_task_queue_inside(os_task_queue_t *tq)
@@ -145,12 +161,11 @@ static void *tiny_tubular_task_thread(void *param)
 			deque_push_back(&tq->tasks, &ti, sizeof(ti));
 			deque_pop_front(&tq->tasks, &ti, sizeof(ti));
 		}
-		if (tq->waiting) {
-			if (ti.task == wait_for_thread) {
-				tq->waiting = false;
-			} else {
-				tq->tasks_processed = true;
-			}
+		if (ti.task == wait_for_thread) {
+			struct os_task_wait *wait = ti.param;
+			wait->tasks_processed = tq->tasks_begun != wait->begun_before;
+		} else {
+			tq->tasks_begun++;
 		}
 		pthread_mutex_unlock(&tq->mutex);
 
