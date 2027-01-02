@@ -42,6 +42,11 @@ not get a line.
 
 ## Features
 
+- **Missing Virtual Camera is explained.** Without the `v4l2loopback` kernel
+  module, **Start Virtual Camera** stays visible and a click says what is
+  missing and how to install it on your distribution. Before, the button was
+  silently absent. *Linux*, pending merge. Issue
+  [#8466](https://github.com/obs-rust/obs-studio/issues/8466).
 
 - **Virtual Camera audio status over WebSocket.** A remote controller can
   distinguish a stopped microphone, video-only fallback, and unavailable

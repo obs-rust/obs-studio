@@ -1,6 +1,7 @@
 #pragma once
 
 #include "ui_OBSBasicControls.h"
+#include "frontend/utility/VCamUnavailable.hpp"
 
 #include <QFrame>
 #include <QMenu>
@@ -19,6 +20,9 @@ class OBSBasicControls : public QFrame {
 	QScopedPointer<QMenu> streamButtonMenu;
 	QPointer<QAction> startStreamAction;
 	QPointer<QAction> stopStreamAction;
+
+	VCamUnavailableHint vcamUnavailable;
+	void ExplainUnavailableVirtualCam();
 
 private slots:
 	void StreamingPreparing();
@@ -49,6 +53,7 @@ private slots:
 	void EnableBroadcastFlow(bool enabled);
 	void EnableReplayBufferButtons(bool enabled);
 	void EnableVirtualCamButtons();
+	void SetVirtualCamUnavailable(const VCamUnavailableHint &hint);
 
 public:
 	OBSBasicControls(OBSBasic *main);

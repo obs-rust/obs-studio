@@ -1874,6 +1874,7 @@ public:
 signals:
 	/* Virtual Camera signals */
 	void VirtualCamEnabled();
+	void VirtualCamUnavailable(const VCamUnavailableHint &hint);
 	void VirtualCamStarted();
 	void VirtualCamStopped();
 
