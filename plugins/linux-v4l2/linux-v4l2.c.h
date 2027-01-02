@@ -26,12 +26,14 @@ MODULE_EXPORT const char *obs_module_description(void)
 extern struct obs_source_info v4l2_input;
 extern struct obs_output_info virtualcam_info;
 extern bool loopback_module_available(void);
+extern const char *(*virtualcam_text)(const char *key);
 
 bool obs_module_load(void)
 {
 	obs_register_source(&v4l2_input);
 
 	if (loopback_module_available()) {
+		virtualcam_text = obs_module_text;
 		obs_register_output(&virtualcam_info);
 	} else {
 		blog(LOG_WARNING, "v4l2loopback not installed, virtual camera not registered");

@@ -42,6 +42,11 @@ not get a line.
 
 ## Features
 
+- **A Virtual Camera that does not start says why.** OBS names the cause: the
+  password prompt was cancelled, the `v4l2loopback` module could not be loaded
+  (for example with Secure Boot), or no device can be used. Before, it showed a
+  text about NVENC and AMD encoders. *Linux*, pending merge. Issue
+  [#8480](https://github.com/obs-rust/obs-studio/issues/8480).
 - **Missing Virtual Camera is explained.** Without the `v4l2loopback` kernel
   module, **Start Virtual Camera** stays visible and a click says what is
   missing and how to install it on your distribution. Before, the button was
