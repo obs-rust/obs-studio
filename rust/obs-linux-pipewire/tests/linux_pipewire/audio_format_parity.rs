@@ -142,6 +142,17 @@ fn the_capture_callback_matches_the_original_on_every_layout() {
     }
 }
 
+/// The callback stores the rate as a C `long`, so the rates either side of
+/// 2^31 and the largest one are checked on every run (#8449).
+#[test]
+fn the_capture_callback_matches_the_original_on_the_widest_rates() {
+    for rate in [0, 48_000, 0x7fff_ffff, 0x8000_0000, u32::MAX] {
+        for planar in [false, true] {
+            capture_matches(2, 2, rate, planar);
+        }
+    }
+}
+
 #[test]
 fn the_output_callback_matches_the_original() {
     for channels in 0..=64 {
