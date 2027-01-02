@@ -7,7 +7,7 @@
 //! result, make the same steps in the same order (the handle asked about,
 //! the free, the info passed to `obs_init_audio()` and the fields stored
 //! when it is called, each `blog` level, format, `%d` and `%s`) and leave
-//! the same output and buffering fields. Six mutants of the safe core's
+//! the same output and buffering fields. Seven mutants of the safe core's
 //! steps must fail.
 use core::cell::Cell;
 use core::ffi::{c_char, c_int};
@@ -42,6 +42,8 @@ unsafe extern "C" {
     fn oracle_reset_audio2_blog(level: c_int, format: *const c_char, ...);
 
     fn obs_reset_audio2_core() -> bool;
+    fn obs_reset_audio2_lock();
+    fn obs_reset_audio2_unlock();
     fn obs_reset_audio2_has_output() -> bool;
     fn obs_reset_audio2_output_active() -> bool;
     fn obs_reset_audio2_free();
@@ -107,13 +109,14 @@ fn probe(s: Setup, candidate: ResetFn) -> (u32, bool, u32) {
     (diff, original, steps)
 }
 
-const MUTANTS: [&str; 6] = [
+const MUTANTS: [&str; 7] = [
     "fixed flag dropped",
     "default ticks always",
     "no free",
     "buffering type swapped",
     "active asked without an output",
     "always true",
+    "no lock",
 ];
 
 thread_local! {
@@ -129,6 +132,18 @@ impl Steps for Mutated {
     fn core(&mut self) -> bool {
         // SAFETY: the oracle's fixture.
         unsafe { obs_reset_audio2_core() }
+    }
+    fn lock(&mut self) {
+        if self.0 != 6 {
+            // SAFETY: the oracle's stand-in.
+            unsafe { obs_reset_audio2_lock() }
+        }
+    }
+    fn unlock(&mut self) {
+        if self.0 != 6 {
+            // SAFETY: the oracle's stand-in.
+            unsafe { obs_reset_audio2_unlock() }
+        }
     }
     fn has_output(&mut self) -> bool {
         // SAFETY: the oracle's fixture core.
@@ -263,10 +278,10 @@ fn shim_matches_the_original() {
     }
     // The reset path makes every step: the wait for queued destroys
     // (#7015), the free, the separator, the message and the open, after the
-    // active check with an output.
-    assert_eq!(probe(setup(true, true, false, true), shim), (0, true, 6));
-    assert_eq!(probe(setup(true, false, false, true), shim), (0, true, 5));
-    assert_eq!(probe(setup(true, true, true, true), shim), (0, false, 1));
+    // active check with an output, all with the reset lock held (#7715).
+    assert_eq!(probe(setup(true, true, false, true), shim), (0, true, 8));
+    assert_eq!(probe(setup(true, false, false, true), shim), (0, true, 7));
+    assert_eq!(probe(setup(true, true, true, true), shim), (0, false, 3));
     assert_eq!(probe(setup(false, true, true, true), shim), (0, false, 0));
 }
 

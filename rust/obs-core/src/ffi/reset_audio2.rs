@@ -38,6 +38,8 @@ unsafe extern "C" {
     fn blog(level: c_int, format: *const c_char, ...);
 
     fn obs_reset_audio2_core() -> bool;
+    fn obs_reset_audio2_lock();
+    fn obs_reset_audio2_unlock();
     fn obs_reset_audio2_has_output() -> bool;
     fn obs_reset_audio2_output_active() -> bool;
     fn obs_reset_audio2_free();
@@ -62,6 +64,15 @@ impl<L: Calls> Steps for Adapters<L> {
     fn core(&mut self) -> bool {
         // SAFETY: reads the core pointer only.
         unsafe { obs_reset_audio2_core() }
+    }
+    fn lock(&mut self) {
+        // SAFETY: called after `core()` held, and the mutex lives as long as
+        // the core.
+        unsafe { obs_reset_audio2_lock() }
+    }
+    fn unlock(&mut self) {
+        // SAFETY: this thread took the mutex in `lock()`.
+        unsafe { obs_reset_audio2_unlock() }
     }
     fn has_output(&mut self) -> bool {
         // SAFETY: the safe core asks only after `core()` held, so `obs` is

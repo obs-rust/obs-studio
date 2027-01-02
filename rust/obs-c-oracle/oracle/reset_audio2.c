@@ -33,7 +33,8 @@
 #define RA2_TEXT 192
 
 struct ra2_event {
-	/* 'a' audio_output_active, 'w' obs_wait_for_queued_destroys,
+	/* 'l' and 'u' the reset lock taken and released (1: the core's own),
+	 * 'a' audio_output_active, 'w' obs_wait_for_queued_destroys,
 	 * 'f' obs_free_audio, 'i' obs_init_audio, 'b' blog. */
 	char kind;
 	int level;
@@ -109,6 +110,22 @@ static bool ra2_callback(void *param, uint64_t start_ts, uint64_t end_ts, uint64
 	return false;
 }
 
+static int ra2_lock(pthread_mutex_t *mutex)
+{
+	struct ra2_event *e = ra2_push('l');
+	e->ints[0] = mutex == &ra2_core.audio_reset_mutex;
+	e->nints = 1;
+	return 0;
+}
+
+static int ra2_unlock(pthread_mutex_t *mutex)
+{
+	struct ra2_event *e = ra2_push('u');
+	e->ints[0] = mutex == &ra2_core.audio_reset_mutex;
+	e->nints = 1;
+	return 0;
+}
+
 static void ra2_wait_destroys(void)
 {
 	ra2_push('w');
@@ -167,6 +184,8 @@ bool oracle_obs_reset_audio2(const struct obs_audio_info2 *oai);
 
 #define obs ra2_read_core()
 #define blog oracle_reset_audio2_blog
+#define pthread_mutex_lock ra2_lock
+#define pthread_mutex_unlock ra2_unlock
 #define audio_output_active ra2_output_active
 #define obs_wait_for_queued_destroys ra2_wait_destroys
 #define obs_free_audio ra2_free_audio
@@ -181,6 +200,8 @@ bool oracle_obs_reset_audio2(const struct obs_audio_info2 *oai);
 #undef obs_free_audio
 #undef obs_wait_for_queued_destroys
 #undef audio_output_active
+#undef pthread_mutex_unlock
+#undef pthread_mutex_lock
 #undef blog
 #undef obs
 

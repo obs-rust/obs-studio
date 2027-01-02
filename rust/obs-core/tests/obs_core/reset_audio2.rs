@@ -23,6 +23,8 @@ const SPEAKERS_7POINT1: c_int = 8;
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Event {
     Core,
+    Lock,
+    Unlock,
     HasOutput,
     Active,
     Free,
@@ -56,6 +58,12 @@ impl Steps for Host {
     fn core(&mut self) -> bool {
         self.events.push(Event::Core);
         self.core
+    }
+    fn lock(&mut self) {
+        self.events.push(Event::Lock);
+    }
+    fn unlock(&mut self) {
+        self.events.push(Event::Unlock);
     }
     fn has_output(&mut self) -> bool {
         self.events.push(Event::HasOutput);
@@ -227,10 +235,12 @@ fn null_info_closes_until_next_reset() {
         host.events,
         [
             Event::Core,
+            Event::Lock,
             Event::HasOutput,
             Event::Active,
             Event::Free,
-            Event::Info
+            Event::Info,
+            Event::Unlock,
         ]
     );
 
@@ -283,7 +293,16 @@ fn active_output_refuses_reset() {
 
     for info in [Some(CASES[1].0), None] {
         assert!(!host.reset(info));
-        assert_eq!(host.events, [Event::Core, Event::HasOutput, Event::Active]);
+        assert_eq!(
+            host.events,
+            [
+                Event::Core,
+                Event::Lock,
+                Event::HasOutput,
+                Event::Active,
+                Event::Unlock
+            ]
+        );
         assert_eq!(host.output, output);
         assert_eq!(host.info2(), Some(info2(48000, SPEAKERS_STEREO, 213, true)));
     }
@@ -335,6 +354,7 @@ fn steps_in_order() {
         host.events,
         [
             Event::Core,
+            Event::Lock,
             Event::HasOutput,
             Event::Free,
             Event::Info,
@@ -342,6 +362,7 @@ fn steps_in_order() {
             Event::Log(Line::Separator),
             Event::Log(reset),
             Event::Init(48000, SPEAKERS_STEREO),
+            Event::Unlock,
         ]
     );
 
@@ -350,6 +371,7 @@ fn steps_in_order() {
         host.events,
         [
             Event::Core,
+            Event::Lock,
             Event::HasOutput,
             Event::Active,
             Event::Free,
@@ -358,6 +380,7 @@ fn steps_in_order() {
             Event::Log(Line::Separator),
             Event::Log(reset),
             Event::Init(48000, SPEAKERS_STEREO),
+            Event::Unlock,
         ]
     );
 }
@@ -373,10 +396,8 @@ fn returns_the_open_result() {
         };
         assert_eq!(host.reset(Some(CASES[1].0)), answer);
         assert_eq!(host.texts().len(), 2);
-        assert_eq!(
-            host.events.last(),
-            Some(&Event::Init(44100, SPEAKERS_5POINT1))
-        );
+        let end = [Event::Init(44100, SPEAKERS_5POINT1), Event::Unlock];
+        assert!(host.events.ends_with(&end), "{:?}", host.events);
     }
 }
 
@@ -418,6 +439,7 @@ fn buffering_and_message_edges() {
                 fixed: false,
             }),
             Event::Init(0, SPEAKERS_STEREO),
+            Event::Unlock,
         ]
     );
     assert_eq!(host.output, None);

@@ -2,7 +2,8 @@
 //! closes the core's audio and opens it again with new settings (#5486).
 //!
 //! In order: with no core it refuses before anything else
-//! ([`audio_refused`] at [`AudioStep::Core`]); when an audio output exists
+//! ([`audio_refused`] at [`AudioStep::Core`]); the rest runs under the reset
+//! lock, one reset at a time (#7715). When an audio output exists
 //! and is active it refuses, nothing changed ([`AudioStep::Active`], asked
 //! only when there is an output). Otherwise it frees the current audio, and
 //! a NULL info stops there with true. With an info it stores the maximum
@@ -87,6 +88,10 @@ impl Line {
 pub trait Steps {
     /// `obs != NULL`.
     fn core(&mut self) -> bool;
+    /// Keeps every other reset out until [`Steps::unlock`] (#7715). The same
+    /// thread may take it again: a log handler runs inside the reset.
+    fn lock(&mut self);
+    fn unlock(&mut self);
     /// `obs->audio.audio != NULL`.
     fn has_output(&mut self) -> bool;
     /// `audio_output_active(obs->audio.audio)`, asked only right after
@@ -112,6 +117,17 @@ pub fn reset_audio2(steps: &mut impl Steps) -> bool {
     if audio_refused(AudioStep::Core, steps.core()) {
         return false;
     }
+
+    // A reset frees the audio and opens it again: a second one waits here,
+    // and its gate then reads the state the first one left.
+    steps.lock();
+    let reset = reset_audio2_locked(steps);
+    steps.unlock();
+    reset
+}
+
+/// The reset itself, with the reset lock held.
+fn reset_audio2_locked(steps: &mut impl Steps) -> bool {
     if steps.has_output() && audio_refused(AudioStep::Active, steps.output_active()) {
         return false;
     }

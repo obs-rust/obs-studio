@@ -503,6 +503,7 @@ test_remux_audio_timestamps
 test_remux_queue_model
 test_reset_audio
 test_reset_audio2
+test_reset_audio_serialized
 test_reset_source_uuids
 test_rist_open_cleanup
 test_rtmp_chunk_size

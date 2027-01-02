@@ -1,0 +1,15 @@
+{
+  "reason": "obs_reset_audio2() takes a reset lock, so that two resets cannot free and open the audio together (#7715)",
+  "areas": {
+    "core": {
+      "accessor": {
+        "files": 0,
+        "lines": 10
+      },
+      "other": {
+        "files": 0,
+        "lines": 3
+      }
+    }
+  }
+}
