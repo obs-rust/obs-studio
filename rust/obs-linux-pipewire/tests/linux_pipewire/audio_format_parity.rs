@@ -77,6 +77,18 @@ fn recorded(f: &Format) -> (Range, i32, Range, i32, i32) {
     (f.buffers, f.blocks, f.size, f.stride, f.data_types)
 }
 
+/// What the callback's `(long)info.rate` leaves in `negotiated_rate`: a
+/// `long` has 32 bits on Windows, so rates from 2^31 turn negative there,
+/// while Linux keeps the whole `u32` range (#8449).
+#[allow(
+    clippy::cast_possible_wrap,
+    clippy::useless_conversion,
+    reason = "the C cast to `long`, whose width depends on the host"
+)]
+fn held_in_long(rate: u32) -> i64 {
+    i64::from(rate as core::ffi::c_long)
+}
+
 fn capture_matches(configured: u32, channels: u32, rate: u32, planar: bool) {
     let mut original = Format::default();
     {
@@ -105,7 +117,7 @@ fn capture_matches(configured: u32, channels: u32, rate: u32, planar: bool) {
             cap.planar,
             i64::from(cap.channels),
             i64::from(cap.src_channels),
-            i64::from(rate)
+            held_in_long(rate)
         ),
         "capture {configured} {channels} {rate} {planar}"
     );
