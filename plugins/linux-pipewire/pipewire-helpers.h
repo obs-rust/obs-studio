@@ -280,6 +280,17 @@ bool obs_pipewire_cursor_read(const void *meta, uint32_t size, struct obs_pipewi
  * has no bitmap or its rows do not all lie inside the meta. */
 uint32_t obs_pipewire_cursor_pitch(const struct obs_pipewire_cursor *cursor, uint32_t bpp);
 
+/* Whether `drm_format` is one of the `n_drm_formats` DRM formats at
+ * `drm_formats` (the GPU imports it). */
+bool obs_pipewire_drm_format_available(uint32_t drm_format, const uint32_t *drm_formats, size_t n_drm_formats);
+
+/* After the import of a frame with `modifier` failed: moves the modifiers of
+ * the `n_modifiers` at `modifiers` that its format still offers to the front,
+ * in their order, and returns how many they are. A server of 0.3.40 or newer
+ * drops every copy of `modifier`; with an older one the format keeps none. */
+size_t obs_pipewire_modifiers_remove(uint64_t *modifiers, size_t n_modifiers, uint64_t modifier,
+				     const struct obs_pipewire_version *server_version);
+
 #ifdef __cplusplus
 }
 #endif
