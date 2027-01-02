@@ -37,6 +37,7 @@ REFERENCE = (
     "libobs/obs-encoder-init.c.h",
     "libobs/obs-encoder-outputs.c.h",
     "libobs/obs-encoder-shutdown-unstarted.c.h",
+    "libobs/obs-gpu-encode-outputs.c.h",
 )
 
 LIFECYCLE = (

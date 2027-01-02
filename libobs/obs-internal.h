@@ -810,6 +810,9 @@ struct gpu_encode_output_ref {
 	bool shares_non_interleaved;
 };
 extern void obs_gpu_encode_mark_shared(struct gpu_encode_output_ref *refs, size_t num_refs);
+/* obs-gpu-encode-outputs.c.h: adds a ref for each output of a job's encoder to an array
+ * of them, under the encoder's outputs_mutex (#7706). */
+extern void obs_gpu_encode_add_outputs(obs_encoder_t *encoder, size_t job_index, struct darray *output_refs);
 
 /* The keys and outcome of one of the GPU encode thread's jobs (#7707). */
 struct gpu_encode_job_state {

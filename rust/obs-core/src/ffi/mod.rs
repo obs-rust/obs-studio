@@ -84,6 +84,7 @@ pub mod get_video_frame_counts;
 pub mod global_getters;
 pub mod gpu_encode_dispatch;
 pub mod gpu_encode_gate;
+pub mod gpu_encode_outputs;
 pub mod gpu_encode_pool;
 pub mod gpu_encode_queue;
 pub mod gpu_encode_shared;
