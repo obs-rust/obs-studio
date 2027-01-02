@@ -26,6 +26,8 @@ static os_event_t *first_write, *release_helper, *finished;
 static volatile long writes, errors, ends, closes;
 static volatile long code;
 static volatile bool bad_packet, blocked_producer;
+/* The output's last error: a key of the locale, or NULL. Only the write thread sets it. */
+static const char *last_error;
 
 const char *obs_module_text(const char *key)
 {
@@ -78,6 +80,18 @@ size_t os_process_pipe_read_err(os_process_pipe_t *pipe, uint8_t *data, size_t s
 	return 0;
 }
 
+void obs_output_set_last_error(obs_output_t *output, const char *message)
+{
+	(void)output;
+	last_error = message;
+}
+
+const char *obs_output_get_last_error(obs_output_t *output)
+{
+	(void)output;
+	return last_error;
+}
+
 void obs_output_signal_stop(obs_output_t *output, int error)
 {
 	(void)output;
@@ -116,6 +130,7 @@ static struct ffmpeg_muxer *start(enum helper kind)
 	helper = kind;
 	writes = errors = ends = closes = code = 0;
 	bad_packet = blocked_producer = false;
+	last_error = NULL;
 	producer = pthread_self();
 	assert_int_equal(os_event_init(&first_write, OS_EVENT_TYPE_MANUAL), 0);
 	assert_int_equal(os_event_init(&release_helper, OS_EVENT_TYPE_MANUAL), 0);
@@ -165,6 +180,7 @@ static void a_stop_writes_what_is_queued(void **state)
 	assert_int_equal(writes, PACKETS);
 	assert_int_equal(ends, 1);
 	assert_int_equal(errors, 0);
+	assert_null(last_error);
 }
 
 static void a_stop_does_not_hold_up_the_encoder(void **state)
@@ -193,6 +209,7 @@ static void a_forced_stop_discards_the_queue(void **state)
 	assert_int_equal(writes, 1);
 	assert_int_equal(ends, 1);
 	assert_int_equal(errors, 0);
+	assert_null(last_error);
 }
 
 static void a_helper_that_fails_at_the_end_is_reported(void **state)
@@ -208,6 +225,8 @@ static void a_helper_that_fails_at_the_end_is_reported(void **state)
 	assert_int_equal(errors, 1);
 	/* Not OBS_OUTPUT_DISCONNECTED, which would reconnect a stream the user stopped. */
 	assert_int_equal(code, OBS_OUTPUT_ERROR);
+	assert_non_null(last_error);
+	assert_string_equal(last_error, "HlsStreamIncomplete");
 }
 
 static void a_failed_write_is_reported_once(void **state)
@@ -220,6 +239,54 @@ static void a_failed_write_is_reported_once(void **state)
 	assert_int_equal(ends, 0);
 	assert_int_equal(errors, 1);
 	assert_int_equal(code, OBS_OUTPUT_ERROR);
+	assert_non_null(last_error);
+	assert_string_equal(last_error, "HlsStreamIncomplete");
+}
+
+static void a_stop_that_takes_too_long_is_reported(void **state)
+{
+	(void)state;
+	struct ffmpeg_muxer *stream = start(READS);
+	queue_packets(stream);
+	ffmpeg_hls_muxer.stop(stream, PACKETS * 1000);
+	send_packet(stream, PACKETS);
+	/* The time is up while the helper still reads the first packet. */
+	pthread_mutex_lock(&stream->write_mutex);
+	stream->hls_deadline = os_gettime_ns();
+	pthread_mutex_unlock(&stream->write_mutex);
+	finish(stream);
+	assert_int_equal(writes, 1);
+	assert_int_equal(ends, 0);
+	assert_int_equal(errors, 1);
+	assert_int_equal(code, OBS_OUTPUT_ERROR);
+	assert_non_null(last_error);
+	assert_string_equal(last_error, "HlsStreamIncomplete");
+}
+
+static void an_encoder_error_is_reported_after_the_queue(void **state)
+{
+	(void)state;
+	struct ffmpeg_muxer *stream = start(READS);
+	queue_packets(stream);
+	ffmpeg_hls_mux_data(stream, NULL);
+	finish(stream);
+	assert_int_equal(writes, PACKETS);
+	assert_int_equal(ends, 0);
+	assert_int_equal(errors, 1);
+	assert_int_equal(code, OBS_OUTPUT_ENCODE_ERROR);
+}
+
+/* libobs ends an output that never got a packet itself (#3739). */
+static void an_output_without_packets_closes_silently(void **state)
+{
+	(void)state;
+	struct ffmpeg_muxer *stream = start(READS);
+	hls_join(stream);
+	assert_int_equal(ends + errors, 0);
+	assert_false(active(stream));
+	os_event_signal(finished);
+	finish(stream);
+	assert_int_equal(writes, 0);
 }
 
 int main(void)
@@ -230,6 +297,9 @@ int main(void)
 		cmocka_unit_test(a_forced_stop_discards_the_queue),
 		cmocka_unit_test(a_helper_that_fails_at_the_end_is_reported),
 		cmocka_unit_test(a_failed_write_is_reported_once),
+		cmocka_unit_test(a_stop_that_takes_too_long_is_reported),
+		cmocka_unit_test(an_encoder_error_is_reported_after_the_queue),
+		cmocka_unit_test(an_output_without_packets_closes_silently),
 	};
 	return cmocka_run_group_tests(tests, NULL, NULL);
 }
