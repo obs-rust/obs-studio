@@ -18,6 +18,8 @@ unsigned and says so. It writes `signed=true|false` to `GITHUB_OUTPUT`.
 directory (`INSTALL_ROOT`, the directory the installer UI lets you pick),
 then checks obs64.exe, the Start menu shortcut and the BETA entry in
 Add/Remove Programs; then a silent uninstall and checks all three are gone.
+It checks the Virtual Camera registration the same way (#8460), and then that
+a second install and uninstall leave another installation's camera alone.
 It checks `Get-AuthenticodeSignature` first: `Valid` is required with
 `--require-signature`, otherwise an unsigned MSI is reported as a warning.
 """
@@ -35,6 +37,11 @@ import tempfile
 WIX_VERSION = "4.0.6"
 PRODUCT_NAME = "OBS-Studio-Rust BETA"
 EXECUTABLE = Path("bin/64bit/obs64.exe")
+CAMERA_DATA = Path("core/win-dshow/data")
+# VIRTUALCAM_GUID in CMakePresets.json, the same as upstream OBS Studio's.
+CAMERA_CLSID = "{A3FCE0F5-3493-419F-958A-ABA1250EC20B}"
+VIDEO_INPUT_CATEGORY = "{860BB310-5D01-11D0-BD3B-00A0C911CE86}"
+CLSID_KEY = r"SOFTWARE\Classes\CLSID"
 TIMESTAMP_URL = "http://timestamp.digicert.com"
 
 
@@ -227,6 +234,56 @@ def uninstall_entries() -> list[str]:
     return names
 
 
+def camera_server(bits: int) -> str | None:
+    """The DLL registered as the Virtual Camera for 32- or 64-bit apps."""
+    import winreg  # Windows only
+
+    view = winreg.KEY_WOW64_32KEY if bits == 32 else winreg.KEY_WOW64_64KEY
+    path = rf"{CLSID_KEY}\{CAMERA_CLSID}\InprocServer32"
+    try:
+        with winreg.OpenKey(
+            winreg.HKEY_LOCAL_MACHINE, path, 0, winreg.KEY_READ | view
+        ) as key:
+            return str(winreg.QueryValueEx(key, "")[0])
+    except FileNotFoundError:
+        return None
+
+
+def camera_listed(bits: int) -> bool:
+    """Whether 32- or 64-bit apps find the camera among the video devices."""
+    import winreg  # Windows only
+
+    view = winreg.KEY_WOW64_32KEY if bits == 32 else winreg.KEY_WOW64_64KEY
+    path = rf"{CLSID_KEY}\{VIDEO_INPUT_CATEGORY}\Instance\{CAMERA_CLSID}"
+    try:
+        with winreg.OpenKey(winreg.HKEY_LOCAL_MACHINE, path, 0, winreg.KEY_READ | view):
+            return True
+    except FileNotFoundError:
+        return False
+
+
+def set_camera_server(bits: int, dll: Path | None) -> None:
+    """Register `dll` as another installation's camera, or remove it again."""
+    import winreg  # Windows only
+
+    view = winreg.KEY_WOW64_32KEY if bits == 32 else winreg.KEY_WOW64_64KEY
+    camera = rf"{CLSID_KEY}\{CAMERA_CLSID}"
+    if dll is None:
+        for path in (rf"{camera}\InprocServer32", camera):
+            try:
+                winreg.DeleteKeyEx(winreg.HKEY_LOCAL_MACHINE, path, view)
+            except FileNotFoundError:
+                pass
+        return
+    with winreg.CreateKeyEx(
+        winreg.HKEY_LOCAL_MACHINE,
+        rf"{camera}\InprocServer32",
+        0,
+        winreg.KEY_WRITE | view,
+    ) as key:
+        winreg.SetValueEx(key, "", 0, winreg.REG_SZ, str(dll))
+
+
 def diagnostic_print(message: str) -> None:
     """Best effort even on a strict Windows codepage or a closed CI pipe."""
     try:
@@ -376,6 +433,67 @@ def _uninstall_failures(root: Path) -> list[str]:
     return failures
 
 
+def _same_file(registered: str | None, expected: Path) -> bool:
+    return registered is not None and registered.lower() == str(expected).lower()
+
+
+def _camera_install_failures(root: Path) -> list[str]:
+    failures = []
+    for bits in (32, 64):
+        dll = root / CAMERA_DATA / f"obs-virtualcam-module{bits}.dll"
+        registered = camera_server(bits)
+        if not _same_file(registered, dll):
+            failures.append(
+                f"{bits}-bit Virtual Camera is {registered} after install, not {dll}"
+            )
+        if not camera_listed(bits):
+            failures.append(f"{bits}-bit apps do not list the Virtual Camera")
+    return failures
+
+
+def _camera_uninstall_failures() -> list[str]:
+    failures = []
+    for bits in (32, 64):
+        registered = camera_server(bits)
+        if registered is not None:
+            failures.append(
+                f"{bits}-bit Virtual Camera still {registered} after uninstall"
+            )
+        if camera_listed(bits):
+            failures.append(f"{bits}-bit apps still list the Virtual Camera")
+    return failures
+
+
+def _other_camera_failures(other: Path, step: str) -> list[str]:
+    return [
+        f"{step} changed another installation's {bits}-bit Virtual Camera to "
+        f"{camera_server(bits)}"
+        for bits in (32, 64)
+        if not _same_file(camera_server(bits), other)
+    ]
+
+
+def _roundtrip_beside_another_camera(msi: Path, root: Path, logs: Path) -> list[str]:
+    """Upstream OBS Studio uses the same CLSID: its camera must survive ours."""
+    logs.mkdir(parents=True, exist_ok=True)
+    other = root.parent / "other-obs-virtualcam.dll"
+    other.touch()
+    failures = []
+    try:
+        for bits in (32, 64):
+            set_camera_server(bits, other)
+        if _install(msi, root, logs) != 0:
+            failures.append("silent MSI install beside another camera failed")
+        failures += _other_camera_failures(other, "install")
+        if _uninstall(msi, logs) != 0:
+            failures.append("silent MSI uninstall beside another camera failed")
+        failures += _other_camera_failures(other, "uninstall")
+    finally:
+        for bits in (32, 64):
+            set_camera_server(bits, None)
+    return failures
+
+
 def roundtrip(arguments: argparse.Namespace) -> int:
     msi = Path(arguments.msi).resolve()
     try:
@@ -398,12 +516,17 @@ def roundtrip(arguments: argparse.Namespace) -> int:
         failures.append("silent MSI install failed")
     else:
         failures += _install_failures(root)
+        failures += _camera_install_failures(root)
 
     uninstall_code = _uninstall(msi, logs)
     if uninstall_code != 0:
         failures.append("silent MSI uninstall failed")
     else:
         failures += _uninstall_failures(root)
+        failures += _camera_uninstall_failures()
+
+    if not failures:
+        failures += _roundtrip_beside_another_camera(msi, root, logs / "other-camera")
 
     for failure in failures:
         print(f"::error::{failure}")
