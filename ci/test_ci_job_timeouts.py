@@ -7,8 +7,9 @@ When a CI runner dies, the job stays `in_progress` until its
 `timeout-minutes` (or the merge queue's response timeout) ends it. A
 60/90-minute timeout on an 8-14-minute job turned one lost runner into a
 44-60-minute stall on #2514. The maintainer's `Decided:` on #2593 sets the
-bounds at about 2x the measured duration: Fast Gate (`rust-tests-linux`) 20
-(35 on master pushes, which run the whole lane, #7192);
+bounds at about 2x the measured duration: Fast Gate (`rust-tests-linux`) 30
+(35 on master pushes, scheduled and dispatched runs, which run the whole lane,
+#7192, #8353);
 `rust-tests-windows` 30 / `rust-tests-macos` 25; `rust-tier2-windows` 25 /
 `rust-tier2-macos` 25. The macOS Tier 2 lane grew to 17-24 min and timed out
 on master at 25, so the same 2x rule set it at 45 (#5415); since #5848 `rust-tier2-macos`
@@ -46,20 +47,45 @@ def timeout_line(block: str) -> str:
     return m.group(1).strip()
 
 
+def fast_gate_limit(line: str, event: str, pool: bool = False) -> int:
+    """What the Fast Gate's `timeout-minutes` expression gives for one event."""
+    m = re.fullmatch(r"\$\{\{ (.*) \}\}", line)
+    assert m, f"not an expression: {line}"
+    expr = m.group(1)
+    for github, python in (
+        ("inputs.mq-heavy-labels", repr('["self-hosted"]' if pool else "")),
+        ("github.event_name", repr(event)),
+        ("&&", "and"),
+        ("||", "or"),
+    ):
+        expr = expr.replace(github, python)
+    return eval(expr, {"__builtins__": {}})
+
+
 class JobTimeoutTest(unittest.TestCase):
     def setUp(self):
         self.text = WORKFLOW.read_text(encoding="utf-8")
 
-    def test_fast_gate_has_hosted_20m_bound_dell_headroom_and_soft_budget(self):
-        """Fast Gate keeps 20m on hosted PR runs (#2593 A) and gives Dell/self-hosted
-        runs and master pushes 35m headroom with a 20m (1200s) soft-budget
-        ::warning::. A master push runs the whole Fast Gate, not a PR's touched
-        crates, and the 20m bound cut off healthy master runs (#7192)."""
+    def test_fast_gate_limit_per_event(self):
+        """Hosted PR runs get 30m: 20m cancelled four healthy runs in one day (#8353).
+        Runs of the whole Fast Gate, not a PR's touched crates, get 35m: master
+        pushes (#7192), the nightly and dispatched runs (#8353). So does the pool."""
+        line = timeout_line(job_block(self.text, "rust-tests-linux"))
+        for event, minutes in (
+            ("pull_request", 30),
+            ("merge_group", 30),
+            ("push", 35),
+            ("schedule", 35),
+            ("workflow_dispatch", 35),
+        ):
+            with self.subTest(event=event):
+                self.assertEqual(fast_gate_limit(line, event), minutes)
+            with self.subTest(event=event, pool=True):
+                self.assertEqual(fast_gate_limit(line, event, pool=True), 35)
+
+    def test_fast_gate_soft_budget_warns_after_20m(self):
+        """A run over 20m (1200s) still gets a ::warning::, below its hard limit."""
         block = job_block(self.text, "rust-tests-linux")
-        self.assertEqual(
-            timeout_line(block),
-            "${{ (inputs.mq-heavy-labels != '' || github.event_name == 'push') && 35 || 20 }}",
-        )
         self.assertIn("FAST_GATE_START_EPOCH=$(date +%s)", block)
         self.assertLess(
             block.index("FAST_GATE_START_EPOCH=$(date +%s)"),
