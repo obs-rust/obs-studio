@@ -1248,6 +1248,10 @@ bool loopback_module_available(void)
 	return false;
 }
 
+/* Translates a text of this module. obs_module_load() sets it, because
+ * obs_module_text() exists only where the module is declared. */
+const char *(*virtualcam_text)(const char *key) = NULL;
+
 static int loopback_module_load(void)
 {
 	return run_command(
