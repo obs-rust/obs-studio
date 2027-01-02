@@ -129,6 +129,7 @@ class RustExecutionTest(unittest.TestCase):
             with self.subTest(env=env), \
                  mock.patch.dict(gate.os.environ, {}, clear=False), \
                  mock.patch.object(gate, 'soldr_cargo') as cargo, \
+                 mock.patch.object(gate, 'soldr_lint') as lint, \
                  mock.patch.object(gate, 'tracked_files', return_value=[]), \
                  mock.patch.object(gate, 'rust_workspace_fmt'), \
                  mock.patch.object(gate, 'native_registration_fmt'):
@@ -137,6 +138,7 @@ class RustExecutionTest(unittest.TestCase):
                 gate.os.environ.update(env)
                 gate.native_rust_checks()
                 self.assertEqual(cargo.call_args_list[0].args[0], expected)
+                lint.assert_called_once_with(['--host-only', '--only', 'clippy', '--workspace', '--locked'])
 
     def test_rust_tests_publishes_junit_summary_in_finally_on_pass_and_failure(self):
         xml = (

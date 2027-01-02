@@ -73,8 +73,8 @@ def workflow_pins() -> dict[str, set[str]]:
 class SoldrPinTest(unittest.TestCase):
     def test_soldr_with_clippy_inside_dylint_is_pinned(self):
         self.assertGreaterEqual(
-            version_core_tuple(record_pin()), (0, 9, 72),
-            "Issue #7828: `soldr dylint --with-clippy` needs soldr >= 0.9.72 (Dylint 6.8.0 driver, soldr#6015)",
+            version_core_tuple(record_pin()), (0, 9, 73),
+            "Issue #7828: `soldr lint` needs soldr >= 0.9.73 (Clippy inside the Dylint driver, soldr#6015; hyphenated CARGO_BIN_EXE_* under dash, soldr#6047)",
         )
 
     def test_soldr_0_9_70_is_pinned(self):
