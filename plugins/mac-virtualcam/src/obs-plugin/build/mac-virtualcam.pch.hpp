@@ -25,5 +25,6 @@
 #include <sys/mman.h>
 #include <sys/stat.h>
 #include <unistd.h>
+#include "vcam-extension.h"
 #include "vmic-install.h"
 #include "vmic-shm.h"
