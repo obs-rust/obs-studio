@@ -755,6 +755,7 @@ test_studio_mode_program
 test_studio_mode_swap
 test_svt_av1
 test_task
+test_task_waiters
 test_tbar_position
 test_text_file
 test_text_lookup
