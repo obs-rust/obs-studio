@@ -210,9 +210,19 @@ class CMakeTest(unittest.TestCase):
         self.assertEqual(native.count("/usr/bin/codesign"), 2)
         self.assertNotIn("/usr/bin/codesign", text.replace(native, ""))
 
-    def test_camera_extension_needs_a_provisioning_profile_off_xcode(self):
+    def test_camera_extension_is_always_built_but_cmake_embeds_it_only_under_xcode(self):
+        """Only the signing job knows whether there is a profile, and without one the app must not hold it (#7997)."""
         text = (ROOT / "plugins" / "mac-virtualcam" / "CMakeLists.txt").read_text()
-        self.assertRegex(text, r"if\(XCODE OR OBS_PROVISIONING_PROFILE\)\s+add_subdirectory\(src/camera-extension\)")
+        self.assertRegex(text, r"(?m)^add_subdirectory\(src/camera-extension\)$")
+        self.assertNotIn("OBS_PROVISIONING_PROFILE", text)
+        helpers = (ROOT / "cmake" / "macos" / "helpers.cmake").read_text()
+        self.assertRegex(helpers, r"if\(\s*XCODE\s+AND TARGET mac-camera-extension\s+AND \(")
+
+    def test_camera_extension_plist_leaves_only_the_team_to_the_signer(self):
+        text = TABLE_FILE.read_text()
+        self.assertRegex(text, r"STREQUAL systemextension\)\s+set\(package_type SYSX\)")
+        self.assertIn("    NSSystemExtensionUsageDescription\n", text)
+        self.assertIn('string(REPLACE "$(PRODUCT_BUNDLE_IDENTIFIER)" "${identifier}" plist "${plist}")', text)
 
     def test_camera_extension_stops_each_timer_by_its_own_counter(self):
         """Watching apps and senders are counted apart: with two watchers the sink's timer ran on (#8175)."""
@@ -360,6 +370,18 @@ class DriverTest(unittest.TestCase):
         variables = self.driver.target_python_vars(Path("/p"))
         self.assertEqual(variables["Python_LIBRARY"], Path("/p/lib/libpython3.11.dylib"))
         self.assertEqual(variables["Python_INCLUDE_DIR"], Path("/p/include/python3.11"))
+
+    def test_camera_extension_is_packed_beside_the_app(self):
+        with tempfile.TemporaryDirectory() as temp:
+            build = Path(temp)
+            self.assertIsNone(self.driver.find_extension(build))
+            (build / "frontend/App.app/Contents/Library/SystemExtensions/x.systemextension").mkdir(parents=True)
+            self.assertIsNone(self.driver.find_extension(build), "one inside an app is not ours to pack")
+            extension = build / "plugins/mac-virtualcam/x.systemextension"
+            extension.mkdir(parents=True)
+            self.assertEqual(self.driver.find_extension(build), extension)
+        argv = self.driver.verify_extension_argv("arm64", extension)
+        self.assertEqual(argv[-4:], ["verify-extension", str(extension), "--arch", "arm64"])
 
     def test_symbols_use_the_branded_executable(self):
         command = self.driver.dsymutil_argv(self.toolchain, Path(self.driver.APP), Path("symbols"))

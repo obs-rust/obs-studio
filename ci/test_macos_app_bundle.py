@@ -39,7 +39,8 @@ def command(kind: int, text: str) -> bytes:
 
 
 def macho(arch: str = "arm64", filetype: int = EXECUTE, ident: str | None = None, deps: tuple[str, ...] = (),
-          rpaths: tuple[str, ...] = (), sign: bool = True, corrupt: bool = False) -> bytes:
+          rpaths: tuple[str, ...] = (), sign: bool = True, corrupt: bool = False,
+          entitlements: dict | None = None) -> bytes:
     commands = b""
     if ident:
         commands += command(bundle.LC_ID_DYLIB, ident)
@@ -54,7 +55,12 @@ def macho(arch: str = "arm64", filetype: int = EXECUTE, ident: str | None = None
     page_shift = 12
     pages = (limit + 4095) // 4096
     directory_length = 52 + pages * 32
-    superblob_length = 20 + directory_length
+    blob = b""
+    if entitlements is not None:
+        body = plistlib.dumps(entitlements)
+        blob = struct.pack(">2I", 0xFADE7171, len(body) + 8) + body
+    first = 28 if blob else 20  # the code directory follows one or two index entries
+    superblob_length = first + directory_length + len(blob)
     commands += struct.pack("<4I", bundle.LC_CODE_SIGNATURE, 16, limit, superblob_length)
     image = bytearray(struct.pack("<8I", 0xFEEDFACF, CPU[arch], 0, filetype, count, commands_size, 0, 0) + commands)
     directory = bytearray(directory_length)
@@ -62,7 +68,8 @@ def macho(arch: str = "arm64", filetype: int = EXECUTE, ident: str | None = None
     struct.pack_into("4B", directory, 36, 32, 2, 0, page_shift)
     for page in range(pages):
         directory[52 + page * 32:52 + (page + 1) * 32] = hashlib.sha256(bytes(image[page * 4096:min((page + 1) * 4096, limit)])).digest()
-    image += struct.pack(">5I", 0xFADE0CC0, superblob_length, 1, 0, 20) + directory
+    index = (0, first, 5, first + directory_length) if blob else (0, first)
+    image += struct.pack(f">{3 + len(index)}I", 0xFADE0CC0, superblob_length, len(index) // 2, *index) + directory + blob
     if corrupt:
         image[40] ^= 0xFF  # a byte of the load commands: the page hash no longer matches
     return bytes(image)

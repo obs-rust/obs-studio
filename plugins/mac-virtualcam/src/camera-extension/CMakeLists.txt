@@ -46,6 +46,16 @@ set_target_properties_obs(
              XCODE_PRODUCT_TYPE com.apple.product-type.system-extension
 )
 
+if(NOT XCODE)
+  # swiftc links a debug build with its .dSYM beside the executable, which is inside the bundle and cannot be signed.
+  add_custom_command(
+    TARGET mac-camera-extension
+    POST_BUILD
+    COMMAND "${CMAKE_COMMAND}" -E rm -rf "$<TARGET_FILE:mac-camera-extension>.dSYM"
+    VERBATIM
+  )
+endif()
+
 string(TIMESTAMP CURRENT_YEAR "%Y")
 configure_file(cmake/macos/entitlements.plist entitlements.plist @ONLY)
 

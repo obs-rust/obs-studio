@@ -16,7 +16,9 @@ The one macOS job that modifies an artifact. It compiles nothing:
 `unpack` verifies each `OBS-Studio-Rust-<arch>.app.tar.gz` against its `.sha256`, extracts it with tar and runs
 ci/macos_app_bundle.py verify. `sign` signs every `sign-manifest.json` entry inside-out with `codesign --force
 --timestamp --options runtime`, passing `--entitlements <file>` where the manifest lists one and
-`--preserve-metadata=entitlements` for the Sparkle and CEF entries, the app last. `dmg` stages the volume like
+`--preserve-metadata=entitlements` for the Sparkle and CEF entries, the app last. With a provisioning profile in
+MACOS_SIGNING_PROVISIONING_PROFILE it first embeds the profile and the camera extension and signs both with their
+own entitlements (ci/macos_camera.py, #7997); without one the app is signed as it was built. `dmg` stages the volume like
 .github/scripts/.package.zsh and calls its `create_diskimage` unchanged. `notarize` submits every DMG in
 parallel, prints `notarytool log` and fails on anything but Accepted, then staples and runs Gatekeeper.
 
@@ -35,8 +37,12 @@ import re
 import shutil
 import subprocess
 import sys
-from dataclasses import dataclass
+from collections.abc import Mapping
+from dataclasses import dataclass, replace
 from pathlib import Path, PurePosixPath
+
+import macos_app_bundle
+import macos_camera
 
 ROOT = Path(__file__).resolve().parent.parent
 APP = "OBS-Studio-Rust.app"
@@ -45,7 +51,7 @@ ARCHES = {"arm64": "Apple", "x86_64": "Intel"}
 KIND = {"arm64": "apple", "x86_64": "intel"}
 KEYCHAIN_PROFILE = "OBS-Codesign-Password"
 ENTITLEMENTS = ROOT / "frontend" / "cmake" / "macos" / "entitlements.plist"
-PROVISIONING_PROFILE = "MACOS_SIGNING_PROVISIONING_PROFILE"
+EXTENSION_FOLDER = "camera-extension"  # beside the unpacked app, never inside it
 SCRIPTS = ROOT / ".github" / "scripts"
 APPLESCRIPT = ROOT / "cmake" / "macos" / "resources" / "package.applescript"
 PRESERVE = "preserve-entitlements"
@@ -123,13 +129,6 @@ def required_entitlements(repo_file: Path = ENTITLEMENTS) -> dict:
     return read_entitlements(repo_file)
 
 
-def check_environment(env: dict[str, str] | None = None) -> None:
-    env = os.environ if env is None else env
-    if env.get(PROVISIONING_PROFILE):
-        raise SignError(f"{PROVISIONING_PROFILE} is set: a Linux-built app embeds no provisioning profile and the "
-                        "signing job never installs one. Unset the secret or extend the job on purpose.")
-
-
 def check_plan(entries: list[Entry], repo: Path = ROOT, required_file: Path = ENTITLEMENTS) -> None:
     """Every refusal that does not need a Mac: run before any codesign call."""
     required = required_entitlements(required_file)
@@ -170,13 +169,63 @@ def main_executable(app: Path) -> Path:
     return app / "Contents" / "MacOS" / info["CFBundleExecutable"]
 
 
+def app_identifier(app: Path) -> str:
+    return str(plistlib.loads((app / "Contents" / "Info.plist").read_bytes())["CFBundleIdentifier"])
+
+
+def load_camera(app: Path, identity: str, env: Mapping[str, str]) -> macos_camera.Camera | None:
+    """The virtual camera's inputs, all checked, or None when no provisioning profile is configured."""
+    if not (env.get(macos_camera.APP_PROFILE) or env.get(macos_camera.EXTENSION_PROFILE)):
+        print("No provisioning profile is configured: the app ships without the virtual camera extension.", flush=True)
+        return None
+    extension = next(iter(sorted((app.parent / EXTENSION_FOLDER).glob("*.systemextension"))), None)
+    try:
+        return macos_camera.load(app_identifier(app), extension, team_of(identity), env)
+    except macos_camera.CameraError as error:
+        raise SignError(str(error)) from error
+
+
+def camera_entries(entries: list[Entry], camera: macos_camera.Camera, app_file: Path, extension_file: Path) -> list[Entry]:
+    """The manifest plus the extension, with the app's entitlements replaced by the ones its profile grants."""
+    swapped = [replace(entry, entitlements=str(app_file)) if entry.path in (".", "") else entry for entry in entries]
+    return [*swapped, Entry(camera.extension_path, str(extension_file))]
+
+
+def signed_entitlements(runner: Runner, target: Path) -> dict:
+    shown = runner.run(["codesign", "-d", "--entitlements", ":-", target], capture=True)
+    return plistlib.loads(shown.stdout.encode()) if shown.stdout.strip() else {}
+
+
+def check_signed_camera(runner: Runner, app: Path, camera: macos_camera.Camera) -> None:
+    """What only the signed app can show: the extension's entitlements and the certificate each profile trusts."""
+    extension = app / camera.extension_path
+    if signed_entitlements(runner, extension) != camera.extension_signing.entitlements:
+        raise SignError("the signed camera extension does not carry its own entitlements")
+    for target, signing in ((app, camera.app), (extension, camera.extension_signing)):
+        if signing.profile is None:
+            continue
+        prefix = app.parent / "signing-certificate"
+        runner.run(["codesign", "-d", f"--extract-certificates={prefix}", target])
+        if Path(f"{prefix}0").read_bytes() not in signing.profile.certificates:
+            raise SignError(f"the provisioning profile of {target.name} does not list the certificate that signed it; "
+                            "make the profile again with the current Developer ID certificate")
+
+
 def sign_app(runner: Runner, app: Path, manifest: Path, identity: str, repo: Path = ROOT,
-             env: dict[str, str] | None = None) -> None:
+             env: Mapping[str, str] | None = None) -> None:
     if not identity or identity == "-":
         raise SignError("no Developer ID identity: the release must be signed (docs/macos-signing.md)")
-    check_environment(env)
     entries = load_manifest(manifest)
     check_plan(entries, repo)
+    camera = load_camera(app, identity, os.environ if env is None else env)
+    expected = required_entitlements()
+    if camera is not None:
+        app_file, extension_file = macos_camera.write_entitlements(camera, app.parent / "entitlements")
+        entries = camera_entries(entries, camera, app_file, extension_file)
+        check_plan(entries, repo)
+        expected = camera.app.entitlements
+        if not runner.dry_run:
+            macos_camera.embed(camera, app)
     plan = sign_plan(app, entries, identity, repo)
     for argv in plan:
         runner.run(argv)
@@ -185,8 +234,18 @@ def sign_app(runner: Runner, app: Path, manifest: Path, identity: str, repo: Pat
                        capture=True)
     if not runner.dry_run:
         got = plistlib.loads(shown.stdout.encode()) if shown.stdout.strip() else {}
-        if got != required_entitlements():
-            raise SignError(f"the signed main executable's entitlements differ from {ENTITLEMENTS.relative_to(ROOT)}: {got}")
+        if got != expected:
+            raise SignError(f"the signed main executable's entitlements differ from the ones it was signed with: {got}")
+        if camera is not None:
+            check_signed_camera(runner, app, camera)
+        check_camera(app)
+
+
+def check_camera(app: Path) -> None:
+    """Never ship the install entitlement without its profile, nor half a camera (#7999 M8)."""
+    problems = macos_app_bundle.check_camera(app)
+    if problems:
+        raise SignError("; ".join(problems))
 
 
 def team_of(identity: str) -> str:
@@ -282,6 +341,13 @@ def notarize(runner: Runner, dmgs: dict[str, Path], identity: str, env: dict[str
         runner.run(["spctl", "--assess", "--type", "execute", "-vv", dmg.parent.parent / APP])
 
 
+def check_digest(archive: Path) -> None:
+    want = Path(f"{archive}.sha256").read_text().split()[0]
+    got = hashlib.sha256(archive.read_bytes()).hexdigest()
+    if want != got:
+        raise SignError(f"{archive.name}: sha256 is {got}, the artifact says {want}")
+
+
 def unpack(runner: Runner, artifacts: Path, workdir: Path) -> list[str]:
     archives = sorted(artifacts.rglob("OBS-Studio-Rust-*.app.tar.gz"))
     if not archives:
@@ -291,15 +357,18 @@ def unpack(runner: Runner, artifacts: Path, workdir: Path) -> list[str]:
         arch = archive.name.removeprefix("OBS-Studio-Rust-").removesuffix(".app.tar.gz")
         if arch not in ARCHES:
             raise SignError(f"unknown architecture in {archive.name}")
-        want = Path(f"{archive}.sha256").read_text().split()[0]
-        got = hashlib.sha256(archive.read_bytes()).hexdigest()
-        if want != got:
-            raise SignError(f"{archive.name}: sha256 is {got}, the artifact says {want}")
+        check_digest(archive)
         target = workdir / arch
         if not runner.dry_run:
             shutil.rmtree(target, ignore_errors=True)
             target.mkdir(parents=True)
         runner.run(["tar", "-xzf", archive, "-C", target])
+        extension = archive.with_name(f"OBS-Studio-Rust-{arch}.systemextension.tar.gz")
+        if extension.exists():
+            check_digest(extension)
+            if not runner.dry_run:
+                (target / EXTENSION_FOLDER).mkdir()
+            runner.run(["tar", "-xzf", extension, "-C", target / EXTENSION_FOLDER])
         manifest = archive.parent / "sign-manifest.json"
         if not runner.dry_run:
             shutil.copy2(manifest, target / "sign-manifest.json")
@@ -323,6 +392,7 @@ def check_dmg(runner: Runner, dmg: Path, arch: str, version: str, mount: Path) -
             volume = plistlib.loads(info.stdout.encode())["VolumeName"]
             if not volume.startswith(f"OBS-Studio-Rust {version} "):
                 raise SignError(f"DMG volume is {volume!r}")
+            check_camera(mount / APP)
         if arch == "arm64":
             shown = runner.run([mount / APP / "Contents/MacOS/OBS-Studio-Rust", "--version"], capture=True)
             want = f"OBS-Studio-Rust {version} (based on OBS "

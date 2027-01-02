@@ -18,6 +18,6 @@ target_include_directories(obs-mach-protocol INTERFACE "${CMAKE_CURRENT_SOURCE_D
 add_subdirectory(src/obs-plugin)
 add_subdirectory(src/dal-plugin)
 add_subdirectory(src/audio-plugin)
-if(XCODE OR OBS_PROVISIONING_PROFILE)
-  add_subdirectory(src/camera-extension)
-endif()
+# Always built. Only a signed app with a provisioning profile may carry it: Xcode embeds it under that condition
+# (cmake/macos/helpers.cmake), and ci/macos_sign.py does for the app that is cross built on Linux (#7997).
+add_subdirectory(src/camera-extension)

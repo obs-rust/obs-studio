@@ -213,7 +213,8 @@ function(set_target_properties_obs target)
       endif()
 
       if(
-        TARGET mac-camera-extension
+        XCODE
+        AND TARGET mac-camera-extension
         AND (CMAKE_XCODE_ATTRIBUTE_CODE_SIGN_STYLE STREQUAL Automatic OR OBS_PROVISIONING_PROFILE)
       )
         target_enable_feature(mac-camera-extension "macOS CMIO Camera Extension")
