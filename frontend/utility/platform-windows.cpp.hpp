@@ -595,6 +595,11 @@ const char *GetPlatformOutputAudioSource()
 	return "wasapi_output_capture";
 }
 
+VCamUnavailableHint GetPlatformVCamUnavailableHint()
+{
+	return {};
+}
+
 bool IsPortableModeAllowed()
 {
 	return true;

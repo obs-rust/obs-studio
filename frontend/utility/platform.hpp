@@ -25,6 +25,7 @@
 #include <QPalette>
 #include "frontend/utility/window-activation.hpp"
 #include "frontend/utility/DisplayIdentity.hpp"
+#include "frontend/utility/VCamUnavailable.hpp"
 
 #include <ctime>
 #include <string>
@@ -193,6 +194,10 @@ QThread *CreatePlatformUpdateThread(bool manualUpdate, bool repair);
 bool IsWhatsNewItemForPlatform(bool onWindows, bool onMacos, bool onLinux);
 /* Whether the host OS requests reduced UI animations (#6911). */
 bool PlatformPrefersReducedMotion();
+
+/* Why no plug-in registered a Virtual Camera output here, and how to get one
+ * (#8466). An empty hint keeps the button hidden. */
+VCamUnavailableHint GetPlatformVCamUnavailableHint();
 
 /* Settings and hotkey editor platform policy (#869). */
 bool PlatformNeedsNonNativeColorDialog();

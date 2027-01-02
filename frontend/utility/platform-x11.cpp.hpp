@@ -537,6 +537,19 @@ const char *GetPlatformOutputAudioSource()
 	return "pulse_output_capture";
 }
 
+VCamUnavailableHint GetPlatformVCamUnavailableHint()
+{
+#ifdef __linux__
+	/* linux-v4l2 registers the output only when the v4l2loopback kernel
+	 * module is installed. Without the plug-in the module is not the cause. */
+	if (obs_get_module("linux-v4l2")) {
+		return {"Basic.VCam.Unavailable.Linux",
+			"https://github.com/obs-rust/obs-studio/blob/master/docs/install.md#linux-virtual-camera"};
+	}
+#endif
+	return {};
+}
+
 bool IsPortableModeAllowed()
 {
 #ifdef ENABLE_PORTABLE_CONFIG

@@ -917,6 +917,8 @@ void OBSBasic::OBSInit()
 	vcamEnabled = (obs_get_output_flags(VIRTUAL_CAM_ID) & OBS_OUTPUT_VIDEO) != 0;
 	if (vcamEnabled) {
 		emit VirtualCamEnabled();
+	} else {
+		emit VirtualCamUnavailable(GetPlatformVCamUnavailableHint());
 	}
 
 	UpdateProfileEncoders();
