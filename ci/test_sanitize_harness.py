@@ -627,6 +627,8 @@ class SanitizeHarnessTest(unittest.TestCase):
         stubs = self.out / "stubs"
         stubs.mkdir()
         write_stub(stubs, "rustup", "exit 0\n")
+        # main() ends with `zccache stop`, which must not reach the user's daemon.
+        write_stub(stubs, "zccache", "exit 0\n")
         write_stub(stubs, "cmake", CMAKE_STUB)
         out = self.out / "out"
         env = dict(
