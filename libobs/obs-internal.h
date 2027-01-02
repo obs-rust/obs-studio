@@ -3543,6 +3543,18 @@ struct obs_encoder_packet_timebase;
 extern bool obs_gpu_encode_accept(obs_encoder_t *encoder, uint64_t timestamp,
 				  struct obs_encoder_packet_timebase *packet_timebase);
 
+/* obs-encoder-loop-state-fields.c.h: where the fields are that an encoder's encode
+ * thread keeps from frame to frame, for their Rust owner only (obs-core,
+ * ffi/encoder_loop_state.rs, #7706). Every access to the two flags is atomic. */
+struct obs_encoder_loop_state {
+	volatile bool *gpu_encode_failed;
+	uint32_t *frame_rate_divisor_counter;
+	bool *reconfigure_requested;
+	uint64_t *last_reconfigure_request;
+	uint64_t *last_handled_reconfigure_request;
+};
+extern struct obs_encoder_loop_state obs_encoder_loop_state_of(obs_encoder_t *encoder);
+
 /* obs-encoder-media-fields.c.h: where the outputs that an encoder is bound to are,
  * for their Rust owner only (obs-core, ffi/encoder_media.rs, #7706). Every access is
  * atomic. */
