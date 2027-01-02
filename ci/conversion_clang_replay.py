@@ -123,6 +123,13 @@ def group_directory(entry: dict[str, str], root: Path) -> str:
     return relative.parent.parent.as_posix()
 
 
+def changed_groups(
+    entries: list[dict[str, str]], changed: list[str], root: Path
+) -> list[dict[str, str]]:
+    """The unity groups a change can affect."""
+    raise NotImplementedError("#8326")
+
+
 def clang_command(entry: dict[str, str], compiler: str = "clang") -> list[str]:
     """The entry's own flags, replayed by clang with the conversion group on.
 
