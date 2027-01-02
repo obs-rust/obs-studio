@@ -364,6 +364,11 @@ impl<M: EndMirror> Drop for EndStart<M> {
 /// be inside the plugin. The record then stays that stop's until it settles;
 /// everyone else sees an output with no stop.
 ///
+/// A plugin that answers with its next packet never does so for an output of
+/// which nothing ran (#8298). Such a stop stays in progress, as in the C, but
+/// the next start and the destroy do not wait for its end:
+/// [`Self::has_no_end`].
+///
 /// Each function is one step under the lock, which is not held while a signal
 /// is sent.
 #[derive(Default)]
@@ -386,6 +391,9 @@ struct LastStop {
     /// The capture is ending for a first reconnect that has not looked for a
     /// stop yet (#8048).
     coming: bool,
+    /// Nothing of the output ran when the stop reset the stopping event, so
+    /// nothing signals it again (#8298).
+    no_end: bool,
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -448,6 +456,7 @@ impl Answers {
     pub fn started(&self) {
         self.with_stop(|stop| {
             stop.coming = false;
+            stop.no_end = false;
             if stop.running.is_none() {
                 stop.answer = Answer::None;
                 return;
@@ -460,9 +469,21 @@ impl Answers {
     }
 
     /// The running stop resets the stopping event. A start that came before
-    /// that is one it stops as well.
-    pub fn resets_event(&self) {
-        self.with_stop(|stop| stop.restarted = false);
+    /// that is one it stops as well. `idle` tells that nothing of the output
+    /// runs that could end this stop.
+    pub fn resets_event(&self, idle: bool) {
+        self.with_stop(|stop| {
+            stop.restarted = false;
+            // A first reconnect that is about to look sees to the stop.
+            stop.no_end = idle && !stop.coming;
+        });
+    }
+
+    /// The next start, or the destroy, is about to wait for the stopping
+    /// event: true, once, when the last stop has no end that signals it
+    /// (#8298). The caller then signals it.
+    pub fn has_no_end(&self) -> bool {
+        self.with_stop(|stop| core::mem::take(&mut stop.no_end))
     }
 
     /// A stop begins, before it looks for a reconnect; [`Self::settle`] ends

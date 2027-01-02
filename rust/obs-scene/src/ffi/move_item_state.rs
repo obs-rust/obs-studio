@@ -7,7 +7,6 @@ use crate::move_item_state::{self, MoveItemState};
 use core::ffi::{c_char, c_long, c_void};
 
 unsafe extern "C" {
-    fn obs_scene_move_item_state_active_refs(item: *const c_void) -> c_long;
     fn obs_scene_move_item_state_scene_source(scene: *const c_void) -> *mut c_void;
     fn obs_scene_move_item_state_item_source(item: *const c_void) -> *mut c_void;
     fn obs_scene_move_item_state_add_active_child(parent: *mut c_void, child: *mut c_void);
@@ -69,7 +68,7 @@ impl MoveItemState for Live {
 
     fn active_refs(&mut self, item: Item) -> c_long {
         // SAFETY: see the impl.
-        unsafe { obs_scene_move_item_state_active_refs(item.0) }
+        unsafe { super::item_state::active_refs(item.0) }
     }
 
     fn scene_source(&mut self, scene: Scene) -> Source {

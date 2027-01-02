@@ -80,7 +80,7 @@ class AdmissionAllocationTest(unittest.TestCase):
         self.assertIn("inputs.swift", swift)
         self.assertIn("always()", swift)
         pull = (ROOT / ".github/workflows/ci.yml").read_text()
-        self.assertIn("skip-checks: ${{ needs.build-project.outputs.skip_checks == 'true' }}", pull)
+        self.assertIn("skip-checks: ${{ needs.format-admission.outputs.skip_checks == 'true' }}", pull)
         self.assertIn("skip_validate-data", pull)
 
 

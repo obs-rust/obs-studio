@@ -224,6 +224,9 @@ static void fill_item(struct obs_scene_item *item, long initial, unsigned char f
 	item->private_settings = fields & 16 ? standin(5) : NULL;
 	item->audio_actions.array = fields & 32 ? standin(6) : NULL;
 	item->toggle_visibility = (obs_hotkey_pair_id)(0x1234u + fields);
+	/* An item libobs made has a state or none; none here, so the release
+	 * frees nothing of the Rust's (#7704). */
+	item->state = NULL;
 }
 
 /* Field by field: an entry has padding after `op`, which a compound literal

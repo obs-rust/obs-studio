@@ -66,6 +66,7 @@ def eval_build_job(job: str, scope_obj: ci_scope.Scope, *, event: str = "push") 
     deferred = event in ("pull_request", "merge_group") and not scope_obj.full
     values = {
         "full": str(scope_obj.full).lower(),
+        "platform": str(event in ("schedule", "workflow_dispatch")).lower(),
         "deferred": str(deferred).lower(),
         "core": str(scope_obj.core).lower(),
         "macos": str(scope_obj.macos).lower(),
@@ -269,8 +270,8 @@ class MasterPushBuildScopeTest(unittest.TestCase):
                 self.assertFalse(eval_build_job("linux-qt-frontend", selected))
                 self.assertTrue(eval_build_job("rust-linux-tier2-build", selected))
                 self.assertTrue(eval_build_job("rust-cross-lint", selected))
-                self.assertTrue(eval_build_job("rust-tests-macos-build", selected))
-                self.assertTrue(eval_build_job("rust-tests-windows", selected))
+                self.assertFalse(eval_build_job("rust-tests-macos-build", selected))
+                self.assertFalse(eval_build_job("rust-tests-windows", selected))
                 self.assertTrue(eval_build_job("rust-tests-linux", selected))
 
     def test_frontend_edit_keeps_tier2_and_cross_lint_on_master_push(self):
@@ -303,8 +304,8 @@ class MasterPushBuildScopeTest(unittest.TestCase):
                 self.assertTrue(eval_build_job("linux-qt-frontend", selected))
                 self.assertTrue(eval_build_job("rust-linux-tier2-build", selected))
                 self.assertTrue(eval_build_job("rust-cross-lint", selected))
-                self.assertTrue(eval_build_job("rust-tests-macos-build", selected))
-                self.assertTrue(eval_build_job("rust-tests-windows", selected))
+                self.assertFalse(eval_build_job("rust-tests-macos-build", selected))
+                self.assertFalse(eval_build_job("rust-tests-windows", selected))
 
 
 class PushScopeHelperTest(unittest.TestCase):

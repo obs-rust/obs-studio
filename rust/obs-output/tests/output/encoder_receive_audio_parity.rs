@@ -3,8 +3,7 @@
 //! the same real-layout encoder (planes, rate, frame size, flags, start
 //! times, pts, real input deques with audio already buffered or none,
 //! output buffers, a paired encoder behind a weak reference) and packet.
-//! The oracle records both profiler scopes, every atomic load and store
-//! (which flag), the paired reference taken and released, the pause check
+//! The oracle records both profiler scopes, the paired reference taken and released, the pause check
 //! (which record, whether it got the call's copy, the copy's frames and
 //! time, the rate and sample size; it can drop the packet or cut its front)
 //! and what `do_encode()` gets (the encode frame field by field with each
@@ -13,11 +12,9 @@
 //! held, each input deque's size, capacity and bytes, and the packet. The
 //! deques, `bfree()` and the audio start decisions are the C originals.
 //!
-//! Intentional difference (#7094): the Rust loads the paired encoder's
-//! `start_ts_set` again after reading its `start_ts`. Every script is
-//! compared with the oracle's fixed copy (the original with only that
-//! load added); the verbatim original on every script but the
-//! [`intentional`] ones, where the two C bodies must differ.
+//! Intentional difference (#7094), not visible here: a paired encoder that shuts
+//! down while its `start_ts` is read has no start time. The tests of the owner
+//! (`encoder_timing.rs` of `obs-core`) cover it.
 use core::ffi::c_void;
 use obs_output::ffi::encoder_receive_audio::{AudioData, EncoderFrame, receive_audio};
 use proptest::prelude::*;
@@ -50,22 +47,15 @@ struct Script {
 const LOG_MAX: usize = 96;
 const OP_PROFILE_START: i64 = 1;
 const OP_PROFILE_END: i64 = 2;
-const OP_LOAD: i64 = 3;
-const OP_STORE: i64 = 4;
-const OP_GET: i64 = 5;
-const OP_RELEASE: i64 = 6;
-const OP_PAUSE: i64 = 7;
-const OP_ENCODE: i64 = 8;
-const OP_RESULT: i64 = 9;
-const OP_DEQUE: i64 = 10;
+const OP_GET: i64 = 3;
+const OP_RELEASE: i64 = 4;
+const OP_PAUSE: i64 = 5;
+const OP_ENCODE: i64 = 6;
+const OP_RESULT: i64 = 7;
+const OP_DEQUE: i64 = 8;
 
 unsafe extern "C" {
     fn oracle_encoder_receive_audio_probe(actual: ReceiveAudioFn, script: *const Script) -> u32;
-    fn oracle_encoder_receive_audio_fixed_probe(
-        actual: ReceiveAudioFn,
-        script: *const Script,
-    ) -> u32;
-    fn oracle_encoder_receive_audio_fixed_differs(script: *const Script) -> u32;
     fn oracle_encoder_receive_audio_mutants() -> u32;
     fn oracle_encoder_receive_audio_mutant_probe(index: u32, script: *const Script) -> u32;
     fn oracle_encoder_receive_audio_script_size() -> usize;
@@ -87,27 +77,9 @@ fn probe(script: &Script) -> u32 {
     unsafe { oracle_encoder_receive_audio_probe(export(), script) }
 }
 
-/// The scripts where the second load happens (#7094): the packet is not
-/// dropped by the pause, the paired encoder is alive with `start_ts_set`,
-/// and the audio has not started.
-fn intentional(s: &Script) -> bool {
-    s.pause != 1 && s.paired == 2 && s.paired_start_ts_set != 0 && s.start_ts == 0
-}
-
-/// One script: the Rust matches the fixed copy; outside [`intentional`]
-/// the verbatim original too; the two C bodies differ exactly there.
+/// One script: the Rust matches the original.
 fn check(script: &Script) -> Result<(), String> {
-    // SAFETY: as for `probe`.
-    let fixed = unsafe { oracle_encoder_receive_audio_fixed_probe(export(), script) };
-    if fixed != 0 {
-        return Err(format!("fixed copy: {fixed} {script:?}"));
-    }
-    // SAFETY: the oracle runs both C bodies itself.
-    let differs = unsafe { oracle_encoder_receive_audio_fixed_differs(script) };
-    if (differs & 1 != 0) != intentional(script) || differs & 2 != 0 {
-        return Err(format!("intentional scripts: {differs} {script:?}"));
-    }
-    if !intentional(script) && probe(script) != 0 {
+    if probe(script) != 0 {
         return Err(format!("original: {script:?}"));
     }
     Ok(())
@@ -195,15 +167,12 @@ fn layouts_match() {
 #[test]
 fn export_matches_the_original_on_every_grid_case() {
     let mut cases = 0usize;
-    let mut excluded = 0usize;
     for script in grid() {
         if let Err(e) = check(&script) {
             panic!("{e}");
         }
-        excluded += usize::from(intentional(&script));
         cases += 1;
     }
-    assert!(excluded > 0 && excluded < cases, "{excluded}");
     assert_eq!(cases, grid_len());
 }
 
@@ -230,20 +199,13 @@ fn replay_from_the_buffer_is_what_the_probe_sees() {
         ..Script::default()
     };
     let rust = log(Some(export()), &script);
-    // The original, with the second load of the flag after the read
-    // (#7094).
-    let mut original = log(None, &script);
-    original.insert(6, original[5]);
-    assert_eq!(rust, original);
+    assert_eq!(rust, log(None, &script));
     let deques = 8;
     let mut expected = vec![
         OP_PROFILE_START,
-        OP_LOAD,
         OP_PAUSE,
         OP_PROFILE_START,
         OP_GET,
-        OP_LOAD,
-        OP_LOAD,
         OP_RELEASE,
         OP_PROFILE_END,
         // 3 buffered frames from 97 ms and the packet's 8: two sends.
@@ -256,21 +218,19 @@ fn replay_from_the_buffer_is_what_the_probe_sees() {
     expected.push(OP_RESULT);
     assert_eq!(ops(&rust), expected);
     // The pause check gets the copy, at 1000 Hz with 4-byte samples.
-    assert_eq!(rust[2][1], 0b111);
-    assert_eq!(rust[2][4], 1_000 * 16 + 4);
-    // The paired encoder's start_ts_set, twice; the release of the one
-    // held.
-    assert_eq!((rust[5][1], rust[6][1]), (12, 12));
-    assert_eq!(rust[7][1], 1);
+    assert_eq!(rust[1][1], 0b111);
+    assert_eq!(rust[1][4], 1_000 * 16 + 4);
+    // The release of the one held.
+    assert_eq!(rust[4][1], 1);
     // The encodes get no timestamp, the start time is the video's, the pts
     // steps by 4.
-    assert_eq!(rust[9][1], 0);
-    assert_eq!(rust[9][3], i64::try_from(97 * MS).expect("ts"));
-    assert_eq!((rust[9][4], rust[10][4]), (0, 4));
+    assert_eq!(rust[6][1], 0);
+    assert_eq!(rust[6][3], i64::try_from(97 * MS).expect("ts"));
+    assert_eq!((rust[6][4], rust[7][4]), (0, 4));
     // Three frames left in the deque, the pts at 8, nothing held.
-    assert_eq!(rust[12][4], 8);
-    assert_eq!(rust[12][3] >> 8, 0);
-    assert_eq!(rust[13][2], 3 * 4);
+    assert_eq!(rust[9][4], 8);
+    assert_eq!(rust[9][3] >> 8, 0);
+    assert_eq!(rust[10][2], 3 * 4);
 }
 
 #[test]
@@ -288,22 +248,13 @@ fn first_packet_resets_before_the_pause_drop() {
     let rust = log(Some(export()), &script);
     assert_eq!(rust, log(None, &script));
     assert_eq!(
-        ops(&rust)[..6],
-        [
-            OP_PROFILE_START,
-            OP_LOAD,
-            OP_STORE,
-            OP_PAUSE,
-            OP_PROFILE_END,
-            OP_RESULT
-        ]
+        ops(&rust)[..4],
+        [OP_PROFILE_START, OP_PAUSE, OP_PROFILE_END, OP_RESULT]
     );
-    // first_raw_ts stored before the flag, the deque still full; the deques
-    // freed after.
-    assert_eq!(rust[2][1], 1);
-    assert_eq!(rust[2][3], i64::try_from(PACKET_MS * MS).expect("ts"));
-    assert_eq!(rust[2][4], 5 * 4);
-    assert_eq!(&rust[6][2..4], &[0, 0]);
+    // first_raw_ts and its flag stored, the deques freed.
+    assert_eq!(rust[3][2], i64::try_from(PACKET_MS * MS).expect("ts"));
+    assert_eq!(rust[3][3] & 1, 1);
+    assert_eq!(&rust[4][2..4], &[0, 0]);
 }
 
 #[test]

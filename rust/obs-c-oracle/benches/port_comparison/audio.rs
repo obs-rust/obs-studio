@@ -110,7 +110,9 @@ fn mix_sources(criterion: &mut Criterion, name: &str, mixers: u32, sources: usiz
         start: START,
         end: START + TICK_NS,
     };
-    let mut source_planes: Vec<Planes> = (0..sources).map(|s| planes(0.25 / (s + 1) as f32)).collect();
+    let mut source_planes: Vec<Planes> = (0..sources)
+        .map(|s| planes(0.25 / (s + 1) as f32))
+        .collect();
     let mut source_ptrs: Vec<_> = source_planes.iter_mut().map(pointers).collect();
     // The same source buffers through the C side's own pointer copies.
     let mut c_rows = source_ptrs.clone();
@@ -123,7 +125,15 @@ fn mix_sources(criterion: &mut Criterion, name: &str, mixers: u32, sources: usiz
         for rows in &mut source_ptrs {
             // SAFETY: 6 mixes and 6 rows of 8 channels of 1024 floats, no overlap.
             unsafe {
-                obs_audio_mix_add_mixers(rust_mixes.as_mut_ptr(), rows.as_mut_ptr(), START, &ts, 2, RATE, mixers);
+                obs_audio_mix_add_mixers(
+                    rust_mixes.as_mut_ptr(),
+                    rows.as_mut_ptr(),
+                    START,
+                    &ts,
+                    2,
+                    RATE,
+                    mixers,
+                );
             }
         }
     };
@@ -257,7 +267,12 @@ pub fn benchmarks(criterion: &mut Criterion) {
     mix(criterion, "audio_mix/mix_from_frame_300", START + 6_250_000);
     for sources in [4, 16, 32] {
         for (mixes, mixers) in [("6_mixes", 0b11_1111), ("1_mix", 0b1)] {
-            mix_sources(criterion, &format!("audio_mix/add_sources/{sources}/{mixes}"), mixers, sources);
+            mix_sources(
+                criterion,
+                &format!("audio_mix/add_sources/{sources}/{mixes}"),
+                mixers,
+                sources,
+            );
         }
     }
     pair(

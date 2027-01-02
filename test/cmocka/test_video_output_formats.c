@@ -222,7 +222,8 @@ struct format_case {
  * other renderers' rounding. The test never calls obs_set_video_levels(), so
  * the Rec. 2100 (PQ and HLG) rows draw the box at the default SDR white
  * level of 300 nits. Before #2209 that level read 0 until something set it,
- * and those rows were black. */
+ * and those rows were black. The box is one flat color, so P416 has the values
+ * of P216; its colors in Rec. 2100 were too strong until #8319. */
 static const struct format_case cases[] = {
 	{VIDEO_FORMAT_I420, VIDEO_CS_601, VIDEO_RANGE_PARTIAL, {{110, 0, 0, 0}, {137, 0, 0, 0}, {179, 0, 0, 0}}},
 	{VIDEO_FORMAT_I420, VIDEO_CS_601, VIDEO_RANGE_FULL, {{109, 0, 0, 0}, {139, 0, 0, 0}, {186, 0, 0, 0}}},
@@ -277,13 +278,13 @@ static const struct format_case cases[] = {
 	{VIDEO_FORMAT_P416,
 	 VIDEO_CS_2100_PQ,
 	 VIDEO_RANGE_PARTIAL,
-	 {{27604, 0, 0, 0}, {34291, 36959, 0, 0}, {0, 0, 0, 0}}},
-	{VIDEO_FORMAT_P416, VIDEO_CS_2100_PQ, VIDEO_RANGE_FULL, {{27479, 0, 0, 0}, {34509, 37558, 0, 0}, {0, 0, 0, 0}}},
+	 {{27604, 0, 0, 0}, {34041, 36440, 0, 0}, {0, 0, 0, 0}}},
+	{VIDEO_FORMAT_P416, VIDEO_CS_2100_PQ, VIDEO_RANGE_FULL, {{27479, 0, 0, 0}, {34223, 36964, 0, 0}, {0, 0, 0, 0}}},
 	{VIDEO_FORMAT_P416,
 	 VIDEO_CS_2100_HLG,
 	 VIDEO_RANGE_PARTIAL,
-	 {{29319, 0, 0, 0}, {35322, 39766, 0, 0}, {0, 0, 0, 0}}},
-	{VIDEO_FORMAT_P416, VIDEO_CS_2100_HLG, VIDEO_RANGE_FULL, {{29484, 0, 0, 0}, {35687, 40766, 0, 0}, {0, 0, 0, 0}}},
+	 {{29319, 0, 0, 0}, {35828, 41189, 0, 0}, {0, 0, 0, 0}}},
+	{VIDEO_FORMAT_P416, VIDEO_CS_2100_HLG, VIDEO_RANGE_FULL, {{29484, 0, 0, 0}, {36265, 42392, 0, 0}, {0, 0, 0, 0}}},
 	{VIDEO_FORMAT_BGRA, VIDEO_CS_709, VIDEO_RANGE_PARTIAL, {{128, 64, 191, 255}, {0, 0, 0, 0}, {0, 0, 0, 0}}},
 	{VIDEO_FORMAT_RGBA, VIDEO_CS_709, VIDEO_RANGE_PARTIAL, {{128, 64, 191, 255}, {0, 0, 0, 0}, {0, 0, 0, 0}}},
 };

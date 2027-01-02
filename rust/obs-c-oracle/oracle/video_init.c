@@ -185,6 +185,7 @@ void oracle_vi_arm(const struct vi_case *c)
 	struct vi_fixture *f = vi_current;
 	if (f) {
 		pthread_mutex_destroy(&f->core.video.mixes_mutex);
+		pthread_mutex_destroy(&f->core.video.task_mutex);
 		free(f);
 	}
 	f = calloc(1, sizeof(*f));
@@ -192,6 +193,7 @@ void oracle_vi_arm(const struct vi_case *c)
 	vi_current = f;
 	obs = &f->core;
 	pthread_mutex_init(&f->core.video.mixes_mutex, NULL);
+	pthread_mutex_init(&f->core.video.task_mutex, NULL);
 
 	/* No mix, so the walk is the lock, the read and the unlock. */
 	f->core.video.mixes.array = NULL;

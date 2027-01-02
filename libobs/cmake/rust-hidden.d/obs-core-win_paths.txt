@@ -1,0 +1,3 @@
+# obs-windows-paths.c: host hooks used only inside libobs.
+find_libobs_data_file
+get_module_extension

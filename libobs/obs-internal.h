@@ -57,7 +57,7 @@
 #define NUM_CHANNELS 3
 #define MICROSECOND_DEN 1000000
 #define NUM_ENCODE_TEXTURES 10
-/* 0, not upstream's 1 (#6573): output_frame() posts gpu_encode_semaphore
+/* 0, not upstream's 1 (#6573): output_frame() posts gpu_encode_signal
  * only after gs_flush(), so no wakeup has to be dropped. */
 #define NUM_ENCODE_TEXTURE_FRAMES_TO_WAIT 0
 
@@ -641,24 +641,19 @@ struct obs_core_video_mix {
 	bool raw_was_active;
 	bool was_active;
 	pthread_mutex_t gpu_encoder_mutex;
-	/* Protects teardown state; creation lock order is lifecycle -> graphics -> gpu_encoder_mutex. */
-	pthread_mutex_t gpu_encoder_lifecycle_mutex;
-	pthread_cond_t gpu_encoder_teardown_cond;
-	bool gpu_encoder_tearing_down;
-	/* Stops that are not the last and still wait for the pool to go
-	 * inactive; the last stop frees the pool only once none is left
-	 * (#7093). Under gpu_encoder_lifecycle_mutex. */
-	long gpu_encoder_stop_waiters;
-	struct deque gpu_encoder_queue;
-	struct deque gpu_encoder_avail_queue;
+	/* Rust (#7707): the teardown lock, its condition, the tearing-down flag
+	 * and the stops that still wait for the pool to go inactive (#7093).
+	 * Creation lock order is gate -> graphics -> gpu_encoder_mutex. */
+	struct gpu_encode_gate *gpu_encode_gate;
+	/* Rust (#7707); under gpu_encoder_mutex */
+	struct gpu_encode_queue *gpu_encode_frames;
 	DARRAY(obs_encoder_t *) gpu_encoders;
-	os_sem_t *gpu_encode_semaphore;
+	/* Rust (#7707): the thread's wake-up posts, stop flag and idle state */
+	struct gpu_encode_signal *gpu_encode_signal;
 	/* frames queued this tick, posted after gs_flush() (#6573) */
 	long gpu_encode_pending_posts;
-	os_event_t *gpu_encode_inactive;
-	pthread_t gpu_encode_thread;
-	bool gpu_encode_thread_initialized;
-	volatile bool gpu_encode_stop;
+	/* Rust (#7707): the started thread, NULL for none */
+	struct gpu_encode_thread_handle *gpu_encode_thread_handle;
 
 	video_t *video;
 	struct obs_video_info ovi;
@@ -716,6 +711,155 @@ struct obs_video_output_plan obs_video_output_plan(enum video_format format, enu
 						   uint32_t width, uint32_t height);
 extern void obs_free_video_mix(struct obs_core_video_mix *video);
 
+/* The worker threads of a mix's GPU encode thread (#6573, #7707). run()
+ * calls job(param, 0) on the calling thread and job(param, i) on worker
+ * i - 1, and returns when every job has returned; ensure() must have given
+ * it count - 1 workers. */
+struct gpu_encode_pool;
+typedef void (*gpu_encode_pool_job_t)(void *param, size_t index);
+extern struct gpu_encode_pool *obs_gpu_encode_pool_create(void);
+extern bool obs_gpu_encode_pool_ensure(struct gpu_encode_pool *pool, size_t workers);
+extern void obs_gpu_encode_pool_run(struct gpu_encode_pool *pool, size_t count, gpu_encode_pool_job_t job, void *param);
+extern void obs_gpu_encode_pool_destroy(struct gpu_encode_pool *pool);
+
+/* The keyed-mutex hand-off of the GPU encode thread's parallel jobs (#6573,
+ * #7707). begin() starts a frame of `jobs` jobs, none done;
+ * wait_predecessor() returns once job i - 1 is done (job 0 at once); done()
+ * marks job i done. create() returns NULL when it has no mutex. */
+struct gpu_encode_sync;
+extern struct gpu_encode_sync *obs_gpu_encode_sync_create(void);
+extern void obs_gpu_encode_sync_begin(struct gpu_encode_sync *sync, size_t jobs);
+extern void obs_gpu_encode_sync_wait_predecessor(struct gpu_encode_sync *sync, size_t job_index);
+extern void obs_gpu_encode_sync_done(struct gpu_encode_sync *sync, size_t job_index);
+extern void obs_gpu_encode_sync_destroy(struct gpu_encode_sync *sync);
+
+/* The texture frames of a mix's GPU encode (#7707): queued for the GPU
+ * encode thread, or available for the next render. Called under the mix's
+ * gpu_encoder_mutex. drain() pops the queued frames, then the available
+ * ones; repeat_last() adds a repeat to the newest queued frame and is false
+ * when none is queued. NULL (the encode was freed) has no frame. */
+struct gpu_encode_queue;
+extern struct gpu_encode_queue *obs_gpu_encode_queue_create(void);
+extern void obs_gpu_encode_queue_destroy(struct gpu_encode_queue *queue);
+extern bool obs_gpu_encode_queue_drain(struct gpu_encode_queue *queue, struct obs_tex_frame *frame);
+extern void obs_gpu_encode_queue_add(struct gpu_encode_queue *queue, const struct obs_tex_frame *frame);
+extern size_t obs_gpu_encode_queue_available(const struct gpu_encode_queue *queue);
+extern size_t obs_gpu_encode_queue_queued(const struct gpu_encode_queue *queue);
+extern bool obs_gpu_encode_queue_repeat_last(struct gpu_encode_queue *queue);
+extern void obs_gpu_encode_queue_take(struct gpu_encode_queue *queue, struct obs_tex_frame *frame);
+extern void obs_gpu_encode_queue_push(struct gpu_encode_queue *queue, const struct obs_tex_frame *frame);
+extern void obs_gpu_encode_queue_pop(struct gpu_encode_queue *queue, struct obs_tex_frame *frame);
+extern void obs_gpu_encode_queue_requeue(struct gpu_encode_queue *queue, const struct obs_tex_frame *frame);
+
+/* The signals of a mix's GPU encode thread (#7707). The render posts once
+ * per queued frame; wait() returns for each post, false once stop() was
+ * called (stop() posts too). busy() and idle() clear and set the idle state
+ * (set at creation); wait_idle() returns once it is set. create() is NULL
+ * when it fails; NULL does nothing and its wait() is false at once. */
+struct gpu_encode_signal;
+extern struct gpu_encode_signal *obs_gpu_encode_signal_create(void);
+extern void obs_gpu_encode_signal_destroy(struct gpu_encode_signal *signal);
+extern void obs_gpu_encode_signal_post(struct gpu_encode_signal *signal);
+extern bool obs_gpu_encode_signal_wait(struct gpu_encode_signal *signal);
+extern void obs_gpu_encode_signal_stop(struct gpu_encode_signal *signal);
+extern void obs_gpu_encode_signal_busy(struct gpu_encode_signal *signal);
+extern void obs_gpu_encode_signal_idle(struct gpu_encode_signal *signal);
+extern void obs_gpu_encode_signal_wait_idle(struct gpu_encode_signal *signal);
+
+/* The teardown gate of a mix's GPU encoders (#7707): a lock that
+ * start_gpu_encode() and stop_gpu_encode() hold across their steps, the
+ * condition a start waits on while a stop tears the pool down (and the last
+ * stop waits on until no other stop waits), the tearing-down flag and the
+ * count of stops that still wait for the pool to go inactive. wait() and
+ * wake() are called with the lock held and are true on success; wait() lets
+ * the lock go while it waits and takes it back. The flag and the count are
+ * read and set with the lock held. create() is NULL when it fails; NULL
+ * does nothing, is not tearing down, has no waiter and its wait() is false. */
+struct gpu_encode_gate;
+extern struct gpu_encode_gate *obs_gpu_encode_gate_create(void);
+extern void obs_gpu_encode_gate_destroy(struct gpu_encode_gate *gate);
+extern void obs_gpu_encode_gate_lock(struct gpu_encode_gate *gate);
+extern void obs_gpu_encode_gate_unlock(struct gpu_encode_gate *gate);
+extern bool obs_gpu_encode_gate_wait(struct gpu_encode_gate *gate);
+extern bool obs_gpu_encode_gate_wake(struct gpu_encode_gate *gate);
+extern bool obs_gpu_encode_gate_tearing_down(struct gpu_encode_gate *gate);
+extern void obs_gpu_encode_gate_set_tearing_down(struct gpu_encode_gate *gate, bool tearing_down);
+extern void obs_gpu_encode_gate_add_waiter(struct gpu_encode_gate *gate);
+extern bool obs_gpu_encode_gate_remove_waiter(struct gpu_encode_gate *gate);
+extern bool obs_gpu_encode_gate_has_waiters(struct gpu_encode_gate *gate);
+
+/* The thread of a mix's GPU encode loop (#7707). start() runs fn(param) on
+ * a new thread (its return value is dropped) and is NULL when no thread
+ * could be started; join() returns once fn has returned and frees the
+ * handle. NULL joins nothing. */
+struct gpu_encode_thread_handle;
+typedef void *(*gpu_encode_thread_fn)(void *param);
+extern struct gpu_encode_thread_handle *obs_gpu_encode_thread_start(gpu_encode_thread_fn fn, void *param);
+extern void obs_gpu_encode_thread_join(struct gpu_encode_thread_handle *thread);
+
+/* The outputs the GPU encode thread's parallel jobs deliver to (#7707). The
+ * thread lists every output of every job's encoder, one ref each, then
+ * obs_gpu_encode_mark_shared() sets `shares` on each ref whose output another
+ * job also delivers to, and `shares_non_interleaved` too when that output has
+ * no audio (OBS_OUTPUT_AUDIO unset). */
+struct gpu_encode_output_ref {
+	struct obs_output *output;
+	size_t job_index;
+	bool non_interleaved;
+	bool shares;
+	bool shares_non_interleaved;
+};
+extern void obs_gpu_encode_mark_shared(struct gpu_encode_output_ref *refs, size_t num_refs);
+/* obs-gpu-encode-outputs.c.h: adds a ref for each output of a job's encoder to an array
+ * of them, under the encoder's outputs_mutex (#7706). */
+extern void obs_gpu_encode_add_outputs(obs_encoder_t *encoder, size_t job_index, struct darray *output_refs);
+
+/* The keys and outcome of one of the GPU encode thread's jobs (#7707). */
+struct gpu_encode_job_state {
+	uint64_t lock_key;
+	uint64_t expected_next_key;
+	uint64_t actual_next_key;
+	bool received;
+	bool success;
+	bool send_off_done;
+	bool shares_output;
+	bool shares_non_interleaved_output;
+	bool has_successor;
+};
+
+/* One frame of the GPU encode thread (#7707): obs_gpu_encode_dispatch()
+ * chains the keyed-mutex keys of the frame's `num_jobs` jobs from
+ * `lock_key`, runs the jobs (one alone, several on `pool`, or in order when
+ * the pool has no workers or the frame cannot be synchronised), sends off
+ * what the pooled jobs left, and returns the key the frame hands on.
+ * `num_encoders` counts every encoder of the mix, also those that skip the
+ * frame. `shared_handle` is set when the frame's texture has a shared
+ * handle, which the pooled jobs then hand on through `sync` (NULL: none).
+ * run_job() gets the sync to use (NULL: none) and whether the pool runs it. */
+struct gpu_encode_dispatch {
+	void *param;
+	size_t num_jobs;
+	size_t num_encoders;
+	uint64_t lock_key;
+	bool shared_handle;
+	struct gpu_encode_pool *pool;
+	struct gpu_encode_sync *sync;
+	struct gpu_encode_job_state *(*job)(void *param, size_t index);
+	void (*mark_shared)(void *param);
+	void (*run_job)(void *param, size_t index, struct gpu_encode_sync *sync, bool pooled);
+	void (*send_off)(void *param, size_t index);
+};
+extern uint64_t obs_gpu_encode_dispatch(const struct gpu_encode_dispatch *dispatch);
+
+/* One job of that frame (#7706): obs_gpu_encode_run_job() encodes tf with the encoder,
+ * hands on the keyed mutex through sync (NULL: none) and sends off the packet, unless
+ * the thread has to do that after the join. */
+struct obs_tex_frame;
+extern void obs_gpu_encode_run_job(obs_encoder_t *encoder, const struct obs_tex_frame *tf, struct encoder_packet *pkt,
+				   struct gpu_encode_job_state *state, struct gpu_encode_sync *sync, size_t job_index);
+extern void obs_gpu_encode_send_off(obs_encoder_t *encoder, struct encoder_packet *pkt,
+				    const struct gpu_encode_job_state *state);
+
 /* Only installed while drawing a canvas view, on the graphics thread. */
 struct obs_backdrop_pass {
 	struct obs_core_video_mix *mix;
@@ -764,6 +908,8 @@ struct obs_core_video {
 
 	pthread_mutex_t task_mutex;
 	struct deque tasks;
+	/* under task_mutex: nothing runs the tasks any more (#7995) */
+	bool tasks_closed;
 
 	pthread_mutex_t encoder_group_mutex;
 	DARRAY(obs_weak_encoder_t *) ready_encoder_groups;
@@ -820,6 +966,18 @@ bool obs_init_audio(struct audio_output_info *ai);
 void stop_audio(void);
 void obs_free_audio(void);
 void set_audio_thread(void *unused);
+/* obs-audio-init.c: obs_source_output_audio() reads the core's audio output
+ * with no lock. It enters before it reads and leaves when it is done; an
+ * enter fails while there is no open output. stop_audio() and
+ * obs_free_audio() close the gate and wait for the packets inside before
+ * they close the output, and a successful obs_init_audio() opens it (#7877).
+ * The audio thread never blocks on it. */
+bool obs_audio_source_output_enter(void);
+void obs_audio_source_output_leave(void);
+/* Counts the outputs obs_init_audio() has opened. It changes only while the
+ * gate is closed, so a packet inside reads one value: a source whose
+ * resampler was made for another one makes it again (#8195). */
+long obs_audio_output_generation(void);
 /* obs.c: obs_reset_audio2() calls it before obs_free_audio(). A source
  * destroy queued on the destruction thread reads the monitoring mix and
  * destroys the source's audio monitor; it finishes before the audio it uses
@@ -833,6 +991,7 @@ struct obs_core_data {
 	struct obs_source *sources;        /* Lookup by UUID (hh_uuid) */
 	struct obs_source *public_sources; /* Lookup by name (hh) */
 
+	/* The same for the canvases. */
 	struct obs_canvas *canvases;       /* Lookup by UUID (hh_uuid) */
 	struct obs_canvas *named_canvases; /* Lookup by name (hh) */
 
@@ -867,10 +1026,12 @@ struct obs_core_data {
 	DARRAY(char *) protocols;
 	DARRAY(obs_source_t *) sources_to_tick;
 
-	/* The registries of obs-core (#7702), one per type, and the public
-	 * sources. */
+	/* The registries of obs-core (#7702), one per type, the public sources
+	 * and the named canvases. */
 	void *sources_registry;
 	void *public_sources_registry;
+	void *canvases_registry;
+	void *named_canvases_registry;
 	void *outputs_registry;
 	void *encoders_registry;
 	void *services_registry;
@@ -1053,6 +1214,7 @@ extern void *obs_graphics_thread(void *param);
 /* Runs the queued graphics tasks on the caller's thread, which counts as the
  * graphics thread meanwhile. Only when there is no graphics thread. */
 extern void obs_run_remaining_graphics_tasks(void);
+extern void obs_close_graphics_tasks(void);
 extern bool obs_graphics_thread_loop(struct obs_graphics_context *context);
 
 extern gs_effect_t *obs_load_effect(gs_effect_t **effect, const char *file);
@@ -1181,6 +1343,8 @@ struct obs_context_links {
 /* The registry of the public sources that are in no canvas, next to the
  * values of enum obs_obj_type. */
 #define OBS_CONTEXT_REGISTRY_PUBLIC_SOURCES 100
+/* The registry of the canvases that are not private, by name. */
+#define OBS_CONTEXT_REGISTRY_NAMED_CANVASES 101
 /* The registry that took the place of the table whose head is at this address,
  * or 0. */
 extern int obs_context_registry_of_table(const void *table);
@@ -1197,6 +1361,8 @@ extern struct obs_context_data *obs_context_registry_next(struct obs_context_dat
 /* The walk over all sources or the public ones, oldest first: start with
  * *place = 0; NULL is the end. A source may go between two calls. */
 extern struct obs_context_data *obs_source_registry_walk(bool public_only, uint64_t *place);
+/* The same over all canvases or the named ones. */
+extern struct obs_context_data *obs_canvas_list_walk(bool named_only, uint64_t *place);
 
 extern void obs_context_data_insert(struct obs_context_data *context, pthread_mutex_t *mutex, void *first);
 extern void obs_context_data_insert_name(struct obs_context_data *context, pthread_mutex_t *mutex, void *first);
@@ -1231,6 +1397,17 @@ static inline const char *obs_context_data_name(struct obs_context_data *context
 	const char *name = context->name;
 	pthread_mutex_unlock(&context->rename_cache_mutex);
 	return name;
+}
+
+/* Before the UUID is replaced: a reader on another thread may still have it,
+ * so it stays valid until the context is freed, as an old name does. */
+static inline void obs_context_keep_uuid(struct obs_context_data *context)
+{
+	char *uuid = (char *)(uintptr_t)context->uuid;
+
+	pthread_mutex_lock(&context->rename_cache_mutex);
+	da_push_back(context->rename_cache, &uuid);
+	pthread_mutex_unlock(&context->rename_cache_mutex);
 }
 
 /* Private shared loader context; not part of the public module API. */
@@ -1443,6 +1620,14 @@ struct obs_canvas {
 
 	/* Hash table containing scenes (and groups) associated with this canvas */
 	struct obs_source *sources;
+	/* The same list in the hybrid, where `sources` stays NULL: a registry of
+	 * obs-core (#7702), under sources_mutex too. */
+	void *sources_registry;
+	/* C reference only: the canvas_order of the next source, for
+	 * obs_canvas_enum_scenes(). Guarded by sources_mutex. */
+	uint64_t next_canvas_order;
+	/* C reference only: creation order, for obs_enum_canvases(). */
+	long list_order;
 	pthread_mutex_t sources_mutex;
 
 	/* For now, canvas objects mainly act as a proxy for the existing view and video mix objects,
@@ -1648,6 +1833,9 @@ struct obs_source {
 	float *audio_mix_buf[MAX_AUDIO_CHANNELS];
 	struct resample_info sample_info;
 	audio_resampler_t *resampler;
+	/* the obs_audio_output_generation() the resampler and the audio storage
+	 * were made for, read and written by the input path only (#8195) */
+	long audio_output_generation;
 	pthread_mutex_t audio_actions_mutex;
 	pthread_mutex_t audio_buf_mutex;
 	pthread_mutex_t audio_mutex;
@@ -1735,13 +1923,10 @@ struct obs_source {
 	struct obs_source *filter_target;
 	DARRAY(struct obs_source *) filters;
 	pthread_mutex_t filter_mutex;
-	/* A size query calls the plugin without filter_mutex (#7921). Under it:
-	 * the queries in progress, a count that goes up when a filter leaves
-	 * the list, and the filters that left the list during a query, each
-	 * with the reference the list held. */
-	long filter_walks;
-	unsigned long filter_changes;
-	DARRAY(struct obs_source *) parked_filters;
+	/* The calls into the filters without filter_mutex (#7921), guarded by
+	 * it: NULL until the first one, then owned by Rust, or by
+	 * obs-source-filter-walk.c.h in the C reference. */
+	void *filter_walk_state;
 	/* filters.num, for the render, which reads it without filter_mutex.
 	 * Every change of the list stores it under the lock:
 	 * obs_source_filters_publish() and obs_source_has_filters() only
@@ -1805,6 +1990,11 @@ struct obs_source {
 	/* written and read under audio_buf_mutex once the source runs */
 	enum obs_monitoring_type monitoring_type;
 	volatile bool monitoring_enabled;
+	/* changes of monitoring_enabled that the monitor does not follow yet; the
+	 * thread that makes it 1 starts and stops the monitor (#7982), and only
+	 * that thread uses monitoring_running */
+	volatile long monitoring_changes;
+	bool monitoring_running;
 	/* obs_source_set_monitoring_type(MONITOR_ONLY) set the mute, and nothing
 	 * has set it since (#2447) */
 	volatile bool monitor_only_muted;
@@ -1821,6 +2011,13 @@ struct obs_source {
 	/* canvas this source belongs to (only used for scenes);
 	 * guarded by obs_source_canvas_link_mutex() */
 	obs_weak_canvas_t *canvas;
+	/* Hybrid only: the source is in the list of a canvas, which is then not
+	 * freed yet. The canvas's destroy clears it under
+	 * obs_source_canvas_link_mutex(). */
+	bool listed_in_canvas;
+	/* C reference only: the source's place in its canvas, which a rename
+	 * does not change. */
+	uint64_t canvas_order;
 };
 
 /* The lock on source->canvas: the source's rename mutex, which is taken last
@@ -1831,13 +2028,14 @@ static inline pthread_mutex_t *obs_source_canvas_link_mutex(const obs_source_t *
 	return (pthread_mutex_t *)(uintptr_t)&source->context.rename_cache_mutex;
 }
 
-/* Whether the source is in the canvas's name table. The caller holds
- * canvas->sources_mutex. In the hybrid a source that leaves a canvas's table
- * gets hh.tbl = NULL, so a table freed and allocated again cannot match. */
-static inline bool obs_canvas_lists_source(const obs_canvas_t *canvas, const obs_source_t *source)
-{
-	return canvas->sources && source->context.hh.tbl == canvas->sources->context.hh.tbl;
-}
+/* The registry of one canvas's sources (obs-core, #7702). `registry` is the
+ * address of canvas->sources_registry. The caller of all but the insert holds
+ * canvas->sources_mutex; the insert takes it. */
+extern void obs_canvas_registry_insert(void **registry, pthread_mutex_t *mutex, struct obs_context_data *context);
+extern void obs_canvas_registry_remove(void **registry, struct obs_context_data *context);
+extern bool obs_canvas_registry_contains(void **registry, struct obs_context_data *context);
+/* Takes the oldest source out; NULL when there is none. */
+extern struct obs_context_data *obs_canvas_registry_take(void **registry);
 
 /* Borrowed field addresses only; no locking, type validation or references.
  * The caller keeps the filter live and synchronizes exactly as for the C getters. */
@@ -1900,6 +2098,13 @@ extern size_t obs_source_filter_count_read(const obs_source_t *source);
 /* Caller rejects NULL before taking the writable rotation address. */
 extern long *obs_source_async_rotation_fields(obs_source_t *source);
 
+/* The filter list for the obs-source shims (obs-source-filter-list-fields.c.h):
+ * count and at only between lock and unlock. */
+extern void obs_source_filters_lock(obs_source_t *source);
+extern void obs_source_filters_unlock(obs_source_t *source);
+extern size_t obs_source_filters_count(const obs_source_t *source);
+extern obs_source_t *obs_source_filters_at(const obs_source_t *source, size_t index);
+
 /* Borrowed array under filter_mutex; callers reject NULL before locking. */
 extern obs_source_t *const *obs_source_filter_index_lock(obs_source_t *source, size_t *count);
 extern void obs_source_filter_index_unlock(obs_source_t *source);
@@ -1926,6 +2131,30 @@ static inline void obs_filter_link_store(struct obs_source **link, obs_source_t 
 	__atomic_store_n(link, source, __ATOMIC_RELEASE);
 #else
 	_InterlockedExchangePointer((void *volatile *)link, source);
+#endif
+}
+
+/* context.name, replaced on rename while readers may read it without
+ * rename_cache_mutex: obs_source_get_name() stays lock-free so a log handler
+ * can call it (#7748), and the name readers take no lock. Load and store the
+ * pointer atomically (#8027); the old name stays alive in the rename cache, so
+ * a reader that loads the pointer still has a valid string. */
+static inline char *obs_context_name_load(const struct obs_context_data *context)
+{
+#if defined(__GNUC__) || defined(__clang__)
+	return __atomic_load_n(&context->name, __ATOMIC_ACQUIRE);
+#else
+	/* MSVC: volatile alone gives no order on ARM64 */
+	return (char *)_InterlockedCompareExchangePointer((void *volatile *)&context->name, NULL, NULL);
+#endif
+}
+
+static inline void obs_context_name_store(struct obs_context_data *context, char *name)
+{
+#if defined(__GNUC__) || defined(__clang__)
+	__atomic_store_n(&context->name, name, __ATOMIC_RELEASE);
+#else
+	_InterlockedExchangePointer((void *volatile *)&context->name, name);
 #endif
 }
 
@@ -1956,7 +2185,7 @@ static inline size_t obs_source_filter_num(const struct obs_source *source)
 }
 
 /* A call into the filters of a source without its filter_mutex
- * (obs-source-filter-walk-fields.c.h). Every filter that is in the list at any
+ * (obs-source-filter-walk.c.h). Every filter that is in the list at any
  * time between begin and end stays alive until end: the list owns a reference
  * on it. The one exception is a filter that a plugin released once too often:
  * obs_source_destroy() takes it out of the list and no walk keeps it alive.
@@ -1978,9 +2207,17 @@ struct obs_source_filter_walk {
 };
 extern struct obs_source_filter_walk obs_source_filter_walk_begin(obs_source_t *source);
 extern bool obs_source_filter_walk_end(obs_source_t *source, struct obs_source_filter_walk walk);
+/* A filter left the list, or the list was replaced. With filter_mutex held. */
+extern void obs_source_filter_left(obs_source_t *source);
 /* Gives up the list's reference on a filter that has left the list, once no
  * walk can still use it. Without filter_mutex. */
 extern void obs_source_filter_release(obs_source_t *source, obs_source_t *filter);
+/* Frees the state of the walks, with the source. */
+extern void obs_source_filter_walks_free(obs_source_t *source);
+/* obs-source-filter-walk-fields.c.h: the slot of that state, and a release on
+ * the destruction thread, without the caller's locks. */
+extern void **obs_source_filter_walk_state(obs_source_t *source);
+extern void obs_source_filter_walk_release_later(obs_source_t *filter);
 
 /* A filter's target with a strong reference, read under its parent's
  * filter_mutex, which obs_source_filter_remove() and the reorders hold while
@@ -1990,14 +2227,14 @@ extern void obs_source_filter_release(obs_source_t *source, obs_source_t *filter
  * obs_source_release(). */
 static inline obs_source_t *obs_filter_get_target_ref(obs_source_t *filter)
 {
-	obs_source_t *parent = filter->filter_parent;
+	obs_source_t *parent = obs_filter_link_load(&filter->filter_parent);
 	obs_source_t *target;
 
 	if (!parent)
-		return obs_source_get_ref(filter->filter_target);
+		return obs_source_get_ref(obs_filter_link_load(&filter->filter_target));
 
 	pthread_mutex_lock(&parent->filter_mutex);
-	target = obs_source_get_ref(filter->filter_target);
+	target = obs_source_get_ref(obs_filter_link_load(&filter->filter_target));
 	pthread_mutex_unlock(&parent->filter_mutex);
 	return target;
 }
@@ -2161,7 +2398,12 @@ extern void obs_transition_save(obs_source_t *source, obs_data_t *data);
 extern void obs_transition_load(obs_source_t *source, obs_data_t *data);
 
 struct audio_monitor *audio_monitor_create(obs_source_t *source);
+/* With monitoring_mutex held. A backend may only note the monitor here and
+ * open it again in audio_monitor_reset_finish(). */
 void audio_monitor_reset(struct audio_monitor *monitor);
+/* Without monitoring_mutex, after a pass of audio_monitor_reset(): finishes
+ * the resets that pass noted (obs-rust/obs-studio#7981). */
+void audio_monitor_reset_finish(void);
 extern void audio_monitor_destroy(struct audio_monitor *monitor);
 
 extern obs_source_t *obs_source_create_canvas(obs_canvas_t *canvas, const char *id, const char *name,
@@ -2176,8 +2418,6 @@ extern obs_source_t *obs_source_create_set_last_ver(obs_canvas_t *canvas, const 
 extern void *obs_source_save_load_data(obs_source_t *source);
 extern void obs_source_save_load_callback(obs_source_t *source, bool save);
 extern void obs_source_save_load_signal(obs_source_t *source, bool save);
-extern size_t obs_source_save_load_filter_count(obs_source_t *source);
-extern obs_source_t *obs_source_save_load_filter(obs_source_t *source, size_t index);
 
 extern void obs_source_destroy(struct obs_source *source);
 extern void obs_source_addref(obs_source_t *source);
@@ -2503,12 +2743,33 @@ struct obs_source_audio_buffers_offsets {
 	size_t own_clock_timing_set;
 	size_t own_clock_compensation;
 	size_t own_clock_drift;
+	size_t pending;      /* audio_pending */
+	size_t pending_stop; /* pending_stop */
 };
 
 /* obs-source-audio-buffers-fields.c.h: used by the Rust owner only. */
 extern const struct obs_source_audio_buffers_offsets obs_source_audio_buffers_offsets;
 extern void obs_source_audio_buffers_lock(obs_source_t *source);
 extern void obs_source_audio_buffers_unlock(obs_source_t *source);
+
+/* obs-source-audio-actions-fields.c.h: a source's queue of audio actions, for
+ * its Rust owner only (obs-core, ffi/source_audio_actions.rs, #7708). */
+extern struct darray *obs_source_audio_actions_queue(obs_source_t *source);
+extern void obs_source_audio_actions_lock(obs_source_t *source);
+extern void obs_source_audio_actions_unlock(obs_source_t *source);
+
+/* Where a source's links of the audio source list are, for the Rust owner of
+ * the list (obs-core, ffi/source_audio_list.rs, #7708; mirrored there). */
+struct obs_source_audio_list_offsets {
+	size_t next;      /* next_audio_source */
+	size_t prev_next; /* prev_next_audio_source */
+};
+
+/* obs-source-audio-list-fields.c.h: used by the Rust owner only. */
+extern const struct obs_source_audio_list_offsets obs_source_audio_list_offsets;
+extern struct obs_source **obs_source_audio_list_head(void);
+extern void obs_source_audio_list_lock(void);
+extern void obs_source_audio_list_unlock(void);
 
 /* The fields of a source's async frame queue and cache, by address, for their
  * Rust owner (obs-source, ffi/async_frames.rs, #7690; mirrored there). All
@@ -3121,22 +3382,10 @@ struct obs_encoder_group {
 	bool reconfigure_again;
 };
 
-/* Borrowed private fields; the encoder-group layout remains owned by C. */
-struct obs_encoder_group_lifecycle_fields {
-	uint32_t *started;
-	bool *destroy_on_stop;
-};
-struct obs_encoder_group_lifecycle_fields obs_encoder_group_lifecycle_fields(obs_encoder_group_t *group);
 obs_encoder_group_t *obs_encoder_group_lifecycle_alloc(void);
 void obs_encoder_group_lifecycle_free(obs_encoder_group_t *group);
 bool obs_encoder_group_lifecycle_init(obs_encoder_group_t *group);
-void obs_encoder_group_lifecycle_lock(obs_encoder_group_t *group);
-void obs_encoder_group_lifecycle_unlock(obs_encoder_group_t *group);
 void obs_encoder_group_lifecycle_mutex_destroy(obs_encoder_group_t *group);
-size_t obs_encoder_group_lifecycle_count(obs_encoder_group_t *group);
-obs_encoder_t *obs_encoder_group_lifecycle_encoder(obs_encoder_group_t *group, size_t index);
-void obs_encoder_group_lifecycle_clear(obs_encoder_t *encoder);
-void obs_encoder_group_lifecycle_free_list(obs_encoder_group_t *group);
 
 struct obs_encoder {
 	struct obs_context_data context;
@@ -3255,6 +3504,148 @@ struct obs_encoder {
 	volatile long profiler_max_ns;
 };
 
+/* obs-encoder-callbacks-fields.c.h: an encoder's callback list, for its Rust
+ * owner only (obs-core, ffi/encoder_callbacks.rs, #7706). */
+extern struct darray *obs_encoder_callbacks_list(obs_encoder_t *encoder);
+extern void obs_encoder_callbacks_lock(obs_encoder_t *encoder);
+extern void obs_encoder_callbacks_unlock(obs_encoder_t *encoder);
+
+/* obs-encoder-group-fields.c.h: a group's members and an encoder's group, for
+ * their Rust owner only (obs-core, ffi/encoder_group.rs, #7706). */
+extern struct darray *obs_encoder_group_members(obs_encoder_group_t *group);
+extern obs_encoder_group_t **obs_encoder_group_link(obs_encoder_t *encoder);
+/* Where a group's state is. */
+struct obs_encoder_group_state {
+	bool *destroy_on_stop;
+	uint32_t *num_encoders_started;
+	uint64_t *start_timestamp;
+	uint32_t *frame_rate_divisors_lcm;
+	uint64_t *reconfigure_request;
+	int64_t *next_pts;
+	uint32_t *encoders_updated_next_pts;
+	uint32_t *encoders_reconfigured;
+	bool *reconfigure_again;
+};
+extern struct obs_encoder_group_state obs_encoder_group_state_of(obs_encoder_group_t *group);
+extern void obs_encoder_group_lock(obs_encoder_group_t *group);
+extern void obs_encoder_group_unlock(obs_encoder_group_t *group);
+
+/* obs-encoder-timing-fields.c.h: where an encoder's pairing and start times are,
+ * for their Rust owner only (obs-core, ffi/encoder_timing.rs, #7706). */
+struct obs_encoder_timing {
+	volatile bool *first_received;
+	uint64_t *first_raw_ts;
+	volatile bool *start_ts_set;
+	uint64_t *start_ts;
+	struct darray *paired_encoders;
+};
+extern struct obs_encoder_timing obs_encoder_timing_of(obs_encoder_t *encoder);
+
+/* obs-encoder-fps-override-fields.c.h: where the video output is that an encoder
+ * made for its frame rate divisor, and how one is made and freed, for its Rust
+ * owner only (obs-core, ffi/encoder_fps_override.rs, #7706). */
+extern video_t **obs_encoder_fps_override_of(obs_encoder_t *encoder);
+extern video_t *obs_encoder_fps_override_create(video_t *video, uint32_t divisor);
+extern void obs_encoder_fps_override_free(video_t *video);
+
+/* obs-gpu-encode-accept.c.h, in the hybrid obs-output (gpu_encode_accept.rs, #7706):
+ * whether an encoder takes the frame with this timestamp on the GPU encode thread, and
+ * the timebase of its packet. */
+struct obs_encoder_packet_timebase;
+extern bool obs_gpu_encode_accept(obs_encoder_t *encoder, uint64_t timestamp,
+				  struct obs_encoder_packet_timebase *packet_timebase);
+
+/* obs-encoder-loop-state-fields.c.h: where the fields are that an encoder's encode
+ * thread keeps from frame to frame, for their Rust owner only (obs-core,
+ * ffi/encoder_loop_state.rs, #7706). Every access to the two flags is atomic. */
+struct obs_encoder_loop_state {
+	volatile bool *gpu_encode_failed;
+	uint32_t *frame_rate_divisor_counter;
+	bool *reconfigure_requested;
+	uint64_t *last_reconfigure_request;
+	uint64_t *last_handled_reconfigure_request;
+};
+extern struct obs_encoder_loop_state obs_encoder_loop_state_of(obs_encoder_t *encoder);
+
+/* obs-encoder-media-fields.c.h: where the outputs that an encoder is bound to are,
+ * for their Rust owner only (obs-core, ffi/encoder_media.rs, #7706). Every access is
+ * atomic. */
+struct obs_encoder_media {
+	void **media;
+	video_t **original_video;
+};
+extern struct obs_encoder_media obs_encoder_media_of(obs_encoder_t *encoder);
+
+/* obs-encoder-state-fields.c.h: where an encoder's state flags are, for their Rust
+ * owner only (obs-core, ffi/encoder_state.rs, #7706). Every access is atomic. */
+struct obs_encoder_state {
+	volatile bool *active;
+	volatile bool *paused;
+	bool *initialized;
+};
+extern struct obs_encoder_state obs_encoder_state_of(obs_encoder_t *encoder);
+
+/* obs-encoder-timebase-fields.c.h: where an encoder's timebase and frame rate
+ * divisor are, for their Rust owner only (obs-core, ffi/encoder_timebase.rs,
+ * #7706). */
+struct obs_encoder_timebase {
+	uint32_t *timebase_num;
+	uint32_t *timebase_den;
+	uint32_t *frame_rate_divisor;
+};
+extern struct obs_encoder_timebase obs_encoder_timebase_of(obs_encoder_t *encoder);
+
+/* obs-encoder-video-request-fields.c.h: where an encoder's type and what video it
+ * asks for are, for their Rust owner only (obs-core,
+ * ffi/encoder_video_request.rs, #7706). */
+struct obs_encoder_video_request {
+	const enum obs_encoder_type *type;
+	uint32_t *scaled_width;
+	uint32_t *scaled_height;
+	enum obs_scale_type *gpu_scale_type;
+	enum video_format *preferred_format;
+	enum video_colorspace *preferred_space;
+	enum video_range_type *preferred_range;
+};
+extern struct obs_encoder_video_request obs_encoder_video_request_of(obs_encoder_t *encoder);
+
+/* obs-encoder-audio-format-fields.c.h: where an audio encoder's format is, for
+ * its Rust owner only (obs-core, ffi/encoder_audio_format.rs, #7706). */
+struct obs_encoder_audio_format {
+	uint32_t *samplerate;
+	size_t *planes;
+	size_t *blocksize;
+	size_t *framesize;
+	size_t *framesize_bytes;
+};
+extern struct obs_encoder_audio_format obs_encoder_audio_format_of(obs_encoder_t *encoder);
+
+/* obs-encoder-frames-fields.c.h: where an encoder's audio buffers (MAX_AV_PLANES
+ * each), pts, packet times and time offset are, for their Rust owner only
+ * (obs-core, ffi/encoder_frames.rs, #7706). */
+struct obs_encoder_frames {
+	struct deque *audio_input_buffer;
+	uint8_t **audio_output_buffer;
+	int64_t *cur_pts;
+	struct darray *encoder_packet_times;
+	int64_t *offset_usec;
+};
+extern struct obs_encoder_frames obs_encoder_frames_of(obs_encoder_t *encoder);
+
+/* obs-pause-record-fields.c.h: the pause record of an encoder or an output, for
+ * its Rust owner only (obs-core, ffi/pause_record.rs, #7706). */
+struct obs_pause_times {
+	uint64_t *last_video_ts;
+	uint64_t *ts_start;
+	uint64_t *ts_end;
+	uint64_t *ts_offset;
+};
+extern struct pause_data *obs_pause_record_of_encoder(obs_encoder_t *encoder);
+extern struct pause_data *obs_pause_record_of_output(obs_output_t *output);
+extern struct obs_pause_times obs_pause_record_times(struct pause_data *pause);
+extern void obs_pause_record_lock(struct pause_data *pause);
+extern void obs_pause_record_unlock(struct pause_data *pause);
+
 /* One encoder as the source profiler reads it (#6046). The strings are the
  * encoder's own and valid only during the callback. ns and calls are
  * totals that wrap at 2^32; max_ns is the slowest call since the read
@@ -3313,18 +3704,9 @@ struct obs_weak_encoder_identity_fields {
 };
 struct obs_weak_encoder_identity_fields obs_weak_encoder_identity_fields(const obs_weak_encoder_t *weak);
 
-struct obs_encoder_state_queries_fields {
-	const volatile bool *active;
-	const volatile bool *paused;
-};
-struct obs_encoder_state_queries_fields obs_encoder_state_queries_fields(const obs_encoder_t *encoder);
-
 /* Borrowed dimension field addresses, with no allocation or value conversion. */
 struct obs_encoder_dimensions_fields {
 	const enum obs_encoder_type *type;
-	void *const *media;
-	const uint32_t *width;
-	const uint32_t *height;
 	char *const *name;
 };
 struct obs_encoder_dimensions_fields obs_encoder_dimensions_fields(const obs_encoder_t *encoder);
@@ -3333,11 +3715,7 @@ struct obs_encoder_dimensions_fields obs_encoder_dimensions_fields(const obs_enc
 struct obs_encoder_audio_buffers_view {
 	struct deque *input;
 	uint8_t **output;
-	uint32_t *rate;
-	size_t *planes;
-	size_t *blocksize;
-	size_t *frames;
-	size_t *bytes;
+	struct obs_encoder *encoder;
 	size_t (*frame_size)(void *);
 	void *context;
 };
@@ -3349,9 +3727,6 @@ void obs_encoder_audio_buffers_initialize(struct obs_encoder_audio_buffers_view 
 /* Borrowed audio field addresses, without allocation or value conversion. */
 struct obs_encoder_audio_getters_fields {
 	const enum obs_encoder_type *type;
-	void *const *media;
-	const uint32_t *rate;
-	const size_t *frame_size;
 	const size_t *mixer_index;
 	char *const *name;
 };
@@ -3362,37 +3737,22 @@ struct obs_encoder_last_error_fields {
 	char *const *message;
 };
 extern struct obs_encoder_last_error_fields obs_encoder_last_error_fields(obs_encoder_t *encoder);
-/* Mutable ROI fields; callbacks lock the real shared ROI mutex. Not public ABI. */
-struct obs_encoder_clear_roi_fields {
-	size_t *count;
-	uint32_t *increment;
-	void *mutex;
-	void (*lock)(void *mutex);
-	void (*unlock)(void *mutex);
+/* obs-encoder-regions-fields.c.h: an encoder's regions of interest, for their Rust
+ * owner only (obs-output, ffi/encoder_regions.rs, #7706). */
+struct obs_encoder_regions {
+	struct darray *list;
+	uint32_t *changes;
 };
-struct obs_encoder_clear_roi_fields obs_encoder_clear_roi_fields(obs_encoder_t *encoder);
+extern struct obs_encoder_regions obs_encoder_regions_of(obs_encoder_t *encoder);
+extern void obs_encoder_regions_lock(obs_encoder_t *encoder);
+extern void obs_encoder_regions_unlock(obs_encoder_t *encoder);
 
-/* Private ROI list storage and host operations; not public ABI. */
+/* What adding and listing regions of interest read beside the list; not public ABI. */
 struct obs_encoder_roi_list_fields {
-	struct darray *rois;
-	uint32_t *increment;
 	const uint32_t *caps;
-	const uint32_t *scaled_width;
-	const uint32_t *scaled_height;
-	void *const *media;
-	void *mutex;
-	void (*lock)(void *mutex);
-	void (*unlock)(void *mutex);
 	void (*video_size)(void *media, uint32_t *width, uint32_t *height);
 };
 struct obs_encoder_roi_list_fields obs_encoder_roi_list_fields(obs_encoder_t *encoder);
-
-/* Private borrowed field addresses; no encoder layout crosses the C/Rust seam. */
-struct obs_encoder_roi_state_fields {
-	const size_t *count;
-	const uint32_t *increment;
-};
-extern struct obs_encoder_roi_state_fields obs_encoder_roi_state_fields(const obs_encoder_t *encoder);
 
 /* Private encoder context/name view for the name setter; not public ABI. */
 struct obs_encoder_set_name_fields {
@@ -3455,8 +3815,6 @@ struct obs_encoder_counter_fields {
 struct obs_encoder_counter_fields obs_encoder_counter_fields(const obs_encoder_t *encoder);
 /* Borrowed GPU scaling fields. No allocation, ownership or value conversion. */
 struct obs_encoder_gpu_scaling_getters_fields {
-	const enum obs_encoder_type *type;
-	const enum obs_scale_type *scale;
 	char *const *name;
 };
 struct obs_encoder_gpu_scaling_getters_fields obs_encoder_gpu_scaling_getters_fields(const obs_encoder_t *encoder);
@@ -3471,42 +3829,6 @@ struct obs_encoder_metadata_fields {
 	const uint32_t *caps;
 };
 struct obs_encoder_metadata_fields obs_encoder_metadata_fields(const obs_encoder_t *encoder);
-
-/* Mutable format storage borrowed only for the setter call. */
-struct obs_encoder_set_preferred_format_fields {
-	const enum obs_encoder_type *kind;
-	enum video_format *format;
-};
-extern struct obs_encoder_set_preferred_format_fields obs_encoder_set_preferred_format_fields(obs_encoder_t *encoder);
-
-/* Borrowed addresses only; the encoder remains owned by C. */
-struct obs_encoder_preferred_format_fields {
-	const enum obs_encoder_type *kind;
-	const enum video_format *format;
-};
-struct obs_encoder_preferred_format_fields obs_encoder_preferred_format_fields(const obs_encoder_t *encoder);
-
-/* Writable color fields borrowed for a setter call; encoder must be non-NULL. */
-struct obs_encoder_preferred_color_setters_fields {
-	const enum obs_encoder_type *kind;
-	enum video_colorspace *space;
-	enum video_range_type *range;
-};
-struct obs_encoder_preferred_color_setters_fields obs_encoder_preferred_color_setters_fields(obs_encoder_t *encoder);
-
-/* Borrowed addresses only; the encoder remains owned by C. */
-struct obs_encoder_preferred_color_space_fields {
-	const enum obs_encoder_type *kind;
-	const enum video_colorspace *space;
-};
-struct obs_encoder_preferred_color_space_fields obs_encoder_preferred_color_space_fields(const obs_encoder_t *encoder);
-
-/* Borrowed addresses only; the encoder remains owned by C. */
-struct obs_encoder_preferred_range_fields {
-	const enum obs_encoder_type *kind;
-	const enum video_range_type *range;
-};
-struct obs_encoder_preferred_range_fields obs_encoder_preferred_range_fields(const obs_encoder_t *encoder);
 
 /* Borrowed defaults callbacks; the original C helper below remains available. */
 struct obs_encoder_defaults_fields {
@@ -3557,17 +3879,9 @@ struct obs_encoder_properties_fields {
 struct obs_encoder_properties_fields obs_encoder_properties_type_fields(const struct obs_encoder_info *info);
 struct obs_encoder_properties_fields obs_encoder_properties_instance_fields(const obs_encoder_t *encoder);
 
-/* Borrowed scaled-axis addresses, with no ownership or value conversion. */
-struct obs_encoder_scaling_enabled_fields {
-	const uint32_t *width;
-	const uint32_t *height;
-};
-struct obs_encoder_scaling_enabled_fields obs_encoder_scaling_enabled_fields(const obs_encoder_t *encoder);
-
 /* Borrowed addresses only; C retains the complete encoder layout. */
 struct obs_encoder_frame_rate_divisor_fields {
 	const enum obs_encoder_type *type;
-	const uint32_t *divisor;
 	char *const *name;
 };
 struct obs_encoder_frame_rate_divisor_fields obs_encoder_frame_rate_divisor_fields(const obs_encoder_t *encoder);
@@ -3575,20 +3889,10 @@ struct obs_encoder_frame_rate_divisor_fields obs_encoder_frame_rate_divisor_fiel
 /* Borrowed writable configuration fields. Caller rejects NULL first. */
 struct obs_encoder_configuration_fields {
 	const enum obs_encoder_type *kind;
-	volatile bool *active;
-	const bool *initialized;
-	uint32_t *width;
-	uint32_t *height;
-	enum obs_scale_type *gpu;
-	uint32_t *divisor;
-	void *media;
-	video_t **fps_override;
 	const char *name;
 };
 struct obs_encoder_configuration_fields obs_encoder_configuration_fields(obs_encoder_t *encoder);
 bool obs_encoder_configuration_output_size(void *media, uint32_t *width, uint32_t *height);
-void obs_encoder_configuration_free_override(void *video);
-void *obs_encoder_configuration_create_override(void *media, uint32_t divisor);
 
 /* What the encoded packet interleaver reads from an encoder, as values: the
  * time base, the frame size and the encoder group (NULL without one). Not

@@ -216,6 +216,7 @@ struct obs_context_data *cr_original_next(struct obs_context_data *context);
 #define obs_context_registry_first cr_original_first
 #define obs_context_registry_next cr_original_next
 #define obs_source_registry_walk oracle_source_registry_original_walk
+#define obs_canvas_list_walk oracle_canvas_list_original_walk
 #define obs_enum_outputs cr_original_enum_outputs
 #define obs_enum_encoders cr_original_enum_encoders
 #define obs_enum_services cr_original_enum_services
@@ -259,6 +260,7 @@ static void *cr_reverted_by_name(size_t kind, const char *name)
 #undef obs_enum_services
 #undef obs_enum_encoders
 #undef obs_enum_outputs
+#undef obs_canvas_list_walk
 #undef obs_source_registry_walk
 #undef obs_context_registry_next
 #undef obs_context_registry_first
@@ -625,58 +627,93 @@ void oracle_source_registry_use(struct obs_core *core)
 	cr_sources_core = core;
 }
 
-static struct obs_context_data *cr_sources_head(bool public_only)
+static struct obs_context_data *cr_sources_head(int registry)
 {
 	const struct obs_core_data *data = &cr_sources_core->data;
-	return (struct obs_context_data *)(public_only ? data->public_sources : data->sources);
+
+	switch (registry) {
+	case ORACLE_SOURCES:
+		return (struct obs_context_data *)data->sources;
+	case ORACLE_PUBLIC_SOURCES:
+		return (struct obs_context_data *)data->public_sources;
+	case ORACLE_CANVASES:
+		return (struct obs_context_data *)data->canvases;
+	default:
+		return (struct obs_context_data *)data->named_canvases;
+	}
 }
 
-static struct obs_context_data *cr_sources_next(bool public_only, const struct obs_context_data *context)
+static bool cr_sources_by_name(int registry)
 {
-	return public_only ? context->hh.next : context->hh_uuid.next;
+	return registry == ORACLE_PUBLIC_SOURCES || registry == ORACLE_NAMED_CANVASES;
 }
 
-static bool cr_sources_in_table(bool public_only, const struct obs_context_data *context)
+static struct obs_context_data *cr_sources_next(int registry, const struct obs_context_data *context)
 {
-	const struct obs_context_data *at = cr_sources_head(public_only);
+	return cr_sources_by_name(registry) ? context->hh.next : context->hh_uuid.next;
+}
+
+static bool cr_sources_in_table(int registry, const struct obs_context_data *context)
+{
+	const struct obs_context_data *at = cr_sources_head(registry);
 	while (at && at != context)
-		at = cr_sources_next(public_only, at);
+		at = cr_sources_next(registry, at);
 	return at != NULL;
 }
 
-static void cr_sources_sync(bool public_only)
+static void cr_sources_sync(int registry)
 {
 	struct obs_context_data *context;
 	uint64_t place = 0;
 
-	while ((context = cr_sources_ops->walk(public_only, &place)) != NULL) {
-		if (!cr_sources_in_table(public_only, context))
-			cr_sources_ops->remove(public_only, context);
+	while ((context = cr_sources_ops->walk(registry, &place)) != NULL) {
+		if (!cr_sources_in_table(registry, context))
+			cr_sources_ops->remove(registry, context);
 	}
-	for (context = cr_sources_head(public_only); context; context = cr_sources_next(public_only, context)) {
-		if (!cr_sources_ops->contains(public_only, context))
-			cr_sources_ops->insert(public_only, context, public_only ? context->name : context->uuid);
+	for (context = cr_sources_head(registry); context; context = cr_sources_next(registry, context)) {
+		if (!cr_sources_ops->contains(registry, context))
+			cr_sources_ops->insert(registry, context,
+					       cr_sources_by_name(registry) ? context->name : context->uuid);
 	}
 }
 
 void oracle_source_registry_sync(void)
 {
-	cr_sources_sync(false);
-	cr_sources_sync(true);
+	for (int registry = 0; registry < ORACLE_REGISTRIES; registry++)
+		cr_sources_sync(registry);
 }
 
 void oracle_source_registry_end(void)
 {
-	for (int i = 0; i < 2; i++) {
+	const struct obs_core_data *data = &cr_sources_core->data;
+
+	for (int registry = 0; registry < ORACLE_REGISTRIES; registry++) {
 		struct obs_context_data *context;
 		uint64_t place = 0;
 
-		while ((context = cr_sources_ops->walk(i != 0, &place)) != NULL)
-			cr_sources_ops->remove(i != 0, context);
+		while ((context = cr_sources_ops->walk(registry, &place)) != NULL)
+			cr_sources_ops->remove(registry, context);
 	}
-	if (cr_sources_core->data.sources_registry || cr_sources_core->data.public_sources_registry)
+	if (data->sources_registry || data->public_sources_registry || data->canvases_registry ||
+	    data->named_canvases_registry)
 		abort();
 	cr_sources_core = NULL;
+}
+
+void oracle_canvas_registry_fill(struct obs_canvas *canvas)
+{
+	for (struct obs_source *s = canvas->sources; s; s = (struct obs_source *)s->context.hh.next)
+		cr_sources_ops->canvas_insert(&canvas->sources_registry, &s->context, s->context.name);
+}
+
+void oracle_canvas_registry_end(struct obs_canvas *canvas)
+{
+	struct obs_context_data *context;
+
+	while ((context = cr_sources_ops->canvas_first(&canvas->sources_registry)) != NULL)
+		cr_sources_ops->canvas_remove(&canvas->sources_registry, context);
+	if (canvas->sources_registry)
+		abort();
 }
 
 size_t oracle_source_registry_count(bool public_only)

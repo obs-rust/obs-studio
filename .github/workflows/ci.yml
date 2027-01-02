@@ -162,15 +162,54 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: uv run --no-project ci/cancel_superseded.py
 
+  # The Format call's client admission, without waiting for the whole Build
+  # call: `needs: build-project` only for these outputs put the format checks
+  # (2-3 minutes) after the slowest build job on every PR run. The verifier is
+  # the immutable-base one CI Mode runs (ci/test_format_overlap.py).
+  format-admission:
+    name: Format Admission 🛂
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      actions: read
+      contents: read
+    outputs:
+      skip_checks: ${{ steps.gate.outputs.skip_checks }}
+      skip_swift-format: ${{ steps.gate.outputs.skip_swift-format }}
+      swift: ${{ steps.gate.outputs.swift }}
+    env:
+      GH_TOKEN: ${{ github.token }}
+      BASE: ${{ github.event.pull_request.base.sha }}
+      HEAD: ${{ github.event.pull_request.head.sha }}
+      PR_NUMBER: ${{ github.event.pull_request.number }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.event.pull_request.base.sha || github.sha }}
+          persist-credentials: false
+          fetch-depth: 0
+      - name: Set Up uv 🐍
+        uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d # v10.4.0
+        with:
+          save-cache: ${{ github.ref == 'refs/heads/master' }}
+          cache-suffix: ${{ github.event.pull_request.number && format('pr-{0}', github.event.pull_request.number) || '' }}
+      # BASE's copy of the script, from the checkout above. A base from before
+      # it existed skips the step, which leaves every check running.
+      - name: Client Admission from Immutable Base 🛂
+        id: gate
+        if: hashFiles('ci/format_admission.py') != ''
+        run: uv run --no-project ci/format_admission.py
+
   check-format:
     name: Format 🔍
-    needs: [select-mq-runner, build-project]
+    needs: [select-mq-runner, format-admission]
     if: ${{ always() && !cancelled() && github.event_name != 'merge_group' }}
     uses: ./.github/workflows/check-format.yaml
     with:
-      skip-checks: ${{ needs.build-project.outputs.skip_checks == 'true' }}
-      skip-swift: ${{ needs.build-project.outputs.skip_swift-format == 'true' }}
-      swift: ${{ needs.build-project.outputs.swift != 'false' }}
+      skip-checks: ${{ needs.format-admission.outputs.skip_checks == 'true' }}
+      skip-swift: ${{ needs.format-admission.outputs.skip_swift-format == 'true' }}
+      swift: ${{ needs.format-admission.result != 'success' || needs.format-admission.outputs.swift == 'true' || needs.format-admission.outputs.swift == '' }}
     permissions:
       contents: read
 
@@ -239,8 +278,6 @@ jobs:
       RESTREAM_CLIENTID: ${{ (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && (github.event_name != 'pull_request' || needs.select-mq-runner.outputs.heavy-labels == '') && secrets.RESTREAM_CLIENTID || '' }}
       RESTREAM_HASH: ${{ (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && (github.event_name != 'pull_request' || needs.select-mq-runner.outputs.heavy-labels == '') && secrets.RESTREAM_HASH || '' }}
       FLEET_CACHE_TOKEN: ${{ (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && (github.event_name != 'pull_request' || needs.select-mq-runner.outputs.heavy-labels == '') && secrets.FLEET_CACHE_TOKEN || '' }}
-      SOLDR_S3_CACHE_ACCESS_KEY: ${{ (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && (github.event_name != 'pull_request' || needs.select-mq-runner.outputs.heavy-labels == '') && secrets.SOLDR_S3_CACHE_ACCESS_KEY || '' }}
-      SOLDR_S3_CACHE_SECRET_KEY: ${{ (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && (github.event_name != 'pull_request' || needs.select-mq-runner.outputs.heavy-labels == '') && secrets.SOLDR_S3_CACHE_SECRET_KEY || '' }}
       TWITCH_CLIENT_ID: ${{ (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && (github.event_name != 'pull_request' || needs.select-mq-runner.outputs.heavy-labels == '') && secrets.TWITCH_CLIENT_ID || '' }}
       TWITCH_HASH: ${{ (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && (github.event_name != 'pull_request' || needs.select-mq-runner.outputs.heavy-labels == '') && secrets.TWITCH_HASH || '' }}
       YOUTUBE_CLIENTID: ${{ (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && (github.event_name != 'pull_request' || needs.select-mq-runner.outputs.heavy-labels == '') && secrets.YOUTUBE_CLIENTID || '' }}
@@ -435,7 +472,7 @@ jobs:
     timeout-minutes: 10
     name: Validate Data 🕵️
     needs: build-project
-    if: ${{ always() && !cancelled() && ((github.base_ref == 'master' && needs.build-project.outputs.skip_validate-data != 'true') || (github.event_name == 'merge_group' && needs.build-project.outputs.data != 'false')) }}
+    if: ${{ always() && !cancelled() && ((github.base_ref == 'master' && needs.build-project.outputs.skip_validate-data != 'true') || (github.event_name == 'merge_group' && (needs.build-project.result != 'success' || needs.build-project.outputs.data == 'true'))) }}
     runs-on: ubuntu-latest
     permissions:
       checks: write
@@ -551,7 +588,7 @@ jobs:
     if: always()
     # Not select-mq-runner or cancel-superseded: they validate nothing, and
     # needs.*.result below would fail a green run when one runs over (#7776).
-    needs: [check-format, check-format-queue, build-project, validate-data, update-documentation, tier2-setup-producer, tier2-setup-consumer, native-cache-consumer, flatpak-runtime-reuse]
+    needs: [format-admission, check-format, check-format-queue, build-project, validate-data, update-documentation, tier2-setup-producer, tier2-setup-consumer, native-cache-consumer, flatpak-runtime-reuse]
     # Keep CI Gate on hosted ubuntu-latest (#7220): forge-quick's 256 MiB
     # memory guard (85% pre-kill at ~218 MiB) leaves ~18 MiB above Runner.Worker
     # + Runner.Listener (~200 MiB), killing fetch-depth: 0 + uv/gh with exit 143.

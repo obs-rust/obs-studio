@@ -109,3 +109,7 @@ pub const QUEUE_ENQUEUE_FAILS: i32 = 17;
 pub const HAL_MONO_FROM_STEREO_MIX: i32 = 18;
 pub const HAL_UNSUPPORTED_7CH_FALLS_BACK: i32 = 19;
 pub const HAL_MONO_IO_PROC_FAILS_FALLBACK: i32 = 20;
+
+// Monitoring device selection changes while a monitor is being opened (#8045).
+pub const CREATE_RETRIES_ON_DEVICE_CHANGE: i32 = 21;
+pub const RESET_EXHAUSTS_ON_DEVICE_CHANGE: i32 = 22;

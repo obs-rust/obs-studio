@@ -1,12 +1,12 @@
 use super::*;
 
 const ORIGINAL: &str = "libobs/obs-encoder-group-num-started.c.h";
-const FIELDS: &str = "libobs/obs-encoder-group-num-started-fields.c.h";
+const FIELDS: &str = "libobs/obs-encoder-group-fields.c.h";
 const SHIM: &str = "obs_encoder_group_num_started";
 const ADAPTERS: [&str; 3] = [
-    "obs_encoder_group_num_started_lock",
-    "obs_encoder_group_num_started_read",
-    "obs_encoder_group_num_started_unlock",
+    "obs_encoder_group_lock",
+    "obs_encoder_group_state_of",
+    "obs_encoder_group_unlock",
 ];
 const DEFINITIONS: [&str; 2] = [
     "pthread_mutex_lock=encoder_group_count_record_lock",
@@ -14,8 +14,14 @@ const DEFINITIONS: [&str; 2] = [
 ];
 
 fn graph_json(root: &Path) -> serde_json::Value {
-    obs_build::validation::graph::Graph::read_value(&root.join("test/cmocka/build/test-graph.d"))
-        .unwrap()
+    obs_build::validation::graph::Graph::read_fragments_value(
+        &root.join("test/cmocka/build/test-graph.d"),
+        &[
+            "test_encoder_group_num_started",
+            "test_encoder_group_num_started_rust",
+        ],
+    )
+    .unwrap()
 }
 
 /// No other target compiles the original, and the only cmocka source that
@@ -65,7 +71,14 @@ fn canonical_encoder_group_num_started_original_has_one_consumer() {
 fn canonical_encoder_group_num_started_swap_is_registered() {
     use obs_build::validation::graph::{Graph, Source};
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
-    let mut graph = Graph::load(&root.join("test/cmocka/build/test-graph.d")).unwrap();
+    let mut graph = Graph::load_fragments(
+        &root.join("test/cmocka/build/test-graph.d"),
+        &[
+            "test_encoder_group_num_started",
+            "test_encoder_group_num_started_rust",
+        ],
+    )
+    .unwrap();
     let c_test = "test_encoder_group_num_started";
     let rust_test = "test_encoder_group_num_started_rust";
     graph
@@ -140,10 +153,6 @@ fn canonical_encoder_group_num_started_names_stay_private() {
     assert!(!fields.contains("EXPORT"));
     for name in ADAPTERS {
         assert!(fields.contains(name), "{name} missing from {FIELDS}");
-        assert!(
-            !internal.contains(name),
-            "{name} declared in obs-internal.h"
-        );
     }
 }
 

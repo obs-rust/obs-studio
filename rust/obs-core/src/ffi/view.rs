@@ -24,10 +24,12 @@
 //! stand-ins for those (`obs-c-oracle/oracle/view.c`).
 
 use core::ffi::{c_char, c_int, c_void};
-use core::ptr;
+use core::ptr::{self, NonNull};
 
 use obs_util::ffi::bmem::{bfree, bmalloc};
 
+use crate::ffi::encoder_fps_override::EncoderFpsOverride;
+use crate::ffi::encoder_media::EncoderMedia;
 use crate::view::{self, Handle, Host, State};
 
 /// `LOG_ERROR` in `util/base.h`.
@@ -67,6 +69,10 @@ unsafe extern "C" {
     fn obs_view_detach_outputs_output_next(output: *mut c_void) -> *mut c_void;
     fn obs_view_detach_outputs_output_video(output: *const c_void) -> *mut c_void;
     fn obs_view_detach_outputs_output_set_video(output: *mut c_void, video: *mut c_void);
+    fn obs_view_detach_outputs_encoders_lock();
+    fn obs_view_detach_outputs_encoders_unlock();
+    fn obs_view_detach_outputs_encoder_first() -> *mut c_void;
+    fn obs_view_detach_outputs_encoder_next(encoder: *mut c_void) -> *mut c_void;
 
     fn obs_source_get_ref(source: *mut c_void) -> *mut c_void;
     fn obs_source_release(source: *mut c_void);
@@ -374,6 +380,35 @@ impl Host for LibobsHost {
     }
     fn output_set_video(&self, output: Handle, video: Handle) {
         unsafe { obs_view_detach_outputs_output_set_video(p(output), p(video)) }
+    }
+    fn encoders_lock(&self) {
+        unsafe { obs_view_detach_outputs_encoders_lock() }
+    }
+    fn encoders_unlock(&self) {
+        unsafe { obs_view_detach_outputs_encoders_unlock() }
+    }
+    fn encoder_first(&self) -> Handle {
+        unsafe { h(obs_view_detach_outputs_encoder_first()) }
+    }
+    fn encoder_next(&self, encoder: Handle) -> Handle {
+        unsafe { h(obs_view_detach_outputs_encoder_next(p(encoder))) }
+    }
+    fn encoder_media(&self, encoder: Handle) -> Handle {
+        // SAFETY: a live encoder of the walk.
+        unsafe { EncoderMedia::of_ptr(p(encoder)) }.map_or(h(ptr::null_mut()), |own| h(own.media()))
+    }
+    fn encoder_set_media(&self, encoder: Handle, media: Handle) {
+        // SAFETY: a live encoder of the walk.
+        if let Some(own) = unsafe { EncoderMedia::of_ptr(p(encoder)) } {
+            own.set_media(p(media));
+        }
+    }
+    fn encoder_drop_fps_override(&self, encoder: Handle) {
+        // SAFETY: a live encoder of the walk, which is not active: its output was
+        // stopped before the view let go of its video.
+        if let Some(encoder) = NonNull::new(p(encoder)) {
+            unsafe { EncoderFpsOverride::of(encoder) }.free();
+        }
     }
     fn mix_info(&self, index: usize) -> Handle {
         unsafe { h(obs_view_mix_info(index)) }

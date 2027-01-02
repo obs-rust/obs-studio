@@ -92,6 +92,14 @@ void __wrap_obs_output_end_data_capture(obs_output_t *output)
 	(void)output;
 }
 
+static size_t asked_mixers;
+
+void __wrap_obs_output_set_mixers(obs_output_t *output, size_t mixers)
+{
+	(void)output;
+	asked_mixers = mixers;
+}
+
 /* libjack stand-ins */
 
 struct _jack_client {
@@ -295,6 +303,28 @@ static void test_jack_output_monitoring_and_underrun_zerofill(void **state)
 	obs_data_release(settings);
 }
 
+/* libobs gives an output only the tracks that it asked for. The output never
+ * did, so without the monitoring mix it was silent (#8315). */
+static void test_jack_output_asks_for_its_track(void **state)
+{
+	(void)state;
+	for (int track = 0; track < MAX_AUDIO_MIXES; track++) {
+		obs_data_t *settings = obs_data_create();
+		obs_data_set_int(settings, "channels", 2);
+		obs_data_set_bool(settings, "use_monitoring", false);
+		obs_data_set_int(settings, "mix_idx", track);
+
+		struct jack_output_data *out = jack_audio_output.create(settings, (obs_output_t *)0x2);
+		obs_data_release(settings);
+		assert_non_null(out);
+		asked_mixers = 0;
+		assert_true(jack_audio_output.start(out));
+		assert_int_equal(asked_mixers, (size_t)1 << track);
+		(jack_audio_output.stop)(out, 0);
+		jack_audio_output.destroy(out);
+	}
+}
+
 struct rt_push_spec {
 	jack_nframes_t nframes;
 	int count;
@@ -486,6 +516,7 @@ int main(void)
 	const struct CMUnitTest tests[] = {
 		cmocka_unit_test(test_jack_input_rt_thread_decoupling),
 		cmocka_unit_test(test_jack_output_monitoring_and_underrun_zerofill),
+		cmocka_unit_test(test_jack_output_asks_for_its_track),
 		cmocka_unit_test(test_jack_input_chunk_timestamps_advance),
 		cmocka_unit_test(test_jack_input_coalesced_512f_and_anchor_math),
 	};

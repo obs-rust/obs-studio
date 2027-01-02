@@ -14,6 +14,7 @@
 //! C cannot record a field write, a lock, an allocation or an inline deque
 //! call, so neither side records those — they are compared as state.
 
+use std::cell::Cell;
 use std::collections::{BTreeMap, VecDeque};
 
 use obs_audio_monitoring::monitor_delay;
@@ -152,6 +153,11 @@ pub struct FakeMonitor {
     pub retry: Retry,
     /// Whether the playback lock is held.
     pub locked: bool,
+    /// Whether the playback callback's `TryAcquireSRWLockExclusive()` owns
+    /// `playback_mutex`.
+    pub playback_lock_held: bool,
+    /// `monitor->device_id`: the monitor-owned monitoring device id snapshot.
+    pub device_id: Option<Vec<u8>>,
     /// `monitor->last_recv_time`.
     pub last_recv_time: u64,
     /// `monitor->prev_video_ts`.
@@ -226,7 +232,17 @@ pub struct Fake {
     pub render_client: i32,
     /// `Start()`.
     pub start: i32,
-
+    /// Scripted `(operation, new id)` changes applied during that operation.
+    pub device_changes: VecDeque<(&'static str, Option<&'static [u8]>)>,
+    /// Scripted results for `GetDefaultAudioEndpoint()`/`GetDevice()` calls;
+    /// when empty the plain knob is used.
+    pub endpoint_results: VecDeque<i32>,
+    /// The monitoring device id each endpoint open was given.
+    pub opened_ids: Vec<Option<Vec<u8>>>,
+    default_open_id: Option<Vec<u8>>,
+    /// A simulated `obs_reset_audio_monitoring()` holding `monitoring_mutex`
+    /// while the playback callback reconnects (#8045).
+    pub monitoring_lock_held: bool,
     /// Every playback call's locals, by id.
     pub playbacks: BTreeMap<PlaybackId, FakePlayback>,
     /// `TryAcquireSRWLockExclusive()`: whether it succeeds.
@@ -257,6 +273,7 @@ pub struct Fake {
     pub plays_again_logs: usize,
     next_monitor: MonitorId,
     next_playback: PlaybackId,
+    trace_scan_steps: Cell<usize>,
 }
 
 impl Default for Fake {
@@ -288,7 +305,12 @@ impl Default for Fake {
             buffer_size: 0,
             render_client: 0,
             start: 0,
+            device_changes: VecDeque::new(),
+            endpoint_results: VecDeque::new(),
+            opened_ids: Vec::new(),
+            default_open_id: None,
 
+            monitoring_lock_held: false,
             playbacks: BTreeMap::new(),
             playback_try_lock: true,
             playback_resample: true,
@@ -305,6 +327,7 @@ impl Default for Fake {
             plays_again_logs: 0,
             next_monitor: 1,
             next_playback: 1,
+            trace_scan_steps: Cell::new(0),
         }
     }
 }
@@ -367,7 +390,16 @@ impl Fake {
     /// How many times the core made this call.
     #[must_use]
     pub fn count(&self, event: &str) -> usize {
+        self.trace_scan_steps
+            .set(self.trace_scan_steps.get().saturating_add(self.trace.len()));
         self.trace.iter().filter(|e| **e == event).count()
+    }
+
+    /// How many trace elements [`Self::count`] has scanned since the last
+    /// [`Self::clear_trace`].
+    #[must_use]
+    pub fn trace_scan_steps(&self) -> usize {
+        self.trace_scan_steps.get()
     }
 
     /// Where in the trace this call first appears.
@@ -380,6 +412,7 @@ impl Fake {
     pub fn clear_trace(&mut self) {
         self.trace.clear();
         self.logs.clear();
+        self.trace_scan_steps.set(0);
     }
 
     /// The trace from `event` on, so a test can compare one step's order.
@@ -389,6 +422,56 @@ impl Fake {
             Some(index) => &self.trace[index..],
             None => &[],
         }
+    }
+
+    /// Changes the monitoring device id when `operation` runs.
+    pub fn change_device_at(&mut self, operation: &'static str, id: Option<&'static [u8]>) {
+        self.device_changes.push_back((operation, id));
+    }
+
+    fn apply_device_change(&mut self, operation: &'static str) {
+        if matches!(self.device_changes.front(), Some((at, _)) if *at == operation)
+            && let Some((_, id)) = self.device_changes.pop_front()
+        {
+            self.device_id = id;
+        }
+    }
+
+    /// A step that takes `monitoring_mutex` must not run while any
+    /// `playback_mutex` is held, or while a simulated reset holds
+    /// `monitoring_mutex`.
+    fn assert_monitoring_lock_free(&self, operation: &str) {
+        assert!(
+            !self.monitoring_lock_held,
+            "{operation} reacquired monitoring_mutex while a reset held it"
+        );
+        assert!(
+            self.monitors
+                .values()
+                .all(|monitor| !monitor.locked && !monitor.playback_lock_held),
+            "{operation} took monitoring_mutex while playback_mutex was held"
+        );
+    }
+
+    /// A monitor's device id snapshot is freed when `set_device_id()` replaces
+    /// a `Some` one. The audio thread reads `monitor->device_id` in
+    /// `on_audio_playback()` while the capture callback runs and under the
+    /// playback lock, so a live monitor's snapshot may only be freed once its
+    /// callback is removed, or under the playback lock (`reset()` storing the
+    /// current id) (#8045).
+    fn assert_snapshot_free_is_safe(&self, monitor: MonitorId) {
+        let m = self.monitor(monitor);
+        if m.device_id.is_none() || m.ignore || m.locked {
+            return;
+        }
+        let registered = m
+            .source
+            .and_then(|source| self.sources.get(&source))
+            .is_some_and(|source| source.callback_monitor == Some(monitor));
+        assert!(
+            !registered,
+            "{monitor:?}'s device id was freed while its capture callback was still registered"
+        );
     }
 }
 
@@ -456,8 +539,29 @@ impl Host for Fake {
         self.monitor_mut(monitor).locked = false;
     }
 
-    fn register_monitor(&mut self, monitor: Self::Monitor) {
-        self.registered.push(monitor);
+    fn set_device_id(&mut self, monitor: Self::Monitor, id: Option<&[u8]>) {
+        self.assert_snapshot_free_is_safe(monitor);
+        self.monitor_mut(monitor).device_id = id.map(<[u8]>::to_vec);
+    }
+
+    fn monitoring_device_id(&mut self) -> Option<Vec<u8>> {
+        self.assert_monitoring_lock_free("monitoring_device_id");
+        self.device_id.map(|id| id.to_vec())
+    }
+
+    fn device_id_is_current(&mut self, id: Option<&[u8]>) -> bool {
+        self.assert_monitoring_lock_free("device_id_is_current");
+        self.device_id == id
+    }
+
+    fn register_monitor_if_current(&mut self, monitor: Self::Monitor, id: Option<&[u8]>) -> bool {
+        self.assert_monitoring_lock_free("register_monitor_if_current");
+        self.apply_device_change("register");
+        let current = self.device_id == id;
+        if current {
+            self.registered.push(monitor);
+        }
+        current
     }
 
     fn unregister_monitor(&mut self, monitor: Self::Monitor) {
@@ -474,9 +578,10 @@ impl Host for Fake {
         Fake::source(self, source).output_flags
     }
 
-    fn self_monitor_matches(&mut self, source: Self::Source) -> bool {
+    fn self_monitor_matches(&mut self, source: Self::Source, id: Option<&[u8]>) -> bool {
         self.trace.push("self_monitor_matches");
-        Fake::source(self, source).settings_device_id == self.device_id
+        self.apply_device_change("self_monitor");
+        Fake::source(self, source).settings_device_id == id
     }
 
     fn add_capture_callback(&mut self, monitor: Self::Monitor) {
@@ -499,12 +604,9 @@ impl Host for Fake {
         }
     }
 
-    fn has_device_id(&mut self) -> bool {
-        self.device_id.is_some()
-    }
-
-    fn device_is_default(&mut self) -> bool {
-        self.device_id.is_some_and(|id| id == &b"default"[..])
+    fn device_is_default(&mut self, id: Option<&[u8]>) -> bool {
+        self.default_open_id = id.map(<[u8]>::to_vec);
+        id.is_some_and(|id| id == &b"default"[..])
     }
 
     fn log(&mut self, monitor: Self::Monitor, log: Log) {
@@ -540,12 +642,26 @@ impl Host for Fake {
 
     fn get_default_endpoint(&mut self) -> i32 {
         self.trace.push("get_default_endpoint");
-        self.default_endpoint
+        let result = self
+            .endpoint_results
+            .pop_front()
+            .unwrap_or(self.default_endpoint);
+        let opened = self.default_open_id.take();
+        if result >= 0 {
+            self.opened_ids.push(opened);
+        }
+        self.apply_device_change("get_default_endpoint");
+        result
     }
 
-    fn get_device(&mut self) -> i32 {
+    fn get_device(&mut self, id: Option<&[u8]>) -> i32 {
         self.trace.push("get_device");
-        self.device
+        let result = self.endpoint_results.pop_front().unwrap_or(self.device);
+        if result >= 0 {
+            self.opened_ids.push(id.map(<[u8]>::to_vec));
+        }
+        self.apply_device_change("get_device");
+        result
     }
 
     fn activate_client(&mut self, monitor: Self::Monitor) -> i32 {
@@ -554,11 +670,13 @@ impl Host for Fake {
         if self.activate >= 0 {
             self.monitor_mut(monitor).client = true;
         }
+        self.apply_device_change("activate");
         self.activate
     }
 
     fn get_mix_format(&mut self, _monitor: Self::Monitor) -> i32 {
         self.trace.push("get_mix_format");
+        self.apply_device_change("get_mix_format");
         self.mix_format_hr
     }
 
@@ -628,6 +746,7 @@ impl Host for Fake {
 
     fn start_client(&mut self, _monitor: Self::Monitor) -> i32 {
         self.trace.push("start");
+        self.apply_device_change("start");
         self.start
     }
 
@@ -711,7 +830,9 @@ impl wasapi_playback::Host for Fake {
 
     fn try_lock(&mut self, monitor: Self::Monitor) -> bool {
         if self.playback_try_lock {
-            self.monitor_mut(monitor).locked = true;
+            let m = self.monitor_mut(monitor);
+            m.locked = true;
+            m.playback_lock_held = true;
             true
         } else {
             false
@@ -719,7 +840,9 @@ impl wasapi_playback::Host for Fake {
     }
 
     fn unlock(&mut self, monitor: Self::Monitor) {
-        self.monitor_mut(monitor).locked = false;
+        let m = self.monitor_mut(monitor);
+        m.locked = false;
+        m.playback_lock_held = false;
     }
 
     fn activate_refs(&mut self, source: Self::Source) -> i64 {
@@ -734,8 +857,20 @@ impl wasapi_playback::Host for Fake {
         self.monitor(monitor).client
     }
 
-    fn init_wasapi(&mut self, monitor: Self::Monitor) -> bool {
-        wasapi_monitor::init_wasapi(self, monitor)
+    fn monitoring_device_id(&mut self, monitor: Self::Monitor) -> Option<Vec<u8>> {
+        assert!(
+            self.monitor(monitor).playback_lock_held,
+            "playback read the monitor device id without playback_mutex"
+        );
+        self.monitor(monitor).device_id.clone()
+    }
+
+    fn is_ignored(&mut self, monitor: Self::Monitor) -> bool {
+        self.monitor(monitor).ignore
+    }
+
+    fn init_wasapi_with_id(&mut self, monitor: Self::Monitor, id: Option<&[u8]>) -> bool {
+        wasapi_monitor::init_wasapi_with_id(self, monitor, id)
     }
 
     fn free_for_reconnect(&mut self, monitor: Self::Monitor) {

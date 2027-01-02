@@ -13,6 +13,7 @@ use std::collections::BTreeMap;
 #[derive(Clone, Debug, PartialEq, Eq)]
 enum Call {
     HotkeyData,
+    ReleaseData,
     ItemId,
     Template(bool),
     GetArray(Vec<u8>),
@@ -50,6 +51,8 @@ struct Model {
     pairs: Vec<Pair>,
     /// Arrays handed out and not yet released.
     held: Vec<u32>,
+    /// References on the hotkey data handed out and not yet released.
+    data_refs: u32,
     log: Vec<Call>,
 }
 
@@ -63,6 +66,7 @@ impl Model {
             pair: None,
             pairs: Vec::new(),
             held: Vec::new(),
+            data_refs: 0,
             log: Vec::new(),
         }
     }
@@ -80,6 +84,7 @@ impl Model {
 
     fn run(&mut self, name: Option<&str>) {
         init_hotkeys(self, name.map(str::as_bytes));
+        assert_eq!(self.data_refs, 0, "hotkey data reference leaked");
     }
 
     fn registered(&self) -> &Pair {
@@ -98,7 +103,13 @@ impl InitHotkeys for Model {
 
     fn hotkey_data(&mut self) -> Data {
         self.log.push(HotkeyData);
+        self.data_refs += 1;
         Data
+    }
+    fn release_data(&mut self, _data: Data) {
+        assert!(self.data_refs > 0, "released hotkey data not held");
+        self.data_refs -= 1;
+        self.log.push(ReleaseData);
     }
     fn item_id(&mut self) -> i64 {
         self.log.push(ItemId);
@@ -113,6 +124,7 @@ impl InitHotkeys for Model {
         }
     }
     fn get_array(&mut self, _data: Data, key: &[u8]) -> Option<u32> {
+        assert!(self.data_refs > 0, "hotkey data read without a reference");
         self.log.push(GetArray(key.to_vec()));
         let array = self.data.get(key).copied();
         if let Some(a) = array {
@@ -122,6 +134,10 @@ impl InitHotkeys for Model {
     }
     fn set_array(&mut self, _data: Data, key: &[u8], array: &u32) {
         assert!(self.held.contains(array), "set with an array not held");
+        assert!(
+            self.data_refs > 0,
+            "hotkey data written without a reference"
+        );
         self.log.push(SetArray(key.to_vec(), *array));
         self.data.insert(key.to_vec(), *array);
     }
@@ -205,6 +221,7 @@ fn every_call_in_the_original_order() {
             GetArray(b("libobs.hide_scene_item.n")),
             SetArray(b("libobs.hide_scene_item.1"), 6),
             Release(6),
+            ReleaseData,
             Register {
                 show: b("libobs.show_scene_item.1"),
                 show_desc: some("Show n"),

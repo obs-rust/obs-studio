@@ -740,12 +740,20 @@ fn configure_transport_test_sdks(
             graph::Dependency::package(&build.target, package)?,
         );
     }
-    // This builder has no obs-media-playback-plugin archive, so the decoder
-    // comes from the original C here, as OBS::filters-dsp does. CMake's Tier 2
-    // links the Rust staticlib.
+    // This builder has no obs-media-playback-plugin archive, so the decoder,
+    // the playback clock, the frame description, the media thread requests,
+    // its open options, the preload cache's cursor and its thread's loop, the
+    // media thread's loop, the frame pump, the frame build, the open and the seek, the FFmpeg glue's order, the public lifecycle and the preload cache's public lifecycle and send glue come from the original C here, as OBS::filters-dsp does. CMake's Tier 2 links the Rust staticlib.
     let mut decoder = SharedLibrary {
         name: "media-decode-c-reference".into(),
-        sources: vec![root.join("shared/media-playback/build/media-playback.decode+.h.c")],
+        sources: crate::plugins::MEDIA_PLAYBACK_C_GROUPS
+            .iter()
+            .map(|group| {
+                root.join(format!(
+                    "shared/media-playback/build/media-playback.{group}+.h.c"
+                ))
+            })
+            .collect(),
         include_dirs: vec![root.into(), root.join("shared/media-playback")],
         ..SharedLibrary::default()
     };

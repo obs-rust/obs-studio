@@ -1,0 +1,11 @@
+{
+  "reason": "one adapter says where an encoder's pairing and start times are; the adapters of five callers go",
+  "areas": {
+    "core": {
+      "accessor": {
+        "files": 1,
+        "lines": -111
+      }
+    }
+  }
+}

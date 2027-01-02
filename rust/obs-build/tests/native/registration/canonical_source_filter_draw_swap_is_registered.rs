@@ -4,7 +4,11 @@ use super::*;
 fn canonical_source_filter_draw_swap_is_registered() {
     use obs_build::validation::graph::{Graph, Source};
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
-    let mut graph = Graph::load(&root.join("test/cmocka/build/test-graph.d")).unwrap();
+    let mut graph = Graph::load_fragment(
+        &root.join("test/cmocka/build/test-graph.d"),
+        "test_source_process_filter_end",
+    )
+    .unwrap();
     // The existing test of the filter end draws both: it compiles no copy of
     // the C, so obs_source_process_filter_end() of the real libobs reaches the
     // hidden draws (Rust in hybrid, the original C in the reference).

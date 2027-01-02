@@ -61,6 +61,9 @@ struct Mock {
     buffer_len: usize,
     buffer: Vec<u8>,
     failed: Option<Handle>,
+    /// What the abandoned callback answers, one per ask; the last one
+    /// repeats, and none means no callback is set.
+    abandons: Vec<bool>,
 }
 
 impl Mock {
@@ -307,6 +310,22 @@ impl Host for Mock {
 
     fn operation_unref(&mut self, _operation: Handle) {
         self.step("operation.unref");
+    }
+
+    fn operation_cancel(&mut self, _operation: Handle) {
+        self.step("operation.cancel");
+    }
+
+    fn abandoned(&mut self) -> bool {
+        let Some(&last) = self.abandons.last() else {
+            return false;
+        };
+        self.step("abandoned");
+        if self.abandons.len() > 1 {
+            self.abandons.remove(0)
+        } else {
+            last
+        }
     }
 
     fn stream_new(
@@ -894,6 +913,65 @@ fn the_failed_callback_is_just_stored() {
     core::set_context_failed_callback(&mut host, None);
 
     assert_eq!(host.steps(), ["failed.set", "failed.clear"]);
+}
+
+/// obs-rust/obs-studio#7981: a request the caller gives up while the server
+/// does not answer is cancelled, so no late answer reaches the caller, and
+/// fails; one that is answered first is not asked about again.
+#[test]
+fn an_abandoned_request_is_cancelled_and_fails() {
+    let mut host = Mock::initialised(READY);
+    host.operations = vec![core::OPERATION_RUNNING];
+    host.abandons = vec![false, true];
+
+    assert_eq!(
+        core::get_sink_info(&mut host, handle(), Some(c"spk"), handle()),
+        -1
+    );
+
+    let steps = host.steps();
+    let wait = steps.iter().position(|s| *s == "request.name:spk").unwrap() + 1;
+    assert_eq!(
+        steps[wait..],
+        [
+            "operation.state",
+            "abandoned",
+            "mainloop.wait",
+            "operation.state",
+            "abandoned",
+            "operation.cancel",
+            "operation.unref",
+            "mainloop.unlock",
+        ]
+    );
+
+    let mut host = Mock::initialised(READY);
+    host.operations = vec![core::OPERATION_RUNNING, OPERATION_DONE];
+    host.abandons = vec![false];
+    assert_eq!(core::get_server_info(&mut host, handle(), handle()), 0);
+    assert!(!host.steps().contains(&"operation.cancel"));
+}
+
+/// The wake takes the wrapper's mutex, so a mainloop being freed is not
+/// signalled, and does nothing without one.
+#[test]
+fn waking_the_waiters_signals_the_mainloop_it_finds() {
+    let mut host = Mock::initialised(READY);
+    core::wake_waiters(&mut host);
+    assert_eq!(
+        host.steps(),
+        [
+            "mutex.lock",
+            "mainloop.lock",
+            "mainloop.signal:0",
+            "mainloop.unlock",
+            "mutex.unlock",
+        ]
+    );
+
+    let mut host = Mock::new();
+    core::wake_waiters(&mut host);
+    assert_eq!(host.steps(), ["mutex.lock", "mutex.unlock"]);
 }
 
 #[test]

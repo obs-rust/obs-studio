@@ -22,7 +22,7 @@
  * start_ts, start_ts_set, cur_pts and the references still held. Planted
  * mutants of the original run through the same probe. */
 #define _NO_CRT_STDIO_INLINE
-#include "libobs/build/libobs.pch.h"
+#include "encoder_group.h"
 #include <stdlib.h>
 #include <string.h>
 
@@ -40,8 +40,6 @@ enum rv_op {
 	OP_PROFILE_END,
 	OP_LOCK,
 	OP_UNLOCK,
-	OP_LOAD,
-	OP_STORE,
 	OP_GET,
 	OP_RELEASE,
 	OP_PAUSE,
@@ -136,21 +134,6 @@ static int64_t which_encoder(const struct obs_encoder *e)
 	return -1;
 }
 
-/* Which flag: 1 the encoder's first_received, 2 its start_ts_set, 10 + i
- * paired encoder i's first_received, -1 another. */
-static int64_t which_flag(const volatile bool *flag)
-{
-	struct rv_run *run = current_run;
-	if (flag == &run->encoder->first_received)
-		return 1;
-	if (flag == &run->encoder->start_ts_set)
-		return 2;
-	for (int i = 0; i < RV_PAIRED_MAX; i++)
-		if (flag == &run->paired[i]->first_received)
-			return 10 + i;
-	return -1;
-}
-
 static void rv_profile_start(const char *name)
 {
 	record(OP_PROFILE_START, text_digest(name), 0, 0, 0);
@@ -176,14 +159,12 @@ static int rv_unlock(pthread_mutex_t *mutex)
 static bool rv_load_bool(const volatile bool *flag)
 {
 	bool value = *flag;
-	record(OP_LOAD, which_flag(flag), value, 0, 0);
 	return value;
 }
 
 static bool rv_set_bool(volatile bool *flag, bool value)
 {
 	bool old = *flag;
-	record(OP_STORE, which_flag(flag), value, (int64_t)current_run->encoder->start_ts, 0);
 	*flag = value;
 	return old;
 }
@@ -400,6 +381,9 @@ typedef void (*receive_video_fn)(void *param, struct video_data *frame);
 
 static uint8_t rv_planes[3][16];
 
+/* The Rust owner of a group's members locks through the same recorder. */
+static const struct oracle_encoder_group_hooks group_hooks = {rv_lock, rv_unlock};
+
 static void run_script(struct rv_log *log, receive_video_fn fn, const struct rv_script *s)
 {
 	struct rv_run *run = calloc(1, sizeof(*run));
@@ -444,9 +428,11 @@ static void run_script(struct rv_log *log, receive_video_fn fn, const struct rv_
 	frame->timestamp = s->timestamp;
 
 	current_run = run;
+	oracle_encoder_group_set(&group_hooks);
 	fn(e, frame);
 
 	record(OP_RESULT, (int64_t)e->start_ts, e->start_ts_set, e->cur_pts, run->held);
+	oracle_encoder_group_set(NULL);
 	current_run = NULL;
 
 	da_free(e->paired_encoders);

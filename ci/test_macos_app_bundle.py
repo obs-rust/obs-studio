@@ -187,6 +187,19 @@ class AppBundleTest(unittest.TestCase):
                               plist={"CFBundleIconFile": "AppIcon"})
         self.assertEqual(found, [])
 
+    def test_copyright_end_year_does_not_depend_on_the_calendar(self):
+        def built(text):
+            return {"arch": "arm64", "files": {}, "machos": {},
+                    "plists": {"Contents/Info.plist": {"NSHumanReadableCopyright": text}}}
+
+        reference = built("(c) 2012-2026 Lain Bailey")
+        for year in (2026, 2027):
+            with self.subTest(year=year):
+                self.assertEqual(bundle.compare(built(f"(c) 2012-{year} Lain Bailey"), reference, True), [])
+        for text in ("(c) 2013-2027 Lain Bailey", "(c) 2012-2027 Someone Else", "(c) 2012 Lain Bailey"):
+            with self.subTest(text=text):
+                self.assertEqual(len(bundle.compare(built(text), reference, True)), 1)
+
     def test_sign_manifest_covers_each_mach_o_once(self):
         files = ["Contents/MacOS/OBS-Studio-Rust", "Contents/Frameworks/libfoo.dylib"]
         framework = "Contents/Frameworks/Sparkle.framework"

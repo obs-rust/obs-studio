@@ -30,7 +30,6 @@
 
 /* pipewire-audio.c */
 #include "pipewire-audio.h"
-#include "pipewire-audio-nodes.h"
 #include <spa/param/audio/format-utils.h>
 #include <util/spsc-fifo.h>
 #include <util/util_uint64.h>

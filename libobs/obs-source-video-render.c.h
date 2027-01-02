@@ -54,20 +54,20 @@ static inline enum obs_source_render_route_draw source_draw_route(obs_source_t *
 	if (route == OBS_SOURCE_RENDER_ROUTE_DRAW_READ_VIDEO_RENDER)
 		route = obs_source_render_route_draw_next(route, source->info.video_render != NULL);
 	if (route == OBS_SOURCE_RENDER_ROUTE_DRAW_READ_FILTER_TARGET)
-		route = obs_source_render_route_draw_next(route, source->filter_target != NULL);
+		route = obs_source_render_route_draw_next(route, obs_filter_link_load(&source->filter_target) != NULL);
 	if (route == OBS_SOURCE_RENDER_ROUTE_DRAW_READ_DEINTERLACING)
 		route = obs_source_render_route_draw_next(route, deinterlacing_enabled(source));
 
 	return route;
 }
 
-static inline void source_render_video(obs_source_t *source)
+static void source_render_video(obs_source_t *source)
 {
 	int type = (int)source->info.type;
 	uint32_t flags = obs_source_render_route_video_reads_flags(type) ? source->info.output_flags : 0;
 
 	if (obs_source_render_route_video_none(type, flags)) {
-		if (source->filter_parent)
+		if (obs_filter_link_load(&source->filter_parent))
 			obs_source_skip_video_filter(source);
 		return;
 	}
@@ -86,7 +86,7 @@ static inline void source_render_video(obs_source_t *source)
 	const bool has_data = source->context.data != NULL;
 	if (obs_source_render_route_inactive(has_data,
 					     obs_source_render_route_reads_enabled(has_data) && source->enabled)) {
-		if (source->filter_parent)
+		if (obs_filter_link_load(&source->filter_parent))
 			obs_source_skip_video_filter(source);
 		return;
 	}
@@ -101,9 +101,15 @@ static inline void source_render_video(obs_source_t *source)
 	case OBS_SOURCE_RENDER_ROUTE_DRAW_MAIN:
 		obs_source_main_render(source);
 		break;
-	case OBS_SOURCE_RENDER_ROUTE_DRAW_TARGET:
-		obs_source_video_render(source->filter_target);
+	case OBS_SOURCE_RENDER_ROUTE_DRAW_TARGET: {
+		/* another thread may remove the target while it is drawn */
+		obs_source_t *target = obs_filter_get_target_ref(source);
+		if (target) {
+			source_render_video(target);
+			obs_source_release(target);
+		}
 		break;
+	}
 	case OBS_SOURCE_RENDER_ROUTE_DRAW_DEINTERLACE:
 		deinterlace_render(source);
 		break;

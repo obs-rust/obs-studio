@@ -10,6 +10,10 @@
 //! teardown (`record_untouched`) becomes a check of the record, and
 //! `focused_across_layout_change` releases the key that was pressed.
 //!
+//! A second intentional difference (#8425) adds the keypad's keysyms with
+//! Num Lock off: `from_keysym_table` counts them beside the C's table, and
+//! `keypad_navigation_without_num_lock` checks them.
+//!
 //! The cases after those pin the edges of each function, and the proptests
 //! check the row and focused-key rules against models written from the C
 //! and the fix.
@@ -638,6 +642,24 @@ const TO_TABLE: &[(i32, u32)] = &[
     (OBS_KEY_VK_VOLUME_UP, XKB_KEY_XF86AudioRaiseVolume),
 ];
 
+/// The keypad's keysyms with Num Lock off (upstream obsproject/obs-studio
+/// #9244, obs-rust/obs-studio#8425): not in the C switch, so they mapped to
+/// no key and could not be bound. Each maps to the key of its twin in the
+/// main block, whose keysym `to_keysym` keeps.
+const KEYPAD_NAVIGATION: &[(u32, i32, u32)] = &[
+    (XKB_KEY_KP_Home, OBS_KEY_HOME, XKB_KEY_Home),
+    (XKB_KEY_KP_Left, OBS_KEY_LEFT, XKB_KEY_Left),
+    (XKB_KEY_KP_Up, OBS_KEY_UP, XKB_KEY_Up),
+    (XKB_KEY_KP_Right, OBS_KEY_RIGHT, XKB_KEY_Right),
+    (XKB_KEY_KP_Down, OBS_KEY_DOWN, XKB_KEY_Down),
+    (XKB_KEY_KP_Prior, OBS_KEY_PAGEUP, XKB_KEY_Page_Up),
+    (XKB_KEY_KP_Next, OBS_KEY_PAGEDOWN, XKB_KEY_Page_Down),
+    (XKB_KEY_KP_End, OBS_KEY_END, XKB_KEY_End),
+    (XKB_KEY_KP_Begin, OBS_KEY_CLEAR, XKB_KEY_Clear),
+    (XKB_KEY_KP_Insert, OBS_KEY_INSERT, XKB_KEY_Insert),
+    (XKB_KEY_KP_Delete, OBS_KEY_DELETE, XKB_KEY_Delete),
+];
+
 fn idx(key: i32) -> usize {
     usize::try_from(key).unwrap()
 }
@@ -739,7 +761,8 @@ fn from_keysym_table() {
     {
         mapped += usize::from(wk::from_keysym(sym) != KEY_NONE);
     }
-    assert_eq!(mapped, FROM_TABLE.len());
+    // The C's table and the keypad keys the fix adds (#8425).
+    assert_eq!(mapped, FROM_TABLE.len() + KEYPAD_NAVIGATION.len());
 
     assert_eq!(wk::from_keysym(0), KEY_NONE);
     assert_eq!(wk::from_keysym(-1), KEY_NONE);
@@ -949,6 +972,29 @@ fn focused_across_layout_change() {
     m.key_to_sym[0][24] = XKB_KEY_a;
     assert_eq!(m.focused(16, false), Some(OBS_KEY_Q));
     assert_eq!(m.recorded(), []);
+}
+
+#[test]
+fn keypad_navigation_without_num_lock() {
+    for &(kp, key, main) in KEYPAD_NAVIGATION {
+        assert_eq!(from(kp), key, "keysym {kp:#x}");
+        assert_eq!(wk::to_keysym(key), main, "key {key}");
+        assert_eq!(from(main), key, "keysym {main:#x}");
+    }
+    // With Num Lock on, the same keys still give the keypad digits.
+    assert_eq!(from(XKB_KEY_KP_1), OBS_KEY_NUM1);
+    assert_eq!(from(XKB_KEY_KP_7), OBS_KEY_NUM7);
+
+    // A keypad keycode: KP_End on level 0, KP_1 on level 1. A focused
+    // press reports the level-0 key; the keycode becomes End's only when
+    // no lower keycode has it.
+    let mut m = Maps::new();
+    let mut row = FakeRow::new([1, 1, 0, 0], [XKB_KEY_KP_End, XKB_KEY_KP_1, 0, 0]);
+    m.row(87, &mut row);
+    assert_eq!(m.obs_to_key[idx(OBS_KEY_END)], 87);
+    assert_eq!(m.obs_to_key[idx(OBS_KEY_NUM1)], 87);
+    assert_eq!(m.focused(87 - 8, true), Some(OBS_KEY_END));
+    assert_eq!(m.focused(87 - 8, false), Some(OBS_KEY_END));
 }
 
 // Edges.

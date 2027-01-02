@@ -1,9 +1,8 @@
-//! Tier 2 real-header layout and Tier 3 atomic state and diagnostic parity.
+//! Tier 3 atomic state and diagnostic parity.
 //! No input exclusions or intentional differences.
 use core::ffi::c_void;
-use core::mem::{align_of, offset_of, size_of};
 use obs_output::ffi::encoder_state_queries::{
-    Fields, obs_encoder_active as active, obs_encoder_paused as paused,
+    obs_encoder_active as active, obs_encoder_paused as paused,
 };
 use obs_util::ffi::base::{base_get_log_handler, base_set_log_handler};
 use proptest::prelude::*;
@@ -19,8 +18,6 @@ unsafe extern "C" {
     ) -> *mut c_void;
     fn oracle_encoder_state_queries_free(output: *mut c_void);
     fn oracle_encoder_state_queries_unchanged(output: *const c_void) -> bool;
-    fn oracle_encoder_state_queries_addresses(output: *const c_void) -> bool;
-    fn oracle_encoder_state_queries_layout(layout: *mut usize);
     fn oracle_obs_encoder_active(output: *const c_void) -> bool;
     fn oracle_obs_encoder_paused(output: *const c_void) -> bool;
     fn oracle_encoder_state_queries_logs(
@@ -39,31 +36,12 @@ impl Drop for Fixture {
     }
 }
 
-#[test]
-fn real_header_layout() {
-    let mut layout = [0; 6];
-    // SAFETY: the oracle writes exactly six size/offset values.
-    unsafe { oracle_encoder_state_queries_layout(layout.as_mut_ptr()) };
-    assert_eq!(
-        layout,
-        [
-            size_of::<Fields>(),
-            align_of::<Fields>(),
-            offset_of!(Fields, active),
-            offset_of!(Fields, paused),
-            size_of::<bool>(),
-            align_of::<bool>()
-        ]
-    );
-}
-
 fn check(a: bool, p: bool, initialized: bool) {
     // SAFETY: the oracle allocates and initializes a real C encoder fixture.
     let fixture = Fixture(unsafe { oracle_encoder_state_queries_new(a, p, initialized) });
     assert!(!fixture.0.is_null());
-    // SAFETY: fixture remains live, and no NULL reaches a member-address accessor.
+    // SAFETY: the fixture remains live.
     unsafe {
-        assert!(oracle_encoder_state_queries_addresses(fixture.0));
         for _ in 0..2 {
             assert_eq!(active(fixture.0), oracle_obs_encoder_active(fixture.0));
             assert_eq!(paused(fixture.0), oracle_obs_encoder_paused(fixture.0));

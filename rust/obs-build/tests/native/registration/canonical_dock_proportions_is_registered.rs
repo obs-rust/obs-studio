@@ -7,7 +7,11 @@ use super::*;
 fn canonical_dock_proportions_is_registered() {
     use obs_build::validation::graph::Graph;
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
-    let mut graph = Graph::load(&root.join("test/cmocka/build/test-graph.d")).unwrap();
+    let mut graph = Graph::load_fragment(
+        &root.join("test/cmocka/build/test-graph.d"),
+        "test_dock_proportions",
+    )
+    .unwrap();
     graph.retain_suite("qt");
     let target = graph
         .targets
@@ -46,6 +50,7 @@ fn canonical_dock_proportions_is_registered() {
             "frontend/utility/DockLayout.hpp",
             "frontend/utility/ExtraDocks.cpp.hpp",
             "frontend/utility/ExtraDocks.hpp",
+            "frontend/utility/LayoutAtMinimum.hpp",
             "frontend/utility/obs-dock-layout.h"
         ]
     );

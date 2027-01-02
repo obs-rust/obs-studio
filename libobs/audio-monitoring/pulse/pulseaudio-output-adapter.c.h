@@ -10,6 +10,14 @@ static bool server_lost_queued = false;
 static uint32_t server_lost_delay_ms = 250;
 static uint64_t stream_lost_retry_ns = 0;
 
+/* A queue pulse_out_destroy_queue() waits for, on its caller's stack. */
+struct retiring_queue {
+	os_task_queue_t *queue;
+	struct retiring_queue *next;
+};
+/* Under sink_event_mutex. */
+static struct retiring_queue *retiring_queues = NULL;
+
 /* ---- Monitor fields ---- */
 
 obs_source_t *pulse_out_source(const struct audio_monitor *monitor)
@@ -162,12 +170,19 @@ void pulse_out_set_fallback(struct audio_monitor *monitor, bool fallback)
 	monitor->fallback = fallback;
 }
 
+/* A number no other opening has. */
+static volatile long pulse_out_openings;
+
 struct audio_monitor *pulse_out_zero_monitor(void)
 {
-	static volatile long openings;
 	struct audio_monitor *monitor = bzalloc(sizeof(struct audio_monitor));
-	monitor->opening = os_atomic_inc_long(&openings);
+	monitor->opening = os_atomic_inc_long(&pulse_out_openings);
 	return monitor;
+}
+
+void pulse_out_renumber(struct audio_monitor *monitor)
+{
+	monitor->opening = os_atomic_inc_long(&pulse_out_openings);
 }
 
 long pulse_out_opening(const struct audio_monitor *monitor)
@@ -193,6 +208,16 @@ void pulse_out_install_monitor(struct audio_monitor *monitor, const struct audio
 void pulse_out_free_monitor(struct audio_monitor *monitor)
 {
 	bfree(monitor);
+}
+
+struct pulse_out_reopen *pulse_out_reopens_resize(struct pulse_out_reopen *list, size_t count)
+{
+	return brealloc(list, count * sizeof(*list));
+}
+
+void pulse_out_reopens_free(struct pulse_out_reopen *list)
+{
+	bfree(list);
 }
 
 void pulse_out_mark_ignored(struct audio_monitor *monitor, obs_source_t *source)
@@ -589,9 +614,27 @@ void pulse_out_init_mutex(struct audio_monitor *monitor)
 	pthread_mutex_init_value(&monitor->playback_mutex);
 }
 
-const char *pulse_out_monitoring_device_id(void)
+static bool pulse_out_same_device_id(const char *a, const char *b)
 {
-	return obs->audio.monitoring_device_id;
+	if (!a || !b)
+		return a == b;
+	return strcmp(a, b) == 0;
+}
+
+char *pulse_out_copy_monitoring_device_id(void)
+{
+	pthread_mutex_lock(&obs->audio.monitoring_mutex);
+	char *copy = bstrdup(obs->audio.monitoring_device_id);
+	pthread_mutex_unlock(&obs->audio.monitoring_mutex);
+	return copy;
+}
+
+bool pulse_out_device_id_is_current(const char *id)
+{
+	pthread_mutex_lock(&obs->audio.monitoring_mutex);
+	bool current = pulse_out_same_device_id(id, obs->audio.monitoring_device_id);
+	pthread_mutex_unlock(&obs->audio.monitoring_mutex);
+	return current;
 }
 
 uint32_t pulse_out_source_output_flags(const obs_source_t *source)
@@ -612,6 +655,16 @@ const char *pulse_out_settings_device_id(obs_data_t *settings)
 void pulse_out_release_settings(obs_data_t *settings)
 {
 	obs_data_release(settings);
+}
+
+obs_source_t *pulse_out_source_get_ref(obs_source_t *source)
+{
+	return obs_source_get_ref(source);
+}
+
+void pulse_out_source_release(obs_source_t *source)
+{
+	obs_source_release(source);
 }
 
 bool pulse_out_devices_match(const char *id1, const char *id2)
@@ -780,8 +833,21 @@ bool pulse_out_has_queue(void)
 	return sink_event_queue != NULL;
 }
 
+/* With the mainloop locked: whether this thread is the task of a queue that is
+ * being destroyed, whose requests then give up waiting for the server. */
+static bool pulse_out_on_retiring_queue(void)
+{
+	bool retiring = false;
+	pthread_mutex_lock(&sink_event_mutex);
+	for (struct retiring_queue *r = retiring_queues; r && !retiring; r = r->next)
+		retiring = os_task_queue_inside(r->queue);
+	pthread_mutex_unlock(&sink_event_mutex);
+	return retiring;
+}
+
 void pulse_out_create_queue(void)
 {
+	pulseaudio_set_abandoned_callback(pulse_out_on_retiring_queue);
 	sink_event_queue = os_task_queue_create();
 }
 
@@ -792,9 +858,32 @@ os_task_queue_t *pulse_out_take_queue(void)
 	return queue;
 }
 
+/* Destroying the queue joins its task. A task that waits for a server that
+ * does not answer (a reopen's sink lookup) gives its request up, so that the
+ * last monitor's stop does not wait for the server (obs-rust/obs-studio#7981).
+ * The monitor is gone already: what the task opens it closes again. */
 void pulse_out_destroy_queue(os_task_queue_t *queue)
 {
+	if (!queue) {
+		os_task_queue_destroy(queue);
+		return;
+	}
+
+	struct retiring_queue retiring = {queue, NULL};
+	pthread_mutex_lock(&sink_event_mutex);
+	retiring.next = retiring_queues;
+	retiring_queues = &retiring;
+	pthread_mutex_unlock(&sink_event_mutex);
+
+	pulseaudio_wake_waiters();
 	os_task_queue_destroy(queue);
+
+	pthread_mutex_lock(&sink_event_mutex);
+	struct retiring_queue **link = &retiring_queues;
+	while (*link != &retiring)
+		link = &(*link)->next;
+	*link = retiring.next;
+	pthread_mutex_unlock(&sink_event_mutex);
 }
 
 struct sink_event *pulse_out_event_new(uint32_t event, uint32_t idx)
@@ -886,9 +975,14 @@ struct audio_monitor *pulse_out_monitor_at(size_t index)
 	return obs->audio.monitors.array[index];
 }
 
-void pulse_out_register_monitor(struct audio_monitor *monitor)
+bool pulse_out_register_monitor_if_current(struct audio_monitor *monitor, const char *id)
 {
-	da_push_back(obs->audio.monitors, &monitor);
+	pthread_mutex_lock(&obs->audio.monitoring_mutex);
+	bool current = pulse_out_same_device_id(id, obs->audio.monitoring_device_id);
+	if (current)
+		da_push_back(obs->audio.monitors, &monitor);
+	pthread_mutex_unlock(&obs->audio.monitoring_mutex);
+	return current;
 }
 
 void pulse_out_unregister_monitor(struct audio_monitor *monitor)

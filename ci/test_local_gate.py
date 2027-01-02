@@ -260,8 +260,13 @@ class SelfTestTest(unittest.TestCase):
             local_gate.CHECKS["self-test"]([], False)
         self_test.assert_called_once_with()
 
-        steps = ("tracked_files", "untracked_files", "changed_since_master", "format_scope", "clang_format",
-                 "gersemi", "ruff_ratchet")
+        steps = (
+            "tracked_files", "untracked_files", "changed_since_master", "format_scope",
+            "clang_format", "gersemi", "ruff_ratchet",
+            "check_test_binary_inventory", "check_feature_sets", "platform_ifdef_ratchet",
+            "live_c_ratchet", "retired_c_tests", "perf_guard_lint", "knowledge_lint",
+            "cpp_lint", "rust_workspace_fmt", "native_registration_fmt",
+        )
         with contextlib.ExitStack() as stack, contextlib.redirect_stdout(io.StringIO()):
             for step in steps:
                 stack.enter_context(mock.patch.object(local_gate, step, return_value=[]))
@@ -303,11 +308,174 @@ class SelfTestTest(unittest.TestCase):
         self.assertTrue(any("output of test_local_gate.py" in line for line in printed), printed)
 
     def test_workers_follow_usable_cpus_capped(self):
-        # 164 s of serial self-tests made ./lint slow (#949); a CPU-limited
-        # container must not start every file at once.
-        for usable, want in ((None, 1), (1, 1), (4, 4), (64, local_gate.SELF_TEST_MAX_WORKERS)):
-            with mock.patch.object(local_gate.os, "process_cpu_count", create=True, return_value=usable):
-                self.assertEqual(local_gate.self_test_workers(), want, usable)
+        # 164 s of serial self-tests made ./lint slow (#949); scale with cgroup
+        # cpu_limit() up to SELF_TEST_MAX_WORKERS (32) and honour
+        # OBS_GATE_SELF_TEST_WORKERS override (#8230).
+        self.assertEqual(local_gate.SELF_TEST_MAX_WORKERS, 32)
+        clean_env = {k: v for k, v in os.environ.items() if k != "OBS_GATE_SELF_TEST_WORKERS"}
+        with tempfile.TemporaryDirectory() as directory:
+            quota = Path(directory) / "cpu.max"
+            quota.write_text("max 100000\n", encoding="utf-8")
+            with (
+                mock.patch.dict(os.environ, clean_env, clear=True),
+                mock.patch.object(local_gate, "CGROUP_CPU_MAX", quota),
+            ):
+                for usable, want in ((None, 1), (1, 1), (4, 4), (16, 16), (32, 32), (64, 32)):
+                    with (
+                        self.subTest(usable=usable),
+                        mock.patch.object(local_gate.os, "process_cpu_count", create=True, return_value=usable),
+                    ):
+                        self.assertEqual(local_gate.self_test_workers(), want, usable)
+
+                # Cgroup quota clamps host process_cpu_count.
+                for text, want in (("400000 100000\n", 4), ("1600000 100000\n", 16)):
+                    quota.write_text(text, encoding="utf-8")
+                    with (
+                        self.subTest(cgroup=text.strip()),
+                        mock.patch.object(local_gate.os, "process_cpu_count", create=True, return_value=64),
+                    ):
+                        self.assertEqual(local_gate.self_test_workers(), want)
+
+            # OBS_GATE_SELF_TEST_WORKERS explicitly overrides cpu_limit().
+            for raw, want in (("6", 6), ("48", 48)):
+                with (
+                    self.subTest(override=raw),
+                    mock.patch.dict(os.environ, {**clean_env, "OBS_GATE_SELF_TEST_WORKERS": raw}, clear=True),
+                ):
+                    self.assertEqual(local_gate.self_test_workers(), want)
+            for bad in ("0", "-2", "not-a-number"):
+                with (
+                    self.subTest(bad_override=bad),
+                    mock.patch.dict(os.environ, {**clean_env, "OBS_GATE_SELF_TEST_WORKERS": bad}, clear=True),
+                    self.assertRaises(SystemExit),
+                ):
+                    local_gate.self_test_workers()
+
+    def test_compact_ci_output_suppresses_ok_lines_and_writes_summary(self):
+        # Under GITHUB_ACTIONS=true, suppress per-file ok lines and emit a pass
+        # summary + Top-10 slowest breakdown + $GITHUB_STEP_SUMMARY table (#8230).
+        files = [Path(f"test_mod_{i:02d}.py") for i in range(12)]
+        durations = {f"test_mod_{i:02d}.py": float(i + 1) for i in range(12)}
+        clock = [0.0]
+
+        def fake_monotonic():
+            return clock[0]
+
+        def fake_run(cmd, **kw):
+            name = cmd[cmd.index("-p") + 1]
+            clock[0] += durations[name]
+            return subprocess.CompletedProcess(cmd, 0, "", "")
+
+        output = io.StringIO()
+        with tempfile.TemporaryDirectory() as directory:
+            summary_file = Path(directory) / "step_summary.md"
+            env = {
+                k: v
+                for k, v in os.environ.items()
+                if k not in ("OBS_GATE_SKIP_SELF_TEST", "OBS_GATE_VERBOSE_SELF_TEST")
+            }
+            env["GITHUB_ACTIONS"] = "true"
+            env["GITHUB_STEP_SUMMARY"] = str(summary_file)
+            with (
+                mock.patch.dict(os.environ, env, clear=True),
+                mock.patch.object(Path, "glob", return_value=files),
+                mock.patch.object(local_gate, "self_test_workers", return_value=1),
+                mock.patch.object(local_gate.time, "monotonic", side_effect=fake_monotonic),
+                mock.patch.object(local_gate.subprocess, "run", side_effect=fake_run),
+                contextlib.redirect_stdout(output),
+            ):
+                local_gate.self_test()
+            summary_md = summary_file.read_text(encoding="utf-8")
+
+        text = output.getvalue()
+        self.assertNotIn("  ok  ", text)
+        self.assertIn("+ unittest: 12/12 passed in ", text)
+        self.assertIn("(1 workers)", text)
+        self.assertIn("test_mod_11.py", text)
+        self.assertIn("test_mod_02.py", text)
+        self.assertNotIn("test_mod_00.py", text)
+        self.assertNotIn("test_mod_01.py", text)
+        self.assertIn("| Module | Duration | Status |", summary_md)
+        self.assertIn("`test_mod_11.py`", summary_md)
+        self.assertNotIn("`test_mod_00.py`", summary_md)
+
+    def test_compact_ci_output_preserves_fail_lines_for_push_regex(self):
+        # Failing runs in CI still print `  FAIL <secs>s <name>` matching
+        # ./push's _FAILED_SELF_TEST regex plus full captured failure output (#8230).
+        import re
+
+        push_regex = re.compile(r"^\s*FAIL\s+[0-9.]+s\s+(\S+)\s*$")
+        files = [Path("test_pass_a.py"), Path("test_fail_b.py"), Path("test_pass_c.py")]
+
+        def fake_run(cmd, **kw):
+            name = cmd[cmd.index("-p") + 1]
+            code = 1 if name == "test_fail_b.py" else 0
+            return subprocess.CompletedProcess(cmd, code, f"captured output of {name}\n", "")
+
+        output = io.StringIO()
+        env = {
+            k: v
+            for k, v in os.environ.items()
+            if k not in ("OBS_GATE_SKIP_SELF_TEST", "OBS_GATE_VERBOSE_SELF_TEST", "GITHUB_STEP_SUMMARY")
+        }
+        env["GITHUB_ACTIONS"] = "true"
+        with (
+            mock.patch.dict(os.environ, env, clear=True),
+            mock.patch.object(Path, "glob", return_value=files),
+            mock.patch.object(local_gate, "self_test_workers", return_value=1),
+            mock.patch.object(local_gate.subprocess, "run", side_effect=fake_run),
+            contextlib.redirect_stdout(output),
+            self.assertRaises(subprocess.CalledProcessError),
+        ):
+            local_gate.self_test()
+
+        text = output.getvalue()
+        self.assertNotIn("  ok  ", text)
+        matched = [m.group(1) for line in text.splitlines() if (m := push_regex.match(line))]
+        self.assertEqual(matched, ["test_fail_b.py"], text)
+        self.assertIn("captured output of test_fail_b.py", text)
+
+    def test_verbose_opt_out_and_local_default_print_ok_lines_while_quiet_compacts(self):
+        files = [Path("test_alpha.py"), Path("test_beta.py")]
+
+        def fake_run(cmd, **kw):
+            return subprocess.CompletedProcess(cmd, 0, "", "")
+
+        base_env = {
+            k: v
+            for k, v in os.environ.items()
+            if k not in (
+                "OBS_GATE_SKIP_SELF_TEST",
+                "OBS_GATE_VERBOSE_SELF_TEST",
+                "GITHUB_ACTIONS",
+                "GITHUB_STEP_SUMMARY",
+            )
+        }
+        cases = (
+            ("ci-verbose-opt-out", {**base_env, "GITHUB_ACTIONS": "true", "OBS_GATE_VERBOSE_SELF_TEST": "1"}, False, True),
+            ("local-default", base_env, False, True),
+            ("local-quiet", base_env, True, False),
+        )
+        for label, env, quiet, expect_ok in cases:
+            with self.subTest(case=label):
+                output = io.StringIO()
+                with (
+                    mock.patch.dict(os.environ, env, clear=True),
+                    mock.patch.object(Path, "glob", return_value=files),
+                    mock.patch.object(local_gate, "self_test_workers", return_value=1),
+                    mock.patch.object(local_gate.subprocess, "run", side_effect=fake_run),
+                    contextlib.redirect_stdout(output),
+                ):
+                    if quiet:
+                        local_gate.self_test(quiet=True)
+                    else:
+                        local_gate.self_test()
+                text = output.getvalue()
+                if expect_ok:
+                    self.assertIn("  ok  ", text)
+                else:
+                    self.assertNotIn("  ok  ", text)
+                    self.assertIn("+ unittest: 2/2 passed in ", text)
 
     def test_timeout_output_is_readable_and_other_failures_are_aggregated(self):
         for stdout, stderr, expected in (
@@ -511,9 +679,8 @@ class CrossTargetsTest(unittest.TestCase):
                 self.assertEqual(local_gate.main(), 0)
             add.assert_called_once_with(target)
             scope = ["--workspace", "--exclude", "obs-c-oracle", "--lib", "--bins"]
-            clippy_scope = ["--workspace", "--all-targets"] if target == "aarch64-apple-darwin" else scope
             self.assertEqual(cargo.call_args_list, [
-                mock.call(["clippy", *clippy_scope, "--locked", "--target", target, "--", "-D", "warnings"]),
+                mock.call(["clippy", "--workspace", "--all-targets", "--locked", "--target", target, "--", "-D", "warnings"]),
                 mock.call(["test", "--workspace", "--no-run", "--locked", "--target", target]),
             ])
             dylint.assert_called_once_with(["--all", "--", *scope, "--target", target])
@@ -579,6 +746,123 @@ class CpuLimitTest(unittest.TestCase):
                 with self.subTest(text=text), mock.patch.object(local_gate, "CGROUP_CPU_MAX", quota), \
                         mock.patch.object(local_gate.os, "process_cpu_count", create=True, return_value=80):
                     self.assertEqual(local_gate.cpu_limit(), expected)
+
+
+class NextestThreadAdmissionTest(unittest.TestCase):
+    """CPU/RAM-aware Nextest thread admission and Linux available-memory probing (#8221)."""
+
+    def probe_available_memory(
+        self,
+        meminfo_text: str | None,
+        *,
+        cg2_max: str | None = None,
+        cg2_cur: str | None = None,
+        cg1_limit: str | None = None,
+        cg1_usage: str | None = None,
+    ) -> int:
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            meminfo = root / "meminfo"
+            if meminfo_text is not None:
+                meminfo.write_text(meminfo_text, encoding="utf-8")
+            paths = {
+                "MEMINFO": meminfo,
+                "CGROUP_MEMORY_MAX": root / "cg2.max",
+                "CGROUP_MEMORY_CURRENT": root / "cg2.cur",
+                "CGROUP_V1_MEMORY_LIMIT": root / "cg1.limit",
+                "CGROUP_V1_MEMORY_USAGE": root / "cg1.usage",
+            }
+            for key, content in (
+                ("CGROUP_MEMORY_MAX", cg2_max),
+                ("CGROUP_MEMORY_CURRENT", cg2_cur),
+                ("CGROUP_V1_MEMORY_LIMIT", cg1_limit),
+                ("CGROUP_V1_MEMORY_USAGE", cg1_usage),
+            ):
+                if content is not None:
+                    paths[key].write_text(content, encoding="utf-8")
+            with contextlib.ExitStack() as stack:
+                for attr, path in paths.items():
+                    stack.enter_context(mock.patch.object(local_gate, attr, path, create=True))
+                return local_gate.linux_available_memory_bytes()
+
+    def test_linux_available_memory_prefers_memavailable_and_falls_back_to_memtotal(self):
+        gib = 1024**3
+        self.assertEqual(
+            self.probe_available_memory("MemTotal:       33554432 kB\nMemFree:         2097152 kB\nMemAvailable:   29360128 kB\n"),
+            28 * gib,
+        )
+        self.assertEqual(
+            self.probe_available_memory("MemTotal:       16777216 kB\nMemFree:         4194304 kB\n"),
+            16 * gib,
+        )
+        self.assertEqual(self.probe_available_memory(None), 0)
+
+    def test_linux_available_memory_clamps_by_cgroup_v2_and_v1_headroom(self):
+        gib = 1024**3
+        host_64g = "MemTotal:       67108864 kB\nMemAvailable:   67108864 kB\n"
+        host_4g = "MemTotal:       16777216 kB\nMemAvailable:    4194304 kB\n"
+        # Tighter cgroup v2 headroom wins over host MemAvailable.
+        self.assertEqual(
+            self.probe_available_memory(host_64g, cg2_max=str(8 * gib), cg2_cur=str(4 * gib)),
+            4 * gib,
+        )
+        # Tighter host MemAvailable wins over looser cgroup v2 headroom.
+        self.assertEqual(
+            self.probe_available_memory(host_4g, cg2_max=str(32 * gib), cg2_cur=str(4 * gib)),
+            4 * gib,
+        )
+        # Unlimited cgroup v2 ("max") falls back to host MemAvailable.
+        self.assertEqual(
+            self.probe_available_memory(host_64g, cg2_max="max\n", cg2_cur=str(4 * gib)),
+            64 * gib,
+        )
+        # Exhausted cgroup headroom stays positive (1 byte) so admission throttles to 1 instead of treating as unreadable.
+        self.assertEqual(
+            self.probe_available_memory(host_64g, cg2_max=str(4 * gib), cg2_cur=str(4 * gib)),
+            1,
+        )
+        # Cgroup v1 headroom applies when cgroup v2 files are absent.
+        self.assertEqual(
+            self.probe_available_memory(host_64g, cg1_limit=str(6 * gib), cg1_usage=str(2 * gib)),
+            4 * gib,
+        )
+
+    def test_test_threads_respects_cpu_ram_and_override(self):
+        gib = 1024**3
+        for cpus, avail_bytes, expected in (
+            (4, 13 * gib, 6),
+            (8, 16 * gib, 8),
+            (16, 32 * gib, 16),
+            (64, 96 * gib, 16),
+            (16, 4 * gib, 4),
+            (16, 1 * gib, 1),
+            (16, 0, 16),
+        ):
+            with (
+                self.subTest(cpus=cpus, avail_bytes=avail_bytes),
+                mock.patch.object(local_gate, "cpu_limit", return_value=cpus),
+                mock.patch.object(local_gate.host_platform, "is_linux", return_value=True),
+                mock.patch.object(local_gate, "linux_available_memory_bytes", return_value=avail_bytes, create=True),
+                mock.patch.dict(os.environ, {}, clear=False),
+            ):
+                os.environ.pop("OBS_GATE_TEST_THREADS", None)
+                self.assertEqual(local_gate.test_threads(), expected)
+
+        with (
+            mock.patch.object(local_gate, "cpu_limit", return_value=4),
+            mock.patch.object(local_gate.host_platform, "is_linux", return_value=True),
+            mock.patch.object(local_gate, "linux_available_memory_bytes", return_value=1 * gib, create=True),
+            mock.patch.dict(os.environ, {"OBS_GATE_TEST_THREADS": "20"}, clear=False),
+        ):
+            self.assertEqual(local_gate.test_threads(), 20)
+
+        for bad in ("0", "-1", "bogus"):
+            with (
+                self.subTest(bad=bad),
+                mock.patch.dict(os.environ, {"OBS_GATE_TEST_THREADS": bad}, clear=False),
+                self.assertRaises(SystemExit),
+            ):
+                local_gate.test_threads()
 
 
 class ClientLanesTest(unittest.TestCase):
@@ -820,8 +1104,21 @@ class LintFormatsNewFilesTest(unittest.TestCase):
                 mock.patch.dict(os.environ, env, clear=True),
                 mock.patch.object(local_gate.subprocess, "run", side_effect=fake),
                 mock.patch.object(local_gate, "clang_format", side_effect=stop),
+                mock.patch.object(local_gate, "gersemi"),
+                mock.patch.object(local_gate, "ruff_ratchet"),
+                mock.patch.object(local_gate, "self_test"),
+                mock.patch.object(local_gate, "check_test_binary_inventory"),
+                mock.patch.object(local_gate, "check_feature_sets"),
+                mock.patch.object(local_gate, "platform_ifdef_ratchet"),
+                mock.patch.object(local_gate, "live_c_ratchet"),
+                mock.patch.object(local_gate, "retired_c_tests"),
+                mock.patch.object(local_gate, "perf_guard_lint"),
+                mock.patch.object(local_gate, "knowledge_lint"),
+                mock.patch.object(local_gate, "cpp_lint"),
+                mock.patch.object(local_gate, "rust_workspace_fmt"),
+                mock.patch.object(local_gate, "native_registration_fmt"),
                 mock.patch.object(sys, "stdout", new=io.StringIO()),
-                self.assertRaises(self.Stop),
+                self.assertRaises(subprocess.CalledProcessError),
             ):
                 local_gate.lane_lint(False)
         return seen[0]
@@ -989,6 +1286,326 @@ class LaneGroupTest(unittest.TestCase):
 
     def test_the_new_group_stays_a_heavy_lane(self):
         self.assertEqual(self.lanes()["tier2-linux"].get("weight", "heavy"), "heavy")
+
+
+class RustWorkspaceFmtTest(unittest.TestCase):
+    """Batched parallel rustfmt replaces single-threaded `cargo fmt --all` (#8227)."""
+
+    WINDOWS_COMMAND_LIMIT = 32_767
+
+    def test_covers_every_tracked_workspace_rs_file_in_windows_safe_chunks_with_edition(self):
+        tracked = local_gate.tracked_files()
+        commands: list[list[str]] = []
+
+        def fake_run(cmd, **kw):
+            commands.append(cmd)
+            return subprocess.CompletedProcess(cmd, 0)
+
+        with (
+            mock.patch.object(local_gate, "rustfmt_command", return_value=["/sysroot/bin/rustfmt"]),
+            mock.patch.object(local_gate, "run", side_effect=fake_run),
+        ):
+            local_gate.rust_workspace_fmt(tracked, False)
+
+        self.assertTrue(commands, "expected batched rustfmt commands")
+        for cmd in commands:
+            self.assertLess(len(" ".join(cmd)), self.WINDOWS_COMMAND_LIMIT)
+            self.assertEqual(cmd[:5], ["/sysroot/bin/rustfmt", "--edition", "2024", "--config", "skip_children=true"])
+            self.assertIn("--check", cmd)
+
+        sent = sorted(arg.replace("\\", "/") for cmd in commands for arg in cmd if arg.endswith(".rs"))
+        # Every tracked .rs file under a workspace member except nested non-workspace packages (the fuzz crates).
+        expected = sorted(
+            f for f in tracked
+            if f.endswith(".rs")
+            and f.startswith("rust/")
+            and not f.startswith(("rust/tools/", "rust/README.d/", "rust/obs-codec/fuzz/",
+                                  "rust/obs-media-playback/fuzz/"))
+        )
+        self.assertEqual(sent, expected)
+
+    def test_respects_per_crate_edition_and_excludes_nested_non_workspace_crates(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root / "Cargo.toml").write_text(
+                '[workspace]\nmembers = ["crates/*"]\nexclude = ["crates/excluded"]\n'
+                '[workspace.package]\nedition = "2024"\n',
+                encoding="utf-8",
+            )
+            for rel, content in (
+                ("crates/alpha/Cargo.toml", '[package]\nname = "alpha"\nversion = "0.1.0"\nedition = "2021"\n'),
+                ("crates/alpha/src/lib.rs", "pub fn a() {}\n"),
+                ("crates/alpha/fuzz/Cargo.toml", '[package]\nname = "alpha-fuzz"\nversion = "0.1.0"\nedition = "2021"\n'),
+                ("crates/alpha/fuzz/target.rs", "fn unformatted(){}\n"),
+                ("crates/beta/Cargo.toml", '[package]\nname = "beta"\nversion = "0.1.0"\nedition.workspace = true\n'),
+                ("crates/beta/src/lib.rs", "pub fn b() {}\n"),
+                ("crates/excluded/Cargo.toml", '[package]\nname = "excluded"\nversion = "0.1.0"\nedition = "2024"\n'),
+                ("crates/excluded/src/lib.rs", "fn excluded(){}\n"),
+            ):
+                p = root / rel
+                p.parent.mkdir(parents=True, exist_ok=True)
+                p.write_text(content, encoding="utf-8")
+
+            files = [
+                "crates/alpha/src/lib.rs",
+                "crates/alpha/fuzz/target.rs",
+                "crates/beta/src/lib.rs",
+                "crates/excluded/src/lib.rs",
+            ]
+            commands: list[list[str]] = []
+
+            def fake_run(cmd, **kw):
+                commands.append(cmd)
+                return subprocess.CompletedProcess(cmd, 0)
+
+            with (
+                mock.patch.object(local_gate, "ROOT", root),
+                mock.patch.object(local_gate, "rustfmt_command", return_value=["/sysroot/bin/rustfmt"]),
+                mock.patch.object(local_gate, "run", side_effect=fake_run),
+            ):
+                local_gate.rust_workspace_fmt(files, False)
+
+        by_edition = {cmd[cmd.index("--edition") + 1]: [a for a in cmd if a.endswith(".rs")] for cmd in commands}
+        self.assertEqual(by_edition, {"2021": ["crates/alpha/src/lib.rs"], "2024": ["crates/beta/src/lib.rs"]})
+
+    def test_formatting_violation_fails_check_and_fix_omits_check_flag(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root / "Cargo.toml").write_text('[workspace]\nmembers = ["crates/*"]\n', encoding="utf-8")
+            (root / "crates/demo").mkdir(parents=True)
+            (root / "crates/demo/Cargo.toml").write_text(
+                '[package]\nname = "demo"\nversion = "0.1.0"\nedition = "2024"\n', encoding="utf-8"
+            )
+            (root / "crates/demo/src").mkdir()
+            bad = root / "crates/demo/src/lib.rs"
+            bad.write_text("pub fn bad(){let x=1;let _=x;}\n", encoding="utf-8")
+
+            files = ["crates/demo/src/lib.rs"]
+            seen: list[list[str]] = []
+
+            def fake_run(cmd, **kw):
+                seen.append(cmd)
+                if "--check" in cmd:
+                    raise subprocess.CalledProcessError(1, cmd)
+                return subprocess.CompletedProcess(cmd, 0)
+
+            with (
+                mock.patch.object(local_gate, "ROOT", root),
+                mock.patch.object(local_gate, "rustfmt_command", return_value=["/sysroot/bin/rustfmt"]),
+                mock.patch.object(local_gate, "run", side_effect=fake_run),
+            ):
+                with self.assertRaises(subprocess.CalledProcessError):
+                    local_gate.rust_workspace_fmt(files, False)
+                local_gate.rust_workspace_fmt(files, True)
+
+            self.assertEqual(len(seen), 2)
+            self.assertIn("--check", seen[0])
+            self.assertNotIn("--check", seen[1])
+
+            # Live check when soldr is available (CI checks job on ubuntu-latest has no soldr).
+            if local_gate.shutil.which("soldr"):
+                with mock.patch.object(local_gate, "ROOT", root), contextlib.redirect_stdout(io.StringIO()):
+                    with self.assertRaises(subprocess.CalledProcessError):
+                        local_gate.rust_workspace_fmt(files, False)
+                    local_gate.rust_workspace_fmt(files, True)
+                    local_gate.rust_workspace_fmt(files, False)
+
+    def test_out_of_line_rustfmt_skip_mod_routes_crate_to_cargo_fmt(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root / "Cargo.toml").write_text('[workspace]\nmembers = ["crates/*"]\n', encoding="utf-8")
+            for rel, content in (
+                ("crates/normal/Cargo.toml", '[package]\nname = "normal"\nversion = "0.1.0"\nedition = "2024"\n'),
+                ("crates/normal/src/lib.rs", "pub fn ok() {}\n"),
+                ("crates/skipped/Cargo.toml", '[package]\nname = "skipped"\nversion = "0.1.0"\nedition = "2024"\n'),
+                ("crates/skipped/src/lib.rs", "#[rustfmt::skip]\npub mod generated;\n"),
+                ("crates/skipped/src/generated.rs", "pub fn messy(){let x=1;let _=x;}\n"),
+            ):
+                p = root / rel
+                p.parent.mkdir(parents=True, exist_ok=True)
+                p.write_text(content, encoding="utf-8")
+
+            files = [
+                "crates/normal/src/lib.rs",
+                "crates/skipped/src/lib.rs",
+                "crates/skipped/src/generated.rs",
+            ]
+            rustfmt_cmds: list[list[str]] = []
+            cargo_cmds: list[list[str]] = []
+
+            with (
+                mock.patch.object(local_gate, "ROOT", root),
+                mock.patch.object(local_gate, "rustfmt_command", return_value=["/sysroot/bin/rustfmt"]),
+                mock.patch.object(local_gate, "run", side_effect=lambda cmd, **kw: rustfmt_cmds.append(cmd)),
+                mock.patch.object(local_gate, "soldr_cargo", side_effect=lambda args, *a, **kw: cargo_cmds.append(args)),
+            ):
+                local_gate.rust_workspace_fmt(files, False)
+
+        self.assertEqual(len(rustfmt_cmds), 1)
+        self.assertIn("crates/normal/src/lib.rs", rustfmt_cmds[0])
+        self.assertNotIn("crates/skipped/src/generated.rs", rustfmt_cmds[0])
+        self.assertEqual(cargo_cmds, [["fmt", "-p", "skipped", "--check"]])
+
+    def test_only_rustfmt_is_exposed_by_cli(self):
+        self.assertIn("rustfmt", local_gate.CHECKS)
+        with mock.patch.object(sys, "argv", ["local_gate.py", "--only", "rustfmt"]):
+            args = local_gate.parse_args()
+        self.assertEqual(args.only, "rustfmt")
+
+
+class ParallelLaneLintTest(unittest.TestCase):
+    """lane_lint(fix=False) runs independent read-only checks concurrently; fix=True stays sequential (#8227)."""
+
+    ALL_CHECKS = (
+        "clang_format",
+        "gersemi",
+        "ruff_ratchet",
+        "self_test",
+        "check_test_binary_inventory",
+        "check_feature_sets",
+        "platform_ifdef_ratchet",
+        "live_c_ratchet",
+        "retired_c_tests",
+        "perf_guard_lint",
+        "knowledge_lint",
+        "cpp_lint",
+        "rust_workspace_fmt",
+        "native_registration_fmt",
+    )
+
+    def _patch_base(self, stack: contextlib.ExitStack) -> None:
+        stack.enter_context(mock.patch.dict(os.environ, {"GITHUB_ACTIONS": "true"}, clear=False))
+        stack.enter_context(mock.patch.object(local_gate, "tracked_files", return_value=["a.py"]))
+        stack.enter_context(mock.patch.object(local_gate, "cpu_limit", return_value=4))
+
+    def test_read_only_lane_lint_runs_independent_checks_concurrently(self):
+        import threading
+
+        barrier = threading.Barrier(2, timeout=3.0)
+        with contextlib.ExitStack() as stack, contextlib.redirect_stdout(io.StringIO()):
+            self._patch_base(stack)
+            for name in self.ALL_CHECKS:
+                if name == "platform_ifdef_ratchet":
+                    stack.enter_context(mock.patch.object(local_gate, name, side_effect=lambda: barrier.wait()))
+                elif name == "live_c_ratchet":
+                    stack.enter_context(mock.patch.object(local_gate, name, side_effect=lambda: barrier.wait()))
+                else:
+                    stack.enter_context(mock.patch.object(local_gate, name))
+            local_gate.lane_lint(False, clippy=False)
+
+    def test_read_only_lane_lint_aggregates_failures_with_deterministic_output(self):
+        def fail_clang(_files, _fix):
+            local_gate._emit("clang-out\n")
+            raise SystemExit("local_gate: clang-format check failed")
+
+        def ok_gersemi(_files, _fix):
+            local_gate._emit("gersemi-out\n")
+
+        def fail_ratchet():
+            local_gate._emit("ratchet-out\n")
+            raise subprocess.CalledProcessError(1, ["live_c_ratchet"])
+
+        output = io.StringIO()
+        with contextlib.ExitStack() as stack, contextlib.redirect_stdout(output):
+            self._patch_base(stack)
+            for name in self.ALL_CHECKS:
+                if name == "clang_format":
+                    stack.enter_context(mock.patch.object(local_gate, name, side_effect=fail_clang))
+                elif name == "gersemi":
+                    stack.enter_context(mock.patch.object(local_gate, name, side_effect=ok_gersemi))
+                elif name == "live_c_ratchet":
+                    stack.enter_context(mock.patch.object(local_gate, name, side_effect=fail_ratchet))
+                else:
+                    stack.enter_context(mock.patch.object(local_gate, name))
+            with self.assertRaises(subprocess.CalledProcessError) as raised:
+                local_gate.lane_lint(False, clippy=False)
+
+        text = output.getvalue()
+        self.assertIn("clang-out", text)
+        self.assertIn("gersemi-out", text)
+        self.assertIn("ratchet-out", text)
+        self.assertLess(text.index("clang-out"), text.index("gersemi-out"))
+        self.assertLess(text.index("gersemi-out"), text.index("ratchet-out"))
+        self.assertIn("clang-format", raised.exception.cmd)
+        self.assertIn("live-c-ratchet", raised.exception.cmd)
+
+    def test_fix_mode_runs_sequentially(self):
+        import threading
+
+        lock = threading.Lock()
+        active = 0
+        max_active = 0
+        fix_flags: dict[str, bool] = {}
+
+        def make_hook(name: str, has_fix: bool):
+            def hook(*args, **kwargs):
+                nonlocal active, max_active
+                with lock:
+                    active += 1
+                    max_active = max(max_active, active)
+                time.sleep(0.01)
+                if has_fix:
+                    fix_flags[name] = args[-1]
+                with lock:
+                    active -= 1
+            return hook
+
+        with_fix = {"clang_format", "gersemi", "knowledge_lint", "rust_workspace_fmt", "native_registration_fmt"}
+        with contextlib.ExitStack() as stack, contextlib.redirect_stdout(io.StringIO()):
+            self._patch_base(stack)
+            for name in self.ALL_CHECKS:
+                stack.enter_context(mock.patch.object(local_gate, name, side_effect=make_hook(name, name in with_fix)))
+            local_gate.lane_lint(True, clippy=False)
+
+        self.assertEqual(max_active, 1)
+        self.assertEqual(fix_flags, {name: True for name in with_fix})
+
+
+class FastGateDylintSplitAndFormatStepTest(unittest.TestCase):
+    """Fast Gate splits lint and dylint steps; Check Formatting uses --only rustfmt (#8227)."""
+
+    def _job(self, name: str) -> str:
+        import re
+
+        text = (local_gate.ROOT / ".github/workflows/build-project.yaml").read_text(encoding="utf-8")
+        m = re.search(rf"^  {re.escape(name)}:\n(.*?)(?=^  [a-z0-9-]+:\n|\Z)", text, re.M | re.S)
+        assert m, f"no job {name}"
+        return m.group(1)
+
+    def _step(self, job_text: str, name: str) -> str:
+        import re
+
+        m = re.search(rf"      - name: {re.escape(name)}[^\n]*\n(.*?)(?=      - |\Z)", job_text, re.S)
+        assert m, f"no step {name}"
+        return m.group(1)
+
+    def test_fast_gate_splits_lint_and_dylint_steps_with_proof_upload(self):
+        fast = self._job("rust-lint-linux")
+        lint_step = self._step(fast, "Local Gate (lint) 🧪")
+        dylint_step = self._step(fast, "Local Gate (dylint) 🦀")
+        upload_step = self._step(fast, "Upload Dylint Lane Proof 🧾")
+
+        self.assertIn("if: github.event_name != 'merge_group'", lint_step)
+        self.assertIn("uv run --no-project ci/local_gate.py --lane lint", lint_step)
+        self.assertNotIn("--lane dylint", lint_step)
+
+        self.assertIn("if: github.event_name != 'merge_group'", dylint_step)
+        self.assertIn("uv run --no-project ci/local_gate.py --lane dylint", dylint_step)
+        self.assertIn("ci/lane_proof.py key --lane dylint", dylint_step)
+        self.assertIn("dylint-lane-proof", dylint_step)
+
+        import re
+
+        step_id = re.search(r"^\s*id:\s*(\S+)", dylint_step, re.M)
+        self.assertIsNotNone(step_id, "Local Gate (dylint) step must set an id for proof upload")
+        self.assertIn(f"steps.{step_id.group(1)}.outputs.name", upload_step)
+
+    def test_check_formatting_steps_use_only_rustfmt(self):
+        for job_name in ("rust-tests-macos-build", "rust-tests-windows"):
+            with self.subTest(job=job_name):
+                step = self._step(self._job(job_name), "Check Formatting 🎨")
+                self.assertIn("uv run --no-project ci/local_gate.py --only rustfmt", step)
+                self.assertNotIn("soldr cargo fmt", step)
 
 
 if __name__ == "__main__":

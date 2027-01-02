@@ -50,6 +50,22 @@ their existing defaults.
 - The aggregate Tier 2 job and lane proof require the entire matrix to
   succeed. A single passing mode cannot establish implementation parity.
 
+## Crashes
+
+cmocka catches a signal itself, prints one line and leaves, so there is no core
+file. The test stage preloads `crash-stack.c` into the tests: it prints the stack
+first, then cmocka goes on as before. After a failed run `crash_stacks.py report`
+prints each stack with function names, after the CTest output, as
+`== crash: signal 11 in <program>, libraries from <libobs directory>`. The lines
+have addresses only, no memory contents. To read a log again, run it where the
+binaries are at the same path.
+
+A test that runs out of time prints the stacks of all its threads before it is
+killed: CTest (`test/cmocka/timeout-stacks.cmake`) and `serial-runner.py` send it
+SIGUSR1 five seconds before, and the same library answers. The report starts with
+`== timeout: out of time in <program>`. A wrapper script prints its own stack too,
+and passes the signal on to the test. A thread that blocks the signal is only named.
+
 ## Test timing persistence
 
 `OBS_TIER2_COST_DIR` supplies historical CTest costs for longest-first

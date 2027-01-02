@@ -5,7 +5,11 @@ use super::*;
 fn canonical_scene_enum_items_removal_is_registered() {
     use obs_build::validation::graph::{ConditionalValue, Graph, Source};
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
-    let mut graph = Graph::load(&root.join("test/cmocka/build/test-graph.d")).unwrap();
+    let mut graph = Graph::load_fragment(
+        &root.join("test/cmocka/build/test-graph.d"),
+        "test_scene_enum_items_removal",
+    )
+    .unwrap();
     graph.retain_suite("core");
     let name = "test_scene_enum_items_removal";
     let target = graph

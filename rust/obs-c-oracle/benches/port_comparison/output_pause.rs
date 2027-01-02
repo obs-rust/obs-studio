@@ -83,8 +83,7 @@ fn run(side: &Side) -> u64 {
             let started = (side.started)(r.ts_start);
             (if pause { !started } else { started }) && !(side.ended)(r.ts_end)
         };
-        if order.iter().flatten().all(|&r| can(&recs[r]))
-        {
+        if order.iter().flatten().all(|&r| can(&recs[r])) {
             for &r in order.iter().flatten() {
                 let rec = &mut recs[r];
                 if pause {

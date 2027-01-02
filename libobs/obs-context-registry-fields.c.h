@@ -15,6 +15,12 @@ void obs_context_registry_slot(int type, struct obs_context_registry_slot *slot)
 	case OBS_CONTEXT_REGISTRY_PUBLIC_SOURCES:
 		*slot = (struct obs_context_registry_slot){&data->public_sources_registry, &data->sources_mutex};
 		break;
+	case OBS_OBJ_TYPE_CANVAS:
+		*slot = (struct obs_context_registry_slot){&data->canvases_registry, &data->canvases_mutex};
+		break;
+	case OBS_CONTEXT_REGISTRY_NAMED_CANVASES:
+		*slot = (struct obs_context_registry_slot){&data->named_canvases_registry, &data->canvases_mutex};
+		break;
 	case OBS_OBJ_TYPE_OUTPUT:
 		*slot = (struct obs_context_registry_slot){&data->outputs_registry, &data->outputs_mutex};
 		break;
@@ -33,6 +39,10 @@ int obs_context_registry_of_table(const void *table)
 		return OBS_OBJ_TYPE_SOURCE;
 	if (table == &obs->data.public_sources)
 		return OBS_CONTEXT_REGISTRY_PUBLIC_SOURCES;
+	if (table == &obs->data.canvases)
+		return OBS_OBJ_TYPE_CANVAS;
+	if (table == &obs->data.named_canvases)
+		return OBS_CONTEXT_REGISTRY_NAMED_CANVASES;
 	return 0;
 }
 

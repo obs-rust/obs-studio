@@ -61,7 +61,9 @@ bool obs_in_task_thread(enum obs_task_type type)
 	return false;
 }
 
-void obs_queue_task(enum obs_task_type type, obs_task_t task, void *param, bool wait)
+/* False if the task was refused: a caller waits for it (waited_for), and no
+ * graphics thread will run it any more (#7995). */
+static bool queue_task(enum obs_task_type type, obs_task_t task, void *param, bool wait, bool waited_for)
 {
 	/* obs_core_setup_rules_task_step(): each read is made only on the
 	 * step that asks for it, so a UI task reads only the handler and never
@@ -98,8 +100,11 @@ void obs_queue_task(enum obs_task_type type, obs_task_t task, void *param, bool 
 		if (os_event_init(&info.event, OS_EVENT_TYPE_MANUAL) != 0)
 			blog(LOG_WARNING, "obs_queue_task: Failed to create the wait event, "
 					  "polling for the task instead");
-		obs_queue_task(type, task_wait_callback, &info, false);
-		task_wait_for_callback(&info);
+		if (queue_task(type, task_wait_callback, &info, false, true))
+			task_wait_for_callback(&info);
+		else
+			blog(LOG_WARNING, "obs_queue_task: refused a graphics task that waits: "
+					  "the video has shut down, nothing would run it");
 		os_event_destroy(info.event);
 		break;
 	}
@@ -109,8 +114,17 @@ void obs_queue_task(enum obs_task_type type, obs_task_t task, void *param, bool 
 		struct obs_task_info info = {task, param};
 
 		pthread_mutex_lock(&video->task_mutex);
+		if (waited_for && video->tasks_closed) {
+			pthread_mutex_unlock(&video->task_mutex);
+			return false;
+		}
+		/* The wait goes on: another thread may still start the video. */
+		const bool no_thread = waited_for && !video->thread_initialized;
 		deque_push_back(&video->tasks, &info, sizeof(info));
 		pthread_mutex_unlock(&video->task_mutex);
+		if (no_thread)
+			blog(LOG_WARNING, "obs_queue_task: waiting for a graphics task, but there is no graphics "
+					  "thread: it runs after the next obs_reset_video(), or at shutdown");
 		break;
 	}
 
@@ -141,6 +155,12 @@ void obs_queue_task(enum obs_task_type type, obs_task_t task, void *param, bool 
 	case OBS_CORE_SETUP_RULES_TASK_WAIT:
 		break;
 	}
+	return true;
+}
+
+void obs_queue_task(enum obs_task_type type, obs_task_t task, void *param, bool wait)
+{
+	queue_task(type, task, param, wait, false);
 }
 
 bool obs_wait_for_destroy_queue(void)

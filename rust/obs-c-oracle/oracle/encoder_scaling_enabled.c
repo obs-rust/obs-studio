@@ -8,16 +8,6 @@
 #include "obs-encoder-scaling-enabled.c.h"
 #undef obs_encoder_size_scaling
 #undef obs_encoder_scaling_enabled
-#include "encoder_scaling_enabled_fields.inc"
-
-void oracle_encoder_scaling_layout(size_t *layout);
-void oracle_encoder_scaling_layout(size_t *layout)
-{
-	layout[0] = sizeof(struct obs_encoder_scaling_enabled_fields);
-	layout[1] = _Alignof(struct obs_encoder_scaling_enabled_fields);
-	layout[2] = offsetof(struct obs_encoder_scaling_enabled_fields, width);
-	layout[3] = offsetof(struct obs_encoder_scaling_enabled_fields, height);
-}
 
 struct scaling_fixture {
 	struct obs_encoder encoder;

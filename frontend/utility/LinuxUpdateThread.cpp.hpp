@@ -65,14 +65,9 @@ void NotifyMainWindowUpdate(const ObsRustUpdateInfo &release, const std::string 
 
 } // namespace
 
-void LinuxUpdateThread::infoMsg(const QString &title, const QString &text)
-{
-	OBSMessageBox::information(App()->GetMainWindow(), title, text);
-}
-
 void LinuxUpdateThread::info(const QString &title, const QString &text)
 {
-	QMetaObject::invokeMethod(this, &LinuxUpdateThread::infoMsg, Qt::BlockingQueuedConnection, title, text);
+	InformOnUiThread(this, []() { return App()->GetMainWindow(); }, title, text, QTStr("OK"));
 }
 
 void LinuxUpdateThread::notifyNoUpdates(const std::string &current, const std::string &branch)

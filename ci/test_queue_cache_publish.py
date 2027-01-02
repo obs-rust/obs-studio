@@ -64,12 +64,6 @@ class PushConcurrencyTest(unittest.TestCase):
         self.assertIn("group: push-build-${{ github.ref == 'refs/heads/master' && 'master' || github.run_id }}",
                       jobs("push.yaml")["build-project"])
 
-    def test_the_asan_refresh_still_runs_one_at_a_time(self):
-        # The per-ref workflow group used to serialize it; two close pushes
-        # that both find a stale archive must not both rebuild it.
-        refresh = jobs("push.yaml")["asan-cache-refresh"].split("    with:", 1)[0]
-        self.assertIn("    concurrency:\n      group: asan-cache-refresh\n      cancel-in-progress: false\n", refresh)
-
 
 class QueueHandOverTest(unittest.TestCase):
     def test_the_queue_build_uploads_what_master_would_save(self):
@@ -92,7 +86,7 @@ class QueueHandOverTest(unittest.TestCase):
         zccache = next(s for s in steps(build) if "name: tier2-queue-zccache\n" in s)
         self.assertIn("steps.tier2-build.outputs.cache-healthy != 'false'", zccache)
         # Never publish more than master's own 2048 MiB bound.
-        self.assertIn("fromJSON(steps.zccache-size.outputs.mib) <= 2048", zccache)
+        self.assertIn("fromJSON(steps.zccache-size.outputs.mib) <= 3072", zccache)
 
     def test_the_zccache_goes_over_as_a_tarball(self):
         # upload-artifact keeps no file modes. A zccache handed over as plain

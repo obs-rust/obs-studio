@@ -329,9 +329,11 @@ pub struct FfmpegOptions {
     pub mpegts: bool,
     pub nvenc: bool,
     pub mux_debug: bool,
-    /// `obs-media-playback-plugin`'s staticlib, the hybrid media decoder
-    /// (`shared/media-playback/media-playback/decode.h`, #7691). `None`
-    /// compiles the original C in its place.
+    /// `obs-media-playback-plugin`'s staticlib, the hybrid media decoder,
+    /// playback clock, frame description, media thread requests and open
+    /// options (`shared/media-playback/media-playback/decode.h`, `clock.h`,
+    /// `frame-format.h`, `control.h` and `open-options.h`, #7691). `None` compiles the original
+    /// C in its place.
     pub rust_archive: Option<PathBuf>,
     /// `obs-mux-helper-plugin`'s staticlib, the core of the helper process
     /// (#7693). `None` compiles the original C in its place.
@@ -622,6 +624,30 @@ pub fn build_outputs(
 const MUX_PROTOCOL_C_REFERENCE: &str =
     "plugins/obs-ffmpeg/ffmpeg-mux/build/ffmpeg-mux.protocol-c-reference+.h.c";
 
+/// The unity groups of `shared/media-playback` that a build without the
+/// obs-media-playback-plugin archive compiles from the original C: the
+/// decoder, the playback clock, the frame description, the media thread
+/// requests, its open options, the preload cache's cursor and its thread's
+/// loop, the media thread's loop, the frame pump, the frame build, the open
+/// and the seek, the FFmpeg glue's order, the public lifecycle and the preload
+/// cache's public lifecycle and send glue (#7691).
+pub(crate) const MEDIA_PLAYBACK_C_GROUPS: [&str; 14] = [
+    "decode",
+    "clock",
+    "frame-format",
+    "control",
+    "open-options",
+    "cursor",
+    "cache-thread",
+    "media-thread",
+    "frame-pump",
+    "frame-build",
+    "open-seek",
+    "media-glue",
+    "media-life",
+    "cache-life",
+];
+
 pub fn build_ffmpeg(
     build: &NativeBuild,
     root: &Path,
@@ -657,11 +683,11 @@ pub fn build_ffmpeg(
                 .dependencies
                 .push(archive.canonicalize().map_err(|e| e.to_string())?);
             crate::platform::configure_rust_module_archive(&build.target, &mut library)?;
-            "decode-ffmpeg"
+            &["decode-ffmpeg"][..]
         }
-        None => "decode",
+        None => &MEDIA_PLAYBACK_C_GROUPS[..],
     };
-    for group in ["cache", "core", decoder] {
+    for group in ["cache", "core"].iter().chain(decoder) {
         library.sources.push(root.join(format!(
             "shared/media-playback/build/media-playback.{group}+.h.c"
         )));

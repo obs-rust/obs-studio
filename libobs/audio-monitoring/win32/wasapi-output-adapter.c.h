@@ -42,6 +42,8 @@ ACTUALLY_DEFINE_GUID(IID_IAudioRenderClient, 0xF294ACFC, 0x3146, 0x4483, 0xA7, 0
  * compared. */
 extern bool devices_match(const char *id1, const char *id2);
 
+static bool wasapi_same_device_id(const char *left, const char *right);
+
 /* audio_monitor_init_wasapi()'s own log macros, as the C file defines them:
  * the lines are the shipped text, down to the source name in the prefix. */
 #define do_log(level, format, ...) \
@@ -102,20 +104,24 @@ void wasapi_monitor_set_source_has_video(struct audio_monitor *monitor, bool sou
 void wasapi_monitor_init_playback_mutex(struct audio_monitor *monitor);
 void wasapi_monitor_lock_playback(struct audio_monitor *monitor);
 void wasapi_monitor_unlock_playback(struct audio_monitor *monitor);
-void wasapi_monitor_register(struct audio_monitor *monitor);
+void wasapi_monitor_set_device_id(struct audio_monitor *monitor, const char *id);
+const char *wasapi_monitor_device_id(const struct audio_monitor *monitor);
+char *wasapi_monitor_copy_device_id(void);
+void wasapi_monitor_free_device_id(char *id);
+bool wasapi_monitor_device_id_is_current(const char *id);
+bool wasapi_monitor_register_if_current(struct audio_monitor *monitor, const char *id);
 void wasapi_monitor_unregister(struct audio_monitor *monitor);
 void wasapi_monitor_set_device_format(struct audio_monitor *monitor, uint32_t sample_rate, uint32_t channels);
 uint32_t wasapi_monitor_output_flags(const obs_source_t *source);
-bool wasapi_monitor_self_monitor_matches(const obs_source_t *source);
+bool wasapi_monitor_self_monitor_matches(const obs_source_t *source, const char *id);
 void wasapi_monitor_add_capture_callback(struct audio_monitor *monitor);
 void wasapi_monitor_remove_capture_callback(struct audio_monitor *monitor);
-bool wasapi_monitor_has_device_id(void);
-bool wasapi_monitor_device_is_default(void);
+bool wasapi_monitor_device_is_default(const char *id);
 void wasapi_monitor_log(const struct audio_monitor *monitor, int kind, int32_t hr, uint32_t channels,
 			uint32_t channel_mask);
 int32_t wasapi_monitor_create_enumerator(struct wasapi_monitor_host *host);
 int32_t wasapi_monitor_get_default_endpoint(struct wasapi_monitor_host *host);
-int32_t wasapi_monitor_get_device(struct wasapi_monitor_host *host);
+int32_t wasapi_monitor_get_device(struct wasapi_monitor_host *host, const char *id);
 int32_t wasapi_monitor_activate(struct wasapi_monitor_host *host, struct audio_monitor *monitor);
 int32_t wasapi_monitor_get_mix_format(struct wasapi_monitor_host *host, struct audio_monitor *monitor);
 bool wasapi_monitor_create_resampler(struct audio_monitor *monitor, struct wasapi_resample_format to,
@@ -213,11 +219,66 @@ void wasapi_monitor_unlock_playback(struct audio_monitor *monitor)
 	ReleaseSRWLockExclusive(&monitor->playback_mutex);
 }
 
-void wasapi_monitor_register(struct audio_monitor *monitor)
+/* The caller owns the monitor or holds its playback_mutex (#8045). */
+void wasapi_monitor_set_device_id(struct audio_monitor *monitor, const char *id)
 {
+	bfree(monitor->device_id);
+	monitor->device_id = NULL;
+	if (id)
+		monitor->device_id = bmemdup(id, strlen(id) + 1);
+}
+
+const char *wasapi_monitor_device_id(const struct audio_monitor *monitor)
+{
+	return monitor->device_id;
+}
+
+static bool wasapi_same_device_id(const char *left, const char *right)
+{
+	if (!left || !right)
+		return left == right;
+	return strcmp(left, right) == 0;
+}
+
+char *wasapi_monitor_copy_device_id(void)
+{
+	char *copy = NULL;
+
 	pthread_mutex_lock(&obs->audio.monitoring_mutex);
-	da_push_back(obs->audio.monitors, &monitor);
+	if (obs->audio.monitoring_device_id) {
+		size_t len = strlen(obs->audio.monitoring_device_id) + 1;
+		copy = bmalloc(len);
+		memcpy(copy, obs->audio.monitoring_device_id, len);
+	}
 	pthread_mutex_unlock(&obs->audio.monitoring_mutex);
+	return copy;
+}
+
+void wasapi_monitor_free_device_id(char *id)
+{
+	bfree(id);
+}
+
+bool wasapi_monitor_device_id_is_current(const char *id)
+{
+	bool same;
+
+	pthread_mutex_lock(&obs->audio.monitoring_mutex);
+	same = wasapi_same_device_id(obs->audio.monitoring_device_id, id);
+	pthread_mutex_unlock(&obs->audio.monitoring_mutex);
+	return same;
+}
+
+bool wasapi_monitor_register_if_current(struct audio_monitor *monitor, const char *id)
+{
+	bool same;
+
+	pthread_mutex_lock(&obs->audio.monitoring_mutex);
+	same = wasapi_same_device_id(obs->audio.monitoring_device_id, id);
+	if (same)
+		da_push_back(obs->audio.monitors, &monitor);
+	pthread_mutex_unlock(&obs->audio.monitoring_mutex);
+	return same;
 }
 
 void wasapi_monitor_unregister(struct audio_monitor *monitor)
@@ -240,11 +301,11 @@ uint32_t wasapi_monitor_output_flags(const obs_source_t *source)
 	return source->info.output_flags;
 }
 
-bool wasapi_monitor_self_monitor_matches(const obs_source_t *source)
+bool wasapi_monitor_self_monitor_matches(const obs_source_t *source, const char *id)
 {
 	obs_data_t *s = obs_source_get_settings(source);
 	const char *s_dev_id = obs_data_get_string(s, "device_id");
-	bool match = devices_match(s_dev_id, obs->audio.monitoring_device_id);
+	bool match = devices_match(s_dev_id, id);
 	obs_data_release(s);
 	return match;
 }
@@ -259,14 +320,8 @@ void wasapi_monitor_remove_capture_callback(struct audio_monitor *monitor)
 	obs_source_remove_audio_capture_callback(monitor->source, on_audio_playback, monitor);
 }
 
-bool wasapi_monitor_has_device_id(void)
+bool wasapi_monitor_device_is_default(const char *id)
 {
-	return obs->audio.monitoring_device_id != NULL;
-}
-
-bool wasapi_monitor_device_is_default(void)
-{
-	const char *id = obs->audio.monitoring_device_id;
 	return id && strcmp(id, "default") == 0;
 }
 
@@ -320,11 +375,11 @@ int32_t wasapi_monitor_get_default_endpoint(struct wasapi_monitor_host *host)
 	return host->immde->lpVtbl->GetDefaultAudioEndpoint(host->immde, eRender, eConsole, &host->device);
 }
 
-int32_t wasapi_monitor_get_device(struct wasapi_monitor_host *host)
+int32_t wasapi_monitor_get_device(struct wasapi_monitor_host *host, const char *id)
 {
 	wchar_t w_id[512];
 
-	os_utf8_to_wcs(obs->audio.monitoring_device_id, 0, w_id, 512);
+	os_utf8_to_wcs(id ? id : "", 0, w_id, 512);
 	return host->immde->lpVtbl->GetDevice(host->immde, w_id, &host->device);
 }
 
@@ -496,6 +551,11 @@ float wasapi_playback_user_volume(const obs_source_t *source)
 bool wasapi_playback_has_client(const struct audio_monitor *monitor)
 {
 	return monitor->client != NULL;
+}
+
+bool wasapi_playback_is_ignored(const struct audio_monitor *monitor)
+{
+	return monitor->ignore;
 }
 
 bool wasapi_playback_resample(struct wasapi_playback *playback, const struct audio_data *audio_data)

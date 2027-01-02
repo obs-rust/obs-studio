@@ -87,6 +87,18 @@ static bool new_stream(struct ffmpeg_data *data, AVStream **stream, const char *
 	return true;
 }
 
+/* FFmpeg may read AV_INPUT_BUFFER_PADDING_SIZE bytes past the extradata, and
+ * wants them to be zero. */
+static bool copy_extradata(AVCodecParameters *par, const struct encoder_packet *header)
+{
+	par->extradata = av_mallocz(header->size + AV_INPUT_BUFFER_PADDING_SIZE);
+	if (!par->extradata)
+		return false;
+	memcpy(par->extradata, header->data, header->size);
+	par->extradata_size = (int)header->size;
+	return true;
+}
+
 static bool get_audio_headers(struct ffmpeg_output *stream, struct ffmpeg_data *data, int idx)
 {
 	AVCodecParameters *par = data->audio_infos[idx].stream->codecpar;
@@ -94,8 +106,8 @@ static bool get_audio_headers(struct ffmpeg_output *stream, struct ffmpeg_data *
 	struct encoder_packet packet = {.type = OBS_ENCODER_AUDIO, .timebase_den = 1, .track_idx = (size_t)idx};
 
 	if (obs_encoder_get_extra_data(aencoder, &packet.data, &packet.size)) {
-		par->extradata = av_memdup(packet.data, packet.size);
-		par->extradata_size = (int)packet.size;
+		if (!copy_extradata(par, &packet))
+			return 0;
 		avcodec_parameters_to_context(data->audio_infos[idx].ctx, par);
 		return 1;
 	}
@@ -109,8 +121,8 @@ static bool get_video_headers(struct ffmpeg_output *stream, struct ffmpeg_data *
 	struct encoder_packet packet = {.type = OBS_ENCODER_VIDEO, .timebase_den = 1};
 
 	if (obs_encoder_get_extra_data(vencoder, &packet.data, &packet.size)) {
-		par->extradata = av_memdup(packet.data, packet.size);
-		par->extradata_size = (int)packet.size;
+		if (!copy_extradata(par, &packet))
+			return 0;
 		avcodec_parameters_to_context(data->video_ctx, data->video->codecpar);
 		return 1;
 	}
@@ -559,6 +571,13 @@ static void close_mpegts_url(struct ffmpeg_output *stream, bool is_rist)
 	if (!h)
 		return; /* can happen when opening the url fails */
 
+	/* The flush sends through h, so it comes before h is closed and freed. */
+	AVIOContext *s = stream->s;
+	if (s)
+		avio_flush(s);
+	if (!is_rist && os_atomic_load_bool(&stream->drain))
+		libsrt_wait_for_delivery(h);
+
 	/* close rist or srt URLs ; free URLContext */
 	if (is_rist) {
 		err = librist_close(h);
@@ -566,19 +585,15 @@ static void close_mpegts_url(struct ffmpeg_output *stream, bool is_rist)
 		err = libsrt_close(h);
 	}
 	av_freep(&h->priv_data);
-	av_freep(&h);
-	h = NULL;
+	av_freep(&stream->h);
 
 	/* close custom avio_context for srt or rist */
-	AVIOContext *s = stream->s;
 	if (!s)
 		return;
 
-	avio_flush(s);
 	s->opaque = NULL;
 	av_freep(&s->buffer);
-	avio_context_free(&s);
-	s = NULL;
+	avio_context_free(&stream->s);
 
 	if (err) {
 		char url_log[OBS_FFMPEG_URL_LOG_SIZE];
@@ -719,7 +734,7 @@ fail:
 static inline bool mpegts_active(void *data)
 {
 	struct ffmpeg_output *stream = data;
-	return os_atomic_load_bool(&stream->running) && stream->write_thread_active;
+	return os_atomic_load_bool(&stream->running) && os_atomic_load_bool(&stream->write_thread_active);
 }
 
 static void ffmpeg_mpegts_full_stop(void *data);
@@ -750,25 +765,6 @@ static void ffmpeg_mpegts_destroy(void *data)
 	}
 }
 
-static uint64_t get_packet_sys_dts(struct ffmpeg_output *stream, AVPacket *packet)
-{
-	struct ffmpeg_data *data = &stream->ff_data;
-	uint64_t pause_offset = obs_output_get_pause_offset(stream->output);
-	uint64_t start_ts;
-
-	AVRational time_base;
-
-	if (data->video && data->video->index == packet->stream_index) {
-		time_base = data->video->time_base;
-		start_ts = stream->video_start_ts;
-	} else {
-		time_base = data->audio_infos[0].stream->time_base;
-		start_ts = stream->audio_start_ts;
-	}
-
-	return start_ts + pause_offset + (uint64_t)av_rescale_q(packet->dts, time_base, (AVRational){1, 1000000000});
-}
-
 static int mpegts_process_packet(struct ffmpeg_output *stream)
 {
 	AVPacket *packet = NULL;
@@ -788,13 +784,6 @@ static int mpegts_process_packet(struct ffmpeg_output *stream)
 	//     packet->size, packet->flags, packet->stream_index,
 	//     output->packets.num);
 
-	if (mpegts_stopping(stream)) {
-		uint64_t sys_ts = get_packet_sys_dts(stream, packet);
-		if (sys_ts >= stream->stop_ts) {
-			ret = 0;
-			goto end;
-		}
-	}
 	stream->total_bytes += (uint64_t)packet->size;
 	ret = av_interleaved_write_frame(stream->ff_data.output, packet);
 
@@ -808,23 +797,37 @@ static int mpegts_process_packet(struct ffmpeg_output *stream)
 			ret = 0;
 		}
 	}
-end:
 	av_packet_free(&packet);
 	return ret;
 }
 
-static void ffmpeg_mpegts_stop_internal(void *data, uint64_t ts, bool signal);
+static bool packets_queued(struct ffmpeg_output *stream)
+{
+	pthread_mutex_lock(&stream->write_mutex);
+	const bool queued = stream->packets.size >= sizeof(AVPacket *);
+	pthread_mutex_unlock(&stream->write_mutex);
+	return queued;
+}
+
+static void ffmpeg_mpegts_stop_internal(void *data, bool drain, bool signal);
 static void *write_thread(void *data)
 {
 	struct ffmpeg_output *stream = data;
+	bool shutdown = false;
 
 	while (os_sem_wait(stream->write_sem) == 0) {
-		/* check to see if shutting down */
+		/* check to see if shutting down; the event resets itself */
 		if (os_event_try(stream->stop_event) == 0)
+			shutdown = true;
+		if (shutdown && (!os_atomic_load_bool(&stream->drain) || !packets_queued(stream)))
 			break;
 
 		int ret = mpegts_process_packet(stream);
 		if (ret != 0) {
+			/* While the output stops, a failed write is no reason to
+			 * report an error or to reconnect: the stop signals. */
+			if (os_atomic_exchange_bool(&stream->stopping, true))
+				break;
 			if (stream->ff_data.config.is_srt) {
 				SRTContext *s = (SRTContext *)stream->h->priv_data;
 				SRT_SOCKSTATUS srt_sock_state = srt_getsockstate(s->fd);
@@ -1038,13 +1041,13 @@ static bool ffmpeg_mpegts_finalize(struct ffmpeg_output *stream, struct ffmpeg_c
 		*code = OBS_OUTPUT_ERROR;
 		return false;
 	}
-	stream->write_thread_active = true;
+	os_atomic_set_bool(&stream->write_thread_active, true);
 	stream->total_bytes = 0;
 	output_stop_reset(&stream->stop_state);
 	obs_output_begin_data_capture(stream->output, 0);
 	return true;
 }
-static void stop(void *data, bool signal, uint64_t ts);
+static void stop(void *data, bool signal);
 static bool set_config(struct ffmpeg_output *stream)
 {
 	struct ffmpeg_cfg config;
@@ -1072,7 +1075,7 @@ fail:
 	 * reconnect again. */
 	if (!os_atomic_load_bool(&stream->abort_connect))
 		obs_output_signal_stop(stream->output, code);
-	stop(stream, false, 0);
+	stop(stream, false);
 	return false;
 }
 
@@ -1083,7 +1086,6 @@ static bool start(void *data)
 		return false;
 
 	os_atomic_set_bool(&stream->running, true);
-	os_atomic_set_bool(&stream->stopping, false);
 	return true;
 }
 
@@ -1097,19 +1099,12 @@ static void ffmpeg_mpegts_full_stop(void *data)
 	ffmpeg_mpegts_data_free(stream, &stream->ff_data);
 }
 
-static void stop(void *data, bool signal, uint64_t ts)
+static void stop(void *data, bool signal)
 {
 	struct ffmpeg_output *stream = data;
 
-	if (mpegts_active(stream)) {
-		/* bypassed when called by destroy ==> no draining, instant stop */
-		if (ts > 0) {
-			/* this controls the draining of all packets in the write_threads when we stop */
-			stream->stop_ts = ts;
-			os_atomic_set_bool(&stream->stopping, true);
-		}
+	if (mpegts_active(stream))
 		ffmpeg_mpegts_full_stop(stream);
-	}
 
 	/* Based on whip-output.cpp reconnect logic, coded by tt2468. "signal" exists because we have to preserve the
 	 * "running" state across reconnect attempts. If we don't emit a signal if something calls obs_output_stop()
@@ -1134,27 +1129,32 @@ void *start_stop_thread_fn(void *data)
 		if (!start(stream))
 			blog(LOG_ERROR, "failed to start the mpegts output");
 	} else if (cmd->type == MPEGTS_CMD_STOP) {
-		stop(stream, cmd->signal_stop, cmd->ts);
+		os_atomic_set_bool(&stream->drain, cmd->drain);
+		stop(stream, cmd->signal_stop);
 	}
 
-	os_atomic_set_bool(&stream->start_stop_thread_active, false);
+	/* start_stop_thread_active stays set: the next command joins this thread. */
 	bfree(cmd);
 	return NULL;
 }
 
-static void ffmpeg_mpegts_stop_internal(void *data, uint64_t ts, bool signal)
+/* Ends the output on its own thread. With drain, the packets that are queued
+ * are sent first. */
+static void ffmpeg_mpegts_stop_internal(void *data, bool drain, bool signal)
 {
 	struct ffmpeg_output *stream = data;
 	struct mpegts_cmd *cmd = bzalloc(sizeof(struct mpegts_cmd));
 	cmd->type = MPEGTS_CMD_STOP;
 	cmd->signal_stop = signal;
 	cmd->stream = stream;
-	cmd->ts = ts;
+	cmd->drain = drain;
 
 	bool have_to_join = false;
 	pthread_t to_join = {0};
 
-	os_atomic_set_bool(&stream->abort_connect, true);
+	/* This also ends a write that waits for the network. */
+	if (!drain)
+		os_atomic_set_bool(&stream->abort_connect, true);
 
 	/* macOS fix: handover of pthread; for some reason, maybe related to srt sockets, if the pthread joining is
 	 * done within the mutex, there can be a stall. So we just copy it and join out of the mutex. */
@@ -1184,7 +1184,23 @@ static void ffmpeg_mpegts_stop_internal(void *data, uint64_t ts, bool signal)
 
 static void ffmpeg_mpegts_stop(void *data, uint64_t ts)
 {
-	ffmpeg_mpegts_stop_internal(data, ts, true);
+	struct ffmpeg_output *stream = data;
+
+	if (ts > 0 && mpegts_active(stream)) {
+		/* The packets that are still to come belong to the stream up to
+		 * the stop time: ffmpeg_mpegts_data() ends the output at the
+		 * first one after it. A stop time stays as it is. */
+		if (os_atomic_load_bool(&stream->stop_pending))
+			return;
+		stream->stop_ts = ts / 1000; /* in microseconds, as sys_dts_usec */
+		os_atomic_set_bool(&stream->stop_pending, true);
+		if (!os_atomic_exchange_bool(&stream->stopping, true))
+			return;
+		/* The connection broke: there may be no further packet. */
+	}
+
+	os_atomic_set_bool(&stream->stopping, true);
+	ffmpeg_mpegts_stop_internal(stream, false, true);
 }
 
 static bool ffmpeg_mpegts_start(void *data)
@@ -1194,7 +1210,7 @@ static bool ffmpeg_mpegts_start(void *data)
 	cmd->stream = stream;
 	cmd->type = MPEGTS_CMD_START;
 	cmd->signal_stop = false;
-	cmd->ts = 0;
+	cmd->drain = false;
 
 	if (!obs_output_can_begin_data_capture(stream->output, 0))
 		return false;
@@ -1211,9 +1227,9 @@ static bool ffmpeg_mpegts_start(void *data)
 	 * leaves what it had queued. The next connection's write thread would
 	 * write those packets before its muxer has a header, and FFmpeg divides
 	 * by zero (#1423). */
-	if (stream->write_thread_active) {
+	if (os_atomic_load_bool(&stream->write_thread_active)) {
 		pthread_join(stream->write_thread, NULL);
-		stream->write_thread_active = false;
+		os_atomic_set_bool(&stream->write_thread_active, false);
 	}
 
 	pthread_mutex_lock(&stream->write_mutex);
@@ -1229,6 +1245,11 @@ static bool ffmpeg_mpegts_start(void *data)
 	stream->video_start_ts = 0;
 	stream->total_bytes = 0;
 	stream->got_headers = false;
+	stream->stop_ts = 0;
+	os_atomic_set_bool(&stream->stopping, false);
+	os_atomic_set_bool(&stream->stop_pending, false);
+	os_atomic_set_bool(&stream->ending, false);
+	os_atomic_set_bool(&stream->drain, false);
 	os_atomic_set_bool(&stream->abort_connect, false);
 
 	pthread_create(&stream->start_stop_thread, NULL, start_stop_thread_fn, cmd);
@@ -1240,11 +1261,11 @@ static bool ffmpeg_mpegts_start(void *data)
 
 static void ffmpeg_mpegts_deactivate(struct ffmpeg_output *stream)
 {
-	if (stream->write_thread_active) {
+	if (os_atomic_load_bool(&stream->write_thread_active)) {
 		os_event_signal(stream->stop_event);
 		os_sem_post(stream->write_sem);
 		pthread_join(stream->write_thread, NULL);
-		stream->write_thread_active = false;
+		os_atomic_set_bool(&stream->write_thread_active, false);
 	}
 
 	pthread_mutex_lock(&stream->write_mutex);
@@ -1279,8 +1300,7 @@ static inline int64_t rescale_ts2(AVStream *stream, AVRational codec_time_base, 
 void mpegts_write_packet(struct ffmpeg_output *stream, struct encoder_packet *encpacket);
 void mpegts_write_packet(struct ffmpeg_output *stream, struct encoder_packet *encpacket)
 {
-	if (mpegts_stopping(stream) || !stream->ff_data.video || !stream->ff_data.video_ctx ||
-	    !stream->ff_data.audio_infos)
+	if (!stream->ff_data.video || !stream->ff_data.video_ctx || !stream->ff_data.audio_infos)
 		return;
 	bool is_video = encpacket->type == OBS_ENCODER_VIDEO;
 	if (!is_video) {
@@ -1403,15 +1423,18 @@ static void ffmpeg_mpegts_data(void *data, struct encoder_packet *packet)
 	/* encoder failure */
 	if (!packet) {
 		obs_output_signal_stop(stream->output, OBS_OUTPUT_ENCODE_ERROR);
-		ffmpeg_mpegts_stop_internal(stream, 0, false);
+		ffmpeg_mpegts_stop_internal(stream, false, false);
 		return;
 	}
 
 	if (mpegts_stopping(stream)) {
-		enum output_stop_action action =
-			output_stop_check(&stream->stop_state, packet, (int64_t)stream->stop_ts);
+		const bool pending = os_atomic_load_bool(&stream->stop_pending);
+		const int64_t stop_ts = pending ? (int64_t)stream->stop_ts : 0;
+		enum output_stop_action action = output_stop_check(&stream->stop_state, packet, stop_ts);
 		if (action == OUTPUT_STOP_END) {
-			ffmpeg_mpegts_stop_internal(stream, 0, false);
+			/* Once: the next packet would wait for the end of this. */
+			if (!os_atomic_exchange_bool(&stream->ending, true))
+				ffmpeg_mpegts_stop_internal(stream, pending, pending);
 			return;
 		}
 		if (action == OUTPUT_STOP_SKIP)
@@ -1423,7 +1446,7 @@ static void ffmpeg_mpegts_data(void *data, struct encoder_packet *packet)
 	return;
 fail:
 	obs_output_signal_stop(stream->output, code);
-	ffmpeg_mpegts_stop_internal(stream, 0, false);
+	ffmpeg_mpegts_stop_internal(stream, false, false);
 }
 
 static obs_properties_t *ffmpeg_mpegts_properties(void *unused)

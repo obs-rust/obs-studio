@@ -23,7 +23,7 @@
  * Nothing is really freed: the stand-ins only record, and the probe frees
  * its own allocations. */
 #define _NO_CRT_STDIO_INLINE
-#include "libobs/build/libobs.pch.h"
+#include "encoder_init_lock.h"
 #include <stdlib.h>
 #include <string.h>
 
@@ -44,7 +44,6 @@ enum sd_op {
 	OP_SET_VIDEO,
 	OP_FREE_MIX,
 	OP_WEAK_RELEASE,
-	OP_DARRAY_FREE,
 	OP_LAST_ERROR,
 	OP_STATE,
 	OP_STATE_MIX,
@@ -217,13 +216,7 @@ static void sd_weak_release(obs_weak_encoder_t *weak)
 
 static void sd_darray_free(struct darray *da)
 {
-	const char *base = (const char *)current_run->encoder;
-	const char *p = (const char *)da;
-	int64_t offset = p >= base && p < base + sizeof(struct obs_encoder) ? (int64_t)(p - base) : -1;
-	record(OP_DARRAY_FREE, offset, lock_bits());
-	da->array = NULL;
-	da->num = 0;
-	da->capacity = 0;
+	darray_free(da);
 }
 
 static void sd_set_last_error(obs_encoder_t *encoder, const char *message)
@@ -397,6 +390,9 @@ static const struct mutant_shape shapes[SD_MUTANTS] = {
 
 typedef void (*shutdown_fn)(obs_encoder_t *encoder);
 
+/* The Rust guard of init_mutex locks through the same recorder. */
+static const struct oracle_encoder_init_lock_hooks init_hooks = {sd_mutex_lock, sd_mutex_unlock, NULL};
+
 static void run(struct sd_log *log, shutdown_fn fn, const struct sd_script *s)
 {
 	struct sd_run *state = calloc(1, sizeof(*state));
@@ -456,16 +452,16 @@ static void run(struct sd_log *log, shutdown_fn fn, const struct sd_script *s)
 		encoder->gpu_encode_failed = true;
 	}
 	size_t paired = s->paired < SD_PAIRED_MAX ? s->paired : SD_PAIRED_MAX;
-	struct obs_weak_encoder **paired_array = calloc(SD_PAIRED_MAX, sizeof(*paired_array));
-	if (!paired_array)
-		abort();
+	struct obs_weak_encoder **paired_array = bmalloc(SD_PAIRED_MAX * sizeof(*paired_array));
 	for (size_t i = 0; i < SD_PAIRED_MAX; i++)
 		paired_array[i] = state->paired[i];
 	encoder->paired_encoders.array = paired_array;
 	encoder->paired_encoders.num = paired;
 	encoder->paired_encoders.capacity = SD_PAIRED_MAX;
 
+	oracle_encoder_init_lock_set(&init_hooks);
 	fn(encoder);
+	oracle_encoder_init_lock_set(NULL);
 
 	record(OP_STATE,
 	       (encoder->context.data == &sd_plugin_data ? 1 : 0) | timing_bits(encoder) << 1 |
@@ -477,7 +473,7 @@ static void run(struct sd_log *log, shutdown_fn fn, const struct sd_script *s)
 		       sd_core.video.mixes.array[i]->encoder_refs);
 
 	current_run = NULL;
-	free(paired_array);
+	da_free(encoder->paired_encoders);
 	free(mix_array);
 	memset(&sd_core, 0, sizeof(sd_core));
 	for (size_t i = 0; i < SD_PAIRED_MAX; i++)

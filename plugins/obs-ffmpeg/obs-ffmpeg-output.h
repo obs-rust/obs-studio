@@ -136,6 +136,13 @@ struct ffmpeg_output {
 	/* set by a stop: ends a connect that is still waiting (an SRT
 	 * listener waiting for its caller) */
 	volatile bool abort_connect;
+	/* a stop time is set: the output ends at the first packet after it */
+	volatile bool stop_pending;
+	/* a packet has ended the output */
+	volatile bool ending;
+	/* what is queued is sent, and gets the time to arrive, before the
+	 * connection closes */
+	volatile bool drain;
 #endif
 };
 
@@ -146,7 +153,7 @@ struct mpegts_cmd {
 	enum mpegts_cmd_type type;
 	bool signal_stop;
 	struct ffmpeg_output *stream;
-	uint64_t ts;
+	bool drain;
 };
 #endif
 bool ffmpeg_data_init(struct ffmpeg_data *data, struct ffmpeg_cfg *config);

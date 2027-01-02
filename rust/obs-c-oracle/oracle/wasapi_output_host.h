@@ -17,12 +17,19 @@
  * object answers both interfaces. */
 #pragma once
 
+/* The MSVC UCRT headers define snprintf and friends inline in every object
+ * that includes them, which lets a COFF link pull the three objects that
+ * include this header into an unrelated test, where the Rust names they call
+ * are missing (#8448); keep them declarations only. */
+#define _NO_CRT_STDIO_INLINE
+
 #include <stdarg.h>
 #include <stddef.h>
 
 /* The exported functions of the two files, renamed for the oracle. */
 #define audio_monitor_create oracle_wasapi_monitor_create
 #define audio_monitor_reset oracle_wasapi_monitor_reset
+#define audio_monitor_reset_finish oracle_wasapi_monitor_reset_finish
 #define audio_monitor_destroy oracle_wasapi_monitor_destroy
 #define audio_monitor_init_wasapi oracle_wasapi_audio_monitor_init_wasapi
 #define audio_monitor_free_for_reconnect oracle_wasapi_audio_monitor_free_for_reconnect
@@ -56,6 +63,10 @@
 #define audio_monitor_delay_stalled oracle_audio_monitor_delay_stalled
 #define audio_monitor_delay_judge_diff oracle_audio_monitor_delay_judge_diff
 #define audio_monitor_track_video_ts oracle_audio_monitor_track_video_ts
+/* The channel mask's speaker layout, also the oracle's own copy
+ * (oracle/speaker_layout.c): the Rust one lives in obs-audio-monitoring, which
+ * not every test binary that links the oracle links (#8448). */
+#define audio_monitor_speaker_layout oracle_audio_monitor_speaker_layout
 
 /* The monitor darray's lock. */
 #define pthread_mutex_lock oracle_wasapi_mutex_lock
@@ -111,6 +122,9 @@ enum oracle_wasapi_scenario {
 	ORACLE_WASAPI_IGNORED_SELF_MONITOR = 2,
 	ORACLE_WASAPI_NO_DEVICE_ID = 3,
 	ORACLE_WASAPI_EXPLICIT_ENDPOINT_FAILS = 4,
+	ORACLE_WASAPI_CREATE_RETRIES_ON_DEVICE_CHANGE = 5,
+	ORACLE_WASAPI_RESET_RETRIES_ON_DEVICE_CHANGE = 6,
+	ORACLE_WASAPI_CREATE_OPEN_FAILS_THEN_DEVICE_CHANGES = 7,
 };
 
 void oracle_wasapi_run(int scenario);
@@ -129,6 +143,9 @@ int oracle_wasapi_created(void);
 int oracle_wasapi_stream_lost(void);
 int64_t oracle_wasapi_retry_wait(void);
 int64_t oracle_wasapi_retry_at(void);
+/* The monitoring device id the last GetDevice()/GetDefaultAudioEndpoint()
+ * opened, or "" before one. */
+const char *oracle_wasapi_opened_device_id(void);
 
 /* ---- the IAudioClient3 probe's driver ------------------------------- */
 

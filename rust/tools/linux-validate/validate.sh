@@ -212,6 +212,8 @@ cd "$SRC"
 # compile; stop it on exit so its index is flushed to the cache dir.
 # OBS_TIER2_LAUNCHER defaults to zccache only when unset; empty means no
 # launcher (the many-core Dell bypasses the daemon's throughput bottleneck).
+# On hosted runners ci/tier2_front_cache.py wraps this script, replaces the
+# launcher, and prints the inputs behind backing-cache misses to the job log.
 tier2_launcher="${OBS_TIER2_LAUNCHER-zccache}"
 launcher_args=(-UCMAKE_C_COMPILER_LAUNCHER -UCMAKE_CXX_COMPILER_LAUNCHER)
 if [ -n "$tier2_launcher" ]; then
@@ -333,7 +335,7 @@ else
     -DCMAKE_BUILD_TYPE=RelWithDebInfo -DOBS_RELWITHDEBINFO_IPO=OFF \
     "${tier2_debug_flags[@]}" \
     "-DOBS_RUST_PROFILE=$tier2_rust_profile" \
-    -DENABLE_UNIT_TESTS=ON -DOBS_BUILD_C_REFERENCE=ON -DOBS_LIBOBS_BACKEND=HYBRID \
+    -DENABLE_UNIT_TESTS=ON -DOBS_TEST_TIMEOUT_STACKS=ON -DOBS_BUILD_C_REFERENCE=ON -DOBS_LIBOBS_BACKEND=HYBRID \
     "${launcher_args[@]}" \
     -DOBS_LIBOBS_MODULE_CACHE= -DCMAKE_EXPORT_COMPILE_COMMANDS=ON \
     ${OBS_EXTRA_CFLAGS:+"-DCMAKE_C_FLAGS=$OBS_EXTRA_CFLAGS" "-DCMAKE_CXX_FLAGS=$OBS_EXTRA_CFLAGS"} \
@@ -419,9 +421,13 @@ else
       exit 1
     fi
   fi
+  # Hashing and packing the modules takes 33-56 s: skipped where nothing saves
+  # the result (CI sets OBS_LIBOBS_MODULE_CACHE_STORE=0 on PRs).
   if [ -n "${OBS_LIBOBS_MODULE_CACHE_DIR:-}" ]; then
-    echo "== libobs module cache: store"
-    uv run --script "$SRC/ci/libobs_modules.py" store --prune --build "$build" --cache "$OBS_LIBOBS_MODULE_CACHE_DIR"
+    if [ "${OBS_LIBOBS_MODULE_CACHE_STORE:-1}" != 0 ]; then
+      echo "== libobs module cache: store"
+      uv run --script "$SRC/ci/libobs_modules.py" store --prune --build "$build" --cache "$OBS_LIBOBS_MODULE_CACHE_DIR"
+    fi
   fi
   if [ -n "${OBS_EXTRA_CFLAGS:-}" ]; then
     # Measuring extra flags: show what they report (#516).
@@ -505,6 +511,9 @@ else
 fi
 
 if [ "$stage" != build ]; then
+  # A test that ends with a signal prints its stack (#7674).
+  crash_stack="$BUILD/crash-stack.so"
+  uv run --no-project "$SRC/rust/tools/linux-validate/crash_stacks.py" build "$crash_stack"
   for mode in $modes; do
     # Select the reference or production library through LD_LIBRARY_PATH.
     # The tests' RUNPATH yields to it. Check it on
@@ -520,6 +529,7 @@ if [ "$stage" != build ]; then
       exit 1
     fi
     echo "== [$mode] tests load $resolved"
+    mode_env+=(LD_PRELOAD="$crash_stack")
 
     # ctest starts the longest tests first only when it knows their past run
     # times (Testing/Temporary/CTestCostData.txt). A fresh CI container has
@@ -590,6 +600,7 @@ if [ "$stage" != build ]; then
       for name_value in "${test_env_pairs[@]}" "LD_LIBRARY_PATH=$want_dir${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"; do
         serial_env_args+=(--env "$name_value")
       done
+      serial_env_args+=(--env "LD_PRELOAD=$crash_stack")
       echo "== [$mode] ctest (suite on CPUs $suite_cpu_list) beside the RUN_SERIAL part (CPUs $serial_cpus)"
       "${known_flaky[@]}" uv run --no-project "$SRC"/rust/tools/linux-validate/serial-runner.py pin --cpus "$suite_cpu_list" \
         "${serial_env_args[@]}" -- \
@@ -613,6 +624,11 @@ if [ "$stage" != build ]; then
     else
       "${known_flaky[@]}" "${mode_env[@]}" xvfb-run "${xvfb_args[@]}" ctest --test-dir "$build" --output-on-failure -j "${OBS_CTEST_JOBS:-1}" "${mode_shard_args[@]}" 2>&1 | tee "$build.ctest-$mode.log" ||
         ctest_status=$?
+    fi
+    if [ "$ctest_status" -ne 0 ] || [ "$serial_status" -ne 0 ]; then
+      crash_logs=("$build.ctest-$mode.log")
+      if [ -n "$serial_cpus" ]; then crash_logs+=("$build.serial-$mode.log"); fi
+      uv run --no-project "$SRC/rust/tools/linux-validate/crash_stacks.py" report "${crash_logs[@]}"
     fi
     # Keep the timings even when a test failed: they are still right.
     if [ -n "$cost_cache" ] && [ -s "$cost_file" ]; then

@@ -18,10 +18,13 @@ use obs_audio_monitoring::coreaudio_output::{
     Host, Log, OutputInfo, QueueFormat, ResampleFormat, StreamFormat,
 };
 
+use std::collections::{HashMap, VecDeque};
+
 pub type MonitorId = usize;
 pub type SourceId = usize;
 pub type Device = u32;
-pub type DeviceId = Option<&'static [u8]>;
+pub type DeviceIdSetting = Option<&'static [u8]>;
+pub type DeviceId = Option<Vec<u8>>;
 pub type CfString = Option<usize>;
 pub type CallId = usize;
 pub type BufferId = usize;
@@ -122,7 +125,7 @@ pub struct Fake {
     pub calls: Vec<Call>,
     pub registered: Vec<MonitorId>,
 
-    pub device_id: DeviceId,
+    pub device_id: DeviceIdSetting,
     pub default_output_device_ok: bool,
     pub default_device: Device,
     pub unknown_device: Device,
@@ -149,6 +152,12 @@ pub struct Fake {
     pub resample_has_plane: [bool; 8],
     pub output_info: OutputInfo,
     pub releases: Vec<MonitorId>,
+    pub device_id_changes: HashMap<&'static str, VecDeque<DeviceIdSetting>>,
+    pub copied_device_ids: Vec<DeviceId>,
+    pub cf_uids: Vec<DeviceId>,
+    pub monitors_lock_depth: u32,
+    pub monitors_locked: bool,
+    pub locked_server_calls: Vec<&'static str>,
 }
 
 impl Default for Fake {
@@ -202,7 +211,50 @@ impl Fake {
                 speakers: 2,
             },
             releases: Vec::new(),
+            device_id_changes: HashMap::new(),
+            copied_device_ids: Vec::new(),
+            cf_uids: Vec::new(),
+            monitors_lock_depth: 0,
+            monitors_locked: false,
+            locked_server_calls: Vec::new(),
         }
+    }
+
+    pub fn change_device_on(&mut self, event: &'static str, id: DeviceIdSetting) {
+        self.device_id_changes
+            .entry(event)
+            .or_default()
+            .push_back(id);
+    }
+
+    fn run_hook(&mut self, event: &'static str) {
+        if let Some(queue) = self.device_id_changes.get_mut(event)
+            && let Some(id) = queue.pop_front()
+        {
+            self.device_id = id;
+        }
+    }
+
+    fn note_server_call(&mut self, event: &'static str) {
+        if self.monitors_locked {
+            self.locked_server_calls.push(event);
+        }
+    }
+
+    fn lock_monitors(&mut self) {
+        self.monitors_lock_depth += 1;
+        self.monitors_locked = true;
+    }
+
+    fn unlock_monitors(&mut self) {
+        self.monitors_lock_depth -= 1;
+        if self.monitors_lock_depth == 0 {
+            self.monitors_locked = false;
+        }
+    }
+
+    fn current_device_id(&self) -> DeviceId {
+        self.device_id.map(<[u8]>::to_vec)
     }
 
     pub fn add_source(&mut self, source: Source) -> SourceId {
@@ -372,9 +424,9 @@ impl Host for Fake {
     fn activate_refs(&mut self, source: SourceId) -> i64 {
         self.sources[source].activate_refs
     }
-    fn self_monitor_matches(&mut self, source: SourceId, uid: DeviceId) -> bool {
+    fn self_monitor_matches(&mut self, source: SourceId, uid: &DeviceId) -> bool {
         self.t("self_monitor_matches");
-        self.sources[source].settings_device_id == uid
+        self.sources[source].settings_device_id == uid.as_deref()
     }
     fn add_callbacks(&mut self, monitor: MonitorId) {
         self.t("add_callback");
@@ -396,14 +448,23 @@ impl Host for Fake {
         self.t("log");
         self.logs.push(log);
     }
-    fn device_id(&mut self) -> DeviceId {
-        self.device_id
+    fn copy_device_id(&mut self) -> DeviceId {
+        let uid = self.current_device_id();
+        self.copied_device_ids.push(uid.clone());
+        uid
     }
-    fn has_device_id(&mut self) -> bool {
-        matches!(self.device_id, Some(id) if !id.is_empty())
+    fn free_device_id(&mut self, _uid: DeviceId) {}
+    fn device_id_is_current(&mut self, uid: &DeviceId) -> bool {
+        self.lock_monitors();
+        let current = self.current_device_id() == *uid;
+        self.unlock_monitors();
+        current
     }
-    fn device_id_is_default(&mut self, uid: DeviceId) -> bool {
-        uid == Some(b"default".as_slice())
+    fn has_device_id(&mut self, uid: &DeviceId) -> bool {
+        matches!(uid, Some(id) if !id.is_empty())
+    }
+    fn device_id_is_default(&mut self, uid: &DeviceId) -> bool {
+        uid.as_deref() == Some(b"default".as_slice())
     }
     fn unknown_device(&mut self) -> Device {
         self.unknown_device
@@ -412,6 +473,7 @@ impl Host for Fake {
         device == self.unknown_device
     }
     fn default_output_device(&mut self, device: &mut Device) -> i32 {
+        self.note_server_call("default_output_device");
         self.t("default_output_device");
         if self.default_output_device_ok {
             *device = self.default_device;
@@ -421,7 +483,9 @@ impl Host for Fake {
             -1
         }
     }
-    fn cfstring_from_uid(&mut self, _uid: DeviceId) -> CfString {
+    fn cfstring_from_uid(&mut self, uid: &DeviceId) -> CfString {
+        self.cf_uids.push(uid.clone());
+        self.run_hook("cfstring_create");
         self.t("cfstring_create");
         if self.cfstring_create_ok {
             let id = self.next_cf;
@@ -436,6 +500,7 @@ impl Host for Fake {
         cf_uid.is_none()
     }
     fn translate_uid_to_device(&mut self, _cf_uid: CfString, device: &mut Device) -> i32 {
+        self.note_server_call("translate_uid");
         self.t("translate_uid");
         if self.translate_ok {
             *device = self.translated_device;
@@ -449,6 +514,7 @@ impl Host for Fake {
         self.t("cf_release");
     }
     fn stream_format(&mut self, _device: Device, format: &mut StreamFormat) -> i32 {
+        self.note_server_call("stream_format");
         self.t("stream_format");
         *format = self.stream_format;
         self.stream_format_status
@@ -503,6 +569,7 @@ impl Host for Fake {
         m.io_proc = false;
     }
     fn create_io_proc(&mut self, monitor: MonitorId, _device: Device) -> i32 {
+        self.note_server_call("io_proc_create");
         self.t("io_proc_create");
         if self.io_proc_create_status == 0 {
             self.monitor_mut(monitor).io_proc = true;
@@ -524,6 +591,8 @@ impl Host for Fake {
         self.monitor_mut(monitor).io_proc = false;
     }
     fn create_queue(&mut self, monitor: MonitorId, _format: QueueFormat) -> i32 {
+        self.note_server_call("queue_new");
+        self.run_hook("queue_new");
         self.t("queue_new");
         if self.queue_new_status == 0 {
             self.monitor_mut(monitor).queue = true;
@@ -531,6 +600,7 @@ impl Host for Fake {
         self.queue_new_status
     }
     fn set_queue_device(&mut self, _monitor: MonitorId, _cf: CfString) -> i32 {
+        self.note_server_call("queue_set_device");
         self.t("queue_set_device");
         self.set_device_status
     }
@@ -565,6 +635,8 @@ impl Host for Fake {
         self.t("queue_stop");
     }
     fn start_queue(&mut self, _monitor: MonitorId) -> i32 {
+        self.run_hook("queue_start");
+        self.note_server_call("queue_start");
         self.t("queue_start");
         self.start_queue_status
     }
@@ -617,8 +689,15 @@ impl Host for Fake {
     fn ring_write(&mut self, _monitor: MonitorId, _index: u32, _call: CallId) {
         self.t("ring_write");
     }
-    fn register_monitor(&mut self, monitor: MonitorId) {
-        self.registered.push(monitor);
+    fn register_monitor_if_current(&mut self, monitor: MonitorId, uid: &DeviceId) -> bool {
+        self.run_hook("register");
+        self.lock_monitors();
+        let current = self.current_device_id() == *uid;
+        if current {
+            self.registered.push(monitor);
+        }
+        self.unlock_monitors();
+        current
     }
     fn unregister_monitor(&mut self, monitor: MonitorId) {
         self.registered.retain(|&m| m != monitor);

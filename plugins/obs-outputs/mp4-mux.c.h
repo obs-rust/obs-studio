@@ -104,6 +104,44 @@ static void describe_sound(struct obs_outputs_mp4_track *out, obs_encoder_t *enc
 	out->frame_size = (uint32_t)obs_encoder_get_frame_size(enc);
 }
 
+/* Configuration records without parameter sets (ISO/IEC 14496-15, 5.3.3.1 and
+ * 8.3.3.1), for an encoder that reports none. FFmpeg refuses the whole file, the
+ * sound included, if a track has no record. With one of these the file opens, and
+ * the video plays if its packets carry the parameter sets. The profile and level
+ * are placeholders. Both say that the length of a NAL unit has 4 bytes. */
+static const uint8_t avc_config_without_sets[] = {
+	1,    77, 0, 40, /* version, Main, compatibility, level 4.0 */
+	0xff,            /* 4 bytes for a length */
+	0xe0, 0,         /* no SPS, no PPS */
+};
+static const uint8_t hevc_config_without_sets[] = {
+	1,    0x01, 0x60, 0, 0, 0, /* version, Main and its compatibility flags */
+	0,    0,    0,    0, 0, 0, /* no constraints */
+	120,                       /* level 4.0 */
+	0xf0, 0,    0xfc,          /* segmentation, parallelism: unknown */
+	0xfd, 0xf8, 0xf8,          /* 4:2:0, 8 bits */
+	0,    0,    0x0f,          /* frame rate unknown, 1 layer, 4 bytes for a length */
+	0,                         /* no parameter sets */
+};
+
+static void describe_missing_config(struct obs_outputs_mp4_track *out, const struct mp4_track *track)
+{
+	/* PCM has none to report. */
+	if (track->codec == MP4_CODEC_PCM_I16 || track->codec == MP4_CODEC_PCM_I24 || track->codec == MP4_CODEC_PCM_F32)
+		return;
+	blog(LOG_ERROR, "[mp4 muxer] encoder '%s' reported no header data, its track may not play",
+	     obs_encoder_get_name(track->encoder));
+
+	if (track->codec == MP4_CODEC_H264) {
+		out->config = avc_config_without_sets;
+		out->config_size = sizeof(avc_config_without_sets);
+	} else if (track->codec == MP4_CODEC_HEVC) {
+		out->config = hevc_config_without_sets;
+		out->config_size = sizeof(hevc_config_without_sets);
+	}
+	out->has_config = out->config != NULL;
+}
+
 /* The contents of the codec's configuration box. Returns what to free. */
 static uint8_t *describe_config(struct obs_outputs_mp4_track *out, const struct mp4_track *track)
 {
@@ -114,8 +152,10 @@ static uint8_t *describe_config(struct obs_outputs_mp4_track *out, const struct 
 	if (track->codec == MP4_CODEC_PRORES)
 		return NULL;
 	out->has_config = obs_encoder_get_extra_data(track->encoder, &extra_data, &size);
-	if (!out->has_config)
+	if (!out->has_config) {
+		describe_missing_config(out, track);
 		return NULL;
+	}
 
 	if (track->codec == MP4_CODEC_H264) {
 		size = obs_parse_avc_header(&header, extra_data, size);
@@ -472,7 +512,25 @@ static void mp4_flush_fragment(struct mp4_mux *mux)
 
 	mp4_write_moof(mux, &mux->fragment_serializer, aod, serializer_get_pos(s));
 
-	s_write(s, aod->bytes.array, aod->bytes.num);
+	/* Write the fragment header as a free box, then patch its type to moof once
+	 * the whole header is on disk (#8032). A recording that ends inside the
+	 * header then leaves an incomplete free box, which players skip, rather than
+	 * an incomplete moof that they refuse. The patch overwrites the four type
+	 * bytes in place, so the finalised file is byte-identical. The type goes
+	 * into the array directly, so the moof is still written to the file once. */
+	memcpy(aod->bytes.array + 4, "free", 4);
+
+	const int64_t moof_start = mux->physical_pos;
+	const size_t moof_size = aod->bytes.num;
+
+	const size_t written = s_write(s, aod->bytes.array, moof_size);
+	if (written == moof_size) {
+		/* Only patch the type when the whole header is on disk; a short write
+		 * (e.g., disk full) leaves the incomplete free box, which players skip. */
+		serializer_seek(s, moof_start + 4, SERIALIZE_SEEK_START);
+		s_write(s, "moof", 4);
+		serializer_seek(s, moof_start + (int64_t)moof_size, SERIALIZE_SEEK_START);
+	}
 
 	/* --------------------------------------------------------- */
 	/* Write audio and video samples (in chunks). Also update    */
@@ -602,6 +660,39 @@ static inline void add_chapter_track(struct mp4_mux *mux)
 }
 
 /* ===========================================================================*/
+/* The file serializer                                                       */
+
+/* The muxer is the file's only writer. `serializer` wraps the caller's
+ * serializer and keeps `physical_pos`, the file's true position. The wrapped
+ * serializer reports a logical position, which for co64 runs past a hole; the
+ * fragment-header patch (#8032) seeks to the physical one, so it reads this. */
+
+static size_t mp4_file_write(void *param, const void *data, size_t size)
+{
+	struct mp4_mux *mux = param;
+	const size_t n = mux->file_inner->write(mux->file_inner->data, data, size);
+	mux->physical_pos += (int64_t)n;
+	return n;
+}
+
+static int64_t mp4_file_seek(void *param, int64_t offset, enum serialize_seek_type type)
+{
+	struct mp4_mux *mux = param;
+	/* seek returns the new position, or -1 on failure. Track it only on success,
+	 * so a failed seek leaves physical_pos where the file still is. */
+	const int64_t r = mux->file_inner->seek(mux->file_inner->data, offset, type);
+	if (r >= 0)
+		mux->physical_pos = r;
+	return r;
+}
+
+static int64_t mp4_file_get_pos(void *param)
+{
+	struct mp4_mux *mux = param;
+	return mux->file_inner->get_pos(mux->file_inner->data);
+}
+
+/* ===========================================================================*/
 /* API */
 
 struct mp4_mux *mp4_mux_create(obs_output_t *output, struct serializer *serializer, enum mp4_mux_flags flags,
@@ -610,7 +701,14 @@ struct mp4_mux *mp4_mux_create(obs_output_t *output, struct serializer *serializ
 	struct mp4_mux *mux = bzalloc(sizeof(struct mp4_mux));
 
 	mux->output = output;
-	mux->serializer = serializer;
+	mux->file_inner = serializer;
+	mux->file_wrapper = (struct serializer){
+		.data = mux,
+		.write = mp4_file_write,
+		.seek = mp4_file_seek,
+		.get_pos = mp4_file_get_pos,
+	};
+	mux->serializer = &mux->file_wrapper;
 	mux->flags = flags;
 	mux->flavor = flavor;
 	mux->queues = obs_outputs_mp4_queues_create(flags & MP4_USE_NEGATIVE_CTS, release_packet, NULL);

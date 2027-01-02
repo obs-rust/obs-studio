@@ -6,5 +6,5 @@
 const char *obs_gpu_owner_name(const obs_source_t *source);
 const char *obs_gpu_owner_name(const obs_source_t *source)
 {
-	return source->context.name;
+	return obs_context_name_load(&source->context);
 }

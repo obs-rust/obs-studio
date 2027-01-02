@@ -697,7 +697,7 @@ static void premature_prune_needs_every_track(void **state)
 	assert_int_equal(queued(), 2);
 }
 
-static void premature_prune_uses_the_last_audio_track(void **state)
+static void premature_prune_checks_every_audio_track(void **state)
 {
 	UNUSED_PARAMETER(state);
 	use_tracks(1, 2);
@@ -706,15 +706,18 @@ static void premature_prune_uses_the_last_audio_track(void **state)
 	queue_packet(audio_packet(1, 48000, T + 1000, 2), 1);
 	queue_packet(audio_packet(0, 48000, T + 40000, 3), 0);
 
-	/* Characterized, not endorsed: the decision uses the difference of the
-	 * last audio track checked (track 1, 1 ms), not the largest one (track
-	 * 0, 40 ms, computed as max_diff but not used), so this is not pruned. */
-	assert_int_equal(prune_premature_packets(out), 0);
+	/* Track 0 starts 40 ms late, beyond the 33.333 ms video frame. */
+	assert_int_equal(prune_premature_packets(out), 3);
 
-	/* with the late audio on track 1 it is, through the latest first audio */
+	/* The same packets with the late audio on track 1 give the same result. */
 	queued_at(1)->dts_usec = T + 40000;
 	queued_at(2)->dts_usec = T + 1000;
 	assert_int_equal(prune_premature_packets(out), 3);
+
+	/* At the exact limit the first keyframe stays, even with early audio. */
+	queued_at(1)->dts_usec = T - 40000;
+	queued_at(2)->dts_usec = T + FRAME_US;
+	assert_int_equal(prune_premature_packets(out), 0);
 }
 
 static void premature_prune_widens_to_the_audio_frame(void **state)
@@ -1470,7 +1473,7 @@ int main(void)
 		cmocka_unit_test_setup_teardown(start_index_follows_video_track_0_only, setup, teardown),
 		cmocka_unit_test_setup_teardown(premature_audio_prunes_through_it, setup, teardown),
 		cmocka_unit_test_setup_teardown(premature_prune_needs_every_track, setup, teardown),
-		cmocka_unit_test_setup_teardown(premature_prune_uses_the_last_audio_track, setup, teardown),
+		cmocka_unit_test_setup_teardown(premature_prune_checks_every_audio_track, setup, teardown),
 		cmocka_unit_test_setup_teardown(premature_prune_widens_to_the_audio_frame, setup, teardown),
 		cmocka_unit_test_setup_teardown(late_audio_drops_the_first_keyframe, setup, teardown),
 		cmocka_unit_test_setup_teardown(premature_prune_can_start_on_a_non_keyframe, setup, teardown),

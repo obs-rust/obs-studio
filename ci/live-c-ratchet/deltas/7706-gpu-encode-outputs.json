@@ -1,0 +1,15 @@
+{
+  "reason": "the GPU encode thread's listing of its jobs' outputs is Rust; its adapter comes",
+  "areas": {
+    "core": {
+      "accessor": {
+        "files": 1,
+        "lines": 6
+      },
+      "other": {
+        "files": 0,
+        "lines": -12
+      }
+    }
+  }
+}

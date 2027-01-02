@@ -1,14 +1,18 @@
 //! `do_encode()` (hidden, #6690) of `libobs/obs-encoder-do-encode.c.h`
 //! over the private adapters of `libobs/obs-encoder-do-encode-fields.c.h`,
-//! which keep the encoder, the plugin's calls, the profiler, the clock, the
-//! timing array and `send_off_encoder_packet()` in C. The packet lives in
+//! which keep the encoder, the plugin's calls, the profiler, the clock and
+//! `send_off_encoder_packet()` in C. The packet times go through their owner
+//! ([`EncoderFrames`], #7706). The packet lives in
 //! this frame as its `#[repr(C)]` mirror, zeroed as C's `= {0}`. The
 //! decisions and the timebase are the safe core's
 //! ([`crate::encoder_do_encode::do_encode`]).
 use super::output_delay::{encoder_packet, encoder_packet_time};
 use crate::encoder_do_encode::{DoEncode, Encoded, do_encode as core_do_encode};
 use core::ffi::c_void;
-use core::ptr;
+use core::ptr::NonNull;
+use obs_core::ffi::encoder_frames::EncoderFrames;
+use obs_core::ffi::encoder_loop_state::EncoderLoopState;
+use obs_core::ffi::encoder_timebase::EncoderTimebase;
 
 /// `struct obs_encoder`, opaque here.
 type Encoder = c_void;
@@ -20,12 +24,7 @@ unsafe extern "C" {
     fn obs_encoder_do_encode_profile_end();
     fn obs_encoder_do_encode_profile_name_set(encoder: *const Encoder) -> bool;
     fn obs_encoder_do_encode_store_profile_name(encoder: *mut Encoder);
-    fn obs_encoder_do_encode_reconfigure_requested(encoder: *const Encoder) -> bool;
-    fn obs_encoder_do_encode_clear_reconfigure(encoder: *mut Encoder);
     fn obs_encoder_do_encode_update(encoder: *mut Encoder);
-    fn obs_encoder_do_encode_timebase_num(encoder: *const Encoder) -> u32;
-    fn obs_encoder_do_encode_timebase_den(encoder: *const Encoder) -> u32;
-    fn obs_encoder_do_encode_frame_rate_divisor(encoder: *const Encoder) -> u32;
     fn obs_encoder_do_encode_now() -> u64;
     fn obs_encoder_do_encode_encode(
         encoder: *mut Encoder,
@@ -33,14 +32,7 @@ unsafe extern "C" {
         pkt: *mut encoder_packet,
         received: *mut bool,
     ) -> bool;
-    fn obs_encoder_do_encode_push_time(encoder: *mut Encoder) -> *mut encoder_packet_time;
-    fn obs_encoder_do_encode_fill_time(
-        ept: *mut encoder_packet_time,
-        frame: *const Frame,
-        frame_cts: *const u64,
-        ferc: u64,
-        fer: u64,
-    );
+    fn obs_encoder_do_encode_frame_pts(frame: *const Frame) -> i64;
     fn obs_encoder_do_encode_send_off(
         encoder: *mut Encoder,
         success: bool,
@@ -54,8 +46,23 @@ struct Live {
     frame: *mut Frame,
     frame_cts: *const u64,
     pkt: encoder_packet,
-    /// The entry `push_time` appended, which `fill_time` writes.
-    time: *mut encoder_packet_time,
+    /// The packet times.
+    frames: EncoderFrames,
+}
+
+impl Live {
+    /// What the encode thread keeps from frame to frame.
+    fn loop_state(&self) -> EncoderLoopState {
+        // SAFETY: the live encoder of the impl below, which is never NULL.
+        unsafe { EncoderLoopState::of(NonNull::new_unchecked(self.encoder)) }
+    }
+
+    /// The encoder's timebase and frame rate divisor.
+    #[inline]
+    fn timebase(&self) -> EncoderTimebase {
+        // SAFETY: the live encoder of the impl below, which is never NULL.
+        unsafe { EncoderTimebase::of(NonNull::new_unchecked(self.encoder)) }
+    }
 }
 
 // SAFETY (every method below): the export's contract: `encoder` is a live,
@@ -75,28 +82,23 @@ impl DoEncode for Live {
         unsafe { obs_encoder_do_encode_store_profile_name(self.encoder) }
     }
     fn reconfigure_requested(&mut self) -> bool {
-        // SAFETY: see the impl.
-        unsafe { obs_encoder_do_encode_reconfigure_requested(self.encoder) }
+        self.loop_state().reconfigure_requested()
     }
     fn clear_reconfigure_requested(&mut self) {
-        // SAFETY: see the impl.
-        unsafe { obs_encoder_do_encode_clear_reconfigure(self.encoder) }
+        self.loop_state().set_reconfigure_requested(false);
     }
     fn update(&mut self) {
         // SAFETY: see the impl; the plugin's update on its encode thread.
         unsafe { obs_encoder_do_encode_update(self.encoder) }
     }
     fn timebase_num(&mut self) -> u32 {
-        // SAFETY: see the impl.
-        unsafe { obs_encoder_do_encode_timebase_num(self.encoder) }
+        self.timebase().num()
     }
     fn timebase_den(&mut self) -> u32 {
-        // SAFETY: see the impl.
-        unsafe { obs_encoder_do_encode_timebase_den(self.encoder) }
+        self.timebase().den()
     }
     fn frame_rate_divisor(&mut self) -> u32 {
-        // SAFETY: see the impl.
-        unsafe { obs_encoder_do_encode_frame_rate_divisor(self.encoder) }
+        self.timebase().divisor()
     }
     fn set_packet_timebase(&mut self, num: i32, den: i32) {
         self.pkt.timebase_num = num;
@@ -127,14 +129,24 @@ impl DoEncode for Live {
         !self.frame_cts.is_null()
     }
     fn push_time(&mut self) {
-        // SAFETY: see the impl; only the encode thread appends.
-        self.time = unsafe { obs_encoder_do_encode_push_time(self.encoder) };
+        self.frames.push_packet_time(encoder_packet_time::default());
     }
     fn fill_time(&mut self, ferc: u64, fer: u64) {
-        // SAFETY: `time` is the entry `push_time` just appended (the array
-        // is not changed in between), `frame` and `frame_cts` valid (the
-        // core asks only with a timestamp).
-        unsafe { obs_encoder_do_encode_fill_time(self.time, self.frame, self.frame_cts, ferc, fer) }
+        // SAFETY: `frame` and `frame_cts` are valid (the core asks only with a
+        // timestamp).
+        let (pts, cts) = unsafe {
+            (
+                obs_encoder_do_encode_frame_pts(self.frame),
+                self.frame_cts.read(),
+            )
+        };
+        // The entry `push_time` just appended.
+        if let Some(time) = self.frames.last_packet_time() {
+            time.ferc = ferc;
+            time.pts = pts;
+            time.cts = cts;
+            time.fer = fer;
+        }
     }
     fn send_off(&mut self, encoded: Encoded) {
         // SAFETY: see the impl; the packet is this frame's for the call.
@@ -173,6 +185,7 @@ pub unsafe extern "C" fn do_encode(
         frame,
         frame_cts,
         pkt: encoder_packet::default(),
-        time: ptr::null_mut(),
+        // SAFETY: the caller's live encoder, never NULL, on its encode thread.
+        frames: unsafe { EncoderFrames::of(NonNull::new_unchecked(encoder)) },
     })
 }

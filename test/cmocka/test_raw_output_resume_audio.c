@@ -68,6 +68,7 @@ struct ramp {
 	bool thread_started;
 	volatile bool stop;
 	volatile long frames;
+	uint64_t max_late_ns; /* the latest packet, against its time; read it after ramp_stop() */
 };
 
 static void *ramp_thread(void *param)
@@ -97,6 +98,10 @@ static void *ramp_thread(void *param)
 			.samples_per_sec = RATE,
 			.timestamp = next_packet,
 		};
+		const uint64_t now = os_gettime_ns();
+		const uint64_t late_ns = now > next_packet ? now - next_packet : 0;
+		if (late_ns > r->max_late_ns)
+			r->max_late_ns = late_ns;
 		obs_source_output_audio(r->source, &audio);
 		os_atomic_set_long(&r->frames, (long)((packets + 1) * PACKET_FRAMES));
 		packets++;
@@ -329,16 +334,33 @@ static int case_teardown(void **state)
 	return 0;
 }
 
-/* A mono 16-bit recording, paused and resumed PAUSES times, keeps the ramp
- * whole: at most one break per resume, none inside the resumed audio. */
-static void test_mono_s16_resume_keeps_ramp(void **state)
+/* May the case run again after too many breaks (#838)? libobs starts without
+ * extra audio buffering, so a packet that comes more than one block late misses
+ * its turn in the mix, on the C reference too. The hole adds about 1000 breaks,
+ * but the source made it. Up to MAX_ATTEMPTS in total; with every packet on
+ * time, or with a block of the wrong size, which no late packet explains, the
+ * case fails at once. */
+#define BLOCK_NS (PACKET_FRAMES * 1000000000ULL / RATE)
+#define MAX_ATTEMPTS 3
+static bool may_repeat(uint64_t late_ns, long long wrong_blocks, int attempt)
 {
-	UNUSED_PARAMETER(state);
-	if (!obs_up) {
-		skip();
-		return;
-	}
+	return attempt < MAX_ATTEMPTS && late_ns > BLOCK_NS && !wrong_blocks;
+}
 
+/* Stops the source and reads how late it was, and the blocks of a wrong size. */
+static void read_faults(struct ramp *r, uint64_t *late_ns, long long *wrong)
+{
+	ramp_stop(r);
+	*late_ns = r->max_late_ns;
+	pthread_mutex_lock(&rec.mutex);
+	*wrong = rec.block_frames_wrong;
+	pthread_mutex_unlock(&rec.mutex);
+}
+
+/* Records once. Returns whether the ramp was whole; late_ns and wrong tell
+ * may_repeat() about a failure. */
+static bool try_resume_keeps_ramp(uint64_t *late_ns, long long *wrong)
+{
 	live = obs_source_create(SOURCE_ID, "ramp", NULL, NULL);
 	struct ramp *r = live ? obs_obj_get_data(live) : NULL;
 	assert_non_null(r);
@@ -377,9 +399,11 @@ static void test_mono_s16_resume_keeps_ramp(void **state)
 	pthread_mutex_lock(&rec.mutex);
 	long long breaks_before = rec.breaks;
 	pthread_mutex_unlock(&rec.mutex);
-	if (breaks_before)
+	if (breaks_before) {
 		fprintf(stderr, "the ramp broke %lld times before any pause\n", breaks_before);
-	assert_int_equal(breaks_before, 0);
+		read_faults(r, late_ns, wrong);
+		return false;
+	}
 
 	for (int i = 0; i < PAUSES; i++) {
 		assert_true(obs_output_pause(out, true));
@@ -398,17 +422,53 @@ static void test_mono_s16_resume_keeps_ramp(void **state)
 	pthread_mutex_lock(&rec.mutex);
 	long long breaks = rec.breaks;
 	long long frames = rec.frames;
-	long long wrong = rec.block_frames_wrong;
 	pthread_mutex_unlock(&rec.mutex);
+	read_faults(r, late_ns, wrong);
 
-	fprintf(stderr, "recorded %lld frames, %lld breaks in the ramp over %d resumes\n", frames, breaks, PAUSES);
-	assert_int_equal(wrong, 0);
-	assert_true(breaks <= PAUSES);
+	fprintf(stderr, "recorded %lld frames, %lld breaks in the ramp over %d resumes, source up to %.1f ms late\n",
+		frames, breaks, PAUSES, (double)*late_ns / 1e6);
+	assert_int_equal(*wrong, 0);
+	return breaks <= PAUSES;
+}
+
+/* A mono 16-bit recording, paused and resumed PAUSES times, keeps the ramp
+ * whole: at most one break per resume, none inside the resumed audio. */
+static void test_mono_s16_resume_keeps_ramp(void **state)
+{
+	UNUSED_PARAMETER(state);
+	if (!obs_up) {
+		skip();
+		return;
+	}
+
+	uint64_t late_ns = 0;
+	long long wrong = 0;
+	for (int attempt = 1; !try_resume_keeps_ramp(&late_ns, &wrong); attempt++) {
+		if (!may_repeat(late_ns, wrong, attempt))
+			fail();
+		fprintf(stderr,
+			"attempt %d of %d failed with the source up to %.1f ms late: the case runs again (#838)\n",
+			attempt, MAX_ATTEMPTS, (double)late_ns / 1e6);
+		case_teardown(NULL);
+	}
+}
+
+/* The rule for a repeat, without video. */
+static void only_a_late_source_runs_again(void **state)
+{
+	UNUSED_PARAMETER(state);
+	assert_true(may_repeat(BLOCK_NS + 1, 0, 1));
+	assert_true(may_repeat(5 * BLOCK_NS, 0, MAX_ATTEMPTS - 1));
+	assert_false(may_repeat(0, 0, 1));
+	assert_false(may_repeat(BLOCK_NS, 0, 1));
+	assert_false(may_repeat(5 * BLOCK_NS, 1, 1));
+	assert_false(may_repeat(5 * BLOCK_NS, 0, MAX_ATTEMPTS));
 }
 
 int main(void)
 {
 	const struct CMUnitTest tests[] = {
+		cmocka_unit_test(only_a_late_source_runs_again),
 		cmocka_unit_test_teardown(test_mono_s16_resume_keeps_ramp, case_teardown),
 	};
 	return cmocka_run_group_tests(tests, group_setup, group_teardown);

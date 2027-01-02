@@ -30,6 +30,7 @@ enum Call {
     DataActive,
     DelayCapturing,
     DeliveredPacket,
+    WaitsForVideo,
     Flags,
     HasData,
     ClearDelayActive,
@@ -81,6 +82,8 @@ struct Model {
     delay_active: bool,
     delay_capturing: bool,
     delivered_packet: bool,
+    /// Only the video is missing (#8296).
+    waits_for_video: bool,
     flags: u32,
     data: bool,
     starting: bool,
@@ -151,6 +154,7 @@ impl Model {
             delay_active: false,
             delay_capturing: false,
             delivered_packet: false,
+            waits_for_video: false,
             flags: ENCODED,
             data: true,
             starting: false,
@@ -311,6 +315,10 @@ impl Output for Model {
     fn delivered_packet(&mut self) -> bool {
         self.calls.push(Call::DeliveredPacket);
         self.delivered_packet
+    }
+    fn waits_for_video(&mut self) -> bool {
+        self.calls.push(Call::WaitsForVideo);
+        self.waits_for_video
     }
     fn flags(&mut self) -> u32 {
         self.calls.push(Call::Flags);
@@ -700,6 +708,29 @@ fn undelivered_encoded_output_ends_capture() {
     assert_eq!(run(ENCODED, true, false), 0);
     assert_eq!(run(RAW, false, false), 0);
     assert_eq!(run(ENCODED, false, true), 0);
+}
+
+/// #8296: a stop without a packet does not end the capture while only the
+/// video is missing, unless it is forced. A delivered packet needs no look.
+#[test]
+fn stop_waits_for_the_first_video_packet() {
+    let run = |force: bool, waits: bool, delivered: bool| {
+        let mut o = Model::new();
+        o.active = true;
+        o.data_active = true;
+        o.waits_for_video = waits;
+        o.delivered_packet = delivered;
+        actual_stop(&mut o, force, 3);
+        assert_eq!(o.plugin_stops().len(), 1);
+        (
+            o.calls.contains(&Call::EndDataCapture),
+            o.calls.contains(&Call::WaitsForVideo),
+        )
+    };
+    assert_eq!(run(false, true, false), (false, true));
+    assert_eq!(run(false, false, false), (true, true));
+    assert_eq!(run(true, true, false), (true, false));
+    assert_eq!(run(false, true, true), (false, false));
 }
 
 /// #3799: after the plugin's stop, a reconnect wait is finished only when

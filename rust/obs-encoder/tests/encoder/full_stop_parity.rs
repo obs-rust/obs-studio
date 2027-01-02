@@ -2,7 +2,7 @@
 //! the same real-layout encoder and outputs, through the production adapter.
 //! Every call that leaves the unit is recorded in order with what it was
 //! given and the encoder's output count, callback count and failure flag at
-//! that moment: `gpu_encode_available()`, the flag's store, the outputs,
+//! that moment: `gpu_encode_available()`, the outputs,
 //! interleaved and callbacks mutexes, `obs_output_active()`,
 //! `obs_output_force_stop()`, each output's NULL packet, the callbacks' free
 //! and `remove_connection()`; then the output list, callbacks and flag. No

@@ -14,8 +14,16 @@ fn expected() -> serde_json::Value {
 #[test]
 fn canonical_qt_widgets_is_registered() {
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
-    let raw: serde_json::Value = obs_build::validation::graph::Graph::read_value(
+    let raw: serde_json::Value = obs_build::validation::graph::Graph::read_fragments_value(
         &root.join("test/cmocka/build/test-graph.d"),
+        &[
+            "test_camera_busy_dialog",
+            "test_dock_state_restart",
+            "test_fallback_warning_dialog",
+            "test_properties_dialog_refresh",
+            "test_properties_undo_coalesce",
+            "test_source_label_destroy",
+        ],
     )
     .unwrap();
     let wanted = expected();

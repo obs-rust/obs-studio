@@ -1,6 +1,6 @@
-/* Original obs_source_enum_filters() over the real private layout, and the
- * production field adapters the Rust shim reads through
- * (obs-source-enum-filters-fields.c.h, defined once, here). */
+/* Original obs_source_enum_filters() over the real private layout. The Rust
+ * shim reads through the shared list adapters, which
+ * oracle/source_filter_count.c defines. */
 #define _NO_CRT_STDIO_INLINE
 #include <stdlib.h>
 #include <stdio.h>
@@ -9,7 +9,6 @@
 #include "libobs/build/libobs.pch.h"
 #include "source-enum-filters.inc"
 #undef obs_source_enum_filters
-#include "source_enum_filters_fields.inc"
 
 #define ENUM_FILTERS 8
 

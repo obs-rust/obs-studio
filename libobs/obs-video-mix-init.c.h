@@ -12,7 +12,6 @@ static int obs_init_video_mix(struct obs_video_info *ovi, struct obs_core_video_
 	struct video_output_info vi;
 
 	pthread_mutex_init_value(&video->gpu_encoder_mutex);
-	pthread_mutex_init_value(&video->gpu_encoder_lifecycle_mutex);
 
 	make_video_info(&vi, ovi);
 	video->ovi = *ovi;
@@ -50,15 +49,11 @@ static int obs_init_video_mix(struct obs_video_info *ovi, struct obs_core_video_
 		blog(LOG_ERROR, "Could not initialize GPU encoder mutex");
 		goto fail_video_output;
 	}
-	if (pthread_mutex_init(&video->gpu_encoder_lifecycle_mutex, NULL) != 0) {
-		blog(LOG_ERROR, "Could not initialize GPU encoder lifecycle mutex");
+	video->gpu_encode_gate = obs_gpu_encode_gate_create();
+	if (!video->gpu_encode_gate) {
+		blog(LOG_ERROR, "Could not initialize GPU encoder teardown gate");
 		goto fail_gpu_encoder_mutex;
 	}
-	if (pthread_cond_init(&video->gpu_encoder_teardown_cond, NULL) != 0) {
-		blog(LOG_ERROR, "Could not initialize GPU encoder teardown condition variable");
-		goto fail_gpu_encoder_lifecycle_mutex;
-	}
-	video->gpu_encoder_tearing_down = false;
 
 	gs_enter_context(obs->video.graphics);
 
@@ -66,24 +61,22 @@ static int obs_init_video_mix(struct obs_video_info *ovi, struct obs_core_video_
 		gs_leave_context();
 		obs_free_render_textures(video);
 		blog(LOG_ERROR, "Could not initialize GPU video conversion textures");
-		goto fail_gpu_encoder_teardown_cond;
+		goto fail_gpu_encode_gate;
 	}
 	if (!obs_init_textures(video)) {
 		gs_leave_context();
 		obs_free_render_textures(video);
 		blog(LOG_ERROR, "Could not initialize video mix textures");
-		goto fail_gpu_encoder_teardown_cond;
+		goto fail_gpu_encode_gate;
 	}
 
 	gs_leave_context();
 
 	return OBS_VIDEO_SUCCESS;
 
-fail_gpu_encoder_teardown_cond:
-	pthread_cond_destroy(&video->gpu_encoder_teardown_cond);
-fail_gpu_encoder_lifecycle_mutex:
-	pthread_mutex_destroy(&video->gpu_encoder_lifecycle_mutex);
-	pthread_mutex_init_value(&video->gpu_encoder_lifecycle_mutex);
+fail_gpu_encode_gate:
+	obs_gpu_encode_gate_destroy(video->gpu_encode_gate);
+	video->gpu_encode_gate = NULL;
 fail_gpu_encoder_mutex:
 	pthread_mutex_destroy(&video->gpu_encoder_mutex);
 	pthread_mutex_init_value(&video->gpu_encoder_mutex);

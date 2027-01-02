@@ -282,6 +282,9 @@ mod gl {
             fake.mapped.as_mut_ptr().cast()
         })
     }
+    pub extern "system" fn pixel_storei(name: c_uint, value: c_int) {
+        call("glPixelStorei", &[&name, &value]);
+    }
     pub extern "system" fn tex_parameteri(target: c_uint, name: c_uint, value: c_int) {
         call("glTexParameteri", &[&target, &name, &value]);
     }
@@ -631,6 +634,7 @@ fn install() {
         glad_glBindBuffer = Some(gl::bind_buffer);
         glad_glBufferData = Some(gl::buffer_data);
         glad_glMapBufferRange = Some(gl::map_buffer_range);
+        glad_glPixelStorei = Some(gl::pixel_storei);
         glad_glTexParameteri = Some(gl::tex_parameteri);
         glad_glBindTexture = Some(gl::bind_texture);
         glad_glTexSubImage2D = Some(gl::tex_sub_image_2d);

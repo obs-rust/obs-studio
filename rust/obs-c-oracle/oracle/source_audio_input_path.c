@@ -28,6 +28,13 @@
 #define obs_source_get_balance_value oracle_audio_input_path_balance_value
 #define filter_async_audio oracle_audio_input_path_filter
 #define source_output_audio_data oracle_audio_input_path_output
+/* The core's gate (#7877) is the Rust shim's caller's, not the path's: the
+ * candidate here is the path only, so the gate always lets the packet in. */
+#define obs_audio_source_output_enter oracle_audio_input_path_gate_enter
+#define obs_audio_source_output_leave oracle_audio_input_path_gate_leave
+/* The output's generation (#8195) is the gate's too: the test sets it to the
+ * Rust gate's. */
+#define obs_audio_output_generation oracle_audio_input_path_generation
 
 #define obs_source_audio_input_discontinuous oracle_obs_source_audio_input_discontinuous
 #define obs_source_audio_input_reset_needed oracle_obs_source_audio_input_reset_needed
@@ -44,6 +51,26 @@
 #include "obs-source-audio-input-path.c.h"
 
 #undef obs_source_output_audio
+
+bool oracle_audio_input_path_gate_enter(void)
+{
+	return true;
+}
+
+void oracle_audio_input_path_gate_leave(void) {}
+
+static volatile long output_generation;
+
+long oracle_audio_input_path_generation(void)
+{
+	return os_atomic_load_long(&output_generation);
+}
+
+void oracle_audio_input_path_set_generation(int value);
+void oracle_audio_input_path_set_generation(int value)
+{
+	os_atomic_set_long(&output_generation, value);
+}
 
 #include "obs-source-audio-input-path-seam.h"
 #include "obs-source-audio-input-path-seam.c.h"
@@ -437,6 +464,8 @@ size_t oracle_audio_input_path_state(const obs_source_t *source, char *out, size
 	put_hex(out, cap, &len, source->resample_offset);
 	put_str(out, cap, &len, " storage ");
 	put_hex(out, cap, &len, (uint64_t)source->audio_storage_size);
+	put_str(out, cap, &len, " generation ");
+	put_hex(out, cap, &len, (uint64_t)source->audio_output_generation);
 	put_str(out, cap, &len, " frames ");
 	put_hex(out, cap, &len, source->audio_data.frames);
 	put_str(out, cap, &len, " ts ");

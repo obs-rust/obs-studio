@@ -258,7 +258,7 @@ class WorkflowTest(unittest.TestCase):
             job,
         )
         for needle in ("macos_test_workspace.py place", 'ci/cmocka_link_check.py --alias "${MACOS_TIER2_ALIAS}"',
-                       "'mac-x64' || 'mac-arm64'",
+                       "alias: mac-arm64}", "alias: mac-x64}",
                        "ci/macos_tier2_bundle.py stage", "macos_test_workspace.py pack",
                        "actions/upload-artifact@", "macos_test_workspace.py restore"):
             self.assertIn(needle, job)

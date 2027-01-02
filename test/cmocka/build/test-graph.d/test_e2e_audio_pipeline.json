@@ -1,0 +1,98 @@
+{
+  "schema": 1,
+  "targets": {
+    "test_e2e_audio_pipeline": {
+      "sources": [
+        "test/cmocka/test_e2e_audio_pipeline.c",
+        "plugins/linux-pulseaudio/pulse-input.c.h",
+        "plugins/linux-pulseaudio/pulse-reconnect.c.h",
+        "plugins/linux-pulseaudio/pulse-timing.c.h",
+        "plugins/linux-pulseaudio/pulse-wrapper.c.h",
+        "plugins/obs-ffmpeg/obs-ffmpeg-audio-encoders.c.h",
+        "plugins/obs-ffmpeg/obs-ffmpeg-mux.c.h",
+        "plugins/obs-ffmpeg/build/obs-ffmpeg.mux-host-posix+.h.c"
+      ],
+      "requires": {
+        "all": [
+          "OS_LINUX",
+          "HAVE_OBS_FFMPEG",
+          "HAVE_OBS_FILTERS",
+          "HAVE_OBS_PULSEAUDIO",
+          "HAVE_PIPEWIRE_CAMERA_TEST_OWNER",
+          "HAVE_PRIVATE_DAEMON_TEST_OWNER",
+          "HAVE_X11_DISPLAY"
+        ]
+      },
+      "libraries": [
+        "OBS::libobs",
+        "OBS::pipewire-helpers",
+        "OBS::native-test-cmocka",
+        "PipeWire::PipeWire",
+        "PulseAudio::PulseAudio",
+        "FFmpeg::avcodec",
+        "FFmpeg::avformat",
+        "FFmpeg::avutil",
+        "m"
+      ],
+      "includes": [
+        ".",
+        "plugins/linux-pipewire",
+        "plugins/linux-pulseaudio",
+        "plugins/obs-ffmpeg"
+      ],
+      "header_libraries": [
+        "Libdrm::Libdrm",
+        "OBS::glad",
+        "gio::gio",
+        "OBS::native-test-glib"
+      ],
+      "definitions": [
+        "_GNU_SOURCE",
+        "FILTERS_DATA_PATH=\"${source}/plugins/obs-filters/data\""
+      ],
+      "artifact_definitions": {
+        "GRAPHICS_MODULE_PATH": "OBS::libobs-opengl",
+        "FILTERS_MODULE_PATH": "obs-filters",
+        "FFMPEG_MUX_PATH": "OBS::ffmpeg-mux"
+      },
+      "link_options": [
+        "-Wl,--wrap=os_get_executable_path_ptr"
+      ],
+      "watch_inputs": [
+        "plugins/linux-pipewire/pipewire-audio.c.h",
+        "plugins/linux-pipewire/build/linux-pipewire-nix.pch.h",
+        "test/cmocka/test_pulse_monitor_device.py"
+      ]
+    }
+  },
+  "tests": {
+    "test_e2e_audio_pipeline": {
+      "target": "test_e2e_audio_pipeline",
+      "suite": "core",
+      "requires": {
+        "all": [
+          "OS_LINUX",
+          "HAVE_OBS_FFMPEG",
+          "HAVE_OBS_FILTERS",
+          "HAVE_OBS_PULSEAUDIO",
+          "HAVE_PIPEWIRE_CAMERA_TEST_OWNER",
+          "HAVE_PRIVATE_DAEMON_TEST_OWNER",
+          "HAVE_X11_DISPLAY"
+        ]
+      },
+      "command": [
+        "uv",
+        "run",
+        "--script",
+        "${source}/test/cmocka/test_pulse_monitor_device.py",
+        "${target}"
+      ],
+      "timeout_seconds": 150,
+      "skip_return_code": 77,
+      "working_directory": "${runtime}",
+      "resource_locks": [
+        "timing"
+      ]
+    }
+  }
+}

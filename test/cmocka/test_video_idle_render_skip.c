@@ -403,9 +403,10 @@ static void on_main_draw(void *param, uint32_t cx, uint32_t cy)
 static void on_main_rendered(void *param)
 {
 	(void)param;
-	os_atomic_inc_long(&rendered_cb_count);
 	if (obs_get_main_texture() != NULL)
 		os_atomic_inc_long(&rendered_cb_nonnull_tex);
+	/* Last: the test waits for this one and then checks the other. */
+	os_atomic_inc_long(&rendered_cb_count);
 }
 
 static void on_raw_video(void *param, struct video_data *frame)

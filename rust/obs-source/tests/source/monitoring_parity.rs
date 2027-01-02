@@ -368,16 +368,46 @@ fn route_range() {
 
 #[test]
 fn balance_bit_patterns() {
+    // Exact float edge bit patterns (zeros, subnormals, min normals, +/-0.5,
+    // +/-1.0, +/-2.0, infinities, canonical/signaling/payload NaNs) run
+    // unconditionally at every parity level.
+    for bits in [
+        0x0000_0000u32,
+        0x0000_0001,
+        0x007f_ffff,
+        0x0080_0000,
+        0.5_f32.to_bits(),
+        1.0_f32.to_bits(),
+        2.0_f32.to_bits(),
+        0x7f80_0000,
+        0x7f80_0001,
+        0x7fc0_0000,
+        0x7fff_ffff,
+        0x8000_0000,
+        0x8000_0001,
+        0x807f_ffff,
+        0x8080_0000,
+        (-0.5_f32).to_bits(),
+        (-1.0_f32).to_bits(),
+        (-2.0_f32).to_bits(),
+        0xff80_0000,
+        0xff80_0001,
+        0xffc0_0000,
+        0xffff_ffff,
+    ] {
+        check_balance(bits);
+    }
     // every pattern of the zeros and subnormals up to 2^-125, the values
     // from 0.5 up to 2.0 and the infinities and NaNs, of both signs
     for top in [0x00u32, 0x3f, 0x7f, 0x80, 0xbf, 0xff] {
-        for low in 0..1u32 << 24 {
-            check_balance(top << 24 | low);
+        for low in obs_c_oracle::parity::sweep(0..1u64 << 24) {
+            check_balance(top << 24 | u32::try_from(low).unwrap());
         }
     }
     // and every 251st pattern of the rest
-    for b in (0..=u32::MAX).step_by(251) {
-        check_balance(b);
+    let steps = u64::from(u32::MAX) / 251 + 1;
+    for k in obs_c_oracle::parity::sweep(0..steps) {
+        check_balance(u32::try_from(k * 251).unwrap());
     }
 }
 

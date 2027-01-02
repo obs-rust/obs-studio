@@ -75,9 +75,8 @@ void oracle_encoder_buffers_view(void *fixture, struct obs_encoder_audio_buffers
 {
 	struct encoder_buffers_fixture *f = fixture;
 	struct obs_encoder *e = &f->encoder;
-	*view = (struct obs_encoder_audio_buffers_view){
-		e->audio_input_buffer, e->audio_output_buffer, &e->samplerate,         &e->planes,     &e->blocksize,
-		&e->framesize,         &e->framesize_bytes,    e->info.get_frame_size, e->context.data};
+	*view = (struct obs_encoder_audio_buffers_view){e->audio_input_buffer, e->audio_output_buffer, e,
+							e->info.get_frame_size, e->context.data};
 }
 void oracle_encoder_buffers_run(void *fixture, int operation);
 void oracle_encoder_buffers_run(void *fixture, int operation)
@@ -144,11 +143,7 @@ void oracle_encoder_buffers_layout(size_t *out)
 	*out++ = _Alignof(struct obs_encoder_audio_buffers_view);
 	*out++ = offsetof(struct obs_encoder_audio_buffers_view, input);
 	*out++ = offsetof(struct obs_encoder_audio_buffers_view, output);
-	*out++ = offsetof(struct obs_encoder_audio_buffers_view, rate);
-	*out++ = offsetof(struct obs_encoder_audio_buffers_view, planes);
-	*out++ = offsetof(struct obs_encoder_audio_buffers_view, blocksize);
-	*out++ = offsetof(struct obs_encoder_audio_buffers_view, frames);
-	*out++ = offsetof(struct obs_encoder_audio_buffers_view, bytes);
+	*out++ = offsetof(struct obs_encoder_audio_buffers_view, encoder);
 	*out++ = offsetof(struct obs_encoder_audio_buffers_view, frame_size);
 	*out++ = offsetof(struct obs_encoder_audio_buffers_view, context);
 	*out++ = MAX_AV_PLANES;

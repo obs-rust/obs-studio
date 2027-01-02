@@ -12,7 +12,7 @@
 //! compile time, and the parity test checks it against the C. The locking is the
 //! C's.
 
-use std::ffi::{c_char, c_int, c_void};
+use std::ffi::{c_char, c_int, c_long, c_void};
 use std::ptr::{self, NonNull};
 
 use obs_core::ffi::source_audio_buffers::AudioBuffers;
@@ -80,6 +80,13 @@ unsafe extern "C" {
     fn obs_source_audio_input_path_seam_get_async_compensation(source: *const c_void) -> bool;
     fn obs_source_audio_input_path_seam_get_audio_failed(source: *const c_void) -> bool;
     fn obs_source_audio_input_path_seam_set_audio_failed(source: *mut c_void, value: bool);
+    fn obs_source_audio_input_path_seam_get_audio_output_generation(
+        source: *const c_void,
+    ) -> c_long;
+    fn obs_source_audio_input_path_seam_set_audio_output_generation(
+        source: *mut c_void,
+        value: c_long,
+    );
     fn obs_source_audio_input_path_seam_get_audio_storage_size(source: *const c_void) -> usize;
     fn obs_source_audio_input_path_seam_set_audio_storage_size(source: *mut c_void, value: usize);
     fn obs_source_audio_input_path_seam_set_data_frames(source: *mut c_void, value: u32);
@@ -102,6 +109,7 @@ unsafe extern "C" {
     );
 
     fn obs_source_audio_input_path_seam_free_storage(source: *mut c_void, plane: usize);
+    fn obs_source_audio_input_path_seam_clear_storage(source: *mut c_void);
     fn obs_source_audio_input_path_seam_alloc_storage(
         source: *mut c_void,
         plane: usize,
@@ -252,6 +260,24 @@ impl Source for Seam {
         // SAFETY: as above.
         unsafe { AudioBuffers::lock(NonNull::new_unchecked(self.0)) }.set_resample_offset(value);
     }
+    fn audio_output_generation(&self) -> i32 {
+        // SAFETY: the shim's source is live.
+        let value = unsafe { obs_source_audio_input_path_seam_get_audio_output_generation(self.0) };
+        // Only this path stores it, an i32; anything else is no generation.
+        // `c_long` is already an i32 on Windows.
+        #[allow(clippy::useless_conversion)]
+        let generation = i32::try_from(value).unwrap_or(i32::MIN);
+        generation
+    }
+    fn set_audio_output_generation(&self, value: i32) {
+        // SAFETY: the shim's source is live.
+        unsafe {
+            obs_source_audio_input_path_seam_set_audio_output_generation(
+                self.0,
+                c_long::from(value),
+            )
+        }
+    }
     fn audio_storage_size(&self) -> usize {
         // SAFETY: see the impl.
         unsafe { obs_source_audio_input_path_seam_get_audio_storage_size(self.0) }
@@ -316,6 +342,10 @@ impl Source for Seam {
         // SAFETY: see the impl; `plane` is below the output's planes.
         unsafe { obs_source_audio_input_path_seam_free_storage(self.0, plane) }
     }
+    fn clear_storage(&self) {
+        // SAFETY: the shim's source is live.
+        unsafe { obs_source_audio_input_path_seam_clear_storage(self.0) }
+    }
     fn alloc_storage(&self, plane: usize, size: usize) {
         // SAFETY: as for `free_storage`.
         unsafe { obs_source_audio_input_path_seam_alloc_storage(self.0, plane, size) }
@@ -361,7 +391,16 @@ impl Source for Seam {
 /// planes that its format and speakers say.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn obs_source_output_audio(source: *mut c_void, audio_in: *const c_void) {
-    core::output_audio(&Seam(source), audio_in);
+    // Only while the core's audio output is open, and not closed under the
+    // packet (#7877).
+    core::output_audio_entered(&Seam(source), audio_in, || {
+        obs_core::source_output_gate::SOURCE_OUTPUT
+            .enter()
+            .map(|entered| {
+                let generation = entered.generation();
+                (entered, generation)
+            })
+    });
 }
 
 /// The layout of `struct obs_source_audio` as the shim reads it, for the parity

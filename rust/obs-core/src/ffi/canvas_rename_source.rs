@@ -1,5 +1,5 @@
 //! Thin bridge for `obs_canvas_rename_source` (#6593): C owns the source and
-//! canvas layouts, the canvas name table and the signal handlers, reached
+//! canvas layouts, the canvas's mutex and the signal handlers, reached
 //! through the private adapters of `obs-canvas-rename-source-fields.c.h`;
 //! Rust orders the rename, the notifications and the cleanup.
 use core::ffi::{c_char, c_void};
@@ -10,7 +10,7 @@ use obs_callback::ffi::calldata::{calldata, calldata_set_data};
 use obs_util::ffi::bmem::bfree;
 
 use crate::canvas_rename_source::{self, Host};
-use crate::ffi::context_setname::{obs_context_data, obs_context_names, setname_in_locked_table};
+use crate::ffi::context_setname::{obs_context_data, obs_context_names, setname_in_locked_canvas};
 
 unsafe extern "C" {
     fn obs_canvas_rename_source_canvas(source: *mut c_void) -> *mut c_void;
@@ -75,7 +75,7 @@ impl Host for Source {
     fn rename(&mut self, canvas: Canvas) -> Option<obs_context_names> {
         let mut names = obs_context_names::EMPTY;
         // SAFETY: the source, the requested name and the canvas reference are
-        // live; the adapter calls `setname` with the canvas's table locked and
+        // live; the adapter calls `setname` with the canvas's list locked and
         // the source in it.
         let renamed = unsafe {
             obs_canvas_rename_source_set(
@@ -83,7 +83,7 @@ impl Host for Source {
                 self.name,
                 canvas.0,
                 &mut names,
-                setname_in_locked_table,
+                setname_in_locked_canvas,
             )
         };
         renamed.then_some(names)

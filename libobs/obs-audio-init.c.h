@@ -1,5 +1,39 @@
 #include "libobs/build/libobs.pch.h"
 
+/* The gate of obs_source_output_audio() (obs-internal.h, #7877): the
+ * packets inside it, and whether they may read the core's audio output. Not
+ * in struct obs_core_audio, which obs_free_audio() zeroes while a packet
+ * that failed to enter may still be leaving. */
+static volatile long source_output_users;
+static volatile bool source_output_open;
+static volatile long output_generation;
+
+bool obs_audio_source_output_enter(void)
+{
+	os_atomic_inc_long(&source_output_users);
+	if (os_atomic_load_bool(&source_output_open))
+		return true;
+	os_atomic_dec_long(&source_output_users);
+	return false;
+}
+
+void obs_audio_source_output_leave(void)
+{
+	os_atomic_dec_long(&source_output_users);
+}
+
+long obs_audio_output_generation(void)
+{
+	return os_atomic_load_long(&output_generation);
+}
+
+static void close_source_output(void)
+{
+	os_atomic_set_bool(&source_output_open, false);
+	while (os_atomic_load_long(&source_output_users) > 0)
+		os_sleep_ms(1);
+}
+
 bool obs_init_audio(struct audio_output_info *ai)
 {
 	struct obs_core_audio *audio = &obs->audio;
@@ -37,9 +71,11 @@ bool obs_init_audio(struct audio_output_info *ai)
 	signal_handler_connect(obs->signals, "deduplication_changed", apply_monitoring_deduplication, NULL);
 
 	errorcode = audio_output_open(&audio->audio, ai);
-	if (errorcode == AUDIO_OUTPUT_SUCCESS)
+	if (errorcode == AUDIO_OUTPUT_SUCCESS) {
+		os_atomic_inc_long(&output_generation);
+		os_atomic_set_bool(&source_output_open, true);
 		return true;
-	else if (errorcode == AUDIO_OUTPUT_INVALIDPARAM)
+	} else if (errorcode == AUDIO_OUTPUT_INVALIDPARAM)
 		blog(LOG_ERROR, "Invalid audio parameters specified");
 	else
 		blog(LOG_ERROR, "Could not open audio output");
@@ -51,6 +87,7 @@ void stop_audio(void)
 {
 	struct obs_core_audio *audio = &obs->audio;
 
+	close_source_output();
 	if (audio->audio) {
 		audio_output_close(audio->audio);
 		audio->audio = NULL;
@@ -60,6 +97,8 @@ void stop_audio(void)
 void obs_free_audio(void)
 {
 	struct obs_core_audio *audio = &obs->audio;
+
+	close_source_output();
 	if (audio->audio)
 		audio_output_close(audio->audio);
 

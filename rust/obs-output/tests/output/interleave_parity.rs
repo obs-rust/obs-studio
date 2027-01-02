@@ -16,7 +16,7 @@
 //! forward this fixture's encoders and groups to the handlers here
 //! (installed per thread through
 //! `oracle_encoder_interleave_info_foreign` and
-//! `oracle_encoder_group_num_started_foreign`, which share the one
+//! `oracle_encoder_group_foreign`, which share the one
 //! definition of each adapter with the info and count parity tests). Each
 //! stand-in records its call, with whether `interleaved_mutex`,
 //! `pkt_callbacks_mutex` and the caption
@@ -687,9 +687,9 @@ impl Drop for Fixture {
 
 unsafe extern "C" {
     fn os_gettime_ns() -> u64;
-    fn oracle_encoder_group_num_started_foreign(
+    fn oracle_encoder_group_foreign(
         lock: unsafe extern "C" fn(*mut c_void),
-        read: unsafe extern "C" fn(*const c_void) -> u32,
+        started: unsafe extern "C" fn(*mut c_void) -> *mut u32,
         unlock: unsafe extern "C" fn(*mut c_void),
     );
 }
@@ -698,7 +698,7 @@ unsafe extern "C" {
 /// `obs_encoder_group_num_started`, to the handlers below.
 fn install_group_handlers() {
     // SAFETY: plain function pointers, kept per thread by the oracle.
-    unsafe { oracle_encoder_group_num_started_foreign(group_lock, group_read, group_unlock) };
+    unsafe { oracle_encoder_group_foreign(group_lock, group_started, group_unlock) };
 }
 
 /// Send this thread's fixture encoders, reached through the real
@@ -994,7 +994,7 @@ unsafe extern "C" fn encoder_timebase_den(encoder: *const c_void) -> u32 {
     unsafe { (*encoder.cast::<Encoder>()).info.timebase_den }
 }
 
-/// The adapter `obs_encoder_interleave_info_framesize`, over a fixture's
+/// The frame size of `obs_encoder_audio_format_of`, over a fixture's
 /// encoder.
 ///
 /// # Safety
@@ -1029,20 +1029,20 @@ unsafe extern "C" fn group_lock(group: *mut c_void) {
     g.locked = true;
 }
 
-/// The group adapter `obs_encoder_group_num_started_read`, recorded.
+/// Where the group's started count is, asked for each read, recorded.
 ///
 /// # Safety
 ///
 /// `group` is a live fixture's group.
-unsafe extern "C" fn group_read(group: *const c_void) -> u32 {
+unsafe extern "C" fn group_started(group: *mut c_void) -> *mut u32 {
     // SAFETY: caller contract; the owner is the fixture the step runs on.
     unsafe {
-        let g = &*group.cast::<Group>();
+        let g = &mut *group.cast::<Group>();
         assert!(g.locked, "the count is read under the group mutex");
         let o = &mut *g.owner;
         let locked = held(o.mutex);
         o.events.push(Event::NumStarted { group: 0, locked });
-        g.num_started
+        &raw mut g.num_started
     }
 }
 

@@ -21,3 +21,17 @@ leak:avformat_find_stream_info
 # only these two fontconfig calls leaks the same bytes without FcFini() and
 # none with it (#7911). OBS does not call FcConfigGetFonts().
 leak:FcConfigGetFonts
+#
+# PipeWire 1.6.2 (Ubuntu 26.04's libpipewire-0.3-modules 1.6.2-1ubuntu1.3):
+# pw_stream_connect() exports a client node whose do_node_init() creates one
+# mix per port (remote-node.c create_mix(), 152 bytes plus its 1536-byte
+# buffer array). clean_node() frees those mixes only once the server sent the
+# node's transport, so a stream destroyed before that leaks them. OBS destroys
+# a camera stream right after connecting it when the camera's formats arrive
+# (camera-portal.c.h stream_camera()); test_pipewire_camera_renegotiate hits
+# it. Fixed upstream by PipeWire 3c14693b ("client-node: clear mix when
+# clearing the node", pipewire#5348), in no release yet (#8177). OBS does not
+# call pw_core_export(), and a pw_stream that OBS forgets to destroy is still
+# reported from pw_stream_new(). Drop this line once the asan runner's
+# PipeWire contains 3c14693b.
+leak:pw_core_export

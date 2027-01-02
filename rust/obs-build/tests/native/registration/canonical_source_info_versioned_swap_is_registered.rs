@@ -8,7 +8,11 @@ fn canonical_source_info_versioned_swap_is_registered() {
     // reaches get_source_info2() through obs_register_source() and
     // obs_enable_source_type() directly in the real libobs (Rust in hybrid,
     // the original C in the reference).
-    let mut graph = Graph::load(&root.join("test/cmocka/build/test-graph.d")).unwrap();
+    let mut graph = Graph::load_fragment(
+        &root.join("test/cmocka/build/test-graph.d"),
+        "test_source_info_versioned",
+    )
+    .unwrap();
     let name = "test_source_info_versioned";
     graph.targets.retain(|key, _| key == name);
     graph.tests.retain(|key, _| key == name);

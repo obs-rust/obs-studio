@@ -278,6 +278,11 @@ Libobs Objects
    :c:func:`obs_source_get_weak_source()` if you want to retain a
    reference after obs_enum_sources finishes.
 
+   The list of sources is not locked while the callback runs, so other
+   threads can create, rename and remove sources meanwhile. A source that is
+   removed before its turn is skipped, and a new one is visited. A callback
+   that creates a source at every call therefore never ends.
+
    For scripting, use :py:func:`obs_enum_sources`.
 
 ---------------------
@@ -334,6 +339,11 @@ Libobs Objects
    Use :c:func:`obs_canvas_get_ref()` or
    :c:func:`obs_canvas_get_weak_canvas()` if you want to retain a
    reference after obs_enum_canvases finishes.
+
+   The callback can release, rename and create canvases. A canvas that it
+   destroys before its turn is skipped, and a renamed one keeps its place. The
+   list of canvases is locked while the callback runs, so do not wait there for
+   another thread that uses canvases.
 
 ---------------------
 

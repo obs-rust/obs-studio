@@ -1,0 +1,11 @@
+{
+  "reason": "clang-format wrap for source properties profiler call",
+  "areas": {
+    "core": {
+      "accessor": {
+        "files": 0,
+        "lines": 1
+      }
+    }
+  }
+}

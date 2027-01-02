@@ -14,6 +14,9 @@
 bool oracle_obs_core_setup_rules_data_file_found(bool found);
 char *oracle_obs_find_data_file(const char *file);
 
+/* Both fixture paths use this stand-in even when the real Windows host
+ * is linked into the same test binary. */
+#define find_libobs_data_file oracle_find_data_file_host
 #define obs_find_data_file oracle_obs_find_data_file
 #define obs_core_setup_rules_data_file_found oracle_obs_core_setup_rules_data_file_found
 #include "find-data-file.inc"
@@ -32,12 +35,13 @@ static const char *libobs_answer;
 static unsigned libobs_calls;
 static const char *libobs_asked;
 
-char *find_libobs_data_file(const char *file)
+char *oracle_find_data_file_host(const char *file)
 {
 	++libobs_calls;
 	libobs_asked = file;
 	return libobs_answer ? bstrdup(libobs_answer) : NULL;
 }
+#undef find_libobs_data_file
 
 struct find_data_file_log {
 	unsigned errors;

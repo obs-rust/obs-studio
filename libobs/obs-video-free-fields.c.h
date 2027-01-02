@@ -44,9 +44,8 @@ void obs_video_free_mix_reset_encoder_state(struct obs_core_video_mix *video)
 {
 	pthread_mutex_destroy(&video->gpu_encoder_mutex);
 	pthread_mutex_init_value(&video->gpu_encoder_mutex);
-	pthread_cond_destroy(&video->gpu_encoder_teardown_cond);
-	pthread_mutex_destroy(&video->gpu_encoder_lifecycle_mutex);
-	pthread_mutex_init_value(&video->gpu_encoder_lifecycle_mutex);
+	obs_gpu_encode_gate_destroy(video->gpu_encode_gate);
+	video->gpu_encode_gate = NULL;
 	da_free(video->gpu_encoders);
 
 	video->gpu_encoder_active = 0;

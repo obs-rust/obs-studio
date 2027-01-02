@@ -4,7 +4,8 @@ use crate::encoder_roi::Roi;
 /// Operations available only while the shared ROI mutex is held.
 pub trait Entries {
     fn append(&mut self, roi: &Roi);
-    fn increment(&mut self) -> &mut u32;
+    fn changes(&self) -> u32;
+    fn set_changes(&mut self, changes: u32);
     fn count(&self) -> usize;
     fn visit(&mut self, index: usize, callback: &mut dyn FnMut(&mut Roi));
 }
@@ -33,8 +34,8 @@ pub fn add_roi(
     }
     encoder.with_locked(|entries| {
         entries.append(roi);
-        let increment = entries.increment();
-        *increment = increment.wrapping_add(1);
+        let changes = entries.changes().wrapping_add(1);
+        entries.set_changes(changes);
     });
     true
 }

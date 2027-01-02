@@ -356,6 +356,7 @@ test_mp4_last_packet
 test_mp4_mux_buffers
 test_mp4_mux_multichannel
 test_mp4_mux_writes
+test_mp4_packet_callbacks
 test_mp4_split_time
 test_multitrack_encoder_override
 test_multitrack_ladder
@@ -373,6 +374,7 @@ test_nsgif_decode_rust
 test_nvenc_dts
 test_nvenc_output_delay
 test_nvenc_override
+test_nvenc_version
 test_object_id
 test_object_queries
 test_object_ref

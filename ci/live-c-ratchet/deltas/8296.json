@@ -1,0 +1,11 @@
+{
+  "reason": "bug fix: a stop asks if only the video is missing; it reads the encoder slots and received_audio, private fields that are still C (#8296)",
+  "areas": {
+    "core": {
+      "accessor": {
+        "files": 0,
+        "lines": 16
+      }
+    }
+  }
+}

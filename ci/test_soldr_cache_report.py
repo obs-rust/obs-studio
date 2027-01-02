@@ -142,16 +142,10 @@ class WorkflowWiring(unittest.TestCase):
         self.assertIn("save-cache: ${{ github.ref == 'refs/heads/master' }}", step)
         self.assertLess(job.index("Set Up uv for the soldr Cache Report"), job.index(self.STEP))
 
-    def test_s3_size_step_lives_where_its_condition_can_hold(self) -> None:
-        self.assertNotIn("Report S3 cache size", job_block("macos-build"))
-        job = job_block("rust-tests-linux")
-        self.assertIn(
-            "runs-on: ${{ inputs.mq-heavy-labels != '' "
-            "&& fromJSON(inputs.mq-heavy-labels) || 'ubuntu-26.04' }}", job,
-        )
-        step = step_block(job, "Report S3 cache size")
-        self.assertNotIn("matrix.os", step)
-        self.assertIn("command -v aws", step)
+    def test_s3_size_step_is_retired(self) -> None:
+        text = WORKFLOW.read_text(encoding="utf-8")
+        self.assertNotIn("Report S3 cache size", text)
+        self.assertNotIn("nyc3.digitaloceanspaces.com", text)
 
     def test_wrapper_is_enabled_in_workflow(self) -> None:
         self.assertNotIn("SOLDR_RUSTC_WRAPPER: none", WORKFLOW.read_text(encoding="utf-8"))

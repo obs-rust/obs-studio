@@ -2,7 +2,8 @@
 //! functions they replace: `libobs/obs-context-list.c.h` (#6387),
 //! `libobs/obs-enum-contexts.c.h` and `libobs/obs-registry-by-name.c.h` are the
 //! originals. The two registries of sources take the place of the uthash tables
-//! `obs->data.sources` (by UUID) and `public_sources` (by name).
+//! `obs->data.sources` (by UUID) and `public_sources` (by name), and those of
+//! canvases that of `canvases` and `named_canvases`.
 //!
 //! - **State.** `struct obs_core_data` has one slot per type. The first insert
 //!   allocates the [`Registry`], and the remove that empties it frees it, so
@@ -17,8 +18,9 @@
 //!   `struct obs_core_data` are not written.
 //! - **References.** [`Strong`] is the only way an object leaves this module,
 //!   except for the walks of live C under the lock
-//!   (`obs_context_registry_first()` and `_next()`), and for the sources. Their
-//!   shims lock and take references themselves, with [`Held`].
+//!   (`obs_context_registry_first()` and `_next()`), and for the sources and
+//!   the canvases. Their shims lock and take references themselves, with
+//!   [`Held`].
 use crate::context_registry::{Place, Registry};
 use crate::control_block::CoreCheck;
 use crate::ffi::control_block;
@@ -70,8 +72,8 @@ unsafe extern "C" {
     fn obs_context_registry_of_table(table: *const c_void) -> c_int;
 }
 
-/// The registries: the types that have one, by their `enum obs_obj_type`, and
-/// the public sources.
+/// The registries: the types by their `enum obs_obj_type`, the public sources
+/// and the named canvases.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 #[repr(i32)]
 pub enum Kind {
@@ -80,9 +82,14 @@ pub enum Kind {
     Output = 2,
     Encoder = 3,
     Service = 4,
+    /// Every canvas, by UUID.
+    Canvas = 5,
     /// `OBS_CONTEXT_REGISTRY_PUBLIC_SOURCES`: the public sources that are in no
     /// canvas, by name.
     PublicSource = 100,
+    /// `OBS_CONTEXT_REGISTRY_NAMED_CANVASES`: the canvases that are not private,
+    /// by name.
+    NamedCanvas = 101,
 }
 
 impl Kind {
@@ -91,6 +98,24 @@ impl Kind {
         [Self::Output, Self::Encoder, Self::Service]
             .into_iter()
             .find(|known| *known as c_int == kind)
+    }
+
+    /// The registry that replaces the hash table whose head is at `table`;
+    /// `None` for a table that is not the core's.
+    ///
+    /// # Safety
+    /// The core is initialized.
+    pub unsafe fn of_table(table: NonNull<c_void>) -> Option<Self> {
+        // SAFETY: the adapter only compares addresses.
+        let id = unsafe { obs_context_registry_of_table(table.as_ptr()) };
+        [
+            Self::Source,
+            Self::PublicSource,
+            Self::Canvas,
+            Self::NamedCanvas,
+        ]
+        .into_iter()
+        .find(|kind| *kind as c_int == id)
     }
 }
 
@@ -142,19 +167,25 @@ impl Held {
         }
     }
 
-    /// The registry that replaces the hash table whose head is at `table`; `None`
-    /// for a table that is still in C (a canvas's sources, the canvases).
+    /// The registry of one canvas's sources, which is no field of the core:
+    /// `state` is the address of `canvas->sources_registry`.
+    ///
+    /// # Safety
+    /// The canvas is alive, and this thread holds its `sources_mutex` for as
+    /// long as it uses the result.
+    pub unsafe fn of_canvas(state: NonNull<*mut c_void>) -> Self {
+        Self {
+            state: state.as_ptr(),
+        }
+    }
+
+    /// The registry of [`Kind::of_table`].
     ///
     /// # Safety
     /// As [`Held::new`], for a table that has a registry.
     pub unsafe fn of_table(table: NonNull<c_void>) -> Option<Self> {
-        // SAFETY: the adapter only compares addresses.
-        let id = unsafe { obs_context_registry_of_table(table.as_ptr()) };
-        [Kind::Source, Kind::PublicSource]
-            .into_iter()
-            .find(|kind| *kind as c_int == id)
-            // SAFETY: by contract.
-            .map(|kind| unsafe { Self::new(kind) })
+        // SAFETY: by contract.
+        unsafe { Kind::of_table(table).map(|kind| Self::new(kind)) }
     }
 
     /// Borrow the registry. `read` must not call out of this module: the mutex
@@ -561,10 +592,42 @@ pub unsafe fn contains(kind: Kind, context: NonNull<c_void>) -> bool {
     unsafe { Lock::new(kind) }.held.contains(context)
 }
 
-/// The walk of live C over the sources at shutdown, oldest first: the source at
-/// `*place` or after it, with `*place` moved past it, or NULL at the end. Start
-/// with 0. The sources may change between two calls. The result has no
-/// reference of its own.
+/// The next object of a walk of live C, oldest first: the one at `*place` or
+/// after it, with `*place` moved past it, or NULL at the end. The registry may
+/// change between two calls. The result has no reference of its own.
+///
+/// # Safety
+/// The core is initialized and `place` is valid.
+unsafe fn walk(kind: Kind, place: *mut u64) -> Context {
+    // SAFETY: by contract.
+    let (lock, place) = unsafe { (Lock::new(kind), &mut *place) };
+    match lock.held.at(Place::from_order(*place)) {
+        Some((at, object)) => {
+            *place = at.past().order();
+            object.as_ptr().cast()
+        }
+        None => ptr::null_mut(),
+    }
+}
+
+/// The walk over the canvases, private ones included unless `named_only`. Start
+/// with `*place` 0; NULL is the end.
+///
+/// # Safety
+/// As [`obs_source_registry_walk`], for the canvases and `canvases_mutex`.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn obs_canvas_list_walk(named_only: bool, place: *mut u64) -> Context {
+    let kind = if named_only {
+        Kind::NamedCanvas
+    } else {
+        Kind::Canvas
+    };
+    // SAFETY: by contract.
+    unsafe { walk(kind, place) }
+}
+
+/// The walk over the sources at shutdown. Start with `*place` 0; NULL is the
+/// end.
 ///
 /// # Safety
 /// The core is initialized and `place` is valid. The caller keeps the source
@@ -578,12 +641,5 @@ pub unsafe extern "C" fn obs_source_registry_walk(public_only: bool, place: *mut
         Kind::Source
     };
     // SAFETY: by contract.
-    let (lock, place) = unsafe { (Lock::new(kind), &mut *place) };
-    match lock.held.at(Place::from_order(*place)) {
-        Some((at, source)) => {
-            *place = at.past().order();
-            source.as_ptr().cast()
-        }
-        None => ptr::null_mut(),
-    }
+    unsafe { walk(kind, place) }
 }

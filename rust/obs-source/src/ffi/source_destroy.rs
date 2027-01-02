@@ -3,10 +3,13 @@
 //! without `EXPORT`; hidden through `rust-hidden.d`). Every read, store,
 //! lock, list free, log line and libobs call stays behind the adapters of
 //! `obs-source-destroy-fields.c.h`, whose queue adapter names the hidden
-//! export `obs_source_destroy_defer()` of `ffi::source_destroy_defer`.
+//! export `obs_source_destroy_defer()` of `ffi::source_destroy_defer`. The
+//! audio source list goes through its owner, [`AudioSources`].
 use core::ffi::c_void;
+use core::ptr::NonNull;
 
 use crate::source_destroy::{self, SourceDestroy};
+use obs_core::ffi::source_audio_list::AudioSources;
 
 unsafe extern "C" {
     fn obs_source_destroy_valid(source: *mut c_void) -> bool;
@@ -21,12 +24,6 @@ unsafe extern "C" {
     fn obs_source_destroy_unlock_caption_cb(source: *mut c_void);
     fn obs_source_destroy_info_type(source: *const c_void) -> u32;
     fn obs_source_destroy_transition_clear(source: *mut c_void);
-    fn obs_source_destroy_lock_audio_sources();
-    fn obs_source_destroy_has_prev_next(source: *const c_void) -> bool;
-    fn obs_source_destroy_unlink(source: *mut c_void);
-    fn obs_source_destroy_has_next(source: *const c_void) -> bool;
-    fn obs_source_destroy_link_next_back(source: *mut c_void);
-    fn obs_source_destroy_unlock_audio_sources();
     fn obs_source_destroy_has_filter_parent(source: *const c_void) -> bool;
     fn obs_source_destroy_remove_from_parent(source: *mut c_void);
     fn obs_source_destroy_has_filters(source: *const c_void) -> bool;
@@ -49,8 +46,7 @@ struct Live {
 
 // Every adapter call below takes the source the ABI caller passed, as the
 // original used it, after the core's validity check (except that check);
-// each adapter is one access of it or of the core's audio list, or one
-// call.
+// each adapter is one access of it or one call.
 impl SourceDestroy for Live {
     fn valid(&mut self) -> bool {
         // SAFETY: the live source or NULL, as the caller passed it; the adapter logs and rejects NULL.
@@ -100,29 +96,10 @@ impl SourceDestroy for Live {
         // SAFETY: the valid source, as the original passed it.
         unsafe { obs_source_destroy_transition_clear(self.source) }
     }
-    fn lock_audio_sources(&mut self) {
-        // SAFETY: the core's audio_sources_mutex.
-        unsafe { obs_source_destroy_lock_audio_sources() }
-    }
-    fn has_prev_next(&mut self) -> bool {
-        // SAFETY: the valid source, under audio_sources_mutex.
-        unsafe { obs_source_destroy_has_prev_next(self.source) }
-    }
-    fn unlink(&mut self) {
-        // SAFETY: the valid source and the link the core just checked, under audio_sources_mutex.
-        unsafe { obs_source_destroy_unlink(self.source) }
-    }
-    fn has_next(&mut self) -> bool {
-        // SAFETY: the valid source, under audio_sources_mutex.
-        unsafe { obs_source_destroy_has_next(self.source) }
-    }
-    fn link_next_back(&mut self) {
-        // SAFETY: the valid source and the non-NULL next source the core just checked, under audio_sources_mutex.
-        unsafe { obs_source_destroy_link_next_back(self.source) }
-    }
-    fn unlock_audio_sources(&mut self) {
-        // SAFETY: the mutex the core locked.
-        unsafe { obs_source_destroy_unlock_audio_sources() }
+    fn unlink_audio_source(&mut self) {
+        // SAFETY: the live core and the valid, non-NULL source; `destroying`
+        // lets one destroy through.
+        unsafe { AudioSources::lock().unlink(NonNull::new_unchecked(self.source)) };
     }
     fn has_filter_parent(&mut self) -> bool {
         // SAFETY: the valid source, through its adapter.

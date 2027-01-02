@@ -151,7 +151,9 @@ mod group_resize_defer_parity;
 mod group_transform;
 mod group_transform_parity;
 
+mod item_state;
 mod item_state_getters;
+mod item_state_parity;
 
 mod item_state_getters_parity;
 

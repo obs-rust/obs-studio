@@ -543,25 +543,22 @@ static inline void stage_output_texture(struct obs_core_video_mix *video, int cu
 
 static inline bool queue_frame(struct obs_core_video_mix *video, bool raw_active, struct obs_vframe_info *vframe_info)
 {
-	const enum obs_video_step_queue_action action = obs_video_step_queue(
-		video->gpu_encoder_avail_queue.size, video->gpu_encoder_queue.size, vframe_info->count, raw_active);
+	struct gpu_encode_queue *frames = video->gpu_encode_frames;
+	const enum obs_video_step_queue_action action = obs_video_step_queue(obs_gpu_encode_queue_available(frames),
+									     obs_gpu_encode_queue_queued(frames),
+									     vframe_info->count, raw_active);
 
 	if (action == OBS_VIDEO_STEP_QUEUE_DUPLICATE) {
-		struct obs_tex_frame *tf =
-			deque_data(&video->gpu_encoder_queue, video->gpu_encoder_queue.size - sizeof(*tf));
-
 		/* texture-based encoding is stopping */
-		if (!tf) {
+		if (!obs_gpu_encode_queue_repeat_last(frames))
 			return false;
-		}
 
-		tf->count++;
 		video->gpu_encode_pending_posts++;
 		goto finish;
 	}
 
 	struct obs_tex_frame tf;
-	deque_pop_front(&video->gpu_encoder_avail_queue, &tf, sizeof(tf));
+	obs_gpu_encode_queue_take(frames, &tf);
 
 	if (tf.released) {
 		obs_host_tex_frame_acquire(&tf);
@@ -587,7 +584,7 @@ static inline bool queue_frame(struct obs_core_video_mix *video, bool raw_active
 	tf.timestamp = vframe_info->timestamp;
 	tf.released = true;
 	obs_host_tex_frame_release(&tf);
-	deque_push_back(&video->gpu_encoder_queue, &tf, sizeof(tf));
+	obs_gpu_encode_queue_push(frames, &tf);
 
 	/* posted by output_frame() after gs_flush() (#6573) */
 	video->gpu_encode_pending_posts++;
@@ -809,7 +806,7 @@ static inline void output_frame(struct obs_core_video_mix *video, const struct o
 	/* The copies are submitted now, so the encode thread can take the
 	 * frame at once: no start-up frame is held back (#6573). */
 	for (; video->gpu_encode_pending_posts > 0; video->gpu_encode_pending_posts--)
-		os_sem_post(video->gpu_encode_semaphore);
+		obs_gpu_encode_signal_post(video->gpu_encode_signal);
 
 	gs_leave_context();
 	profile_end(output_frame_gs_context_name);
@@ -825,6 +822,25 @@ static inline void output_frame(struct obs_core_video_mix *video, const struct o
 	}
 
 	video->cur_texture = obs_video_step_ring(video->cur_texture).next;
+}
+
+extern void stop_gpu_encoding_thread(struct obs_core_video_mix *video);
+extern void free_gpu_encoding(struct obs_core_video_mix *video);
+
+/* #7707: obs_view_remove() detaches a texture encoder that is still active
+ * from the view's video_t, so its later stop no longer finds this mix and
+ * the mix's GPU encode thread kept waiting on its semaphore forever, with the
+ * encode pool. Stop the thread and free the pool before the mix is freed, as
+ * the last stop_gpu_encode() would have; nothing is locked here. */
+static void free_removed_mix_gpu_encoding(struct obs_core_video_mix *mix)
+{
+	stop_gpu_encoding_thread(mix);
+
+	gs_enter_context(obs->video.graphics);
+	pthread_mutex_lock(&mix->gpu_encoder_mutex);
+	free_gpu_encoding(mix);
+	pthread_mutex_unlock(&mix->gpu_encoder_mutex);
+	gs_leave_context();
 }
 
 static inline void output_frames(bool *saw_display)
@@ -853,6 +869,7 @@ static inline void output_frames(bool *saw_display)
 
 	if (removed.num > 0) {
 		for (size_t i = 0; i < removed.num; i++) {
+			free_removed_mix_gpu_encoding(removed.array[i]);
 			obs_free_video_mix(removed.array[i]);
 		}
 	}
@@ -930,6 +947,23 @@ void obs_run_remaining_graphics_tasks(void)
 	is_graphics_thread = true;
 	execute_graphics_tasks();
 	is_graphics_thread = false;
+}
+
+/* Runs the last tasks. From then on one that waits is refused, in the same
+ * lock that finds the queue empty, so no caller waits for a task that nothing
+ * runs (#7995). */
+void obs_close_graphics_tasks(void)
+{
+	struct obs_core_video *video = &obs->video;
+	bool closed;
+
+	do {
+		obs_run_remaining_graphics_tasks();
+		pthread_mutex_lock(&video->task_mutex);
+		closed = video->tasks.size == 0;
+		video->tasks_closed = closed;
+		pthread_mutex_unlock(&video->task_mutex);
+	} while (!closed);
 }
 
 void *obs_graphics_thread(void *param)

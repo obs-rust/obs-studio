@@ -198,6 +198,7 @@ OBSBasic::OBSBasic(QWidget *parent) : OBSMainWindow(parent), ui(new Ui::OBSBasic
 	/* Docks keep the sizes the user gave them when the window changes
 	 * (obs-rust/obs-studio#2225, #3740, #5230). Reset Docks restores this
 	 * default layout and sizes it (#5462). */
+	LayoutAtMinimum(this);
 	dockLayout = new DockLayout(this);
 	dockLayout->SetDefault({ui->scenesDock, ui->sourcesDock, ui->mixerDock, ui->transitionsDock, controlsDock});
 
@@ -1250,6 +1251,8 @@ void OBSBasic::OBSInit()
 	 * its own thread while OBSInit is still running, so this summary — the last
 	 * line OBSInit logs — is what proves the frontend finished starting. */
 	blog(LOG_INFO, "OBSBasic::OBSInit: %.0f ms", (double)(os_gettime_ns() - startupStarted) / 1e6);
+
+	ShowSystemTrayLater();
 }
 
 void OBSBasic::OnFirstLoad()
@@ -1957,12 +1960,15 @@ void OBSBasic::closeWindow()
 	StopCompanionStreamingForShutdown(outputHandler.get());
 
 	if (introCheckThread) {
+		introCheckThread->requestInterruption();
 		introCheckThread->wait();
 	}
 	if (whatsNewInitThread) {
 		whatsNewInitThread->wait();
 	}
 	if (updateCheckThread) {
+		/* It can wait for an answer from this thread, or download (#8381). */
+		updateCheckThread->requestInterruption();
 		updateCheckThread->wait();
 	}
 	if (logUploadThread) {

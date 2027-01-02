@@ -86,7 +86,7 @@ tests pin that an unlisted context takes no lock.
 | Deinterlacing, per tick | `deinterlace_rendered` | C | `source_video_tick_entry` |
 | Filter list | `filters` | C | `source_enum_filters`, `source_filter_index` (both by hand) |
 | Filter links | `filter_parent`, `filter_target`, `rendering_filter` | M | `source_filter_relationship_getters` |
-| Filter walks | `filter_walks`, `filter_changes`, `parked_filters` | R | none |
+| Filter walks | `filter_walk_state`, owned by Rust (#7703) | R | none |
 | Filter rendering | `filter_texrender` | C | `source_video_tick_entry` |
 | Filter rendering, private | `allow_direct`, `filter_bypass_active` | R | none |
 | Backdrop | `backdrop_enabled` | R | none. Live C: `obs.c.h` |
@@ -112,7 +112,8 @@ tests pin that an unlisted context takes no lock.
 | Scene, private | `id_counter`, `list_generation` | R | none |
 | Item list | `first_item`, `prev`, `next` | M | `scene_group_enum_items`, `sceneitem_order_position` |
 | Item count | `ref` | C | `sceneitem_release` |
-| Item state | `removed`, `active_refs`, `user_visible`, `selected`, `locked` | M | `sceneitem_addref`, `scene_item_state_getters` |
+| Item state | `removed`, `active_refs`, `user_visible` | M (done, #7704) | `sceneitem_addref`, `scene_item_state_getters`, `sceneitem_remove` |
+| Item selection | `selected`, `locked` | M | `scene_item_state_getters` |
 | Item visibility | `visible` | C | `scene_audio_render` |
 | Item identity | `id`, `is_group`, `is_scene`, `source` | M | `scene_group_queries`, `scene_item_id` |
 | Item parent | `parent` | C | `sceneitem_force_update_transform` |
@@ -218,8 +219,8 @@ Most of this struct is private already. Its live C users are `obs-video.c.h`,
 | Textures and surfaces | `active_copy_surfaces`, `copy_surfaces`, `convert_textures`, `convert_textures_encode`, `copy_surfaces_encode`, `backdrop_texture`, `output_texture`, `lanczos_temp_texture`, `render_space`, `texture_requested`, `textures_copied`, `texture_converted`, `cur_texture` | R | none |
 | Frame info queues | `vframe_info_buffer`, `vframe_info_buffer_gpu` | R | none |
 | Previous activity | `gpu_was_active`, `raw_was_active`, `was_active` | R | none |
-| GPU encode thread | `gpu_encode_thread`, `gpu_encode_thread_initialized`, `gpu_encode_stop`, `gpu_encode_semaphore`, `gpu_encode_pending_posts`, `gpu_encode_inactive`, `gpu_encoder_queue`, `gpu_encoder_avail_queue` | R | none |
-| GPU encode teardown | `gpu_encoder_lifecycle_mutex`, `gpu_encoder_teardown_cond`, `gpu_encoder_tearing_down`, `gpu_encoder_stop_waiters` | R | none |
+| GPU encode thread | `gpu_encode_thread_handle` (Rust, #7707), `gpu_encode_signal` (Rust, #7707), `gpu_encode_pending_posts`, `gpu_encode_frames` (Rust, #7707) | R | none |
+| GPU encode teardown | `gpu_encode_gate` (Rust, #7707: the lifecycle mutex, teardown condition, tearing-down flag and stop-waiter count) | R | none |
 | Conversion | `gpu_conversion`, `conversion_techs`, `conversion_needed`, `conversion_width_i`, `conversion_height_i`, `color_matrix` | R | none |
 | Encoder-only mix | `encoder_only_mix`, `encoder_refs` | R | none |
 
@@ -242,7 +243,8 @@ the main live C user.
 | Audio buffering | `audio`, `buffered_ts`, `buffering_wait_ticks`, `total_buffering_ticks`, `max_buffering_ticks`, `fixed_buffer`, `monitoring_duplicating_source` | M | `audio_info_queries`, `audio_seam` |
 | Audio monitoring | `monitors`, `monitoring_device_name`, `monitoring_device_id`, `monitoring_mix`, `mutexes_initialised` | R | none. Live C: `audio-monitoring/` |
 | Registries of outputs, encoders, services | `first_output`, `first_encoder`, `first_service` | R, done (#7702): NULL in the hybrid | none |
-| Registries of sources, canvases | `sources`, `public_sources`, `canvases`, `named_canvases`, `unnamed_index` | R | none |
+| Registries of sources, canvases | `sources`, `public_sources`, `canvases`, `named_canvases` | R, done (#7702): NULL in the hybrid | none |
+| Unnamed objects | `unnamed_index` | R | none |
 | Audio source and display lists | `first_audio_source`, `first_display`, `main_canvas`, `valid` | M | `audio_seam`, `display_seam` |
 | Render callbacks | `draw_callbacks`, `rendered_callbacks` | C | `main_render_callbacks_api` |
 | Other lists | `tick_callbacks`, `sources_to_tick`, `protocols`, `private_data` | R | none |

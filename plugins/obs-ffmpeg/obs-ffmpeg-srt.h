@@ -890,6 +890,27 @@ static int libsrt_write(URLContext *h, const uint8_t *buf, int size)
 	return ret;
 }
 
+/* The receiver holds each packet for the latency that both ends agreed on, and
+ * drops what it still holds when the connection closes (#8307). So the last
+ * packets need that time before libsrt_close(). An interrupt ends the wait. */
+#define SRT_MAX_DELIVERY_WAIT_MS 5000
+
+static void libsrt_wait_for_delivery(URLContext *h)
+{
+	SRTContext *s = (SRTContext *)h->priv_data;
+	int latency_ms = 0;
+	int len = sizeof(latency_ms);
+
+	if (srt_getsockflag(s->fd, SRTO_PEERLATENCY, &latency_ms, &len) < 0 || latency_ms <= 0)
+		return;
+
+	const int64_t wait_ms = FFMIN(latency_ms + 20, SRT_MAX_DELIVERY_WAIT_MS);
+	const int64_t end = av_gettime_relative() + wait_ms * 1000;
+	while (av_gettime_relative() < end && !check_interrupt(&h->interrupt_callback) &&
+	       srt_getsockstate(s->fd) == SRTS_CONNECTED)
+		av_usleep(10000);
+}
+
 static int libsrt_close(URLContext *h)
 {
 	SRTContext *s = (SRTContext *)h->priv_data;

@@ -61,7 +61,6 @@ REFERENCE = (
 
 NOT_MOVED = (
     "libobs/audio-monitoring/monitoring-mix.c.h",  # sync_offset
-    "libobs/obs-audio-seam.c.h",  # the audio tick: the buffers, audio_ts and the lock
 )
 
 LIFECYCLE = (
@@ -74,7 +73,6 @@ OTHER_STRUCTS = ("libobs/obs-source-audio-timing.c.h",)
 CMOCKA_FIELD_USERS = (
     "test/cmocka/test_audio_buffering_subsample.c",
     "test/cmocka/test_audio_clock_drift.c",
-    "test/cmocka/test_audio_seam.c",
     "test/cmocka/test_scene_audio_render.c",
     "test/cmocka/test_source_async_decoupled.c",
     "test/cmocka/test_source_async_flag_pair.c",

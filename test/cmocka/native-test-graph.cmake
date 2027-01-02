@@ -99,6 +99,7 @@ function(_obs_test_graph_requirement output json)
       HAVE_WS_REMOVE_INPUT_TEST_OWNER
       HAVE_WS_TRANSFORM_BOUNDS_TEST_OWNER
       HAVE_WS_VENDOR_API_TEST_OWNER
+      HAVE_D3D11_NV12_WARP_TEST_OWNER
     )
     if(NOT DEFINED ${value} AND NOT value IN_LIST platform_facts AND NOT value IN_LIST host_options)
       message(FATAL_ERROR "Unknown native test requirement ${value}")
@@ -909,6 +910,14 @@ function(obs_native_test_graph path root)
   set(HAVE_LIBOBS FALSE)
   if(TARGET OBS::libobs)
     set(HAVE_LIBOBS TRUE)
+  endif()
+  # The NV12 WARP probe loads and calls into the production D3D11 module, so it
+  # is owned only where OBS::libobs-d3d11 is built. The win-x64 Wine cross-build
+  # provides libobs-d3d11-cross instead, and Linux never builds the module, so the
+  # fact stays false there and the test is excluded rather than failing to link.
+  set(HAVE_D3D11_NV12_WARP_TEST_OWNER FALSE)
+  if(TARGET OBS::libobs-d3d11)
+    set(HAVE_D3D11_NV12_WARP_TEST_OWNER TRUE)
   endif()
   # Private portal fixtures create their own bus; SDK absence is an exclusion.
   set(HAVE_PORTAL_TEST_GIO FALSE)

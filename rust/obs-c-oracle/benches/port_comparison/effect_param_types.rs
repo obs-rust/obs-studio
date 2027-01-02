@@ -14,16 +14,15 @@ use super::pair;
 
 use criterion::Criterion;
 use obs_c_oracle::effect_param_types::{
-    oracle_obs_effect_param_array_count, oracle_obs_effect_param_cols, oracle_obs_effect_param_cols_bad,
-    oracle_obs_effect_param_has_cols, oracle_obs_effect_param_int_value,
-    oracle_obs_effect_param_route,
-    oracle_obs_effect_param_rows, oracle_obs_effect_param_rows_bad,
-    oracle_obs_effect_param_type,
+    oracle_obs_effect_param_array_count, oracle_obs_effect_param_cols,
+    oracle_obs_effect_param_cols_bad, oracle_obs_effect_param_has_cols,
+    oracle_obs_effect_param_int_value, oracle_obs_effect_param_route, oracle_obs_effect_param_rows,
+    oracle_obs_effect_param_rows_bad, oracle_obs_effect_param_type,
 };
 use obs_graphics::ffi::effect_param_types::{
-    obs_effect_param_array_count, obs_effect_param_cols, obs_effect_param_cols_bad, obs_effect_param_has_cols,
-    obs_effect_param_int_value, obs_effect_param_route, obs_effect_param_rows, obs_effect_param_rows_bad,
-    obs_effect_param_type,
+    obs_effect_param_array_count, obs_effect_param_cols, obs_effect_param_cols_bad,
+    obs_effect_param_has_cols, obs_effect_param_int_value, obs_effect_param_route,
+    obs_effect_param_rows, obs_effect_param_rows_bad, obs_effect_param_type,
 };
 use std::ffi::CStr;
 use std::hint::black_box;
@@ -163,7 +162,12 @@ fn c_numbers() -> u64 {
 }
 
 pub fn benchmarks(criterion: &mut Criterion) {
-    pair(criterion, "effect_param_types/effect/12_params", rust_effect, c_effect);
+    pair(
+        criterion,
+        "effect_param_types/effect/12_params",
+        rust_effect,
+        c_effect,
+    );
     pair(
         criterion,
         "effect_param_types/numbers/10_values",

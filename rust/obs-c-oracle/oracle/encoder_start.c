@@ -4,19 +4,21 @@
  *
  * Both run on the same real-layout encoder, through the same recording
  * stand-ins for the validity checks (obs_object_valid(), whose debug line
- * names the function and the parameter), the mutexes, get_callback_idx(),
- * os_atomic_set_bool(), pause_reset(), add_connection() and the plugin's
+ * names the function and the parameter), the mutexes,
+ * pause_reset(), add_connection() and the plugin's
  * request_keyframe(); the export reaches them through the production adapter
  * (libobs/obs-encoder-start-fields.c.h, compiled here under its own names,
- * the one definition of each step in the oracle library), which pushes onto
- * the encoder's real callback list. The original asks the C decisions of
+ * the one definition of each step in the oracle library) and pushes onto the
+ * encoder's real callback list through its owner, which locks through the same
+ * recorder (oracle/encoder_callbacks.c). The original asks the C decisions of
  * oracle/encoder_lifecycle.c and oracle/encoder_audio_start.c. Each stand-in
  * call is logged with its arguments and the encoder's callback count, paused
  * flag, packet time count and pts at that moment; after the call the log
  * gets the encoder's callbacks and fields. Planted mutants of the original
  * run through the same probe. No intentional differences. */
 #define _NO_CRT_STDIO_INLINE
-#include "libobs/build/libobs.pch.h"
+#include "encoder_callbacks.h"
+#include "encoder_init_lock.h"
 #include <stdlib.h>
 #include <string.h>
 
@@ -33,10 +35,9 @@ enum estart_op {
 	OP_VALID = 1,
 	OP_LOCK,
 	OP_UNLOCK,
-	OP_IDX,
-	OP_SET_BOOL,
 	OP_PAUSE_RESET,
 	OP_CONNECT,
+	OP_INITIALIZE,
 	OP_KEYFRAME,
 	OP_FIELDS,
 };
@@ -172,14 +173,6 @@ int estart_unlock(pthread_mutex_t *mutex)
 	return 0;
 }
 
-static inline bool estart_set_bool(volatile bool *ptr, bool val)
-{
-	record(OP_SET_BOOL, ptr, val, 0);
-	bool old = *ptr;
-	*ptr = val;
-	return old;
-}
-
 void estart_pause_reset(struct pause_data *pause)
 {
 	record(OP_PAUSE_RESET, pause, 0, 0);
@@ -188,22 +181,27 @@ void estart_pause_reset(struct pause_data *pause)
 /* As get_callback_idx() of obs-encoder.c.h. */
 static inline size_t estart_callback_idx(const struct obs_encoder *encoder, encoded_callback_t new_packet, void *param)
 {
-	size_t idx = DARRAY_INVALID;
 	for (size_t i = 0; i < encoder->callbacks.num; i++) {
 		struct encoder_callback *cb = encoder->callbacks.array + i;
 
 		if (cb->new_packet == new_packet && cb->param == param) {
-			idx = i;
-			break;
+			return i;
 		}
 	}
-	record(OP_IDX, encoder, idx == DARRAY_INVALID ? -1 : (int64_t)idx, which(param));
-	return idx;
+	return DARRAY_INVALID;
 }
 
 static void estart_add_connection(struct obs_encoder *encoder)
 {
 	record(OP_CONNECT, encoder, 0, 0);
+}
+
+/* Only the export gets here, for an encoder without plugin data: the original
+ * leaves that one alone (#8375). */
+static bool estart_initialize(struct obs_encoder *encoder)
+{
+	record(OP_INITIALIZE, encoder, 0, 0);
+	return false;
 }
 
 static void estart_request_keyframe(void *data)
@@ -219,10 +217,10 @@ static void estart_request_keyframe(void *data)
 #define pthread_mutex_lock estart_lock
 #define pthread_mutex_unlock estart_unlock
 #define obs_object_valid estart_object_valid
-#define os_atomic_set_bool estart_set_bool
 #define pause_reset estart_pause_reset
 #define get_callback_idx estart_callback_idx
 #define add_connection estart_add_connection
+#define obs_encoder_initialize estart_initialize
 #include "libobs/obs-encoder-start-fields.c.h"
 
 /* The original, on the C decisions. */
@@ -304,7 +302,7 @@ static void mutant_start(obs_encoder_t *encoder, encoded_callback_t new_packet, 
 		if (m->connect_before_reset)
 			estart_add_connection(encoder);
 		if (!m->no_unpause)
-			estart_set_bool(&encoder->paused, false);
+			os_atomic_set_bool(&encoder->paused, false);
 		if (!m->no_pause_reset)
 			estart_pause_reset(&encoder->pause);
 		if (!m->keep_packet_times)
@@ -355,6 +353,12 @@ static const struct mutant_shape shapes[ESTART_MUTANTS] = {
 
 typedef void (*start_fn)(obs_encoder_t *encoder, encoded_callback_t new_packet, void *param);
 
+/* The Rust owner of the callback list locks through the same recorder. */
+static const struct oracle_encoder_callbacks_hooks callbacks_hooks = {estart_lock, estart_unlock};
+
+/* The Rust guard of init_mutex locks through the same recorder. */
+static const struct oracle_encoder_init_lock_hooks init_hooks = {estart_lock, estart_unlock, NULL};
+
 static void run(struct estart_log *log, start_fn start, const struct estart_script *s)
 {
 	struct obs_encoder *encoder = calloc(1, sizeof(*encoder));
@@ -364,6 +368,8 @@ static void run(struct estart_log *log, start_fn start, const struct estart_scri
 	state->log = log;
 	state->encoder = encoder;
 	current_run = state;
+	oracle_encoder_callbacks_set(&callbacks_hooks);
+	oracle_encoder_init_lock_set(&init_hooks);
 
 	unsigned count = s->callbacks < ESTART_CALLBACKS ? s->callbacks : ESTART_CALLBACKS - 1;
 	for (unsigned i = 0; i < count; i++) {
@@ -396,6 +402,8 @@ static void run(struct estart_log *log, start_fn start, const struct estart_scri
 	}
 	record(OP_FIELDS, encoder->callbacks.array == state->list ? encoder : NULL, params, flags_ok);
 
+	oracle_encoder_callbacks_set(NULL);
+	oracle_encoder_init_lock_set(NULL);
 	current_run = NULL;
 	if (encoder->callbacks.array != state->list)
 		abort();

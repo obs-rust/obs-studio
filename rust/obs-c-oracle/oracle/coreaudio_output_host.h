@@ -71,6 +71,7 @@
  * inherit their EXPORT. */
 #define audio_monitor_create oracle_coreaudio_out_audio_monitor_create
 #define audio_monitor_reset oracle_coreaudio_out_audio_monitor_reset
+#define audio_monitor_reset_finish oracle_coreaudio_out_audio_monitor_reset_finish
 #define audio_monitor_destroy oracle_coreaudio_out_audio_monitor_destroy
 #define on_audio_pause oracle_coreaudio_out_on_audio_pause
 #define on_audio_playback oracle_coreaudio_out_on_audio_playback
@@ -78,6 +79,7 @@
 
 struct audio_monitor *oracle_coreaudio_out_audio_monitor_create(obs_source_t *source);
 void oracle_coreaudio_out_audio_monitor_reset(struct audio_monitor *monitor);
+void oracle_coreaudio_out_audio_monitor_reset_finish(void);
 void oracle_coreaudio_out_audio_monitor_destroy(struct audio_monitor *monitor);
 void oracle_coreaudio_out_on_audio_pause(void *data, calldata_t *calldata);
 void oracle_coreaudio_out_on_audio_playback(void *param, obs_source_t *source, const struct audio_data *audio_data,
@@ -172,6 +174,8 @@ enum oracle_coreaudio_out_scenario {
 	ORACLE_COREAUDIO_OUT_HAL_MONO_FROM_STEREO_MIX = 18,
 	ORACLE_COREAUDIO_OUT_HAL_UNSUPPORTED_7CH_FALLS_BACK = 19,
 	ORACLE_COREAUDIO_OUT_HAL_MONO_IO_PROC_FAILS_FALLBACK = 20,
+	ORACLE_COREAUDIO_OUT_CREATE_RETRIES_ON_DEVICE_CHANGE = 21,
+	ORACLE_COREAUDIO_OUT_RESET_EXHAUSTS_ON_DEVICE_CHANGE = 22,
 };
 
 void oracle_coreaudio_out_run(int scenario);

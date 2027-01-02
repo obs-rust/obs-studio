@@ -3,7 +3,12 @@
 //! the recording core, and a recording internal reset. Compared: the answer,
 //! whether and with what the internal reset is called, whether the activity
 //! query runs (short-circuit order), and unchanged canvas and info bytes.
-//! NULL canvas with non-NULL info is C UB, excluded. No intentional differences.
+//! NULL canvas with non-NULL info is C UB, excluded. One intentional
+//! difference: around the internal reset the Rust moves the idle outputs and
+//! video encoders on the canvas's mix video to its new one (#7707); the
+//! fixture's canvas has no mix, so that step reads only the mix field and
+//! moves nothing. Tier 1 `video_reset_repoint` pins the step and Tier 2
+//! `test_canvas_release_active_output` the move.
 use core::ffi::c_void;
 use obs_core::ffi::canvas_reset_video::obs_canvas_reset_video;
 use proptest::prelude::*;

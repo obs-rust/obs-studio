@@ -286,6 +286,9 @@ fn init_opens_context_stream_and_registers_callback() {
     assert!(f.trace.contains(&"connect_playback".to_string()));
     assert!(f.logs.iter().any(|l| l.starts_with("started:")));
     assert_eq!(f.m(m).sink_idx, 0);
+    assert_eq!(f.monitoring_snapshots, 1);
+    assert_eq!(f.device_current_checks, 0);
+    assert_eq!(f.monitors_lock_depth, 0);
 }
 
 #[test]
@@ -355,7 +358,7 @@ fn handle_sink_event_resets_matching_monitor_and_frees_event() {
     // The fake's dispatch decision is reset_on_sink_event from pulse_stream_flags.
     f.reset_on_sink_event = true;
     f.mm(m).format = SAMPLE_S16LE;
-    f.register_monitor(m);
+    f.registered.push(m);
 
     let event = f.event_new(SUBSCRIPTION_EVENT_REMOVE, 5);
     pulse_output::handle_sink_event(&mut f, event);
@@ -363,6 +366,9 @@ fn handle_sink_event_resets_matching_monitor_and_frees_event() {
     assert!(f.trace.contains(&"install_monitor".to_string()));
     assert!(f.events.is_empty());
     assert_eq!(f.registered, vec![m]);
+    assert_eq!(f.monitors_max_lock_depth, 1);
+    assert_eq!(f.monitors_lock_depth, 0);
+    assert!(!f.monitors_locked);
 }
 
 #[test]
@@ -378,7 +384,7 @@ fn handle_server_lost_retries_and_backs_off() {
     let mut f = Fake::new();
     f.create_queue();
     let m = monitor_with_audio(&mut f);
-    f.register_monitor(m);
+    f.registered.push(m);
     f.server_lost = true;
     f.delay = SERVER_LOST_FIRST_DELAY_MS;
     f.context_good = true;
@@ -420,6 +426,15 @@ fn on_context_failed_queues_reconnect_once() {
 }
 
 /// A registered monitor that plays, over a fake with a sink event queue.
+/// `obs_reset_audio_monitoring()` for one listed monitor: noted under the
+/// monitors' lock, opened again once it is released (#7981).
+fn reset_listed(f: &mut Fake, m: M) {
+    f.monitors_lock();
+    pulse_output::reset(f, m);
+    f.monitors_unlock();
+    pulse_output::reset_finish(f);
+}
+
 fn playing_monitor(f: &mut Fake) -> M {
     if f.queue.is_none() {
         f.create_queue();
@@ -435,7 +450,7 @@ fn playing_monitor(f: &mut Fake) -> M {
         queued_size: 1024,
         ..Monitor::default()
     });
-    f.register_monitor(m);
+    f.registered.push(m);
     m
 }
 
@@ -503,7 +518,7 @@ fn the_pass_opens_only_failed_streams_again() {
         ignore: true,
         ..Monitor::default()
     });
-    f.register_monitor(ignored);
+    f.registered.push(ignored);
     f.stream_failed.push(failed);
     f.mm(playing).packets = 7;
 
@@ -683,10 +698,10 @@ fn a_late_answer_reopens_nothing_else() {
         destroyed(f, m);
         let other = f.new_monitor();
         f.monitors[m.0 as usize] = f.m(other).clone();
-        f.register_monitor(m);
+        f.registered.push(m);
     }
     fn reset(f: &mut Fake, m: M) {
-        pulse_output::reset(f, m);
+        reset_listed(f, m);
     }
     let cases: [(Meanwhile, usize, usize); 3] = [
         (destroyed, 0, 0),
@@ -703,6 +718,54 @@ fn a_late_answer_reopens_nothing_else() {
         assert_eq!(steps(&f, "install_monitor"), reopened, "case {case}");
         assert_eq!(f.registered.len(), listed, "case {case}");
         assert!(!f.monitors_locked);
+    }
+}
+
+/// #7981: a sink event or a lost stream opens a listed monitor again without
+/// the monitors' lock, since the server may not answer. Its new stream is
+/// installed only if the same opening is still listed then.
+#[test]
+fn a_reopen_asks_the_server_without_the_lock() {
+    type Meanwhile = Option<fn(&mut Fake, M)>;
+
+    fn destroyed(f: &mut Fake, m: M) {
+        pulse_output::destroy(f, Some(m));
+    }
+    fn reset(f: &mut Fake, m: M) {
+        reset_listed(f, m);
+    }
+    // What happens meanwhile, the streams installed, the monitors listed and
+    // the source references taken (the reset takes one of its own).
+    let cases: [(Meanwhile, usize, usize, usize); 3] = [
+        (None, 1, 1, 1),
+        (Some(destroyed), 0, 0, 1),
+        // The reset installs its own stream; the late one is closed.
+        (Some(reset), 1, 1, 2),
+    ];
+    for lost in [false, true] {
+        for (case, (meanwhile, installed, listed, refs)) in cases.into_iter().enumerate() {
+            let mut f = Fake::new();
+            let m = playing_monitor(&mut f);
+            f.during_sink_info = meanwhile;
+            if lost {
+                f.stream_failed.push(m);
+                pulse_output::handle_stream_lost(&mut f);
+            } else {
+                f.mm(m).sink_idx = 5;
+                f.reset_on_sink_event = true;
+                let event = f.event_new(SUBSCRIPTION_EVENT_REMOVE, 5);
+                pulse_output::handle_sink_event(&mut f, event);
+                assert!(f.events.is_empty());
+            }
+            let what = format!("lost {lost}, case {case}");
+            assert_eq!(f.sink_info_locked.first(), Some(&false), "{what}");
+            assert_eq!(steps(&f, "install_monitor"), installed, "{what}");
+            assert_eq!(f.registered.len(), listed, "{what}");
+            // Each source reference is given back.
+            assert_eq!(steps(&f, "source_get_ref"), refs, "{what}");
+            assert_eq!(steps(&f, "source_release"), refs, "{what}");
+            assert!(!f.monitors_locked, "{what}");
+        }
     }
 }
 
@@ -727,6 +790,9 @@ fn create_returns_none_when_init_fails_and_destroy_none_is_noop() {
     assert!(pulse_output::create(&mut f, s).is_none());
     assert!(f.registered.is_empty());
     assert!(f.trace.contains(&"release_monitor".to_string()));
+    assert_eq!(f.monitoring_snapshots, 1);
+    assert_eq!(f.device_current_checks, 1);
+    assert_eq!(f.monitors_lock_depth, 0);
 
     let before = f.trace.len();
     pulse_output::destroy(&mut f, None);
@@ -744,7 +810,8 @@ fn reset_reopens_in_place_and_ignores_when_context_lost() {
         format: SAMPLE_S16LE,
         ..Monitor::default()
     });
-    pulse_output::reset(&mut f, m);
+    f.registered.push(m);
+    reset_listed(&mut f, m);
     assert!(f.trace.contains(&"install_monitor".to_string()));
     assert_eq!(f.m(m).source, Some(s));
 
@@ -755,22 +822,338 @@ fn reset_reopens_in_place_and_ignores_when_context_lost() {
         device: Some(b"dev".to_vec()),
         ..Monitor::default()
     });
+    f.registered.push(m);
     f.monitoring_id = None;
     f.stream_state = Some(CONTEXT_FAILED);
-    pulse_output::reset(&mut f, m);
+    reset_listed(&mut f, m);
     assert!(f.m(m).ignore);
     assert!(!f.m(m).stream);
 }
 
 #[test]
-fn reset_without_source_releases_new_monitor() {
+fn reset_without_source_opens_nothing() {
     let mut f = Fake::new();
     let m = f.add_monitor(Monitor {
         stream: true,
         ..Monitor::default()
     });
-    pulse_output::reset(&mut f, m);
-    assert!(f.trace.contains(&"release_monitor".to_string()));
-    // The existing monitor is left untouched when the new one cannot start.
+    f.registered.push(m);
+    reset_listed(&mut f, m);
+    // Nothing is noted, so no new monitor is made, and none is left over.
+    assert!(!f.trace.contains(&"note_reset".to_string()));
+    assert_eq!(steps(&f, "new_monitor"), steps(&f, "release_monitor"));
+    // The existing monitor is left untouched.
     assert!(f.m(m).stream);
+}
+
+/// #7981: `audio_monitor_reset()` runs with the monitors' lock held, so it
+/// only notes the monitor; `audio_monitor_reset_finish()` opens it again
+/// without the lock. A monitor stopped or reset again before its new stream
+/// is installed gets that stream closed, and every source reference is given
+/// back once.
+#[test]
+fn a_reset_asks_the_server_without_the_lock() {
+    type Meanwhile = Option<fn(&mut Fake, M)>;
+
+    fn destroyed(f: &mut Fake, m: M) {
+        pulse_output::destroy(f, Some(m));
+    }
+    fn reset_again(f: &mut Fake, m: M) {
+        reset_listed(f, m);
+    }
+    // What happens meanwhile, the streams installed, the monitors listed and
+    // the source references taken.
+    let cases: [(Meanwhile, usize, usize, usize); 3] = [
+        (None, 1, 1, 1),
+        (Some(destroyed), 0, 0, 1),
+        // The second reset installs its own stream; the late one is closed.
+        (Some(reset_again), 1, 1, 2),
+    ];
+    for (case, (meanwhile, installed, listed, refs)) in cases.into_iter().enumerate() {
+        let mut f = Fake::new();
+        let m = playing_monitor(&mut f);
+        f.during_sink_info = meanwhile;
+
+        f.monitors_lock();
+        pulse_output::reset(&mut f, m);
+        // Only noted: nothing asks the server yet.
+        assert!(f.sink_info_locked.is_empty(), "case {case}");
+        assert_eq!(steps(&f, "new_monitor"), 0, "case {case}");
+        f.monitors_unlock();
+        assert_eq!(f.note_locked, [true], "case {case}");
+
+        pulse_output::reset_finish(&mut f);
+        assert_eq!(f.sink_info_locked.first(), Some(&false), "case {case}");
+        assert_eq!(steps(&f, "install_monitor"), installed, "case {case}");
+        assert_eq!(f.registered.len(), listed, "case {case}");
+        assert_eq!(steps(&f, "source_get_ref"), refs, "case {case}");
+        assert_eq!(steps(&f, "source_release"), refs, "case {case}");
+        assert!(f.noted_resets.is_empty(), "case {case}");
+        assert!(!f.monitors_locked, "case {case}");
+
+        // The list was taken: a second finish opens nothing.
+        let before = steps(&f, "new_monitor");
+        pulse_output::reset_finish(&mut f);
+        assert_eq!(steps(&f, "new_monitor"), before, "case {case}");
+    }
+}
+
+/// #7981: a sink event opens the monitor again for the old device and waits
+/// for the server; the device changes meanwhile, and its reset is noted. The
+/// older reopen gets its answer first: the reset gave the monitor a new
+/// opening, so that stream is closed, and the reset's reopen installs the new
+/// device.
+#[test]
+fn a_device_change_wins_over_an_older_reopen() {
+    fn device_changed(f: &mut Fake, m: M) {
+        f.monitoring_id = Some(b"new".to_vec());
+        f.monitors_lock();
+        pulse_output::reset(f, m);
+        f.monitors_unlock();
+    }
+    for lost in [false, true] {
+        let mut f = Fake::new();
+        f.monitoring_id = Some(b"old".to_vec());
+        let m = playing_monitor(&mut f);
+        let before = f.m(m).opening;
+        f.during_sink_info = Some(device_changed);
+        if lost {
+            f.stream_failed.push(m);
+            pulse_output::handle_stream_lost(&mut f);
+        } else {
+            f.mm(m).sink_idx = 5;
+            f.reset_on_sink_event = true;
+            let event = f.event_new(SUBSCRIPTION_EVENT_REMOVE, 5);
+            pulse_output::handle_sink_event(&mut f, event);
+        }
+        let what = format!("lost {lost}");
+        assert_ne!(f.m(m).opening, before, "{what}: the reset renumbers");
+        // The older reopen's stream, for the old device, is not installed.
+        assert_eq!(steps(&f, "install_monitor"), 0, "{what}");
+
+        pulse_output::reset_finish(&mut f);
+        assert_eq!(steps(&f, "install_monitor"), 1, "{what}");
+        assert_eq!(f.m(m).device.as_deref(), Some(&b"new"[..]), "{what}");
+        assert_eq!(f.registered, [m], "{what}");
+        assert_eq!(steps(&f, "source_get_ref"), 2, "{what}");
+        assert_eq!(steps(&f, "source_release"), 2, "{what}");
+        assert!(!f.monitors_locked, "{what}");
+    }
+}
+
+#[test]
+fn snapshot_preserves_null_and_empty_device_ids() {
+    let mut f = Fake::new();
+    let s = f.add_source(SourceData::default());
+    f.monitoring_id = None;
+    assert!(pulse_output::create(&mut f, s).is_none());
+    assert_eq!(f.monitoring_snapshots, 1);
+    assert_eq!(f.device_current_checks, 1);
+    assert!(f.registered.is_empty());
+    assert_eq!(f.monitors_lock_depth, 0);
+
+    let mut f = Fake::new();
+    let s = f.add_source(SourceData::default());
+    f.monitoring_id = Some(Vec::new());
+    f.default_device = Some(b"fallback-sink".to_vec());
+    let m = pulse_output::create(&mut f, s).expect("empty id is a device");
+    assert_eq!(f.m(m).device, Some(Vec::new()));
+    assert_eq!(f.looked_up, Some(Vec::new()));
+    assert_eq!(f.registered, vec![m]);
+    assert_eq!(f.monitoring_snapshots, 1);
+    assert_eq!(f.registration_checks, 1);
+    assert_eq!(f.registration_rejections, 0);
+    assert_eq!(f.monitors_max_lock_depth, 2);
+    assert_eq!(f.monitors_lock_depth, 0);
+    assert!(!f.monitors_locked);
+    assert!(
+        f.logs
+            .iter()
+            .any(|l| l.starts_with("started:") && l.ends_with(":false"))
+    );
+}
+
+#[test]
+fn empty_device_id_does_not_match_null_at_registration() {
+    fn clear_device(f: &mut Fake) {
+        f.monitoring_id = None;
+    }
+    let mut f = Fake::new();
+    let s = f.add_source(SourceData::default());
+    f.monitoring_id = Some(Vec::new());
+    f.during_duplicate = Some(clear_device);
+    assert!(pulse_output::create(&mut f, s).is_none());
+    assert_eq!(f.monitoring_snapshots, 2);
+    assert_eq!(f.registration_checks, 1);
+    assert_eq!(f.registration_rejections, 1);
+    assert_eq!(f.device_current_checks, 1);
+    assert!(f.registered.is_empty());
+    assert_eq!(f.monitors_lock_depth, 0);
+}
+
+#[test]
+fn change_during_open_retries_and_registers_current_device() {
+    fn switch_device(f: &mut Fake) {
+        if f.monitoring_id.as_deref() == Some(b"dev") {
+            f.monitoring_id = Some(b"new".to_vec());
+        }
+    }
+    let mut f = Fake::new();
+    let s = f.add_source(SourceData::default());
+    f.during_connect = Some(switch_device);
+    let m = pulse_output::create(&mut f, s).expect("retry registers");
+    assert_eq!(f.monitoring_snapshots, 2);
+    assert_eq!(f.registration_checks, 2);
+    assert_eq!(f.registration_rejections, 1);
+    assert_eq!(f.registered, vec![m]);
+    assert_eq!(f.m(m).device, Some(b"new".to_vec()));
+    assert_eq!(steps(&f, "connect_playback"), 2);
+    assert_eq!(steps(&f, "add_capture_callback"), 1);
+    assert!(
+        f.logs
+            .contains(&format!("started:{:?}:false", Some(&b"new"[..])))
+    );
+    assert_eq!(f.monitors_max_lock_depth, 2);
+    assert_eq!(f.monitors_lock_depth, 0);
+    assert!(!f.monitors_locked);
+}
+
+#[test]
+fn change_during_failed_open_retries_without_keeping_stale_monitor() {
+    fn change_and_fail_once(f: &mut Fake) {
+        if f.monitoring_id.as_deref() == Some(b"dev") {
+            f.monitoring_id = Some(b"new".to_vec());
+            f.connect = -1;
+        } else {
+            f.connect = 0;
+        }
+    }
+    let mut f = Fake::new();
+    let s = f.add_source(SourceData::default());
+    f.during_connect = Some(change_and_fail_once);
+    let m = pulse_output::create(&mut f, s).expect("retry opens");
+    assert_eq!(f.monitoring_snapshots, 2);
+    assert_eq!(f.device_current_checks, 1);
+    assert_eq!(f.registration_checks, 1);
+    assert_eq!(f.registration_rejections, 0);
+    assert_eq!(f.registered, vec![m]);
+    assert_eq!(f.m(m).device, Some(b"new".to_vec()));
+    assert_eq!(steps(&f, "new_monitor"), 2);
+    assert_eq!(steps(&f, "release_monitor"), 2);
+    assert!(f.logs.contains(&"no_connect".to_string()));
+    assert_eq!(f.monitors_lock_depth, 0);
+    assert!(!f.monitors_locked);
+}
+
+#[test]
+fn failed_open_with_unchanged_device_is_not_retried() {
+    let mut f = Fake::new();
+    let s = f.add_source(SourceData::default());
+    f.connect = -1;
+    assert!(pulse_output::create(&mut f, s).is_none());
+    assert_eq!(f.monitoring_snapshots, 1);
+    assert_eq!(f.device_current_checks, 1);
+    assert_eq!(f.registration_checks, 0);
+    assert_eq!(steps(&f, "new_monitor"), 1);
+    assert_eq!(steps(&f, "release_monitor"), 1);
+    assert_eq!(f.logs.iter().filter(|l| *l == "no_connect").count(), 1);
+    assert!(f.registered.is_empty());
+    assert_eq!(f.monitors_lock_depth, 0);
+}
+
+#[test]
+fn create_gives_up_after_bounded_attempts_when_registration_keeps_changing() {
+    fn keep_changing(f: &mut Fake) {
+        f.monitoring_id = Some(format!("dev-{}", f.monitoring_snapshots).into_bytes());
+    }
+    let mut f = Fake::new();
+    let s = f.add_source(SourceData::default());
+    f.during_duplicate = Some(keep_changing);
+    assert!(pulse_output::create(&mut f, s).is_none());
+    assert_eq!(f.monitoring_snapshots, 8);
+    assert_eq!(f.registration_checks, 8);
+    assert_eq!(f.registration_rejections, 8);
+    assert!(f.registered.is_empty());
+    assert_eq!(steps(&f, "new_monitor"), 8);
+    assert_eq!(steps(&f, "connect_playback"), 8);
+    assert_eq!(steps(&f, "add_capture_callback"), 0);
+    assert_eq!(steps(&f, "remove_capture_callback"), 8);
+    assert_eq!(f.monitors_max_lock_depth, 2);
+    assert_eq!(f.monitors_lock_depth, 0);
+    assert!(!f.monitors_locked);
+}
+
+#[test]
+fn create_gives_up_after_bounded_attempts_when_failed_open_keeps_changing() {
+    fn keep_failing(f: &mut Fake) {
+        f.monitoring_id = Some(format!("dev-{}", f.monitoring_snapshots).into_bytes());
+        f.connect = -1;
+    }
+    let mut f = Fake::new();
+    let s = f.add_source(SourceData::default());
+    f.during_connect = Some(keep_failing);
+    assert!(pulse_output::create(&mut f, s).is_none());
+    assert_eq!(f.monitoring_snapshots, 8);
+    assert_eq!(f.device_current_checks, 8);
+    assert_eq!(f.registration_checks, 0);
+    assert_eq!(steps(&f, "new_monitor"), 8);
+    assert_eq!(steps(&f, "release_monitor"), 8);
+    assert_eq!(f.logs.iter().filter(|l| *l == "no_connect").count(), 8);
+    assert!(f.registered.is_empty());
+    assert_eq!(f.monitors_lock_depth, 0);
+    assert!(!f.monitors_locked);
+}
+
+#[test]
+fn init_snapshots_once_and_keeps_id_when_global_changes_during_open() {
+    fn switch_device(f: &mut Fake) {
+        if f.monitoring_id.as_deref() == Some(b"dev") {
+            f.monitoring_id = Some(b"new".to_vec());
+        }
+    }
+    let mut f = Fake::new();
+    let s = f.add_source(SourceData::default());
+    let m = f.add_monitor(Monitor {
+        format: SAMPLE_S16LE,
+        ..Monitor::default()
+    });
+    f.during_connect = Some(switch_device);
+    assert!(pulse_output::init(&mut f, m, s));
+    assert_eq!(f.monitoring_snapshots, 1);
+    assert_eq!(f.device_current_checks, 0);
+    assert_eq!(f.m(m).device, Some(b"dev".to_vec()));
+    assert_eq!(f.monitoring_id, Some(b"new".to_vec()));
+    assert!(
+        f.logs
+            .contains(&format!("started:{:?}:false", Some(&b"dev"[..])))
+    );
+    assert_eq!(f.monitors_lock_depth, 0);
+}
+
+#[test]
+fn create_fallback_lookup_uses_snapshot_instead_of_default_device() {
+    let mut f = Fake::new();
+    f.monitoring_id = Some(b"chosen".to_vec());
+    f.default_device = Some(b"fallback-sink".to_vec());
+    f.new_monitor_format = SAMPLE_INVALID;
+    f.fallback_format = Some(SAMPLE_S16LE);
+    f.sink_named = true;
+    f.found_sink = Some(INVALID_INDEX);
+    let s = f.add_source(SourceData::default());
+    let m = pulse_output::create(&mut f, s).expect("fallback create");
+    assert!(f.m(m).fallback);
+    assert_eq!(f.m(m).device, Some(b"fallback-sink".to_vec()));
+    assert_eq!(f.m(m).format, SAMPLE_S16LE);
+    assert_eq!(f.looked_up.as_deref(), Some(&b"chosen"[..]));
+    assert_eq!(f.monitoring_snapshots, 1);
+    assert_eq!(f.registration_checks, 1);
+    assert_eq!(f.registered, vec![m]);
+    assert!(f.logs.iter().any(|l| l.starts_with("fallback:")));
+    assert!(
+        f.logs
+            .iter()
+            .any(|l| l.starts_with("started:") && l.ends_with(":true"))
+    );
+    assert_eq!(f.monitors_lock_depth, 0);
+    assert!(!f.monitors_locked);
 }

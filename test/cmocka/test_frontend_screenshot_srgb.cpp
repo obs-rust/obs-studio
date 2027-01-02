@@ -289,6 +289,27 @@ static bool wait_for_painted_program(obs_source_t *source, flat_frame *f, uint64
 	return false;
 }
 
+/* Without a source the program is black. Frames that were rendered before can
+ * still be on their way, on a busy machine for longer than any fixed pause:
+ * the next case would take one for its own (#3960). They arrive in order, so
+ * none comes after the first black one. */
+static bool wait_for_black_program(void)
+{
+	const uint64_t deadline = os_gettime_ns() + WAIT_FOR_PROGRAM_NS;
+	while (os_gettime_ns() < deadline) {
+		pthread_mutex_lock(&program_mutex);
+		const rgba pixel = program_pixel;
+		pthread_mutex_unlock(&program_mutex);
+
+		if (!pixel.r && !pixel.g && !pixel.b) {
+			return true;
+		}
+		os_sleep_ms(5);
+	}
+
+	return false;
+}
+
 /* Shows a flat colour in the given format as the program, takes the source
  * screenshot (or the output screenshot) and returns its centre pixel and the
  * program's. */
@@ -320,7 +341,10 @@ static void capture(enum video_format format, rgba colour, bool output, rgba *sh
 	obs_source_remove(obs_scene_get_source(scene));
 	obs_scene_release(scene);
 	obs_source_release(source);
-	os_sleep_ms(50);
+	if (!wait_for_black_program()) {
+		fail_msg("the program still showed a %d frame %d s after its source was removed", (int)format,
+			 (int)(WAIT_FOR_PROGRAM_NS / 1000000000ULL));
+	}
 }
 
 static bool close_to(rgba a, rgba b, bool with_alpha)

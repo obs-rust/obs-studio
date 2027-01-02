@@ -1227,6 +1227,11 @@ fn memory_status() -> Option<MemoryStatusEx> {
     (ok != 0).then_some(status)
 }
 
+/// Total and available physical bytes from the same startup log snapshot.
+pub fn physical_memory() -> (u64, u64) {
+    memory_status().map_or((0, 0), |s| (s.total_phys, s.avail_phys))
+}
+
 /// `os_get_sys_free_size`.
 pub fn sys_free() -> u64 {
     memory_status().map_or(0, |s| s.avail_phys)

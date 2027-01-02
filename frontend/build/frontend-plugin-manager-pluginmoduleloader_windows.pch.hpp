@@ -8,11 +8,13 @@
 /* plugin-manager/PluginModuleLoader_Windows.cpp */
 #include "frontend/plugin-manager/PluginModuleLoader.hpp"
 #include "frontend/plugin-manager/PluginManager.hpp"
+#include "frontend/plugin-manager/UpstreamPluginPaths.hpp"
 
 #include <obs.h>
 #include <util/dstr.h>
 #include <util/platform.h>
 
+#include <filesystem>
 #include <string>
 #include <string_view>
 #include <vector>

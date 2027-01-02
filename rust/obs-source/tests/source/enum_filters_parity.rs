@@ -23,10 +23,10 @@ unsafe extern "C" {
         message: *mut c_char,
         message_size: usize,
     ) -> bool;
-    fn obs_source_enum_filters_lock(source: *mut c_void);
-    fn obs_source_enum_filters_count(source: *const c_void) -> usize;
-    fn obs_source_enum_filters_at(source: *const c_void, index: usize) -> *mut c_void;
-    fn obs_source_enum_filters_unlock(source: *mut c_void);
+    fn obs_source_filters_lock(source: *mut c_void);
+    fn obs_source_filters_count(source: *const c_void) -> usize;
+    fn obs_source_filters_at(source: *const c_void, index: usize) -> *mut c_void;
+    fn obs_source_filters_unlock(source: *mut c_void);
 }
 
 const FILTERS: usize = 8;
@@ -106,11 +106,11 @@ unsafe extern "C" fn enum_forward(
     };
     // SAFETY: a live fixture source, its list read under its lock.
     unsafe {
-        obs_source_enum_filters_lock(source);
-        for index in 0..obs_source_enum_filters_count(source) {
-            callback(source, obs_source_enum_filters_at(source, index), param);
+        obs_source_filters_lock(source);
+        for index in 0..obs_source_filters_count(source) {
+            callback(source, obs_source_filters_at(source, index), param);
         }
-        obs_source_enum_filters_unlock(source);
+        obs_source_filters_unlock(source);
     }
 }
 unsafe extern "C" fn enum_silent_null_callback(
@@ -135,15 +135,15 @@ unsafe extern "C" fn enum_snapshot(
     };
     // SAFETY: a live fixture source, its list copied under its lock.
     unsafe {
-        obs_source_enum_filters_lock(source);
-        let count = obs_source_enum_filters_count(source);
+        obs_source_filters_lock(source);
+        let count = obs_source_filters_count(source);
         let entries: Vec<_> = (0..count)
-            .map(|index| obs_source_enum_filters_at(source, index))
+            .map(|index| obs_source_filters_at(source, index))
             .collect();
         for filter in entries.into_iter().rev() {
             callback(source, filter, param);
         }
-        obs_source_enum_filters_unlock(source);
+        obs_source_filters_unlock(source);
     }
 }
 unsafe extern "C" fn enum_unlocked(
@@ -157,8 +157,8 @@ unsafe extern "C" fn enum_unlocked(
     };
     // SAFETY: a live fixture source, read without its lock.
     unsafe {
-        for index in (0..obs_source_enum_filters_count(source)).rev() {
-            callback(source, obs_source_enum_filters_at(source, index), param);
+        for index in (0..obs_source_filters_count(source)).rev() {
+            callback(source, obs_source_filters_at(source, index), param);
         }
     }
 }

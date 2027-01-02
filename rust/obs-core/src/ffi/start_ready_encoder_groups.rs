@@ -10,7 +10,9 @@
 //! every lock, reference, alignment and release is the safe core's
 //! ([`crate::start_ready_encoder_groups::start_ready_encoder_groups`]).
 use core::ffi::c_void;
-use core::ptr::NonNull;
+use core::ptr::{self, NonNull};
+
+use super::encoder_group::{EncoderGroup, group_of};
 
 /// `struct obs_core_video`, opaque here.
 pub type Video = c_void;
@@ -21,17 +23,6 @@ unsafe extern "C" {
     fn obs_video_start_ready_encoder_groups_count(video: *const Video) -> usize;
     fn obs_video_start_ready_encoder_groups_at(video: *const Video, index: usize) -> *mut c_void;
     fn obs_video_start_ready_encoder_groups_clear(video: *mut Video);
-    fn obs_video_start_ready_encoder_groups_group(encoder: *const c_void) -> *mut c_void;
-    fn obs_video_start_ready_encoder_groups_group_lock(group: *mut c_void);
-    fn obs_video_start_ready_encoder_groups_group_unlock(group: *mut c_void);
-    fn obs_video_start_ready_encoder_groups_group_started(group: *const c_void) -> u32;
-    fn obs_video_start_ready_encoder_groups_group_count(group: *const c_void) -> usize;
-    fn obs_video_start_ready_encoder_groups_group_member(
-        group: *const c_void,
-        index: usize,
-    ) -> *mut c_void;
-    fn obs_video_start_ready_encoder_groups_group_start(group: *const c_void) -> u64;
-    fn obs_video_start_ready_encoder_groups_set_group_start(group: *mut c_void, start: u64);
     fn obs_weak_encoder_get_encoder(weak: *mut c_void) -> *mut c_void;
     fn obs_weak_encoder_release(weak: *mut c_void);
     fn obs_encoder_get_ref(encoder: *mut c_void) -> *mut c_void;
@@ -41,6 +32,8 @@ unsafe extern "C" {
 
 struct LibobsHost {
     video: *mut Video,
+    /// The members of the group whose mutex the core holds.
+    members: Option<EncoderGroup>,
 }
 
 impl crate::start_ready_encoder_groups::Host for LibobsHost {
@@ -76,35 +69,38 @@ impl crate::start_ready_encoder_groups::Host for LibobsHost {
     }
     fn group(&mut self, encoder: *mut c_void) -> Option<NonNull<c_void>> {
         // SAFETY: a live encoder: the upgrade took a strong reference.
-        NonNull::new(unsafe { obs_video_start_ready_encoder_groups_group(encoder) })
+        NonNull::new(encoder).and_then(|encoder| unsafe { group_of(encoder) })
     }
     fn lock_group(&mut self, group: NonNull<c_void>) {
-        // SAFETY: the live encoder's group; its mutex is not held here.
-        unsafe { obs_video_start_ready_encoder_groups_group_lock(group.as_ptr()) }
+        // SAFETY: the live encoder's group, which outlives the value; its mutex
+        // is not held here.
+        self.members = Some(unsafe { EncoderGroup::lock(group) });
     }
-    fn unlock_group(&mut self, group: NonNull<c_void>) {
-        // SAFETY: called once, after `lock_group`.
-        unsafe { obs_video_start_ready_encoder_groups_group_unlock(group.as_ptr()) }
+    fn unlock_group(&mut self, _group: NonNull<c_void>) {
+        self.members = None;
     }
-    fn started(&mut self, group: NonNull<c_void>) -> u32 {
-        // SAFETY: read under the group mutex.
-        unsafe { obs_video_start_ready_encoder_groups_group_started(group.as_ptr()) }
+    fn started(&mut self, _group: NonNull<c_void>) -> u32 {
+        self.members.as_ref().map_or(0, EncoderGroup::started)
     }
-    fn members(&mut self, group: NonNull<c_void>) -> usize {
-        // SAFETY: read under the group mutex.
-        unsafe { obs_video_start_ready_encoder_groups_group_count(group.as_ptr()) }
+    fn members(&mut self, _group: NonNull<c_void>) -> usize {
+        self.members.as_ref().map_or(0, EncoderGroup::len)
     }
-    fn member(&mut self, group: NonNull<c_void>, index: usize) -> *mut c_void {
-        // SAFETY: `index < members()` under the same hold of the group mutex.
-        unsafe { obs_video_start_ready_encoder_groups_group_member(group.as_ptr(), index) }
+    fn member(&mut self, _group: NonNull<c_void>, index: usize) -> *mut c_void {
+        let member = self
+            .members
+            .as_ref()
+            .and_then(|members| members.member(index));
+        member.map_or(ptr::null_mut(), NonNull::as_ptr)
     }
-    fn start(&mut self, group: NonNull<c_void>) -> u64 {
-        // SAFETY: read under the group mutex.
-        unsafe { obs_video_start_ready_encoder_groups_group_start(group.as_ptr()) }
+    fn start(&mut self, _group: NonNull<c_void>) -> u64 {
+        self.members
+            .as_ref()
+            .map_or(0, EncoderGroup::start_timestamp)
     }
-    fn set_start(&mut self, group: NonNull<c_void>, start: u64) {
-        // SAFETY: written under the group mutex.
-        unsafe { obs_video_start_ready_encoder_groups_set_group_start(group.as_ptr(), start) }
+    fn set_start(&mut self, _group: NonNull<c_void>, start: u64) {
+        if let Some(group) = &self.members {
+            group.set_start_timestamp(start);
+        }
     }
     fn get_ref(&mut self, encoder: *mut c_void) {
         // SAFETY: a member the group holds a strong reference to.
@@ -135,7 +131,10 @@ impl crate::start_ready_encoder_groups::Host for LibobsHost {
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn obs_video_start_ready_encoder_groups(video: *mut Video, frame_time: u64) {
     crate::start_ready_encoder_groups::start_ready_encoder_groups(
-        &mut LibobsHost { video },
+        &mut LibobsHost {
+            video,
+            members: None,
+        },
         frame_time,
     );
 }

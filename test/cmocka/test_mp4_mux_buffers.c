@@ -17,6 +17,7 @@
 #include <cmocka.h>
 
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 
 #include <obs.h>
@@ -26,6 +27,8 @@
 #include <util/array-serializer.h>
 #include <util/base.h>
 #include <util/bmem.h>
+#include <util/buffered-file-serializer.h>
+#include <util/file-serializer.h>
 #include <util/platform.h>
 #include <util/serializer.h>
 
@@ -537,6 +540,799 @@ static void a_fragment_writes_its_moof_once_without_allocating(void **state)
 	workload_end(&w);
 }
 
+/* ------------------------------------------------------------------------ */
+/* #8032: a fragment header is a free box until it is complete              */
+
+/* A recording that ends inside a fragment header must leave a box players skip,
+ * not one they refuse. The header therefore reaches the file as a free box and
+ * only becomes a moof once the whole header is on disk. This records what the
+ * muxer writes to the file to see that order; the file is the same memory sink. */
+struct box_log {
+	struct sink file;
+	struct serializer s;
+	struct {
+		uint8_t head[8]; /* the first eight bytes: a box's size, then its type */
+		size_t offset;
+		size_t size;   /* bytes written to the file */
+		size_t wanted; /* bytes requested, before any truncation */
+	} wrote[512];
+	size_t num;
+};
+
+static size_t box_log_write(void *param, const void *data, size_t size)
+{
+	struct box_log *r = param;
+	if (r->num < 512) {
+		const size_t head = size < 8 ? size : 8;
+		memcpy(r->wrote[r->num].head, data, head);
+		memset(r->wrote[r->num].head + head, 0, 8 - head);
+		r->wrote[r->num].offset = r->file.pos;
+		r->wrote[r->num].size = size;
+		r->wrote[r->num].wanted = size;
+		r->num++;
+	}
+	return sink_write(&r->file, data, size);
+}
+
+static int64_t box_log_seek(void *param, int64_t offset, enum serialize_seek_type type)
+{
+	return sink_seek(&((struct box_log *)param)->file, offset, type);
+}
+
+static int64_t box_log_get_pos(void *param)
+{
+	return sink_get_pos(&((struct box_log *)param)->file);
+}
+
+static void a_fragment_header_is_a_free_box_until_it_is_complete(void **state)
+{
+	(void)state;
+	struct box_log log;
+	memset(&log, 0, sizeof(log));
+	log.s = (struct serializer){
+		.data = &log,
+		.write = box_log_write,
+		.seek = box_log_seek,
+		.get_pos = box_log_get_pos,
+	};
+
+	struct mp4_mux *mux = mp4_mux_create(NULL, &log.s, MP4_SKIP_FINALISATION, FLAVOR_MP4);
+	assert_non_null(mux);
+	mux->creation_time = 0xe0000000;
+
+	/* Drive frames until the first fragment header is on disk. */
+	int64_t frame = 0, audio = 0;
+	while (mux->fragments_written < 1) {
+		assert_true(frame < 10000); /* the fragment must flush */
+		const int64_t in_gop = frame % 30;
+		const int64_t offset = in_gop == 0 || in_gop == 29 ? 1 : in_gop % 2 ? 2 : 0;
+		const bool key = in_gop == 0;
+		uint8_t data[48] = {0, 0, 0, 1, key ? 0x65 : 0x41};
+		memset(data + 5, 0x33, sizeof(data) - 5);
+		submit(mux, &video_encoder, data, 16 + (size_t)(frame % 7), frame - 1 + offset, frame - 1, 60, key);
+		frame++;
+		for (; audio * 1024 * 60 <= frame * 48000; audio++) {
+			memset(data, AAC_BYTE, sizeof(data));
+			submit(mux, &aac_encoder, data, 8 + (size_t)(audio % 5), audio * 1024, audio * 1024, 48000,
+			       true);
+			memset(data, PCM_BYTE, sizeof(data));
+			submit(mux, &pcm_encoder, data, 32, audio * 1024, audio * 1024, 48000, true);
+		}
+	}
+
+	/* The header reached the file as a free box (bigger than the 16-byte
+	 * placeholder) and was patched to a moof by a four-byte write. A box's type
+	 * is the four bytes after its size; the patch is a bare four-byte write. */
+	bool free_header = false, moof_patch = false;
+	for (size_t i = 0; i < log.num; i++) {
+		if (log.wrote[i].size > 16 && memcmp(log.wrote[i].head + 4, "free", 4) == 0)
+			free_header = true;
+		if (log.wrote[i].size == 4 && memcmp(log.wrote[i].head, "moof", 4) == 0)
+			moof_patch = true;
+	}
+	print_message("%zu file writes; free fragment header: %s, moof patch: %s\n", log.num,
+		      free_header ? "yes" : "no", moof_patch ? "yes" : "no");
+	assert_true(free_header);
+	assert_true(moof_patch);
+
+	mp4_mux_destroy(mux);
+	bfree(log.file.buf);
+}
+
+/* A short write (e.g., disk full) must not corrupt the header: the type stays
+ * "free" and no "moof" patch is written. This serializer truncates only the
+ * "free" fragment-header write to simulate a short write; every other write
+ * passes through, so the log records the real file order. */
+struct short_write_log {
+	struct box_log inner;
+	size_t max_write; /* truncate the fragment header write to this */
+};
+
+static size_t short_write_log_write(void *param, const void *data, size_t size)
+{
+	struct short_write_log *r = param;
+	const uint8_t *bytes = data;
+	/* The fragment header is the "free" write larger than the 16-byte
+	 * placeholder, so only it is truncated. Record the requested size so the
+	 * test can prove the write was short. */
+	if (size > 16 && memcmp(bytes + 4, "free", 4) == 0 && size > r->max_write) {
+		const size_t written = box_log_write(&r->inner, data, r->max_write);
+		if (r->inner.num > 0)
+			r->inner.wrote[r->inner.num - 1].wanted = size;
+		return written;
+	}
+	return box_log_write(&r->inner, data, size);
+}
+
+static void a_short_fragment_header_write_stays_free(void **state)
+{
+	(void)state;
+	struct short_write_log log;
+	memset(&log, 0, sizeof(log));
+	log.max_write = 10; /* truncate the fragment header (which is > 16 bytes) */
+	log.inner.s = (struct serializer){
+		.data = &log,
+		.write = short_write_log_write,
+		.seek = box_log_seek,
+		.get_pos = box_log_get_pos,
+	};
+
+	struct mp4_mux *mux = mp4_mux_create(NULL, &log.inner.s, MP4_SKIP_FINALISATION, FLAVOR_MP4);
+	assert_non_null(mux);
+	mux->creation_time = 0xe0000000;
+
+	/* Drive frames until the first fragment header is on disk. */
+	int64_t frame = 0, audio = 0;
+	while (mux->fragments_written < 1) {
+		assert_true(frame < 10000);
+		const int64_t in_gop = frame % 30;
+		const int64_t offset = in_gop == 0 || in_gop == 29 ? 1 : in_gop % 2 ? 2 : 0;
+		const bool key = in_gop == 0;
+		uint8_t data[48] = {0, 0, 0, 1, key ? 0x65 : 0x41};
+		memset(data + 5, 0x33, sizeof(data) - 5);
+		submit(mux, &video_encoder, data, 16 + (size_t)(frame % 7), frame - 1 + offset, frame - 1, 60, key);
+		frame++;
+		for (; audio * 1024 * 60 <= frame * 48000; audio++) {
+			memset(data, AAC_BYTE, sizeof(data));
+			submit(mux, &aac_encoder, data, 8 + (size_t)(audio % 5), audio * 1024, audio * 1024, 48000,
+			       true);
+			memset(data, PCM_BYTE, sizeof(data));
+			submit(mux, &pcm_encoder, data, 32, audio * 1024, audio * 1024, 48000, true);
+		}
+	}
+
+	/* The header reached the file as a free box, but no "moof" patch was
+	 * written because the header write was short. */
+	bool free_header = false, moof_patch = false, header_short = false;
+	for (size_t i = 0; i < log.inner.num; i++) {
+		if (log.inner.wrote[i].wanted > 16 && memcmp(log.inner.wrote[i].head + 4, "free", 4) == 0) {
+			free_header = true;
+			if (log.inner.wrote[i].size < log.inner.wrote[i].wanted)
+				header_short = true;
+		}
+		if (log.inner.wrote[i].size == 4 && memcmp(log.inner.wrote[i].head, "moof", 4) == 0)
+			moof_patch = true;
+	}
+	print_message("short write: free fragment header: %s, moof patch: %s, header truncated: %s\n",
+		      free_header ? "yes" : "no", moof_patch ? "yes" : "no", header_short ? "yes" : "no");
+	assert_true(free_header);
+	assert_false(moof_patch);  /* no patch on a short write */
+	assert_true(header_short); /* the guard fired: the header write was truncated */
+
+	mp4_mux_destroy(mux);
+	bfree(log.inner.file.buf);
+}
+
+/* ------------------------------------------------------------------------ */
+/* The finalised file is the same as if the header were written as "moof"  */
+
+/* A file serializer that writes each fragment header as "moof" straight away,
+ * the way the muxer did before #8032. The muxer's four-byte patch then writes
+ * "moof" over the same bytes, so the buffer is the direct-"moof" baseline. */
+struct direct_moof_sink {
+	struct sink file;
+	struct serializer s;
+};
+
+static size_t direct_moof_write(void *param, const void *data, size_t size)
+{
+	struct direct_moof_sink *r = param;
+	const uint8_t *bytes = data;
+	if (size > 16 && memcmp(bytes + 4, "free", 4) == 0) {
+		uint8_t *copy = bmalloc(size);
+		memcpy(copy, data, size);
+		memcpy(copy + 4, "moof", 4);
+		const size_t n = sink_write(&r->file, copy, size);
+		bfree(copy);
+		return n;
+	}
+	return sink_write(&r->file, data, size);
+}
+
+static int64_t direct_moof_seek(void *param, int64_t offset, enum serialize_seek_type type)
+{
+	return sink_seek(&((struct direct_moof_sink *)param)->file, offset, type);
+}
+
+static int64_t direct_moof_get_pos(void *param)
+{
+	return sink_get_pos(&((struct direct_moof_sink *)param)->file);
+}
+
+/* Records `frames` frames into a muxer using serializer `s` and returns the
+ * number of fragments written. */
+static unsigned record_with(struct serializer *s, int flags, enum mp4_flavor flavor, size_t frames)
+{
+	struct workload w;
+	memset(&w, 0, sizeof(w));
+	memset(&counts, 0, sizeof(counts));
+	w.gop = 30;
+	w.mux = mp4_mux_create(NULL, s, (enum mp4_mux_flags)flags, flavor);
+	assert_non_null(w.mux);
+	w.mux->creation_time = 0xe0000000;
+	for (size_t frame = 0; frame < frames; frame++)
+		submit_frame(&w);
+	assert_true(mp4_mux_finalise(w.mux));
+	const unsigned fragments = w.mux->fragments_written;
+	mp4_mux_destroy(w.mux);
+	return fragments;
+}
+
+static void the_finalised_file_is_identical_to_a_direct_moof_write(void **state)
+{
+	(void)state;
+	const int flags[] = {0, MP4_SKIP_FINALISATION};
+	bool same = true;
+
+	for (size_t i = 0; i < sizeof(flags) / sizeof(flags[0]); i++) {
+		struct sink file = {0};
+		struct serializer file_s = {
+			.data = &file,
+			.write = sink_write,
+			.seek = sink_seek,
+			.get_pos = sink_get_pos,
+		};
+		record_with(&file_s, flags[i], FLAVOR_MP4, 300);
+
+		struct direct_moof_sink baseline = {0};
+		baseline.s = (struct serializer){
+			.data = &baseline,
+			.write = direct_moof_write,
+			.seek = direct_moof_seek,
+			.get_pos = direct_moof_get_pos,
+		};
+		record_with(&baseline.s, flags[i], FLAVOR_MP4, 300);
+
+		print_message("%s: %zu bytes, direct-moof baseline %zu bytes\n", flags[i] ? "fragmented" : "finalised",
+			      file.num, baseline.file.num);
+		if (file.num != baseline.file.num || memcmp(file.buf, baseline.file.buf, file.num) != 0)
+			same = false;
+		bfree(file.buf);
+		bfree(baseline.file.buf);
+	}
+	assert_true(same);
+}
+
+/* ------------------------------------------------------------------------ */
+/* #8032: a file cut inside a fragment header reads as the fragments before */
+
+#define SCRATCH_DIR "test_mp4_mux_buffers.tmp"
+#define FRAGMENTED_FILE SCRATCH_DIR "/fragmented.mp4"
+#define REFERENCE_FILE SCRATCH_DIR "/before-header.mp4"
+#define CUT_FILE SCRATCH_DIR "/cut.mp4"
+#define PROBE_OUT SCRATCH_DIR "/ffprobe.out"
+#define PROBE_ERR SCRATCH_DIR "/ffprobe.err"
+#define FFMPEG_OUT SCRATCH_DIR "/ffmpeg.out"
+#define FFMPEG_ERR SCRATCH_DIR "/ffmpeg.err"
+#define BUFFERED_FILE SCRATCH_DIR "/buffered.mp4"
+
+static const char *const scratch_files[] = {
+	FRAGMENTED_FILE, REFERENCE_FILE, CUT_FILE, PROBE_OUT, PROBE_ERR, FFMPEG_OUT, FFMPEG_ERR, BUFFERED_FILE,
+};
+
+static uint8_t *read_file_bytes(const char *path, size_t *size)
+{
+	FILE *f = os_fopen(path, "rb");
+	assert_non_null(f);
+	assert_int_equal(os_fseeki64(f, 0, SEEK_END), 0);
+	const int64_t length = os_ftelli64(f);
+	assert_true(length >= 0);
+	assert_int_equal(os_fseeki64(f, 0, SEEK_SET), 0);
+	uint8_t *buf = bmalloc((size_t)length + 1);
+	assert_int_equal(fread(buf, 1, (size_t)length, f), (size_t)length);
+	buf[length] = 0;
+	fclose(f);
+	*size = (size_t)length;
+	return buf;
+}
+
+static bool write_file_prefix(const char *path, const uint8_t *data, size_t size)
+{
+	FILE *f = os_fopen(path, "wb");
+	if (!f)
+		return false;
+	bool ok = fwrite(data, 1, size, f) == size;
+	if (fclose(f) != 0)
+		ok = false;
+	return ok;
+}
+
+struct top_box {
+	size_t offset;
+	size_t size;
+	char type[5];
+};
+
+static size_t find_top_boxes(const uint8_t *file, size_t size, struct top_box *boxes, size_t max)
+{
+	size_t pos = 0, n = 0;
+	while (pos + 8 <= size && n < max) {
+		const uint32_t box_size = rb32(file + pos);
+		if (box_size < 8 || (size_t)box_size > size - pos)
+			break;
+		boxes[n].offset = pos;
+		boxes[n].size = box_size;
+		memcpy(boxes[n].type, file + pos + 4, 4);
+		boxes[n].type[4] = '\0';
+		n++;
+		pos += box_size;
+	}
+	return n;
+}
+
+/* Runs a shell command with stdout and stderr captured to files. Returns false
+ * on a non-zero exit status; `*output` still gets whatever was printed. */
+static bool run_captured(const char *command, char **output, const char *out_path, const char *err_path)
+{
+	char full[4096];
+	snprintf(full, sizeof(full), "%s > \"%s\" 2> \"%s\"", command, out_path, err_path);
+	const int rc = system(full);
+	size_t out_size = 0, err_size = 0;
+	uint8_t *out = read_file_bytes(out_path, &out_size);
+	uint8_t *err = read_file_bytes(err_path, &err_size);
+	if (rc != 0) {
+		fprintf(stderr, "command failed (%d): %s\n%s", rc, command, (const char *)err);
+		if (out_size && out[out_size - 1] != '\n')
+			fputc('\n', stderr);
+		fputs((const char *)out, stderr);
+	}
+	bfree(err);
+	if (output)
+		*output = (char *)out;
+	else
+		bfree(out);
+	return rc == 0;
+}
+
+static bool have_ffmpeg_tools(void)
+{
+	char *out = NULL;
+	const bool probe = run_captured("ffprobe -version", &out, PROBE_OUT, PROBE_ERR);
+	bfree(out);
+	out = NULL;
+	const bool ffmpeg = run_captured("ffmpeg -version", &out, PROBE_OUT, PROBE_ERR);
+	bfree(out);
+	return probe && ffmpeg;
+}
+
+static bool probe_packets(const char *path, char **output)
+{
+	char command[2048];
+	snprintf(command, sizeof(command),
+		 "ffprobe -v error -show_entries packet=stream_index,pts,dts,duration,size,flags -of csv=p=0 \"%s\"",
+		 path);
+	return run_captured(command, output, PROBE_OUT, PROBE_ERR);
+}
+
+static bool demux_packets(const char *path, char **output)
+{
+	char command[2048];
+	snprintf(command, sizeof(command),
+		 "ffmpeg -v error -xerror -nostdin -i \"%s\" -map 0 -c copy -f streamhash -hash md5 -", path);
+	return run_captured(command, output, FFMPEG_OUT, FFMPEG_ERR);
+}
+
+/* A file serializer that ends the recording at a chosen point inside a
+ * fragment header write, leaving the file as it would be on disk then: a short
+ * write of the "free" header (disk full), or after the complete header write
+ * but before its patch to "moof" (a crash). */
+struct cut_writer {
+	struct serializer *inner;
+	unsigned free_headers;   /* fragment headers seen */
+	unsigned target_header;  /* 1-based header to cut */
+	size_t keep;             /* bytes of the header that reach the file */
+	bool crash_after_header; /* let the whole header through, then stop before the patch */
+	bool crashed;            /* the recording has ended; later calls write nothing */
+	size_t header_size;      /* size of the target header write */
+};
+
+static size_t cut_writer_write(void *param, const void *data, size_t size)
+{
+	struct cut_writer *w = param;
+	const uint8_t *bytes = data;
+	if (w->crashed)
+		return 0;
+	if (size > 16 && memcmp(bytes + 4, "free", 4) == 0) {
+		w->free_headers++;
+		if (w->free_headers == w->target_header) {
+			w->header_size = size;
+			if (w->crash_after_header) {
+				const size_t written = w->inner->write(w->inner->data, data, size);
+				w->crashed = true;
+				return written;
+			}
+			const size_t keep = w->keep < size ? w->keep : size;
+			const size_t written = w->inner->write(w->inner->data, data, keep);
+			w->crashed = true;
+			return written;
+		}
+	}
+	return w->inner->write(w->inner->data, data, size);
+}
+
+static int64_t cut_writer_seek(void *param, int64_t offset, enum serialize_seek_type type)
+{
+	struct cut_writer *w = param;
+	if (w->crashed)
+		return -1;
+	return w->inner->seek(w->inner->data, offset, type);
+}
+
+static int64_t cut_writer_get_pos(void *param)
+{
+	struct cut_writer *w = param;
+	return w->inner->get_pos(w->inner->data);
+}
+
+static void record_cut_file(const char *path, unsigned target_header, size_t keep, bool crash_after_header,
+			    size_t *header_size)
+{
+	struct serializer file_s = {0};
+	assert_true(file_output_serializer_init(&file_s, path));
+	struct cut_writer w = {
+		.inner = &file_s,
+		.target_header = target_header,
+		.keep = keep,
+		.crash_after_header = crash_after_header,
+	};
+	struct serializer s = {
+		.data = &w,
+		.write = cut_writer_write,
+		.seek = cut_writer_seek,
+		.get_pos = cut_writer_get_pos,
+	};
+
+	memset(&counts, 0, sizeof(counts));
+	struct workload work;
+	memset(&work, 0, sizeof(work));
+	work.gop = 30;
+	work.mux = mp4_mux_create(NULL, &s, MP4_SKIP_FINALISATION, FLAVOR_MP4);
+	assert_non_null(work.mux);
+	work.mux->creation_time = 0xe0000000;
+	while (!w.crashed) {
+		assert_true(work.frame < 10000);
+		submit_frame(&work);
+	}
+	assert_true(w.header_size > 16);
+	mp4_mux_destroy(work.mux);
+	file_output_serializer_free(&file_s);
+	if (header_size)
+		*header_size = w.header_size;
+}
+
+/* Checks that a cut file is the final file's prefix through `keep` bytes of
+ * the header, with the header's type still `type`. */
+static void assert_cut_file(const char *path, const uint8_t *full, size_t moof_offset, size_t keep, const char *type)
+{
+	size_t size = 0;
+	uint8_t *cut = read_file_bytes(path, &size);
+	assert_int_equal(size, moof_offset + keep);
+	assert_memory_equal(cut, full, moof_offset);
+	if (keep) {
+		uint8_t *expect = bmalloc(keep);
+		memcpy(expect, full + moof_offset, keep);
+		const size_t type_bytes = keep < 8 ? keep : 8;
+		if (type_bytes > 4)
+			memcpy(expect + 4, type, type_bytes - 4);
+		assert_memory_equal(cut + moof_offset, expect, keep);
+		bfree(expect);
+	}
+	bfree(cut);
+}
+
+static bool cut_file_packets_match(const char *path, const char *reference_probe, const char *reference_demux)
+{
+	char *probe = NULL, *demux = NULL;
+	bool ok = probe_packets(path, &probe) && probe && strcmp(probe, reference_probe) == 0;
+	if (ok)
+		ok = demux_packets(path, &demux) && demux && strcmp(demux, reference_demux) == 0;
+	bfree(probe);
+	bfree(demux);
+	return ok;
+}
+
+static void a_cut_inside_a_fragment_header_keeps_the_earlier_fragments(void **state)
+{
+	(void)state;
+	if (!have_ffmpeg_tools()) {
+		print_message("ffprobe/ffmpeg not found: skipping the cut-file comparison\n");
+		skip();
+	}
+	/* The external packet comparison needs an ffprobe that can read the file.
+	 * The bundled Windows ffprobe (obs-deps, FFmpeg 8.1) cannot read the PCM
+	 * (ipcm) fragmented MP4 this test writes: even the complete file fails to
+	 * parse at its ipcm/chnl sample entry, so this is a tool limitation, not a
+	 * cut regression. On Windows only the structural byte-prefix checks below
+	 * run; the external comparison is exercised on Linux Tier 2. */
+#ifdef _WIN32
+	const bool external = false;
+#else
+	const bool external = true;
+#endif
+
+	/* Record the complete fragmented file and find its fourth fragment header. */
+	struct serializer file_s = {0};
+	assert_true(file_output_serializer_init(&file_s, FRAGMENTED_FILE));
+	const unsigned fragments = record_with(&file_s, MP4_SKIP_FINALISATION, FLAVOR_MP4, 300);
+	file_output_serializer_free(&file_s);
+	assert_true(fragments >= 4);
+
+	size_t file_size = 0;
+	uint8_t *full = read_file_bytes(FRAGMENTED_FILE, &file_size);
+	struct top_box boxes[64];
+	const size_t box_count = find_top_boxes(full, file_size, boxes, 64);
+	size_t moof_offset = 0, moof_size = 0;
+	unsigned moofs = 0;
+	for (size_t i = 0; i < box_count; i++) {
+		if (strcmp(boxes[i].type, "moof") != 0)
+			continue;
+		if (++moofs == 4) {
+			moof_offset = boxes[i].offset;
+			moof_size = boxes[i].size;
+			break;
+		}
+	}
+	assert_int_equal(moofs, 4);
+	assert_true(moof_size > 40);
+
+	/* The reference is the file ending immediately before the header: the
+	 * state when the header write starts. */
+	record_cut_file(REFERENCE_FILE, 4, 0, false, NULL);
+	assert_cut_file(REFERENCE_FILE, full, moof_offset, 0, "free");
+	char *reference_probe = NULL, *reference_demux = NULL;
+	bool ok = true;
+	if (external) {
+		assert_true(probe_packets(REFERENCE_FILE, &reference_probe));
+		assert_non_null(reference_probe);
+		assert_true(reference_probe[0]);
+		assert_true(demux_packets(REFERENCE_FILE, &reference_demux));
+		assert_non_null(reference_demux);
+		assert_true(reference_demux[0]);
+	}
+
+	/* Cuts inside the header, including the old failure edges (40 bytes
+	 * and the end). The file ends with a short "free" header write. */
+	const size_t inside[] = {1, 4, 8, 16, 39, 40, 128, moof_size / 2, moof_size - 8, moof_size - 1};
+	for (size_t i = 0; i < sizeof(inside) / sizeof(inside[0]); i++) {
+		const size_t keep = inside[i];
+		if (keep >= moof_size)
+			continue;
+		record_cut_file(CUT_FILE, 4, keep, false, NULL);
+		assert_cut_file(CUT_FILE, full, moof_offset, keep, "free");
+		if (external) {
+			const bool same = cut_file_packets_match(CUT_FILE, reference_probe, reference_demux);
+			print_message("cut %zu of %zu bytes into the fourth header: %s\n", keep, moof_size,
+				      same ? "same packets as before the header" : "FAILED");
+			ok = ok && same;
+		}
+	}
+
+	/* At the end of the header before the patch: a complete free box and no
+	 * mdat behind it. */
+	size_t cut_header_size = 0;
+	record_cut_file(CUT_FILE, 4, moof_size, true, &cut_header_size);
+	assert_int_equal(cut_header_size, moof_size);
+	assert_cut_file(CUT_FILE, full, moof_offset, moof_size, "free");
+	if (external) {
+		const bool free_end_ok = cut_file_packets_match(CUT_FILE, reference_probe, reference_demux);
+		print_message("cut at the header end before the patch: %s\n",
+			      free_end_ok ? "same packets as before the header" : "FAILED");
+		ok = ok && free_end_ok;
+	}
+
+	/* And at the end of the header after the patch, as the final file would
+	 * be if cut there. */
+	assert_true(write_file_prefix(CUT_FILE, full, moof_offset + moof_size));
+	if (external) {
+		const bool moof_end_ok = cut_file_packets_match(CUT_FILE, reference_probe, reference_demux);
+		print_message("cut at the header end after the patch: %s\n",
+			      moof_end_ok ? "same packets as before the header" : "FAILED");
+		ok = ok && moof_end_ok;
+	}
+
+	if (external) {
+		bfree(reference_probe);
+		bfree(reference_demux);
+	}
+	bfree(full);
+	assert_true(ok);
+	if (!external)
+		print_message("external packet comparison skipped on this host; structural cut checks passed\n");
+}
+
+/* ------------------------------------------------------------------------ */
+/* #8032: the seek/write cost over the buffered file serializer             */
+
+#define COST_CHUNK_SIZE ((size_t)1 << 20) /* buffered_file_serializer default */
+#define COST_MAX_OPS 8192
+
+struct cost_op {
+	uint64_t offset;
+	size_t size;
+	bool patch; /* the four-byte "moof" type patch */
+};
+
+struct cost_log {
+	struct serializer *inner;
+	size_t writes;
+	size_t seeks;
+	size_t patches;
+	size_t bytes;
+	struct cost_op ops[COST_MAX_OPS];
+	size_t num_ops;
+	uint64_t next_pos;
+};
+
+static size_t cost_log_write(void *param, const void *data, size_t size)
+{
+	struct cost_log *r = param;
+	const uint8_t *bytes = data;
+	const bool patch = size == 4 && memcmp(bytes, "moof", 4) == 0;
+	assert_true(r->num_ops < COST_MAX_OPS);
+	r->ops[r->num_ops++] = (struct cost_op){.offset = r->next_pos, .size = size, .patch = patch};
+	r->writes++;
+	r->bytes += size;
+	if (patch)
+		r->patches++;
+	const size_t written = r->inner->write(r->inner->data, data, size);
+	r->next_pos += written;
+	return written;
+}
+
+static int64_t cost_log_seek(void *param, int64_t offset, enum serialize_seek_type type)
+{
+	struct cost_log *r = param;
+	const int64_t pos = r->inner->seek(r->inner->data, offset, type);
+	r->seeks++;
+	if (pos >= 0)
+		r->next_pos = (uint64_t)pos;
+	return pos;
+}
+
+static int64_t cost_log_get_pos(void *param)
+{
+	struct cost_log *r = param;
+	return r->inner->get_pos(r->inner->data);
+}
+
+struct buffered_simulation {
+	size_t flushes; /* fwrite calls the writer thread makes */
+	size_t seeks;   /* underlying file seeks */
+	size_t bytes;   /* bytes the writer thread writes */
+};
+
+/* Replays the queued writes the way buffered_file_serializer's writer thread
+ * coalesces them: contiguous writes join one chunk, a write at another offset
+ * flushes the chunk and seeks, and a full chunk flushes. With `drop_patches`
+ * the four-byte moof patches are left out, which is the contiguous order
+ * before #8032. */
+static void simulate_buffered_writer(const struct cost_log *log, size_t chunk_size, bool drop_patches,
+				     struct buffered_simulation *sim)
+{
+	memset(sim, 0, sizeof(*sim));
+	uint64_t current = 0; /* where the next contiguous byte goes */
+	size_t chunk = 0;
+
+	for (size_t i = 0; i < log->num_ops; i++) {
+		const struct cost_op *op = &log->ops[i];
+		if (drop_patches && op->patch)
+			continue;
+		uint64_t offset = op->offset;
+		size_t remaining = op->size;
+
+		while (remaining) {
+			const size_t piece = remaining < chunk_size ? remaining : chunk_size;
+			if (offset != current) {
+				if (chunk) {
+					sim->flushes++;
+					sim->bytes += chunk;
+					chunk = 0;
+				}
+				sim->seeks++;
+				current = offset;
+			}
+			if (chunk + piece > chunk_size) {
+				sim->flushes++;
+				sim->bytes += chunk;
+				chunk = 0;
+			}
+			chunk += piece;
+			current += piece;
+			offset += piece;
+			remaining -= piece;
+		}
+	}
+	if (chunk) {
+		sim->flushes++;
+		sim->bytes += chunk;
+	}
+}
+
+static void the_buffered_writer_cost_is_reported_per_fragment(void **state)
+{
+	(void)state;
+
+	/* The same fragmented file recorded into memory as the byte reference. */
+	struct sink memory = {0};
+	struct serializer memory_s = {
+		.data = &memory,
+		.write = sink_write,
+		.seek = sink_seek,
+		.get_pos = sink_get_pos,
+	};
+	const unsigned memory_fragments = record_with(&memory_s, MP4_SKIP_FINALISATION, FLAVOR_MP4, 300);
+
+	/* The muxer over the real buffered file serializer. */
+	struct serializer buffered = {0};
+	assert_true(buffered_file_serializer_init(&buffered, BUFFERED_FILE, 0, 0));
+	struct cost_log *log = bzalloc(sizeof(*log));
+	log->inner = &buffered;
+	struct serializer cost_s = {
+		.data = log,
+		.write = cost_log_write,
+		.seek = cost_log_seek,
+		.get_pos = cost_log_get_pos,
+	};
+	const unsigned fragments = record_with(&cost_s, MP4_SKIP_FINALISATION, FLAVOR_MP4, 300);
+	buffered_file_serializer_free(&buffered);
+
+	assert_int_equal(fragments, memory_fragments);
+	assert_true(fragments >= 4);
+	assert_int_equal(log->seeks, 2u * fragments);
+	assert_int_equal(log->patches, fragments);
+	/* The file's bytes plus the four-byte patch written over each header. */
+	assert_int_equal(log->bytes, memory.num + 4u * fragments);
+
+	size_t buffered_size = 0;
+	uint8_t *buffered_bytes = read_file_bytes(BUFFERED_FILE, &buffered_size);
+	assert_int_equal(buffered_size, memory.num);
+	assert_memory_equal(buffered_bytes, memory.buf, memory.num);
+	bfree(buffered_bytes);
+
+	struct buffered_simulation with_fix, contiguous;
+	simulate_buffered_writer(log, COST_CHUNK_SIZE, false, &with_fix);
+	simulate_buffered_writer(log, COST_CHUNK_SIZE, true, &contiguous);
+
+	print_message("%u fragments: %zu serializer writes (%zu bytes), %zu seeks, %zu moof patches\n", fragments,
+		      log->writes, log->bytes, log->seeks, log->patches);
+	print_message("extra per fragment: %.2f seeks, %.2f four-byte writes\n", (double)log->seeks / fragments,
+		      (double)log->patches / fragments);
+	print_message("buffered writer (%zu KiB chunks): %zu flushes (%zu bytes), %zu file seeks; "
+		      "contiguous header order: %zu flushes (%zu bytes), %zu file seeks\n",
+		      COST_CHUNK_SIZE / 1024, with_fix.flushes, with_fix.bytes, with_fix.seeks, contiguous.flushes,
+		      contiguous.bytes, contiguous.seeks);
+	print_message("extra per fragment over the buffered writer: %.2f flushes, %.2f file seeks\n",
+		      (double)(with_fix.flushes - contiguous.flushes) / fragments,
+		      (double)(with_fix.seeks - contiguous.seeks) / fragments);
+
+	assert_int_equal(contiguous.seeks, 0);
+	assert_int_equal(with_fix.seeks, 2u * fragments);
+	assert_int_equal(with_fix.flushes - contiguous.flushes, 2u * fragments);
+
+	bfree(log);
+	bfree(memory.buf);
+}
+
 static void the_final_moov_is_reserved_once(void **state)
 {
 	(void)state;
@@ -588,6 +1384,19 @@ static int setup(void **state)
 {
 	(void)state;
 	base_set_log_handler(quiet_log, NULL);
+	for (size_t i = 0; i < sizeof(scratch_files) / sizeof(scratch_files[0]); i++)
+		os_unlink(scratch_files[i]);
+	if (os_mkdirs(SCRATCH_DIR) == MKDIR_ERROR)
+		return -1;
+	return 0;
+}
+
+static int teardown(void **state)
+{
+	(void)state;
+	for (size_t i = 0; i < sizeof(scratch_files) / sizeof(scratch_files[0]); i++)
+		os_unlink(scratch_files[i]);
+	os_rmdir(SCRATCH_DIR);
 	return 0;
 }
 
@@ -598,7 +1407,12 @@ int main(void)
 		cmocka_unit_test(data_offsets_reach_the_samples),
 		cmocka_unit_test(fragments_keep_the_time_of_every_frame),
 		cmocka_unit_test(a_fragment_writes_its_moof_once_without_allocating),
+		cmocka_unit_test(a_fragment_header_is_a_free_box_until_it_is_complete),
+		cmocka_unit_test(a_short_fragment_header_write_stays_free),
+		cmocka_unit_test(the_finalised_file_is_identical_to_a_direct_moof_write),
+		cmocka_unit_test(a_cut_inside_a_fragment_header_keeps_the_earlier_fragments),
+		cmocka_unit_test(the_buffered_writer_cost_is_reported_per_fragment),
 		cmocka_unit_test(the_final_moov_is_reserved_once),
 	};
-	return cmocka_run_group_tests(tests, setup, NULL);
+	return cmocka_run_group_tests(tests, setup, teardown);
 }

@@ -12,7 +12,8 @@
  * get_first_video_encoder_index(), obs_encoder_get_weak_encoder() (a
  * sentinel per encoder), obs_get_video_info(), the encoder getters (frame
  * rate divisor, sample rate, frame size), obs_output_get_name() and blog().
- * paired_encoders is a real DARRAY; every da_push_back() is recorded.
+ * paired_encoders is a real DARRAY; every unlock records its length and last
+ * entry.
  *
  * Every encoder's active flag and paired_encoders hold decoys outside its
  * init_mutex: the lock stand-in puts the real ones in, the unlock stand-in
@@ -23,7 +24,7 @@
  * log gets every encoder's flag, pairings and decoy. Planted mutants of the
  * originals run through the same probe. */
 #define _NO_CRT_STDIO_INLINE
-#include "libobs/build/libobs.pch.h"
+#include "encoder_init_lock.h"
 #include <stdarg.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -54,7 +55,6 @@ enum bh_op {
 	OP_LOG,
 	OP_RESULT,
 	OP_ENCODER,
-	OP_PUSH,
 };
 
 /* One call as the Rust test scripts it. */
@@ -229,22 +229,6 @@ static obs_weak_encoder_t *bh_weak(obs_encoder_t *encoder)
 	return (obs_weak_encoder_t *)(uintptr_t)(BH_WEAK_BASE + index);
 }
 
-/* da_push_back(), recorded when onto an encoder's paired_encoders. */
-static size_t bh_push(struct darray *da, size_t element_size, const void *item)
-{
-	int index = -1;
-	for (int i = 0; i < BH_ENCODERS; i++)
-		if (da == &current_run->encoders[i]->paired_encoders.da)
-			index = i;
-	/* The original's own array of intervals is not an encoder's. */
-	if (index >= 0) {
-		obs_weak_encoder_t *const *weak = item;
-		int64_t v[6] = {index, decode_weak(*weak), current_run->locks, 0, 0, 0};
-		record(OP_PUSH, v);
-	}
-	return darray_push_back(element_size, da, item);
-}
-
 static bool bh_video_info(struct obs_video_info *ovi)
 {
 	int64_t v[6] = {batch_field(), current_run->locks, 0, 0, 0, 0};
@@ -331,8 +315,6 @@ bool oracle_obs_output_begin_pair_audio(bool audio_active, size_t paired_num);
 #define obs_encoder_get_frame_size bh_frame
 #define obs_output_get_name bh_name
 #define blog bh_blog
-#undef da_push_back
-#define da_push_back(v, item) bh_push(&(v).da, sizeof(*(v).array), item)
 
 /* The production adapter the Rust exports call, under its real names. */
 #include "libobs/obs-output-begin-helpers-fields.c.h"
@@ -355,7 +337,7 @@ struct mutant_shape {
 	bool video_active_before_lock;
 	bool audio_check_before_lock;
 	bool weak_video_first;
-	bool push_audio_first;
+	bool push_own_weak;
 	bool push_video_side_only;
 	bool ignore_paired;
 	bool unlock_video_early;
@@ -420,11 +402,9 @@ static void mutant_pair(obs_output_t *output)
 				weak_audio = obs_encoder_get_weak_encoder(audio);
 				weak_video = obs_encoder_get_weak_encoder(video);
 			}
-			if (m->push_audio_first && !m->push_video_side_only)
-				da_push_back(audio->paired_encoders, &weak_video);
 			da_push_back(video->paired_encoders, &weak_audio);
-			if (!m->push_audio_first && !m->push_video_side_only)
-				da_push_back(audio->paired_encoders, &weak_video);
+			if (!m->push_video_side_only)
+				da_push_back(audio->paired_encoders, m->push_own_weak ? &weak_audio : &weak_video);
 		}
 		pthread_mutex_unlock(&audio->init_mutex);
 		if (m->first_audio_only)
@@ -501,8 +481,6 @@ static void mutant_body(obs_output_t *output)
 		mutant_pair(output);
 }
 
-#undef da_push_back
-#define da_push_back(v, item) darray_push_back(sizeof(*(v).array), &(v).da, item)
 #undef blog
 #undef obs_output_get_name
 #undef obs_encoder_get_frame_size
@@ -520,7 +498,7 @@ static const struct mutant_shape shapes[BH_MUTANTS] = {
 	{.video_active_before_lock = true},
 	{.audio_check_before_lock = true},
 	{.weak_video_first = true},
-	{.push_audio_first = true},
+	{.push_own_weak = true},
 	{.push_video_side_only = true},
 	{.ignore_paired = true},
 	{.unlock_video_early = true},
@@ -543,6 +521,9 @@ static void original_body(obs_output_t *output)
 	else
 		oracle_pair_encoders(output);
 }
+
+/* The Rust guard of init_mutex locks through the same recorder. */
+static const struct oracle_encoder_init_lock_hooks init_hooks = {bh_lock, bh_unlock, NULL};
 
 static void run_script(struct bh_log *log, helper_fn fn, const struct bh_script *s)
 {
@@ -579,7 +560,9 @@ static void run_script(struct bh_log *log, helper_fn fn, const struct bh_script 
 		put_state(i, false);
 	}
 
+	oracle_encoder_init_lock_set(&init_hooks);
 	fn(run->output);
+	oracle_encoder_init_lock_set(NULL);
 
 	int64_t v[6] = {run->locks, batch_field(), 0, 0, 0, 0};
 	record(OP_RESULT, v);

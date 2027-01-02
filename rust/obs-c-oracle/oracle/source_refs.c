@@ -117,6 +117,9 @@ static void srf_record_destroy(obs_source_t *source)
 /* the one definition of each dispatching adapter */
 
 bool oracle_view_ref_step(const obs_source_t *source, bool release);
+/* Whether this thread runs oracle/source_filter_walk.c, whose sources have
+ * real controls and never lose their last reference. */
+bool oracle_filter_walk_selected(void);
 
 /* Set by the core check, which only release makes, for the next control. */
 static _Thread_local bool srf_view_release;
@@ -124,7 +127,7 @@ static _Thread_local bool srf_view_release;
 obs_weak_source_t *obs_source_refs_control(obs_source_t *source);
 obs_weak_source_t *obs_source_refs_control(obs_source_t *source)
 {
-	if (srf_current)
+	if (srf_current || oracle_filter_walk_selected())
 		return srf_real_control(source);
 
 	static _Thread_local struct obs_weak_source scratch;
@@ -144,6 +147,8 @@ bool obs_source_refs_core_alive(void)
 {
 	if (srf_current)
 		return srf_real_core_alive();
+	if (oracle_filter_walk_selected())
+		return true;
 	srf_view_release = true;
 	return true;
 }

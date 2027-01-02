@@ -14,8 +14,13 @@ const HELPERS: [(&str, &str, &str); 3] = [
 fn canonical_sck_vaapi_helpers_are_registered() {
     use obs_build::validation::graph::Graph;
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
-    let raw: serde_json::Value = obs_build::validation::graph::Graph::read_value(
+    let raw: serde_json::Value = obs_build::validation::graph::Graph::read_fragments_value(
         &root.join("test/cmocka/build/test-graph.d"),
+        &[
+            "test_sck_stall",
+            "test_sck_stop_wait",
+            "test_vaapi_probe_policy",
+        ],
     )
     .unwrap();
     for (name, component, helper) in HELPERS {
@@ -93,8 +98,13 @@ fn canonical_sck_vaapi_helpers_run_unchanged() {
     use obs_build::validation::graph::{Dependency, Graph};
     let root = dunce::canonicalize(Path::new(env!("CARGO_MANIFEST_DIR")).join("../..")).unwrap();
     let directory = tempfile::tempdir().unwrap();
-    let raw: serde_json::Value = obs_build::validation::graph::Graph::read_value(
+    let raw: serde_json::Value = obs_build::validation::graph::Graph::read_fragments_value(
         &root.join("test/cmocka/build/test-graph.d"),
+        &[
+            "test_sck_stall",
+            "test_sck_stop_wait",
+            "test_vaapi_probe_policy",
+        ],
     )
     .unwrap();
     let mut selected = serde_json::json!({"schema": 1, "targets": {}, "tests": {}});

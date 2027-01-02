@@ -1,0 +1,54 @@
+{
+  "schema": 1,
+  "targets": {
+    "test_source_select_button": {
+      "sources": [
+        "frontend/tests/test_source_select_button.cpp"
+      ],
+      "qt": {
+        "moc": [
+          "frontend/components/SourceSelectButton.hpp",
+          "test/cmocka/source-select-button-stubs/source-select-thumbnails.hpp"
+        ]
+      },
+      "cpp_standard": "17",
+      "requires": {
+        "all": [
+          "OS_LINUX",
+          "HAVE_QT_WIDGETS_TEST_OWNER"
+        ]
+      },
+      "includes": [
+        "frontend"
+      ],
+      "includes_before": [
+        "test/cmocka/source-select-button-stubs"
+      ],
+      "libraries": [
+        "OBS::libobs",
+        "Qt6::Widgets"
+      ],
+      "link_options": [
+        "-Wl,--wrap=obs_source_get_name",
+        "-Wl,--wrap=obs_source_get_uuid",
+        "-Wl,--wrap=obs_source_get_signal_handler",
+        "-Wl,--wrap=obs_weak_source_get_source",
+        "-Wl,--wrap=obs_weak_source_addref",
+        "-Wl,--wrap=obs_weak_source_release",
+        "-Wl,--wrap=obs_source_release"
+      ],
+      "watch_inputs": [
+        "frontend/components/SourceSelectButton.cpp.hpp",
+        "test/cmocka/source-select-button-stubs/frontend/build/frontend-components.pch.hpp"
+      ]
+    }
+  },
+  "tests": {
+    "test_source_select_button": {
+      "target": "test_source_select_button",
+      "suite": "qt",
+      "timeout_seconds": 120,
+      "qt_runtime": "Qt6::Widgets"
+    }
+  }
+}

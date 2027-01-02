@@ -16,7 +16,11 @@
  * - with no core (before obs_startup(), after obs_shutdown()) it returns
  *   false and logs nothing, also for a NULL info;
  * - it returns only after a source destroy already running on the
- *   destruction thread has finished (#7015).
+ *   destruction thread has finished (#7015);
+ * - it returns only after a packet already inside obs_source_output_audio()
+ *   has left, and a packet sent while the audio is closed is dropped (#7877);
+ * - after a reset to another layout, a source's next packet is converted to
+ *   the new output's format (#8195).
  *
  * Audio only: no video, graphics module or display is needed. */
 #include <stdarg.h>
@@ -335,6 +339,271 @@ static void waits_for_a_source_destroy_in_progress(void **state)
 	os_event_destroy(destroy_left);
 }
 
+/* A packet on its way through obs_source_output_audio() while the audio is
+ * reset (#7877): the path reads the core's audio output for its format,
+ * planes and channels with no lock, so a reset that closes and frees the
+ * output under it is a use after free. The reset waits for the packets
+ * already on their way and keeps new ones out. Here an audio filter parks a
+ * packet inside obs_source_output_audio() and a second thread resets; the
+ * reset must not return before the packet has left. */
+#define PARK_SOURCE_ID "test_reset_audio2_output_source"
+#define PARK_FILTER_ID "test_reset_audio2_parking_filter"
+#define PACKET_FRAMES 480
+#define RESET_WAIT_MS 300
+
+static os_event_t *filter_entered;
+static os_event_t *filter_release;
+static volatile bool park_filter;
+static volatile bool filter_parked;
+static volatile bool reset_done;
+static volatile bool reset_done_while_parked;
+static volatile long packets_filtered;
+
+static const char *output_source_name(void *type_data)
+{
+	(void)type_data;
+	return "audio output";
+}
+
+static const char *parking_filter_name(void *type_data)
+{
+	(void)type_data;
+	return "parking filter";
+}
+
+static void *plain_create(obs_data_t *settings, obs_source_t *source)
+{
+	(void)settings;
+	return source;
+}
+
+static void plain_destroy(void *data)
+{
+	(void)data;
+}
+
+static struct obs_audio_data *parking_filter_audio(void *data, struct obs_audio_data *audio)
+{
+	(void)data;
+	os_atomic_inc_long(&packets_filtered);
+	if (os_atomic_set_bool(&park_filter, false)) {
+		os_atomic_set_bool(&filter_parked, true);
+		os_event_signal(filter_entered);
+		os_event_timedwait(filter_release, 10000);
+		os_atomic_set_bool(&reset_done_while_parked, os_atomic_load_bool(&reset_done));
+		os_atomic_set_bool(&filter_parked, false);
+	}
+	return audio;
+}
+
+static void register_output_types(void)
+{
+	struct obs_source_info source = {
+		.id = PARK_SOURCE_ID,
+		.type = OBS_SOURCE_TYPE_INPUT,
+		.output_flags = OBS_SOURCE_AUDIO,
+		.get_name = output_source_name,
+		.create = plain_create,
+		.destroy = plain_destroy,
+	};
+	struct obs_source_info filter = {
+		.id = PARK_FILTER_ID,
+		.type = OBS_SOURCE_TYPE_FILTER,
+		.output_flags = OBS_SOURCE_AUDIO,
+		.get_name = parking_filter_name,
+		.create = plain_create,
+		.destroy = plain_destroy,
+		.filter_audio = parking_filter_audio,
+	};
+	obs_register_source(&source);
+	obs_register_source(&filter);
+}
+
+static void output_one_packet(obs_source_t *source)
+{
+	static float silence[PACKET_FRAMES];
+	struct obs_source_audio audio = {
+		.data = {(uint8_t *)silence, (uint8_t *)silence},
+		.frames = PACKET_FRAMES,
+		.speakers = SPEAKERS_STEREO,
+		.format = AUDIO_FORMAT_FLOAT_PLANAR,
+		.samples_per_sec = 48000,
+		.timestamp = os_gettime_ns(),
+	};
+	obs_source_output_audio(source, &audio);
+}
+
+static void *output_thread(void *param)
+{
+	output_one_packet(param);
+	return NULL;
+}
+
+static void *reset_thread(void *param)
+{
+	(void)param;
+	/* The same settings: the output is still closed, freed and opened again. */
+	bool ok = obs_reset_audio2(&cases[0].info);
+	os_atomic_set_bool(&reset_done, true);
+	return (void *)(uintptr_t)ok;
+}
+
+static obs_source_t *create_filtered_source(obs_source_t **filter)
+{
+	obs_source_t *source = obs_source_create_private(PARK_SOURCE_ID, "audio output", NULL);
+	assert_non_null(source);
+	*filter = obs_source_create_private(PARK_FILTER_ID, "parking filter", NULL);
+	assert_non_null(*filter);
+	obs_source_filter_add(source, *filter);
+	return source;
+}
+
+static void reset_waits_for_a_packet_in_progress(void **state)
+{
+	(void)state;
+
+	register_output_types();
+	assert_int_equal(os_event_init(&filter_entered, OS_EVENT_TYPE_MANUAL), 0);
+	assert_int_equal(os_event_init(&filter_release, OS_EVENT_TYPE_MANUAL), 0);
+	os_atomic_set_bool(&reset_done, false);
+	os_atomic_set_bool(&reset_done_while_parked, false);
+	os_atomic_set_bool(&filter_parked, false);
+
+	assert_true(obs_reset_audio2(&cases[0].info));
+	obs_source_t *filter;
+	obs_source_t *source = create_filtered_source(&filter);
+
+	os_atomic_set_bool(&park_filter, true);
+	pthread_t output;
+	assert_int_equal(pthread_create(&output, NULL, output_thread, source), 0);
+	assert_int_equal(os_event_timedwait(filter_entered, 10000), 0);
+
+	pthread_t reset;
+	assert_int_equal(pthread_create(&reset, NULL, reset_thread, NULL), 0);
+	os_sleep_ms(RESET_WAIT_MS);
+	bool returned_early = os_atomic_load_bool(&reset_done);
+	/* Said before the packet goes on: on the freed output it may crash. */
+	if (returned_early)
+		fprintf(stderr, "obs_reset_audio2() returned while obs_source_output_audio() was still running\n");
+
+	os_event_signal(filter_release);
+	pthread_join(output, NULL);
+	void *ok;
+	pthread_join(reset, &ok);
+
+	if (returned_early || os_atomic_load_bool(&reset_done_while_parked)) {
+		fprintf(stderr, "obs_reset_audio2() returned before the packet left obs_source_output_audio()\n");
+		fail();
+	}
+	assert_true((bool)(uintptr_t)ok);
+	expect_info2(48000, SPEAKERS_STEREO, true, 213);
+
+	/* The new output takes packets again. */
+	long before = os_atomic_load_long(&packets_filtered);
+	output_one_packet(source);
+	assert_int_equal(os_atomic_load_long(&packets_filtered), before + 1);
+
+	obs_source_filter_remove(source, filter);
+	obs_source_release(filter);
+	obs_source_release(source);
+	os_event_destroy(filter_entered);
+	os_event_destroy(filter_release);
+}
+
+/* With the audio closed (a NULL info) there is no output to read: a packet
+ * is dropped before the filters, and one sent after the next reset goes on. */
+static void closed_audio_drops_a_packet(void **state)
+{
+	(void)state;
+
+	register_output_types();
+	os_atomic_set_bool(&park_filter, false);
+
+	assert_true(obs_reset_audio2(&cases[0].info));
+	obs_source_t *filter;
+	obs_source_t *source = create_filtered_source(&filter);
+
+	assert_true(obs_reset_audio2(NULL));
+	assert_null(obs_get_audio());
+	long before = os_atomic_load_long(&packets_filtered);
+	output_one_packet(source);
+	assert_int_equal(os_atomic_load_long(&packets_filtered), before);
+
+	assert_true(obs_reset_audio2(&cases[1].info));
+	output_one_packet(source);
+	assert_int_equal(os_atomic_load_long(&packets_filtered), before + 1);
+
+	obs_source_filter_remove(source, filter);
+	obs_source_release(filter);
+	obs_source_release(source);
+}
+
+/* A reset to another layout (#8195): a source's next packet, in the format
+ * of its last one, is made into the new output's format. The input path
+ * rebuilt the source's resampler only when the packet's format changed, so a
+ * stereo packet that needed none before a reset to 5.1 still got none after
+ * it, and its 2 planes were copied as the output's 6. */
+static volatile long filtered_planes;
+
+static struct obs_audio_data *counting_filter_audio(void *data, struct obs_audio_data *audio)
+{
+	(void)data;
+	long planes = 0;
+	while (planes < MAX_AV_PLANES && audio->data[planes])
+		planes++;
+	os_atomic_set_long(&filtered_planes, planes);
+	os_atomic_inc_long(&packets_filtered);
+	return audio;
+}
+
+#define COUNT_FILTER_ID "test_reset_audio2_counting_filter"
+
+static void reset_to_another_layout_converts_the_next_packet(void **state)
+{
+	(void)state;
+
+	register_output_types();
+	struct obs_source_info counting = {
+		.id = COUNT_FILTER_ID,
+		.type = OBS_SOURCE_TYPE_FILTER,
+		.output_flags = OBS_SOURCE_AUDIO,
+		.get_name = parking_filter_name,
+		.create = plain_create,
+		.destroy = plain_destroy,
+		.filter_audio = counting_filter_audio,
+	};
+	obs_register_source(&counting);
+
+	assert_true(obs_reset_audio2(&cases[0].info));
+	obs_source_t *source = obs_source_create_private(PARK_SOURCE_ID, "audio output", NULL);
+	assert_non_null(source);
+	obs_source_t *filter = obs_source_create_private(COUNT_FILTER_ID, "counting filter", NULL);
+	assert_non_null(filter);
+	obs_source_filter_add(source, filter);
+
+	long before = os_atomic_load_long(&packets_filtered);
+	output_one_packet(source);
+	assert_int_equal(os_atomic_load_long(&packets_filtered), before + 1);
+	assert_int_equal(os_atomic_load_long(&filtered_planes), 2);
+
+	/* 44.1 kHz 5.1, and the source sends 48 kHz stereo as before. */
+	assert_true(obs_reset_audio2(&cases[1].info));
+	fprintf(stderr, "sending a stereo packet after the reset to 5.1\n");
+	output_one_packet(source);
+	assert_int_equal(os_atomic_load_long(&packets_filtered), before + 2);
+	assert_int_equal(os_atomic_load_long(&filtered_planes), 6);
+
+	/* And back to stereo: the next packet has 2 planes again. */
+	assert_true(obs_reset_audio2(&cases[0].info));
+	output_one_packet(source);
+	assert_int_equal(os_atomic_load_long(&packets_filtered), before + 3);
+	assert_int_equal(os_atomic_load_long(&filtered_planes), 2);
+
+	obs_source_filter_remove(source, filter);
+	obs_source_release(filter);
+	obs_source_release(source);
+}
+
 /* No core: refused before the core is read, with no reset message, before
  * the first obs_startup() and again after obs_shutdown(). */
 static void no_core_returns_false(void **state)
@@ -369,6 +638,10 @@ int main(void)
 		cmocka_unit_test_setup_teardown(logs_one_reset_message, startup, shutdown_core),
 		cmocka_unit_test_setup_teardown(active_output_refuses_reset, startup, shutdown_core),
 		cmocka_unit_test_setup_teardown(waits_for_a_source_destroy_in_progress, startup, shutdown_core),
+		cmocka_unit_test_setup_teardown(reset_waits_for_a_packet_in_progress, startup, shutdown_core),
+		cmocka_unit_test_setup_teardown(closed_audio_drops_a_packet, startup, shutdown_core),
+		cmocka_unit_test_setup_teardown(reset_to_another_layout_converts_the_next_packet, startup,
+						shutdown_core),
 	};
 
 	return cmocka_run_group_tests(tests, NULL, NULL);

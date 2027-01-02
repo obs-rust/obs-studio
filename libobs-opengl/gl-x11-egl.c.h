@@ -64,6 +64,7 @@ struct gl_windowinfo {
 	 * compatible with Xlib as well.
 	 */
 	xcb_window_t window;
+	xcb_colormap_t colormap;
 	EGLSurface surface;
 	uint32_t width, height;
 	unsigned geometry_generation;
@@ -510,10 +511,10 @@ static struct gl_platform *gl_x11_egl_platform_create(gs_device_t *device, uint3
 
 	goto success;
 
+fail_load_gl:
 fail_make_current:
 	gl_context_destroy(plat);
 fail_context_create:
-fail_load_gl:
 	if (plat->close_xdisplay)
 		XCloseDisplay(plat->xdisplay);
 fail_display_open:
@@ -563,7 +564,10 @@ static bool gl_x11_egl_platform_init_swapchain(struct gs_swap_chain *swap)
 	uint32_t mask = XCB_CW_BORDER_PIXEL | XCB_CW_EVENT_MASK | XCB_CW_COLORMAP;
 	uint32_t mask_values[] = {0, XCB_EVENT_MASK_STRUCTURE_NOTIFY, colormap};
 
+	/* From here on a failure leaves what was made to
+	 * gl_x11_egl_platform_cleanup_swapchain(). */
 	xcb_create_colormap(xcb_conn, XCB_COLORMAP_ALLOC_NONE, colormap, parent, (xcb_visualid_t)visual);
+	swap->wi->colormap = colormap;
 
 	xcb_void_cookie_t window_cookie = xcb_create_window_checked(xcb_conn, 24 /* Hardcoded? */, wid, parent, 0, 0,
 								    geometry->width, geometry->height, 0, 0,
@@ -576,8 +580,10 @@ static bool gl_x11_egl_platform_init_swapchain(struct gs_swap_chain *swap)
 		     "Swapchain window creation failed: %s"
 		     ", Major opcode: %d, Minor opcode: %d",
 		     text, err->major_code, err->minor_code);
+		free(err);
 		goto fail_window_surface;
 	}
+	swap->wi->window = wid;
 
 	const EGLSurface surface = eglCreateWindowSurface(plat->edisplay, plat->config, wid, 0);
 	if (EGL_NO_SURFACE == surface) {
@@ -585,7 +591,6 @@ static bool gl_x11_egl_platform_init_swapchain(struct gs_swap_chain *swap)
 		goto fail_window_surface;
 	}
 
-	swap->wi->window = wid;
 	swap->wi->surface = surface;
 	swap->wi->interval_set = false;
 	swap->wi->width = geometry->width;
@@ -607,8 +612,27 @@ success:
 
 static void gl_x11_egl_platform_cleanup_swapchain(struct gs_swap_chain *swap)
 {
-	gl_x11_egl_presenter_destroy(swap->wi->presenter);
-	swap->wi->presenter = NULL;
+	const struct gl_platform *plat = swap->device->plat;
+	struct gl_windowinfo *wi = swap->wi;
+	if (!wi)
+		return;
+
+	/* Waits for a swap in progress, which still uses the surface and the window. */
+	gl_x11_egl_presenter_destroy(wi->presenter);
+	wi->presenter = NULL;
+
+	xcb_connection_t *xcb_conn = XGetXCBConnection(plat->xdisplay);
+
+	/* gs_swapchain_destroy() has made another surface current. */
+	if (wi->surface != EGL_NO_SURFACE && !eglDestroySurface(plat->edisplay, wi->surface))
+		blog(LOG_ERROR, "Cannot destroy window EGL surface: %s", get_egl_error_string());
+
+	/* The window is already gone if its parent is: that error is dropped. */
+	if (wi->window)
+		xcb_discard_reply(xcb_conn, xcb_destroy_window_checked(xcb_conn, wi->window).sequence);
+	if (wi->colormap)
+		xcb_discard_reply(xcb_conn, xcb_free_colormap_checked(xcb_conn, wi->colormap).sequence);
+	xcb_flush(xcb_conn);
 }
 
 static void gl_x11_egl_device_enter_context(gs_device_t *device)

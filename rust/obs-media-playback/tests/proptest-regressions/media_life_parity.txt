@@ -1,0 +1,8 @@
+# Seeds for failure cases proptest has generated in the past. It is
+# automatically read and these particular cases re-run before any
+# novel cases are generated.
+#
+# It is recommended to check this file in to source control so that
+# everyone who runs the test benefits from these saved cases.
+cc f5fba910d27fb778126e235045969823b225ad7bf5e1a294ca49c6911785fba3 # shrinks to options = LifeOptions { is_local_file: false, full_decode: false, measure_duration: false, speed: 0 }
+cc b7dde07697ec8c645b0c5c457e0aba7b2c3ab004a47b3a77646d7cab9350955e # shrinks to script = Script { options: LifeOptions { is_local_file: false, full_decode: false, measure_duration: false, speed: 0 }, mutex_ok: false, sem_ok: false, wake_ok: false, thread_ok: false, thread_valid: false, has_wake: false, preload: LifePreload { request_preload: false, thread_valid: false, has_preload_cb: false }, position: LifePosition { base_pts: 0, speed: 0, start_time: 0 }, facts: LifeFacts { has_fmt: false, video_index: 0, nb_frames: 0, rate_num: 0, rate_den: 1, header_duration: 0, measured_duration: 0, measured_frames: 0 }, log: [] }, entry = Init

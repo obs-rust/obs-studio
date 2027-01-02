@@ -52,6 +52,7 @@ static pa_buffer_attr shim_buffer_attr;
 static pa_timing_info shim_timing_info;
 static unsigned char shim_write_buffer[1 << 20];
 static size_t shim_write_limit = sizeof(shim_write_buffer);
+static void (*shim_connect_hook)(void);
 
 static int shim_context_states[SHIM_MAX_STATES];
 static size_t shim_context_state_count;
@@ -146,6 +147,7 @@ void oracle_pulse_shim_reset(void)
 	memset(&shim_buffer_attr, 0, sizeof(shim_buffer_attr));
 	memset(&shim_timing_info, 0, sizeof(shim_timing_info));
 	shim_write_limit = sizeof(shim_write_buffer);
+	shim_connect_hook = NULL;
 }
 
 void oracle_pulse_shim_set_timing(int64_t write_index, int64_t read_index, int playing, int corrupt, uint32_t tlength)
@@ -478,6 +480,11 @@ void pa_operation_unref(pa_operation *o)
 	shim_append("operation.unref:%d\n", o != NULL);
 }
 
+void pa_operation_cancel(pa_operation *o)
+{
+	shim_append("operation.cancel:%d\n", o != NULL);
+}
+
 /* <pulse/stream.h> */
 
 pa_stream *pa_stream_new_with_proplist(pa_context *c, const char *name, const pa_sample_spec *ss,
@@ -502,7 +509,17 @@ int pa_stream_connect_playback(pa_stream *s, const char *dev, const pa_buffer_at
 		    a->minreq, a->fragsize, shim_knobs[ORACLE_PULSE_PLAYBACK_RET]);
 	(void)volume;
 	(void)sync_stream;
+	if (shim_connect_hook) {
+		void (*hook)(void) = shim_connect_hook;
+		shim_connect_hook = NULL;
+		hook();
+	}
 	return shim_knobs[ORACLE_PULSE_PLAYBACK_RET];
+}
+
+void oracle_pulse_shim_set_connect_hook(void (*hook)(void))
+{
+	shim_connect_hook = hook;
 }
 
 void pa_stream_set_write_callback(pa_stream *p, pa_stream_request_cb_t cb, void *userdata)

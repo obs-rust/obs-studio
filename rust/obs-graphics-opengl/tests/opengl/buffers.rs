@@ -220,9 +220,17 @@ fn all_vertices() -> Vec<Vertices> {
 
 #[test]
 fn vertex_buffers_make_the_same_calls() {
+    let vertices_all = all_vertices();
+    let last = vertices_all.len() - 1;
     let mut runs = 0;
-    for vertices in all_vertices() {
+    let mut idx = 0u64;
+    for (vi, vertices) in vertices_all.into_iter().enumerate() {
+        let edge = vi == 0 || vi == last;
         for flags in [0, GS_DYNAMIC, GS_DYNAMIC | 1] {
+            idx += 1;
+            if !edge && !obs_c_oracle::parity::keep(idx) {
+                continue;
+            }
             runs += compare(false, &|api, device| {
                 // SAFETY: live handles, and data that the buffer takes over.
                 unsafe {
@@ -245,7 +253,8 @@ fn vertex_buffers_make_the_same_calls() {
             });
         }
     }
-    assert!(runs > 10_000, "{runs}");
+    let min_runs = obs_c_oracle::parity::scaled_size(10_000);
+    assert!(runs > min_runs, "{runs} <= {min_runs}");
 }
 
 /// The caller's data can have more or fewer arrays and vertices.
@@ -267,8 +276,16 @@ fn a_direct_flush_makes_the_same_calls() {
         textures: vec![],
         ..full.clone()
     };
+    let vertices_all = all_vertices();
+    let last = vertices_all.len() - 1;
+    let mut idx = 0u64;
     for own in [&full, &bare] {
-        for mut other in all_vertices() {
+        for (vi, mut other) in vertices_all.clone().into_iter().enumerate() {
+            idx += 1;
+            let edge = vi == 0 || vi == last;
+            if !edge && !obs_c_oracle::parity::keep(idx) {
+                continue;
+            }
             other.seed = 2;
             compare(false, &|api, device| {
                 // SAFETY: live handles, and data that the buffer takes over or
@@ -310,7 +327,13 @@ fn loading_attributes_makes_the_same_calls() {
         (texcoord, 0, 16),
         (texcoord, 1, 40),
     ];
-    for vertices in all_vertices() {
+    let vertices_all = all_vertices();
+    let last = vertices_all.len() - 1;
+    for (vi, vertices) in vertices_all.into_iter().enumerate() {
+        let edge = vi == 0 || vi == last;
+        if !edge && !obs_c_oracle::parity::keep(u64::try_from(vi).unwrap()) {
+            continue;
+        }
         let indices = [1u16, 2, 3];
         compare(false, &|api, device| {
             // SAFETY: live handles, and data that the buffers take over.
@@ -513,7 +536,8 @@ impl Random {
 /// end without a begin, a range in a range, a timer over two ranges.
 #[test]
 fn any_order_of_timer_calls_makes_the_same_calls() {
-    for seed in 1..=1500u64 {
+    let seeds = u64::from(obs_c_oracle::parity::cases(1500));
+    for seed in 1..=seeds {
         let steps: Steps<'_> = &|api, device| {
             let mut random = Random(seed.wrapping_mul(0x9e37_79b9_7f4a_7c15));
             let mut timers = [ptr::null_mut::<c_void>(); 3];

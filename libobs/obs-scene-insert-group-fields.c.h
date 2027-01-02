@@ -91,10 +91,10 @@ void obs_scene_insert_group_release(obs_scene_t *scene)
 
 /* obs_sceneitem_remove_internal() for a group item whose "item_add" was not
  * signalled: without its signals (#7739). A new item is not selected and has
- * no transitions. */
+ * no transitions. The Rust caller marks it removed first, in the item's
+ * state (#7704). */
 void obs_scene_insert_group_discard(obs_sceneitem_t *group)
 {
-	os_atomic_store_bool(&group->removed, true);
 	obs_sceneitem_set_visibility(group, false);
 	detach_sceneitem(group);
 }

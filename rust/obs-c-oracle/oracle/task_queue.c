@@ -538,7 +538,7 @@ typedef bool (*tq_destroy_fn)(void);
  *   [14] os_task_queue_wait()'s result; [15] clobber after each call
  *   [16] tasks pending before the call, A with token 3, a bit each:
  *        1 graphics, 2 audio, 4 destroy
- *   [17] the nested task's wait
+ *   [17] the nested task's wait; [18] video.tasks_closed
  * Writes the log (NUL-terminated) and report: [0] the result (op 0 and 2),
  * [1] the core left as it was (without clobbering), [2] tasks left pending,
  * [3] events left live. */
@@ -555,6 +555,7 @@ void oracle_task_queue_run(tq_in_fn in, tq_queue_fn queue, tq_destroy_fn destroy
 	memset(&tq_core, 0, sizeof(tq_core));
 	tq_core.ui_task_handler = state[9] == 0 ? NULL : state[9] == 1 ? tq_ui_handler_a : tq_ui_handler_b;
 	tq_core.video.thread_initialized = state[10] != 0;
+	tq_core.video.tasks_closed = state[18] != 0;
 	tq_core.audio.audio = state[11] ? (audio_t *)&tq_tokens[4] : NULL;
 	tq_core.destruction_task_thread = (os_task_queue_t *)&tq_tokens[TQ_DESTROY0 + state[12]];
 	memset(tq_events, 0, sizeof(tq_events));

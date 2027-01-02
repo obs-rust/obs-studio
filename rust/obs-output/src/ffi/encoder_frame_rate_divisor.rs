@@ -1,11 +1,13 @@
-//! Public ABI through borrowed fields of the real C encoder.
+//! Public ABI through borrowed fields of the real C encoder. The divisor goes
+//! through its owner ([`EncoderTimebase`], #7706).
 use crate::encoder_frame_rate_divisor;
 use core::ffi::{c_char, c_int, c_void};
+use core::ptr::NonNull;
+use obs_core::ffi::encoder_timebase::EncoderTimebase;
 
 #[repr(C)]
 pub struct DivisorFields {
     pub kind: *const c_int,
-    pub divisor: *const u32,
     pub name: *const *mut c_char,
 }
 
@@ -21,24 +23,23 @@ unsafe extern "C" {
 pub unsafe extern "C" fn obs_encoder_get_frame_rate_divisor(encoder: *const c_void) -> u32 {
     // SAFETY: the C adapter returns borrowed field addresses or nulls.
     let fields = unsafe { obs_encoder_frame_rate_divisor_fields(encoder) };
-    // SAFETY: these fields belong to the caller's live encoder, or are null.
-    let values = unsafe {
-        fields
-            .kind
-            .as_ref()
-            .copied()
-            .zip(fields.divisor.as_ref().copied())
-    };
+    // SAFETY: the caller's live encoder, which is only read, or NULL.
+    let divisor = NonNull::new(encoder.cast_mut())
+        .map(|encoder| unsafe { EncoderTimebase::of(encoder) }.divisor());
+    // SAFETY: the type belongs to the caller's live encoder, or is null.
+    let values = unsafe { fields.kind.as_ref() }.copied().zip(divisor);
     encoder_frame_rate_divisor::get(values, |level, format| {
-        // SAFETY: only the warning uses the name; the null diagnostic ignores the
-        // extra vararg. The borrowed name remains valid for this synchronous log.
-        unsafe {
-            let name = fields
-                .name
-                .as_ref()
-                .copied()
-                .unwrap_or(core::ptr::null_mut());
-            blog(level, format.as_ptr(), name);
-        }
+        // SAFETY: the name field is loaded atomically (#8027); a NULL encoder
+        // borrows a NULL field, and the null diagnostic ignores the extra vararg.
+        let name = unsafe {
+            if fields.name.is_null() {
+                core::ptr::null_mut()
+            } else {
+                (*fields.name.cast::<core::sync::atomic::AtomicPtr<c_char>>())
+                    .load(core::sync::atomic::Ordering::Acquire)
+            }
+        };
+        // SAFETY: blog runs synchronously; the rename cache keeps the loaded name alive.
+        unsafe { blog(level, format.as_ptr(), name) };
     })
 }

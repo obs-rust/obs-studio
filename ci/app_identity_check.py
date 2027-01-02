@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import argparse
 import plistlib
+import re
 import subprocess
 import tempfile
 import xml.etree.ElementTree as ET
@@ -68,6 +69,45 @@ def check_appdir(root: Path, *, deb: bool = False) -> None:  # noqa: C901
                 raise RuntimeError(
                     f"Debian package installs over upstream libobs: {library.relative_to(root)}"
                 )
+
+
+def x86_isa_needed(readelf_notes: str) -> list[str]:
+    """The ISA levels on the "x86 ISA needed:" lines of `readelf -n` output."""
+    levels: list[str] = []
+    for match in re.finditer(r"x86 ISA needed:\s*((?:x86-64-[\w-]+(?:,\s*)?)+)", readelf_notes):
+        levels += [level.strip() for level in match.group(1).split(",") if level.strip()]
+    return levels
+
+
+def check_x86_isa_baseline(notes: dict[str, str]) -> None:
+    """An amd64 package starts on every x86-64 CPU: glibc refuses an ELF
+    marked as needing more than x86-64-baseline ("CPU ISA level is lower than
+    required", #8443). `notes` maps each ELF file to its `readelf -n` output."""
+    above = {
+        name: levels
+        for name, text in sorted(notes.items())
+        if (levels := [level for level in x86_isa_needed(text) if level != "x86-64-baseline"])
+    }
+    if above:
+        listed = "; ".join(f"{name}: {', '.join(levels)}" for name, levels in above.items())
+        raise RuntimeError(
+            f"{len(above)} packaged ELF file(s) need more than x86-64-baseline (#8443): {listed}"
+        )
+
+
+def elf_notes(root: Path) -> dict[str, str]:
+    """`readelf -n` of every ELF file under `root`, keyed by relative path."""
+    notes: dict[str, str] = {}
+    for path in sorted(root.rglob("*")):
+        if path.is_symlink() or not path.is_file():
+            continue
+        with path.open("rb") as fh:
+            if fh.read(4) != b"\x7fELF":
+                continue
+        notes[str(path.relative_to(root))] = subprocess.run(
+            ["readelf", "-n", "--wide", str(path)], capture_output=True, text=True, check=True
+        ).stdout
+    return notes
 
 
 def check_deb_recommends(field: str) -> None:
@@ -243,6 +283,7 @@ def main() -> None:
             )
             check_appdir(Path(scratch), deb=True)
             check_deb_commands(sorted(p.name for p in (Path(scratch) / "usr/bin").iterdir()))
+            check_x86_isa_baseline(elf_notes(Path(scratch)))
     elif args.kind == "rpm":
         _verify_rpm(args.path)
     elif args.kind == "bundle":

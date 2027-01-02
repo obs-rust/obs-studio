@@ -1,0 +1,11 @@
+{
+  "reason": "bug fix: the canvas destroy's adapter detaches the outputs and encoders on the canvas's video_t and leaves the mix to the graphics thread (obs_view_remove()), instead of freeing it under them; the Rust-owned mix of #7707 replaces it",
+  "areas": {
+    "core": {
+      "accessor": {
+        "files": 0,
+        "lines": 8
+      }
+    }
+  }
+}

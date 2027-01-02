@@ -8,11 +8,14 @@
 //! adapters fill them. The decisions are the safe core's
 //! ([`crate::encoder_receive_audio::receive_audio`]).
 use crate::encoder_receive_audio::{
-    MAX_AV_PLANES, Paired, ReceiveAudio, Source, receive_audio as core_receive_audio,
+    MAX_AV_PLANES, Paired, ReceiveAudio, Source, low_u32, receive_audio as core_receive_audio,
 };
 use core::ffi::c_void;
-use core::ptr;
-use core::sync::atomic::{AtomicU64, Ordering};
+use core::ptr::{self, NonNull};
+use obs_core::ffi::encoder_audio_format::EncoderAudioFormat;
+use obs_core::ffi::encoder_frames::EncoderFrames;
+use obs_core::ffi::encoder_timing::{EncoderTiming, PairedTiming};
+use obs_util::ffi::darray::bfree;
 
 /// `struct obs_encoder`, opaque here.
 type Encoder = c_void;
@@ -72,61 +75,26 @@ unsafe extern "C" {
     fn obs_encoder_receive_audio_copy_packet(audio: *mut AudioData, input: *const AudioData);
     fn obs_encoder_receive_audio_timestamp(audio: *const AudioData) -> u64;
     fn obs_encoder_receive_audio_frames(audio: *const AudioData) -> u32;
-    fn obs_encoder_receive_audio_first_received(encoder: *mut Encoder) -> bool;
-    fn obs_encoder_receive_audio_set_first_raw_ts(encoder: *mut Encoder, timestamp: u64);
-    fn obs_encoder_receive_audio_mark_first_received(encoder: *mut Encoder);
-    fn obs_encoder_receive_audio_planes(encoder: *const Encoder) -> usize;
-    fn obs_encoder_receive_audio_input_free(encoder: *mut Encoder, plane: usize);
-    fn obs_encoder_receive_audio_samplerate(encoder: *const Encoder) -> u32;
     fn obs_encoder_receive_audio_pause_check(
         encoder: *mut Encoder,
         audio: *mut AudioData,
         samplerate: u32,
     ) -> bool;
-    fn obs_encoder_receive_audio_blocksize(encoder: *const Encoder) -> usize;
-    fn obs_encoder_receive_audio_paired_count(encoder: *const Encoder) -> usize;
-    fn obs_encoder_receive_audio_paired_get(encoder: *mut Encoder) -> *mut Encoder;
-    fn obs_encoder_receive_audio_paired_start_ts_set(paired: *mut Encoder) -> bool;
-    fn obs_encoder_receive_audio_paired_start_ts(paired: *const Encoder) -> *const u64;
+    fn obs_encoder_receive_audio_paired_get(paired: *mut c_void) -> *mut Encoder;
     fn obs_encoder_receive_audio_paired_release(paired: *mut Encoder);
-    fn obs_encoder_receive_audio_start_ts(encoder: *const Encoder) -> u64;
-    fn obs_encoder_receive_audio_set_start_ts(encoder: *mut Encoder, start_ts: u64);
-    fn obs_encoder_receive_audio_first_raw_ts(encoder: *const Encoder) -> u64;
-    fn obs_encoder_receive_audio_input_size(encoder: *const Encoder) -> usize;
-    fn obs_encoder_receive_audio_take_input(
-        encoder: *mut Encoder,
-        taken: *mut AudioData,
-        plane: usize,
-    );
-    fn obs_encoder_receive_audio_push_back(
-        encoder: *mut Encoder,
-        data: *const AudioData,
-        plane: usize,
-        offset_size: usize,
-        size: usize,
-    );
-    fn obs_encoder_receive_audio_free_taken(taken: *mut AudioData, plane: usize);
-    fn obs_encoder_receive_audio_framesize_bytes(encoder: *const Encoder) -> usize;
     fn obs_encoder_receive_audio_frame_zero(enc_frame: *mut EncoderFrame);
-    fn obs_encoder_receive_audio_pop_front(encoder: *mut Encoder, plane: usize);
-    fn obs_encoder_receive_audio_frame_plane(
-        enc_frame: *mut EncoderFrame,
-        encoder: *const Encoder,
-        plane: usize,
-    );
-    fn obs_encoder_receive_audio_framesize(encoder: *const Encoder) -> usize;
-    fn obs_encoder_receive_audio_cur_pts(encoder: *const Encoder) -> i64;
     fn obs_encoder_receive_audio_frame_set(enc_frame: *mut EncoderFrame, frames: u32, pts: i64);
     fn obs_encoder_receive_audio_encode(
         encoder: *mut Encoder,
         enc_frame: *mut EncoderFrame,
     ) -> bool;
-    fn obs_encoder_receive_audio_set_cur_pts(encoder: *mut Encoder, pts: i64);
 }
 
 struct Live {
     encoder: *mut Encoder,
     input: *const AudioData,
+    /// What the setup stored, which stays while the encoder is connected.
+    format: EncoderAudioFormat,
     /// The call's copy of the packet.
     audio: AudioData,
     /// The buffered audio `start_from_buffer()` took out of the deques.
@@ -134,6 +102,23 @@ struct Live {
     enc_frame: EncoderFrame,
     /// The paired encoder `paired_get` took a strong reference to, or NULL.
     paired: *mut Encoder,
+}
+
+impl Live {
+    /// The encoder's pairing and start times, on its media thread.
+    #[inline]
+    fn timing(&self) -> EncoderTiming {
+        // SAFETY: the live, connected encoder of the impl below, on its media
+        // thread. libobs never calls this with a NULL encoder.
+        unsafe { EncoderTiming::of(NonNull::new_unchecked(self.encoder).cast()) }
+    }
+
+    /// The encoder's audio buffers and pts, on its media thread.
+    #[inline]
+    fn frames_state(&self) -> EncoderFrames {
+        // SAFETY: as in `timing`.
+        unsafe { EncoderFrames::of(NonNull::new_unchecked(self.encoder).cast()) }
+    }
 }
 
 // SAFETY (every method below): the export's contract: `encoder` is a live,
@@ -159,28 +144,22 @@ impl ReceiveAudio for Live {
         unsafe { obs_encoder_receive_audio_frames(&raw const self.audio) }
     }
     fn first_received(&mut self) -> bool {
-        // SAFETY: see the impl; an atomic load.
-        unsafe { obs_encoder_receive_audio_first_received(self.encoder) }
+        self.timing().first_received()
     }
     fn set_first_raw_ts(&mut self, timestamp: u64) {
-        // SAFETY: see the impl; the audio thread owns first_raw_ts.
-        unsafe { obs_encoder_receive_audio_set_first_raw_ts(self.encoder, timestamp) }
+        self.timing().set_first_raw_ts(timestamp);
     }
     fn mark_first_received(&mut self) {
-        // SAFETY: see the impl; an atomic store.
-        unsafe { obs_encoder_receive_audio_mark_first_received(self.encoder) }
+        self.timing().mark_first_received();
     }
     fn planes(&mut self) -> usize {
-        // SAFETY: see the impl.
-        unsafe { obs_encoder_receive_audio_planes(self.encoder) }
+        self.format.planes()
     }
     fn input_free(&mut self, plane: usize) {
-        // SAFETY: see the impl.
-        unsafe { obs_encoder_receive_audio_input_free(self.encoder, plane) }
+        self.frames_state().free_input(plane);
     }
     fn samplerate(&mut self) -> u32 {
-        // SAFETY: see the impl.
-        unsafe { obs_encoder_receive_audio_samplerate(self.encoder) }
+        self.format.sample_rate()
     }
     fn pause_check(&mut self, samplerate: u32) -> bool {
         // SAFETY: see the impl; the copy is this frame's.
@@ -193,35 +172,29 @@ impl ReceiveAudio for Live {
         unsafe { obs_encoder_receive_audio_buffer_profile_start() }
     }
     fn blocksize(&mut self) -> usize {
-        // SAFETY: see the impl.
-        unsafe { obs_encoder_receive_audio_blocksize(self.encoder) }
+        self.format.block_size()
     }
     fn paired_count(&mut self) -> usize {
-        // SAFETY: see the impl.
-        unsafe { obs_encoder_receive_audio_paired_count(self.encoder) }
+        self.timing().paired_count()
     }
     fn paired_get(&mut self) -> Paired {
         // SAFETY: see the impl; the core asks only with a paired encoder.
-        self.paired = unsafe { obs_encoder_receive_audio_paired_get(self.encoder) };
+        self.paired = self
+            .timing()
+            .paired(0)
+            .map_or(ptr::null_mut(), |weak| unsafe {
+                obs_encoder_receive_audio_paired_get(weak.as_ptr())
+            });
         if self.paired.is_null() {
             Paired::None
         } else {
             Paired::Alive
         }
     }
-    fn paired_start_ts_set(&mut self) -> bool {
+    fn paired_start_ts(&mut self) -> Option<u64> {
         // SAFETY: the strong reference `paired_get` took.
-        unsafe { obs_encoder_receive_audio_paired_start_ts_set(self.paired) }
-    }
-    fn paired_start_ts(&mut self) -> u64 {
-        // Atomic: the paired encoder's shutdown can be storing 0 (#7094).
-        // SAFETY: the strong reference `paired_get` took keeps the encoder
-        // and its aligned `uint64_t` field alive; the racing store is
-        // atomic too.
-        unsafe {
-            AtomicU64::from_ptr(obs_encoder_receive_audio_paired_start_ts(self.paired).cast_mut())
-        }
-        .load(Ordering::SeqCst)
+        NonNull::new(self.paired)
+            .and_then(|paired| unsafe { PairedTiming::of(paired.cast()) }.start_ts())
     }
     fn paired_release(&mut self) {
         // SAFETY: releases the strong reference `paired_get` took, once;
@@ -230,68 +203,63 @@ impl ReceiveAudio for Live {
         self.paired = ptr::null_mut();
     }
     fn start_ts(&mut self) -> u64 {
-        // SAFETY: see the impl.
-        unsafe { obs_encoder_receive_audio_start_ts(self.encoder) }
+        self.timing().start_ts()
     }
     fn set_start_ts(&mut self, start_ts: u64) {
-        // SAFETY: see the impl; the audio thread owns start_ts.
-        unsafe { obs_encoder_receive_audio_set_start_ts(self.encoder, start_ts) }
+        self.timing().set_start_ts(start_ts);
     }
     fn first_raw_ts(&mut self) -> u64 {
-        // SAFETY: see the impl.
-        unsafe { obs_encoder_receive_audio_first_raw_ts(self.encoder) }
+        self.timing().first_raw_ts()
     }
     fn input_size(&mut self) -> usize {
-        // SAFETY: see the impl.
-        unsafe { obs_encoder_receive_audio_input_size(self.encoder) }
+        self.frames_state().buffered()
     }
     fn take_input(&mut self, plane: usize) {
-        // SAFETY: see the impl; the buffered audio is this frame's.
-        unsafe { obs_encoder_receive_audio_take_input(self.encoder, &raw mut self.taken, plane) }
+        self.taken.data[plane] = self.frames_state().take_input(plane);
     }
     fn push_back(&mut self, source: Source, plane: usize, offset: usize, size: usize) {
         let data = match source {
-            Source::Packet => &raw const self.audio,
-            Source::Buffer => &raw const self.taken,
+            Source::Packet => self.audio.data[plane],
+            Source::Buffer => self.taken.data[plane],
         };
         // SAFETY: see the impl; the plane holds `offset + size` bytes, as
-        // the C's sizes say.
-        unsafe { obs_encoder_receive_audio_push_back(self.encoder, data, plane, offset, size) }
+        // the C's sizes say, and is not in the deque.
+        unsafe {
+            self.frames_state()
+                .push_input(plane, data.wrapping_add(offset), size);
+        }
     }
     fn free_taken(&mut self, plane: usize) {
         // SAFETY: frees what `take_input` took, once (NULL for a plane the
         // deque never allocated).
-        unsafe { obs_encoder_receive_audio_free_taken(&raw mut self.taken, plane) }
+        unsafe { bfree(self.taken.data[plane].cast()) };
     }
     fn buffer_profile_end(&mut self) {
         // SAFETY: closes the scope `buffer_profile_start` opened.
         unsafe { obs_encoder_receive_audio_buffer_profile_end() }
     }
     fn framesize_bytes(&mut self) -> usize {
-        // SAFETY: see the impl.
-        unsafe { obs_encoder_receive_audio_framesize_bytes(self.encoder) }
+        self.format.frame_bytes()
     }
     fn frame_zero(&mut self) {
         // SAFETY: the encode frame is this frame's.
         unsafe { obs_encoder_receive_audio_frame_zero(&raw mut self.enc_frame) }
     }
     fn pop_front(&mut self, plane: usize) {
-        // SAFETY: see the impl; the deque holds a whole frame.
-        unsafe { obs_encoder_receive_audio_pop_front(self.encoder, plane) }
+        let bytes = self.framesize_bytes();
+        // SAFETY: see the impl; the deque holds a whole frame, and so does the
+        // output buffer.
+        unsafe { self.frames_state().pop_frame(plane, bytes) };
     }
     fn frame_plane(&mut self, plane: usize) {
-        // SAFETY: see the impl; the encode frame is this frame's.
-        unsafe {
-            obs_encoder_receive_audio_frame_plane(&raw mut self.enc_frame, self.encoder, plane);
-        }
+        self.enc_frame.data[plane] = self.frames_state().output(plane);
+        self.enc_frame.linesize[plane] = low_u32(self.framesize_bytes());
     }
     fn framesize(&mut self) -> usize {
-        // SAFETY: see the impl.
-        unsafe { obs_encoder_receive_audio_framesize(self.encoder) }
+        self.format.frame_size()
     }
     fn cur_pts(&mut self) -> i64 {
-        // SAFETY: see the impl.
-        unsafe { obs_encoder_receive_audio_cur_pts(self.encoder) }
+        self.frames_state().pts()
     }
     fn frame_set(&mut self, frames: u32, pts: i64) {
         // SAFETY: the encode frame is this frame's.
@@ -303,8 +271,7 @@ impl ReceiveAudio for Live {
         unsafe { obs_encoder_receive_audio_encode(self.encoder, &raw mut self.enc_frame) }
     }
     fn set_cur_pts(&mut self, pts: i64) {
-        // SAFETY: see the impl; the audio thread owns cur_pts.
-        unsafe { obs_encoder_receive_audio_set_cur_pts(self.encoder, pts) }
+        self.frames_state().set_pts(pts);
     }
     fn profile_end(&mut self) {
         // SAFETY: closes the scope `profile_start` opened.
@@ -324,6 +291,8 @@ pub(crate) unsafe fn receive_audio_sync(encoder: *mut c_void, input: *const Audi
     core_receive_audio(&mut Live {
         encoder,
         input,
+        // SAFETY: the caller's live, connected encoder, never NULL.
+        format: unsafe { EncoderAudioFormat::of(NonNull::new_unchecked(encoder)) },
         audio: AudioData::default(),
         taken: AudioData::default(),
         enc_frame: EncoderFrame::default(),

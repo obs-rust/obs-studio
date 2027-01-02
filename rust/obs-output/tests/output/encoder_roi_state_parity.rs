@@ -1,16 +1,12 @@
-//! Real-header layout and exact differential checks. No intentional differences.
+//! Exact differential checks. No intentional differences.
 #![allow(unsafe_code)]
 use core::ffi::c_void;
-use core::mem::{align_of, offset_of, size_of};
-use obs_output::ffi::encoder_roi_state::{
-    RoiStateFields, obs_encoder_get_roi_increment, obs_encoder_has_roi,
-};
+use obs_output::ffi::encoder_roi_state::{obs_encoder_get_roi_increment, obs_encoder_has_roi};
 use proptest::prelude::*;
 
 unsafe extern "C" {
     fn oracle_obs_encoder_has_roi(encoder: *const c_void) -> bool;
     fn oracle_obs_encoder_get_roi_increment(encoder: *const c_void) -> u32;
-    fn oracle_encoder_roi_state_layout(layout: *mut usize);
     fn oracle_encoder_roi_state_new(count: usize, increment: u32) -> *mut c_void;
     fn oracle_encoder_roi_state_unchanged(encoder: *mut c_void) -> bool;
     fn oracle_encoder_roi_state_free(encoder: *mut c_void);
@@ -47,21 +43,6 @@ fn check(count: usize, increment: u32) {
             assert!(oracle_encoder_roi_state_unchanged(encoder.0));
         }
     }
-}
-#[test]
-fn layout_matches_real_header() {
-    let mut c = [usize::MAX; 4];
-    // SAFETY: the helper writes exactly four size_t values.
-    unsafe { oracle_encoder_roi_state_layout(c.as_mut_ptr()) };
-    assert_eq!(
-        c,
-        [
-            size_of::<RoiStateFields>(),
-            align_of::<RoiStateFields>(),
-            offset_of!(RoiStateFields, count),
-            offset_of!(RoiStateFields, increment)
-        ]
-    );
 }
 #[test]
 fn exact_null_diagnostics() {

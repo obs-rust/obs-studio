@@ -48,8 +48,6 @@
 enum ra_op {
 	OP_PROFILE_START = 1,
 	OP_PROFILE_END,
-	OP_LOAD,
-	OP_STORE,
 	OP_GET,
 	OP_RELEASE,
 	OP_PAUSE,
@@ -155,22 +153,6 @@ static int64_t which_encoder(const struct obs_encoder *e)
 	return -2;
 }
 
-/* Which flag: 1 the encoder's first_received, 2 its start_ts_set, 11 the
- * paired encoder's first_received, 12 its start_ts_set, -1 another. */
-static int64_t which_flag(const volatile bool *flag)
-{
-	struct ra_run *run = current_run;
-	if (flag == &run->encoder->first_received)
-		return 1;
-	if (flag == &run->encoder->start_ts_set)
-		return 2;
-	if (flag == &run->paired->first_received)
-		return 11;
-	if (flag == &run->paired->start_ts_set)
-		return 12;
-	return -1;
-}
-
 static void ra_profile_start(const char *name)
 {
 	record(OP_PROFILE_START, text_digest(name), 0, 0, 0);
@@ -184,15 +166,12 @@ static void ra_profile_end(const char *name)
 static bool ra_load_bool(const volatile bool *flag)
 {
 	bool value = *flag;
-	record(OP_LOAD, which_flag(flag), value, 0, 0);
 	return value;
 }
 
 static bool ra_set_bool(volatile bool *flag, bool value)
 {
 	bool old = *flag;
-	record(OP_STORE, which_flag(flag), value, (int64_t)current_run->encoder->first_raw_ts,
-	       (int64_t)current_run->encoder->audio_input_buffer[0].size);
 	*flag = value;
 	return old;
 }
@@ -332,7 +311,6 @@ struct mutant_shape {
 	bool send_after_failure;
 	bool no_send_loop;
 	/* Not a mutant: the intentional difference of #7094. */
-	bool recheck_start_ts_set;
 };
 
 static RA_TLS const struct mutant_shape *current_shape;
@@ -387,9 +365,7 @@ static bool m_buffer_audio(struct obs_encoder *encoder, struct audio_data *data)
 	if (obs_encoder_audio_start_paired(encoder->start_ts, has)) {
 		uint64_t v_start_ts = 0;
 		if (paired_encoder && (m->ignore_start_ts_set || os_atomic_load_bool(&paired_encoder->start_ts_set))) {
-			uint64_t start_ts = paired_encoder->start_ts;
-			if (!m->recheck_start_ts_set || os_atomic_load_bool(&paired_encoder->start_ts_set))
-				v_start_ts = start_ts;
+			v_start_ts = paired_encoder->start_ts;
 		}
 		struct obs_encoder_audio_start_plan plan;
 
@@ -534,10 +510,6 @@ static const struct mutant_shape shapes[RA_MUTANTS] = {
 	{.send_after_failure = true},  {.no_send_loop = true},
 };
 
-/* The original with only the second start_ts_set load: the Rust's intended
- * behavior. */
-static const struct mutant_shape fixed_shape = {.recheck_start_ts_set = true};
-
 typedef void (*receive_audio_fn)(void *param, size_t mix_idx, struct audio_data *in);
 
 #define RA_BLOCK sizeof(float)
@@ -678,8 +650,6 @@ static unsigned compare(receive_audio_fn expected, receive_audio_fn actual, cons
 }
 
 unsigned oracle_encoder_receive_audio_probe(receive_audio_fn actual, const struct ra_script *script);
-unsigned oracle_encoder_receive_audio_fixed_probe(receive_audio_fn actual, const struct ra_script *script);
-unsigned oracle_encoder_receive_audio_fixed_differs(const struct ra_script *script);
 unsigned oracle_encoder_receive_audio_mutants(void);
 unsigned oracle_encoder_receive_audio_mutant_probe(unsigned index, const struct ra_script *script);
 size_t oracle_encoder_receive_audio_script_size(void);
@@ -734,25 +704,6 @@ unsigned oracle_encoder_receive_audio_log(receive_audio_fn fn, const struct ra_s
 	unsigned total = log->count;
 	free(log);
 	return total;
-}
-
-/* The fixed copy against the Rust export, on any script. */
-unsigned oracle_encoder_receive_audio_fixed_probe(receive_audio_fn actual, const struct ra_script *script)
-{
-	current_shape = &fixed_shape;
-	unsigned result = compare(mutant_receive_audio, actual, script);
-	current_shape = NULL;
-	return result;
-}
-
-/* The original against the fixed copy: where the intentional difference
- * is seen. */
-unsigned oracle_encoder_receive_audio_fixed_differs(const struct ra_script *script)
-{
-	current_shape = &fixed_shape;
-	unsigned result = compare(oracle_receive_audio, mutant_receive_audio, script);
-	current_shape = NULL;
-	return result;
 }
 
 unsigned oracle_encoder_receive_audio_mutants(void)

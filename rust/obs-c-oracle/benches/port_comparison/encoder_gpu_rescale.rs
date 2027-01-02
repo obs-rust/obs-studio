@@ -18,8 +18,9 @@ use obs_c_oracle::encoder_gpu_rescale::{
     oracle_obs_encoder_gpu_rescale_wanted,
 };
 use obs_output::ffi::encoder_gpu_rescale::{
-    obs_encoder_gpu_rescale_matches, obs_encoder_gpu_rescale_output, obs_encoder_gpu_rescale_release_refs,
-    obs_encoder_gpu_rescale_release_step, obs_encoder_gpu_rescale_request, obs_encoder_gpu_rescale_target,
+    obs_encoder_gpu_rescale_matches, obs_encoder_gpu_rescale_output,
+    obs_encoder_gpu_rescale_release_refs, obs_encoder_gpu_rescale_release_step,
+    obs_encoder_gpu_rescale_request, obs_encoder_gpu_rescale_target,
     obs_encoder_gpu_rescale_wanted,
 };
 use std::hint::black_box;
@@ -99,7 +100,15 @@ fn requests() -> Vec<obs_encoder_gpu_rescale_request> {
         .collect()
 }
 
-fn checksum(acc: u64, wanted: bool, found: usize, t: &obs_encoder_gpu_rescale_output, step: u32, refs: c_long, last: bool) -> u64 {
+fn checksum(
+    acc: u64,
+    wanted: bool,
+    found: usize,
+    t: &obs_encoder_gpu_rescale_output,
+    step: u32,
+    refs: c_long,
+    last: bool,
+) -> u64 {
     acc.wrapping_mul(31)
         .wrapping_add(u64::from(wanted))
         .wrapping_add(found as u64)
@@ -122,7 +131,9 @@ fn rust_side(reqs: &[obs_encoder_gpu_rescale_request]) -> u64 {
         if wanted {
             for (k, (scale, mix)) in MIXES.iter().enumerate() {
                 // SAFETY: as above.
-                if unsafe { obs_encoder_gpu_rescale_matches(true, *scale, mix, r.scale_type, &raw const t) } {
+                if unsafe {
+                    obs_encoder_gpu_rescale_matches(true, *scale, mix, r.scale_type, &raw const t)
+                } {
                     found = k;
                     break;
                 }
@@ -144,7 +155,9 @@ fn c_side(reqs: &[obs_encoder_gpu_rescale_request]) -> u64 {
         // SAFETY: live locals with the C's layout (Tier 3 checks it).
         let wanted = unsafe { oracle_obs_encoder_gpu_rescale_wanted(true, rp) };
         // SAFETY: as above.
-        let t = unsafe { oracle_obs_encoder_gpu_rescale_target(rp, (&raw const video).cast::<c_void>()) };
+        let t = unsafe {
+            oracle_obs_encoder_gpu_rescale_target(rp, (&raw const video).cast::<c_void>())
+        };
         let t = obs_encoder_gpu_rescale_output {
             width: t.width,
             height: t.height,
@@ -181,5 +194,10 @@ fn c_side(reqs: &[obs_encoder_gpu_rescale_request]) -> u64 {
 
 pub fn benchmarks(criterion: &mut Criterion) {
     let reqs = requests();
-    pair(criterion, "encoder_gpu_rescale/start_and_release/1024", || rust_side(&reqs), || c_side(&reqs));
+    pair(
+        criterion,
+        "encoder_gpu_rescale/start_and_release/1024",
+        || rust_side(&reqs),
+        || c_side(&reqs),
+    );
 }

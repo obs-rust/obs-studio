@@ -1,6 +1,12 @@
 //! #142: compare production C ABI shims with the original C oracles.
 //! Unsafe code belongs in this test-only oracle crate, never the safe cores.
 
+// Make the oracle dependency explicit before the generated modules. On
+// Windows this lets lld-link resolve the real obs-core exports before the
+// oracle archive's fallback profiler and source lookup definitions.
+#[cfg(windows)]
+extern crate obs_c_oracle as _;
+
 use criterion::{Criterion, criterion_group, criterion_main};
 use std::{fmt::Debug, hint::black_box};
 
@@ -159,6 +165,30 @@ mod libobs_stand_ins {
     #[unsafe(no_mangle)]
     pub extern "C" fn obs_output_delay_initialize_encoders() -> ! {
         called("obs_output_delay_initialize_encoders")
+    }
+
+    #[cfg(windows)]
+    #[unsafe(no_mangle)]
+    pub extern "C" fn obs_output_delay_active(_output: *const c_void) -> bool {
+        called("obs_output_delay_active")
+    }
+
+    #[cfg(windows)]
+    #[unsafe(no_mangle)]
+    pub extern "C" fn obs_output_delay_ready(_output: *const c_void) -> bool {
+        called("obs_output_delay_ready")
+    }
+
+    #[cfg(windows)]
+    #[unsafe(no_mangle)]
+    pub extern "C" fn obs_output_delay_reset_lock() {
+        called("obs_output_delay_reset_lock")
+    }
+
+    #[cfg(windows)]
+    #[unsafe(no_mangle)]
+    pub extern "C" fn obs_output_delay_reset_unlock() {
+        called("obs_output_delay_reset_unlock")
     }
 
     #[unsafe(no_mangle)]
@@ -361,6 +391,7 @@ mod libobs_stand_ins {
         called("obs_hotkey_identity_slot")
     }
 
+    #[cfg(not(windows))]
     #[unsafe(no_mangle)]
     pub extern "C" fn get_module_extension() -> *const c_char {
         called("get_module_extension")
@@ -369,6 +400,30 @@ mod libobs_stand_ins {
     #[unsafe(no_mangle)]
     pub extern "C" fn obs_host_add_module_extension(_path: *mut c_void) {
         called("obs_host_add_module_extension")
+    }
+
+    #[cfg(windows)]
+    #[unsafe(no_mangle)]
+    pub extern "C" fn obs_windows_log_processor_info() {
+        called("obs_windows_log_processor_info")
+    }
+
+    #[cfg(windows)]
+    #[unsafe(no_mangle)]
+    pub extern "C" fn obs_windows_log_admin_status() {
+        called("obs_windows_log_admin_status")
+    }
+
+    #[cfg(windows)]
+    #[unsafe(no_mangle)]
+    pub extern "C" fn obs_windows_log_security_products() {
+        called("obs_windows_log_security_products")
+    }
+
+    #[cfg(windows)]
+    #[unsafe(no_mangle)]
+    pub extern "C" fn obs_windows_log_conflicting_software() {
+        called("obs_windows_log_conflicting_software")
     }
 
     /// The clock `oracle/output_delay.c` reads in place of `os_gettime_ns`.

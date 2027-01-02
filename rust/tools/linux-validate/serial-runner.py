@@ -36,10 +36,15 @@ import math
 import os
 import re
 import shlex
+import signal
 import subprocess
 import sys
 import time
 from pathlib import Path
+
+
+# How long a test that ran out of time may print the stacks of its threads.
+STACKS_SECONDS = 5
 
 
 def parse_cpus(text: str) -> list[int]:
@@ -119,6 +124,28 @@ def start_test(
     return name, process, path, time.monotonic(), handle
 
 
+def end_for_timeout(process: subprocess.Popen) -> None:
+    """Kill a test, but let it print its stacks before (crash-stack.c, #7726).
+
+    CTest does the same: see test/cmocka/timeout-stacks.cmake. Here xvfb-run can
+    be in between, which keeps the signal for itself, so ask the whole session.
+    Only processes that wait for the signal get it: it would end the others."""
+    asked = False
+    for status in Path("/proc").glob("[0-9]*/status"):
+        try:
+            pid = int(status.parent.name)
+            caught = re.search(r"^SigCgt:\s*(\w+)", status.read_text(encoding="utf-8", errors="replace"), re.M)
+            if os.getsid(pid) == process.pid and caught and int(caught[1], 16) >> (signal.SIGUSR1 - 1) & 1:
+                os.kill(pid, signal.SIGUSR1)
+                asked = True
+        except OSError:
+            continue  # it has ended
+    if asked:
+        time.sleep(STACKS_SECONDS)
+    os.killpg(process.pid, signal.SIGKILL)
+    process.wait()
+
+
 def collect(started: list[tuple[str, subprocess.Popen, Path | None, float, object]], timeout: float,
             skip_code: int | None = None) -> int:
     """Wait for every started test, print a verdict each; the number that failed."""
@@ -127,8 +154,7 @@ def collect(started: list[tuple[str, subprocess.Popen, Path | None, float, objec
         try:
             status = process.wait(timeout=timeout)
         except subprocess.TimeoutExpired:
-            os.killpg(process.pid, 9)
-            process.wait()
+            end_for_timeout(process)
             status = -9
         if handle:
             handle.close()
@@ -153,7 +179,10 @@ def collect(started: list[tuple[str, subprocess.Popen, Path | None, float, objec
                         sys.stdout.write(line)
                 sys.stdout.flush()
             else:
-                print("\n".join(path.read_text(encoding="utf-8", errors="replace").splitlines()[-40:]), flush=True)
+                lines = path.read_text(encoding="utf-8", errors="replace").splitlines()
+                # The end of the log, and every stack in it (crash-stack.c).
+                print("\n".join([line for line in lines[:-40] if line.startswith("crash-stack[")] + lines[-40:]),
+                      flush=True)
     print(f"== [serial] {len(started) - failures}/{len(started)} passed", flush=True)
     return failures
 

@@ -23,7 +23,7 @@
 //! libobs never gets there: a null item does nothing (and
 //! `apply_scene_item_volume()` returns false); the C dereferences it.
 
-use core::ffi::{c_long, c_void};
+use core::ffi::c_void;
 use core::ptr::{self, NonNull};
 
 use crate::audio_actions::{Gains, ItemAction};
@@ -38,7 +38,6 @@ unsafe extern "C" {
     fn obs_sceneitem_audio_actions_queue(item: *mut c_void) -> *mut obs_scene_item_action_array_t;
     fn obs_sceneitem_audio_actions_visible(item: *mut c_void) -> bool;
     fn obs_sceneitem_audio_actions_set_visible(item: *mut c_void, visible: bool);
-    fn obs_sceneitem_audio_actions_release(item: *mut c_void) -> c_long;
     fn obs_sceneitem_audio_actions_parent_source(item: *mut c_void) -> *mut c_void;
     fn obs_sceneitem_audio_actions_source(item: *mut c_void) -> *mut c_void;
     fn obs_source_remove_active_child(parent: *mut c_void, child: *mut c_void);
@@ -118,7 +117,7 @@ impl ItemAudio for Item {
     fn release_active_ref(&self) -> bool {
         // SAFETY: a live item; one atomic decrement, whose own result is
         // compared, as the C does.
-        unsafe { obs_sceneitem_audio_actions_release(self.ptr()) == 0 }
+        unsafe { super::item_state::add_active_refs(self.ptr(), -1) == 0 }
     }
 
     fn remove_active_child(&self) {

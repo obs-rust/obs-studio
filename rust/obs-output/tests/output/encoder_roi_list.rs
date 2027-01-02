@@ -29,9 +29,13 @@ impl Entries for Memory {
         assert!(self.locked);
         self.rois.push(*roi);
     }
-    fn increment(&mut self) -> &mut u32 {
+    fn changes(&self) -> u32 {
         assert!(self.locked);
-        &mut self.increment
+        self.increment
+    }
+    fn set_changes(&mut self, changes: u32) {
+        assert!(self.locked);
+        self.increment = changes;
     }
     fn count(&self) -> usize {
         assert!(self.locked);

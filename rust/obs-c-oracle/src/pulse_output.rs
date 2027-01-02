@@ -14,6 +14,8 @@ unsafe extern "C" {
     pub fn oracle_audio_monitor_create(source: *mut c_void) -> *mut c_void;
     /// `audio_monitor_reset()`, renamed by `oracle/pulse_output_posix.c`.
     pub fn oracle_audio_monitor_reset(monitor: *mut c_void);
+    /// `audio_monitor_reset_finish()`, renamed by `oracle/pulse_output_posix.c`.
+    pub fn oracle_audio_monitor_reset_finish();
     /// `audio_monitor_destroy()`, renamed by `oracle/pulse_output_posix.c`.
     pub fn oracle_audio_monitor_destroy(monitor: *mut c_void);
 

@@ -86,6 +86,8 @@ impl Output for Live {
     }
     fn wait_stopping(&mut self) {
         // SAFETY: see the impl.
+        unsafe { super::output_actual_stop::end_idle_stop(self.0) }
+        // SAFETY: see the impl.
         unsafe { obs_output_destroy_entry_wait_stopping(self.0) }
     }
     fn join_end_data_capture(&mut self) {

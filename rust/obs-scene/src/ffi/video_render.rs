@@ -24,7 +24,6 @@ unsafe extern "C" {
     fn obs_scene_video_render_blend_pop();
     fn obs_scene_video_render_first_item(scene: *const c_void) -> *mut c_void;
     fn obs_scene_video_render_next(item: *const c_void) -> *mut c_void;
-    fn obs_scene_video_render_user_visible(item: *mut c_void) -> bool;
     fn obs_scene_video_render_hide_transition_active(item: *mut c_void) -> bool;
     fn obs_scene_video_render_item(item: *mut c_void);
     fn obs_scene_video_render_release_removed(ctx: *mut c_void);
@@ -113,7 +112,7 @@ impl VideoRender for Live {
 
     fn user_visible(&mut self, item: Item) -> bool {
         // SAFETY: see the impl.
-        unsafe { obs_scene_video_render_user_visible(item.0) }
+        unsafe { super::item_state::user_visible(item.0) }
     }
 
     fn hide_transition_active(&mut self, item: Item) -> bool {

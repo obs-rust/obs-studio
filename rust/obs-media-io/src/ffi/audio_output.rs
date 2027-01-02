@@ -802,13 +802,14 @@ impl AudioOutput {
         let shared = &*self.shared;
         shared.input_mutex.lock();
         // SAFETY: the lock is held; the slice borrow ends before unlock.
-        let has_other = unsafe { (*shared.mixes[mix_idx].inputs.get()).iter() }.any(|input| {
-            match (input.callback, callback) {
-                (Some(a), Some(b)) => !std::ptr::fn_addr_eq(a, b),
-                (None, None) => false,
-                _ => true,
-            }
-        });
+        let has_other =
+            unsafe { (*shared.mixes[mix_idx].inputs.get()).iter() }.any(|input| {
+                match (input.callback, callback) {
+                    (Some(a), Some(b)) => !std::ptr::fn_addr_eq(a, b),
+                    (None, None) => false,
+                    _ => true,
+                }
+            });
         shared.input_mutex.unlock();
         has_other
     }

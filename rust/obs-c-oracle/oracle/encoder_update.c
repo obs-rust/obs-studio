@@ -4,7 +4,7 @@
  *
  * Both run on the same real-layout encoder and group, with real obs_data
  * settings (both merge through the same obs_data_apply()), through the same
- * recording stand-ins for the group mutex, the reconfigure copies and the
+ * recording stand-ins for the group mutex and the
  * plugin's update callback; the export reaches them through the production
  * adapter (libobs/obs-encoder-update-fields.c.h, compiled here under its own
  * names, the one definition of each step in the oracle library). The
@@ -15,7 +15,7 @@
  * test. Planted mutants of the original run through the same probe. No
  * intentional differences. */
 #define _NO_CRT_STDIO_INLINE
-#include "libobs/build/libobs.pch.h"
+#include "encoder_group.h"
 #include <stdarg.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -32,8 +32,6 @@
 enum eu_op {
 	OP_LOCK = 1,
 	OP_UNLOCK,
-	OP_RECONFIG_GET,
-	OP_RECONFIG_SET,
 	OP_CALLBACK,
 	OP_FIELDS,
 };
@@ -162,7 +160,6 @@ static int eu_unlock(pthread_mutex_t *mutex)
 static inline struct obs_encoder_group_reconfig eu_reconfig_get(const struct obs_encoder_group *group)
 {
 	struct obs_encoder_group_reconfig reconfig;
-	record(OP_RECONFIG_GET, group, 0, 0);
 	reconfig.reconfigure_request = group->reconfigure_request;
 	reconfig.next_pts = group->next_pts;
 	reconfig.encoders_updated_next_pts = group->encoders_updated_next_pts;
@@ -173,10 +170,6 @@ static inline struct obs_encoder_group_reconfig eu_reconfig_get(const struct obs
 
 static inline void eu_reconfig_set(struct obs_encoder_group *group, const struct obs_encoder_group_reconfig *reconfig)
 {
-	record(OP_RECONFIG_SET, group,
-	       (int64_t)reconfig->reconfigure_request * 1009 + reconfig->next_pts * 101 +
-		       (int64_t)reconfig->encoders_updated_next_pts * 11,
-	       (int64_t)reconfig->encoders_reconfigured * 3 + (reconfig->reconfigure_again ? 1 : 0));
 	group->reconfigure_request = reconfig->reconfigure_request;
 	group->next_pts = reconfig->next_pts;
 	group->encoders_updated_next_pts = reconfig->encoders_updated_next_pts;
@@ -294,6 +287,9 @@ static const struct mutant_shape shapes[EU_MUTANTS] = {
 	{.last_handled_zero = true}, {.apply_after_callback = true},
 };
 
+/* The Rust owner of a group's members locks through the same recorder. */
+static const struct oracle_encoder_group_hooks group_hooks = {eu_lock, eu_unlock};
+
 static void run(struct eu_log *log, update_fn update, const struct eu_script *s)
 {
 	struct obs_encoder *encoder = calloc(1, sizeof(*encoder));
@@ -307,6 +303,7 @@ static void run(struct eu_log *log, update_fn update, const struct eu_script *s)
 	state->script = s;
 	state->update = update;
 	current_run = state;
+	oracle_encoder_group_set(&group_hooks);
 
 	encoder->context.settings = obs_data_create();
 	obs_data_set_int(encoder->context.settings, "bitrate", 1000);
@@ -340,6 +337,7 @@ static void run(struct eu_log *log, update_fn update, const struct eu_script *s)
 
 	obs_data_release(incoming);
 	obs_data_release(encoder->context.settings);
+	oracle_encoder_group_set(NULL);
 	current_run = NULL;
 	free(state);
 	free(group);

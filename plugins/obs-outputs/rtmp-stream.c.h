@@ -518,6 +518,7 @@ static int send_audio_packet_ex(struct rtmp_stream *stream, struct encoder_packe
 
 	free_sent_packet(packet, is_header);
 
+	stream->total_bytes_sent += size;
 	return ret;
 }
 
@@ -573,6 +574,17 @@ static void set_rejected_error(struct rtmp_stream *stream)
 	dstr_free(&msg);
 }
 
+static void set_no_header_error(struct rtmp_stream *stream)
+{
+	const char *name = obs_encoder_get_name(stream->encoder_without_header);
+	do_log(LOG_ERROR, "Encoder '%s' reported no header data, or unusable data: the stream cannot start", name);
+
+	struct dstr msg = {0};
+	dstr_printf(&msg, "%s\n\n%s", obs_module_text("EncoderWithoutHeader"), name);
+	obs_output_set_last_error(stream->output, msg.array);
+	dstr_free(&msg);
+}
+
 static void dbr_add_frame(struct rtmp_stream *stream, struct dbr_frame *back)
 {
 	struct dbr_frame front;
@@ -609,6 +621,8 @@ static void *send_thread(void *data)
 	struct rtmp_stream *stream = data;
 
 	os_set_thread_name("rtmp-stream: send_thread");
+
+	stream->encoder_without_header = NULL;
 
 	rtmp_host_log_sndbuf_size(stream);
 
@@ -674,7 +688,9 @@ static void *send_thread(void *data)
 
 	bool encode_error = os_atomic_load_bool(&stream->encode_error);
 
-	if (disconnected(stream)) {
+	if (stream->encoder_without_header) {
+		set_no_header_error(stream);
+	} else if (disconnected(stream)) {
 		info("Disconnected from %s", stream->path.array);
 	} else if (encode_error) {
 		info("Encoder error, disconnecting");
@@ -709,7 +725,9 @@ static void *send_thread(void *data)
 
 	if (!stopping(stream)) {
 		pthread_detach(stream->send_thread);
-		obs_output_signal_stop(stream->output, OBS_OUTPUT_DISCONNECTED);
+		/* A new connection does not help an encoder without a header. */
+		obs_output_signal_stop(stream->output, stream->encoder_without_header ? OBS_OUTPUT_ENCODE_ERROR
+										      : OBS_OUTPUT_DISCONNECTED);
 	} else if (encode_error) {
 		obs_output_signal_stop(stream->output, OBS_OUTPUT_ENCODE_ERROR);
 	} else {
@@ -757,6 +775,7 @@ static bool send_audio_header(struct rtmp_stream *stream, size_t idx)
 			return send_audio_packet_ex(stream, &packet, true, idx) >= 0;
 		}
 	}
+	stream->encoder_without_header = aencoder;
 	return false;
 }
 
@@ -772,8 +791,10 @@ static bool send_video_header(struct rtmp_stream *stream, size_t idx)
 	if (!vencoder)
 		return false;
 
-	if (!obs_encoder_get_extra_data(vencoder, &header, &size))
+	if (!obs_encoder_get_extra_data(vencoder, &header, &size)) {
+		stream->encoder_without_header = vencoder;
 		return false;
+	}
 
 	switch (stream->video_codec[idx]) {
 	case CODEC_NONE:
@@ -801,6 +822,7 @@ static bool send_video_header(struct rtmp_stream *stream, size_t idx)
 	 * than one whose size counts bytes it does not hold (#7862). */
 	if (!packet.data) {
 		do_log(LOG_ERROR, "No video header could be built from the encoder's data for track %zu", idx);
+		stream->encoder_without_header = vencoder;
 		return false;
 	}
 
@@ -835,13 +857,8 @@ static bool send_video_metadata(struct rtmp_stream *stream, size_t idx)
 		uint8_t *data;
 		size_t size;
 
-		video_t *global_video = obs_get_video();
-		const struct video_output_info *global_info = video_output_get_info(global_video);
-		enum video_format format = global_info->format;
-		enum video_colorspace global_colorspace = global_info->colorspace;
-
 		int bits_per_raw_sample;
-		switch (format) {
+		switch (info->format) {
 		case VIDEO_FORMAT_I010:
 		case VIDEO_FORMAT_P010:
 		case VIDEO_FORMAT_I210:
@@ -856,7 +873,7 @@ static bool send_video_metadata(struct rtmp_stream *stream, size_t idx)
 		}
 
 		int pri = 0, trc = 0, spc = 0;
-		switch (global_colorspace) {
+		switch (colorspace) {
 		case VIDEO_CS_601:
 			pri = OBSCOL_PRI_SMPTE170M;
 			trc = OBSCOL_PRI_SMPTE170M;
@@ -1193,6 +1210,11 @@ static bool build_dbr_interpolation_table(struct rtmp_stream *stream, const char
 		}
 	}
 
+	if (!malformed_data && !all_array_size) {
+		warn("the bitrate interpolation data is empty");
+		malformed_data = true;
+	}
+
 	if (malformed_data)
 		goto error;
 
@@ -1201,20 +1223,23 @@ static bool build_dbr_interpolation_table(struct rtmp_stream *stream, const char
 	for (size_t i = 0; i < all_array_size; ++i) {
 		struct dbr_interpolation_point *dbr_point = da_push_back_new(stream->dbr_interpolation_table);
 		for (size_t j = 0; j < MAX_OUTPUT_VIDEO_ENCODERS; ++j) {
-			const json_t *array = json_array_get(root, j);
-			if (!array)
+			if (!obs_output_get_video_encoder2(stream->output, j))
 				continue;
 
-			const json_t *entry = json_array_get(array, i);
-			if (!json_is_integer(entry)) {
-				warn("interpolation entry %zu for track %zu is not an integer (type: %d)", i, j,
-				     json_typeof(entry));
+			/* 0 if it is not a number */
+			const json_t *entry = json_array_get(json_array_get(root, j), i);
+			const double bitrate = json_number_value(entry);
+			if (!json_is_number(entry) || bitrate < 0.0 || bitrate > INT_MAX) {
+				warn("interpolation entry %zu for track %zu is not a bitrate", i, j);
 				malformed_data = true;
 				continue;
 			}
-			dbr_point->bitrates[j] = (long)json_integer_value(entry);
+			dbr_point->bitrates[j] = (long)bitrate;
 		}
 	}
+
+	if (malformed_data)
+		goto error;
 
 	json_decref(root);
 	return true;
@@ -1588,7 +1613,10 @@ static void dbr_set_bitrate(struct rtmp_stream *stream)
 	if (stream->dbr_interpolation_table.array == NULL || stream->dbr_interpolation_table.num == 0)
 		return;
 
-	size_t dbr_base_column = stream->dbr_interpolation_table.num - 1;
+	/* Below the lowest level, the bitrates are its bitrates scaled down. */
+	static const struct dbr_interpolation_point zero_point = {0};
+	const struct dbr_interpolation_point *dbr_base_point = &zero_point;
+	size_t dbr_upper_column = 0;
 	for (size_t column = 0; column < stream->dbr_interpolation_table.num; ++column) {
 		struct dbr_interpolation_point *dbr_point = &stream->dbr_interpolation_table.array[column];
 		long column_bitrate = 0;
@@ -1598,14 +1626,13 @@ static void dbr_set_bitrate(struct rtmp_stream *stream)
 		if (column_bitrate > stream->dbr_cur_bitrate)
 			break;
 
-		dbr_base_column = column;
+		dbr_base_point = dbr_point;
+		dbr_upper_column = column + 1;
 	}
 
-	size_t dbr_upper_column = dbr_base_column + 1;
 	if (dbr_upper_column >= stream->dbr_interpolation_table.num)
 		dbr_upper_column = stream->dbr_interpolation_table.num - 1;
 
-	struct dbr_interpolation_point *dbr_base_point = &stream->dbr_interpolation_table.array[dbr_base_column];
 	struct dbr_interpolation_point *dbr_upper_point = &stream->dbr_interpolation_table.array[dbr_upper_column];
 	long deltas[MAX_OUTPUT_VIDEO_ENCODERS] = {0};
 	long remaining_bitrate = stream->dbr_cur_bitrate;
@@ -1915,7 +1942,10 @@ static float rtmp_stream_congestion(void *data)
 		/* The socket thread mutates the ring under write_buf_mutex (#7453);
 		 * read the backlog under the same mutex. */
 		pthread_mutex_lock(&stream->write_buf_mutex);
-		float congestion = (float)stream->write_ring.len / (float)stream->write_ring.capacity;
+		/* There is no ring before the stream is connected. */
+		float congestion = stream->write_ring.capacity
+					   ? (float)stream->write_ring.len / (float)stream->write_ring.capacity
+					   : 0.0f;
 		pthread_mutex_unlock(&stream->write_buf_mutex);
 		return congestion;
 	} else

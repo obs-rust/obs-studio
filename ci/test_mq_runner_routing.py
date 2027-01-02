@@ -169,7 +169,7 @@ class HostedRunnerRoutingTest(unittest.TestCase):
             ('build-project.yaml', ('rust-cross-proof',)),
             ('ci-pre.yml', ('cache-janitor',)),
             ('ci.yml', ('update-documentation', 'native-cache-consumer', 'tier2-lane-proof')),
-            ('push.yaml', ('tier2-image', 'asan-cache-state', 'compatibility-validation', 'services-validation')),
+            ('push.yaml', ('tier2-image', 'compatibility-validation', 'services-validation')),
         ):
             for name in names:
                 with self.subTest(workflow=workflow, job=name):
@@ -185,7 +185,7 @@ class HostedRunnerRoutingTest(unittest.TestCase):
                 self.assertNotIn('mq-heavy-labels', self.job('build-project.yaml', name).split('steps:')[0])
 
     def test_host_package_jobs_keep_2604(self):
-        for name in ('rust-tests-linux', 'cross-compile', 'linux-qt-frontend',
+        for name in ('rust-tests-linux', 'rust-lint-linux', 'cross-compile', 'linux-qt-frontend',
                      'rust-cross-lint', 'rust-cross-lint-release', 'rust-windows-link',
                      'cmocka-link', 'rust-tests-macos-build', 'rust-tier2-macos-build'):
             with self.subTest(job=name):
@@ -195,12 +195,12 @@ class HostedRunnerRoutingTest(unittest.TestCase):
 
     def test_forge_build_jobs_share_the_persistent_checkpoint_format(self):
         workflow = 'build-project.yaml'
-        for name in ('rust-tests-linux', 'cross-compile', 'rust-cross-lint',
+        for name in ('macos-build', 'rust-tests-linux', 'rust-lint-linux', 'cross-compile', 'rust-cross-lint',
                      'rust-cross-lint-release', 'rust-windows-link', 'cmocka-link',
                      'rust-tests-macos-build', 'rust-linux-tier2-build', 'rust-tier2-macos-build'):
             with self.subTest(job=name):
                 job = self.job(workflow, name)
-                self.assertIn('uses: zackees/setup-soldr@aa891823d4fea1bcf09d22c9713b447469588e7d', job)
+                self.assertIn('uses: zackees/setup-soldr@4e8ca709287ad3cb2d95284f3f582596d8de2d06', job)
                 self.assertIn(
                     "SETUP_SOLDR_PERSISTENT_CHECKPOINT: ${{ runner.environment == 'self-hosted' && 'boot' || '' }}",
                     job,

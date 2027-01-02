@@ -1,0 +1,11 @@
+{
+  "reason": "one adapter says where an encoder's audio buffers and pts are; the adapters of four callers go",
+  "areas": {
+    "core": {
+      "accessor": {
+        "files": 1,
+        "lines": -63
+      }
+    }
+  }
+}

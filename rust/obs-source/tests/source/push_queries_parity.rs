@@ -13,6 +13,8 @@ unsafe extern "C" {
         pressed: bool,
     ) -> *mut c_void;
     fn oracle_source_push_free(source: *mut c_void);
+    fn oracle_source_push_lock(source: *mut c_void);
+    fn oracle_source_push_unlock(source: *mut c_void);
     fn oracle_source_push_unchanged(source: *const c_void) -> bool;
     fn oracle_obs_source_push_to_mute_enabled(source: *mut c_void) -> bool;
     fn oracle_obs_source_push_to_talk_enabled(source: *mut c_void) -> bool;
@@ -84,6 +86,44 @@ fn check(mute: bool, talk: bool, mute_delay: u64, talk_delay: u64, pressed: bool
             assert!(oracle_source_push_unchanged(source.0));
         }
     }
+}
+/// The Rust query takes the audio mutex the C side created, with the same
+/// pthread library: while C holds it the query waits, and it returns once C
+/// releases it. On windows-gnu the C side links w32-pthreads under private
+/// names, so a Rust call to the plain `pthread_mutex_lock` would lock it with
+/// libwinpthread, another mutex type, and never wake (#7897).
+#[test]
+fn a_query_waits_for_the_audio_mutex_c_holds() {
+    use std::sync::mpsc;
+    use std::time::Duration;
+    // SAFETY: the oracle creates the full real C source with a live audio mutex.
+    let source = Source(unsafe { oracle_source_push_new(true, false, 7, 9, false) });
+    assert!(!source.0.is_null());
+    // SAFETY: the fixture's mutex is unlocked; this thread takes it with C.
+    unsafe { oracle_source_push_lock(source.0) };
+    let (done, wait) = mpsc::channel();
+    let address = source.0 as usize;
+    std::thread::spawn(move || {
+        // SAFETY: the fixture stays alive until this thread reports back, or
+        // is leaked below when it never does.
+        let enabled = unsafe { rust::obs_source_push_to_mute_enabled(address as *mut c_void) };
+        let _ = done.send(enabled);
+    });
+    let early = wait.recv_timeout(Duration::from_millis(200));
+    // SAFETY: this thread holds the mutex it locked above.
+    unsafe { oracle_source_push_unlock(source.0) };
+    let late = wait.recv_timeout(Duration::from_secs(10));
+    if early.is_ok() || late.is_err() {
+        // The query thread may still be inside the fixture: never free it.
+        std::mem::forget(source);
+        panic!(
+            "the Rust query must wait while C holds the audio mutex and return after: \
+             before the unlock {early:?}, after it {late:?}"
+        );
+    }
+    assert_eq!(late, Ok(true));
+    // SAFETY: the query thread has returned; the fixture is live.
+    assert!(unsafe { oracle_source_push_unchanged(source.0) });
 }
 #[test]
 fn characterized_edges() {

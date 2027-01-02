@@ -75,6 +75,9 @@ static volatile bool nothing_may_open;
 static _Thread_local bool stream_ended;
 static void unplug_while_stopping(void);
 
+/* Runs once at the same point, for the cases that turn monitoring on again. */
+static void (*change_while_stopping)(void);
+
 /* What happens to the first sink while the next stream is opened, after its
  * lookup and before the monitor is listed. No queue takes the event then. */
 static void (*change_while_opening)(struct test_sink *sink);
@@ -87,6 +90,14 @@ static volatile bool lookup_hangs;
 static pthread_cond_t lookup_answered = PTHREAD_COND_INITIALIZER;
 static pa_sink_info_cb_t hung_cb;
 static void *hung_userdata;
+
+/* A second lookup that waits, answered by answer_held_lookup(): the next one
+ * after hold_next_lookup is set, whatever hangs too. */
+static int held_operation;
+static bool hold_next_lookup;
+static volatile bool lookup_held;
+static pa_sink_info_cb_t held_cb;
+static void *held_userdata;
 
 static struct test_stream *use(const pa_stream *s, const char *call)
 {
@@ -126,6 +137,12 @@ void pa_threaded_mainloop_unlock(pa_threaded_mainloop *m)
 {
 	UNUSED_PARAMETER(m);
 	pthread_mutex_unlock(&mainloop_mutex);
+	if (stream_ended && change_while_stopping) {
+		void (*change)(void) = change_while_stopping;
+		stream_ended = false;
+		change_while_stopping = NULL;
+		change();
+	}
 	if (stream_ended && os_atomic_load_bool(&unplug_on_stop)) {
 		stream_ended = false;
 		os_atomic_set_bool(&unplug_on_stop, false);
@@ -136,17 +153,19 @@ void pa_threaded_mainloop_unlock(pa_threaded_mainloop *m)
 void pa_threaded_mainloop_wait(pa_threaded_mainloop *m)
 {
 	UNUSED_PARAMETER(m);
-	if (os_atomic_load_bool(&lookup_hangs)) {
+	if (os_atomic_load_bool(&lookup_hangs) || os_atomic_load_bool(&lookup_held)) {
 		pthread_cond_wait(&lookup_answered, &mainloop_mutex);
 		return;
 	}
 	fprintf(stderr, "waited for a reply that had already arrived\n");
 	_exit(1);
 }
+/* Wakes a waiting lookup, which looks again whether it is answered. */
 void pa_threaded_mainloop_signal(pa_threaded_mainloop *m, int wait_for_accept)
 {
 	UNUSED_PARAMETER(m);
 	UNUSED_PARAMETER(wait_for_accept);
+	pthread_cond_broadcast(&lookup_answered);
 }
 pa_mainloop_api *pa_threaded_mainloop_get_api(pa_threaded_mainloop *m)
 {
@@ -193,11 +212,26 @@ pa_operation_state_t pa_operation_get_state(const pa_operation *o)
 {
 	if (o == (const pa_operation *)&hung_operation && os_atomic_load_bool(&lookup_hangs))
 		return PA_OPERATION_RUNNING;
+	if (o == (const pa_operation *)&held_operation && os_atomic_load_bool(&lookup_held))
+		return PA_OPERATION_RUNNING;
 	return PA_OPERATION_DONE;
 }
 void pa_operation_unref(pa_operation *o)
 {
 	UNUSED_PARAMETER(o);
+}
+
+/* A cancelled lookup gets no answer: its callback would write to a caller
+ * that has returned. */
+static volatile bool lookup_cancelled;
+void pa_operation_cancel(pa_operation *o)
+{
+	if (o == (pa_operation *)&hung_operation) {
+		os_atomic_set_bool(&lookup_hangs, false);
+		os_atomic_set_bool(&lookup_cancelled, true);
+	}
+	if (o == (pa_operation *)&held_operation)
+		os_atomic_set_bool(&lookup_held, false);
 }
 
 pa_operation *pa_context_get_server_info(pa_context *c, pa_server_info_cb_t cb, void *userdata)
@@ -215,6 +249,13 @@ int pa_context_errno(const pa_context *c)
 
 pa_operation *pa_context_get_sink_info_by_name(pa_context *c, const char *name, pa_sink_info_cb_t cb, void *userdata)
 {
+	if (hold_next_lookup) {
+		hold_next_lookup = false;
+		held_cb = cb;
+		held_userdata = userdata;
+		os_atomic_set_bool(&lookup_held, true);
+		return (pa_operation *)&held_operation;
+	}
 	if (hang_next_lookup) {
 		hang_next_lookup = false;
 		hung_cb = cb;
@@ -536,8 +577,11 @@ static int open_source(void **state)
 	os_atomic_set_long(&streams_created, 0);
 	new_stream_state = PA_STREAM_READY;
 	change_while_opening = NULL;
+	change_while_stopping = NULL;
 	lookups_time_out = false;
 	hang_next_lookup = false;
+	hold_next_lookup = false;
+	os_atomic_set_bool(&lookup_cancelled, false);
 	sinks[0].present = sinks[1].present = true;
 	default_sink = SINK_B;
 	assert_true(obs_set_audio_monitoring_device("Sink A", SINK_A));
@@ -775,6 +819,311 @@ static void a_monitor_reset_during_its_lookup_stays(void **state)
 	wait_for_stream_on(SINK_A);
 }
 
+/* The number of streams that are neither ended nor released. */
+static size_t live_streams(void)
+{
+	size_t count = 0;
+	pthread_mutex_lock(&mainloop_mutex);
+	long created = os_atomic_load_long(&streams_created);
+	for (long i = 0; i < created; i++)
+		count += !streams[i].unrefs;
+	pthread_mutex_unlock(&mainloop_mutex);
+	return count;
+}
+
+/* The server says now that it has the sink, so the reopen opens a stream. */
+static void answer_hung_lookup_found(void)
+{
+	pthread_mutex_lock(&mainloop_mutex);
+	pa_sink_info info = {.name = SINK_A,
+			     .index = next_sink_index++,
+			     .sample_spec = {PA_SAMPLE_FLOAT32LE, 48000, 2}};
+	hung_cb((pa_context *)&fake_context, &info, 0, hung_userdata);
+	hung_cb((pa_context *)&fake_context, NULL, 1, hung_userdata);
+	os_atomic_set_bool(&lookup_hangs, false);
+	pthread_cond_broadcast(&lookup_answered);
+	pthread_mutex_unlock(&mainloop_mutex);
+}
+
+/* #8045: the start hangs in the server's sink lookup while the monitoring
+ * device changes. The answer is for the old sink, so that attempt is stale
+ * and must be discarded: the source plays on the new device, without using
+ * the replaced device id and without a stray stream left behind. */
+static void a_start_hung_in_the_server_plays_on_the_new_device(void **state)
+{
+	UNUSED_PARAMETER(state);
+	hang_next_lookup = true;
+	pthread_t starter;
+	assert_int_equal(pthread_create(&starter, NULL, start_monitoring, source), 0);
+	if (!wait_until(&lookup_hangs)) {
+		pthread_join(starter, NULL);
+		fail_msg("the new monitor did not look for its sink");
+	}
+
+	assert_true(obs_set_audio_monitoring_device("Sink B", SINK_B));
+	answer_hung_lookup_found();
+	pthread_join(starter, NULL);
+
+	wait_for_stream_on(SINK_B);
+	assert_int_equal(os_atomic_load_long(&streams_created), 2);
+	assert_int_equal(live_streams(), 1);
+}
+
+/* A listed monitor loses its sink, and the event queue opens it again. The
+ * server does not answer that reopen's lookup. `other`, if any, monitors too,
+ * listed after it. */
+static void reopen_with_a_hung_lookup(obs_source_t *other)
+{
+	obs_source_set_monitoring_enabled(source, true);
+	wait_for_stream_on(SINK_A);
+	if (other)
+		obs_source_set_monitoring_enabled(other, true);
+	hang_next_lookup = true;
+	unplug(&sinks[0]);
+	if (!wait_until(&lookup_hangs))
+		fail_msg("the reopen did not look for its sink");
+}
+
+/* obs-rust/obs-studio#7981: the reopen waits for the server without the
+ * monitors' lock, so another source still starts and stops monitoring. */
+static void a_hung_reopen_blocks_no_other_monitor(void **state)
+{
+	UNUSED_PARAMETER(state);
+	obs_source_t *other = obs_source_create_private(SOURCE_ID, "other", NULL);
+	assert_non_null(other);
+	reopen_with_a_hung_lookup(NULL);
+
+	pthread_t toggler;
+	os_atomic_set_bool(&other_done, false);
+	assert_int_equal(pthread_create(&toggler, NULL, start_and_stop_monitoring, other), 0);
+	bool done = wait_until(&other_done);
+	bool still_hung = os_atomic_load_bool(&lookup_hangs);
+	answer_hung_lookup();
+	pthread_join(toggler, NULL);
+	obs_source_release(other);
+	assert_true(done);
+	assert_true(still_hung);
+	/* The reopen still ends on the default sink. */
+	wait_for_stream_on(SINK_B);
+
+	plug(&sinks[0]);
+	wait_for_stream_on(SINK_A);
+}
+
+/* A monitor stopped while its reopen waits for the server stops at once, and
+ * the late answer installs no stream for it. Another monitor keeps the sink
+ * event queue: stopping the last one waits for the queue's task. */
+static void a_monitor_stopped_during_its_reopen_stays_stopped(void **state)
+{
+	UNUSED_PARAMETER(state);
+	obs_source_t *other = obs_source_create_private(SOURCE_ID, "other", NULL);
+	assert_non_null(other);
+	obs_source_inc_active(other);
+	reopen_with_a_hung_lookup(other);
+
+	pthread_t stopper;
+	os_atomic_set_bool(&monitoring_stopped, false);
+	assert_int_equal(pthread_create(&stopper, NULL, stop_monitoring, source), 0);
+	bool stopped = wait_until(&monitoring_stopped);
+	bool still_hung = os_atomic_load_bool(&lookup_hangs);
+	answer_hung_lookup_found();
+	pthread_join(stopper, NULL);
+
+	/* Only the other monitor plays, and it returns to its sink. */
+	wait_for_stream_on(SINK_B);
+	plug(&sinks[0]);
+	wait_for_stream_on(SINK_A);
+	/* And no later audio reaches a stopped stream: use() would end the test. */
+	send_audio(source);
+
+	obs_source_set_monitoring_enabled(other, false);
+	obs_source_dec_active(other);
+	obs_source_release(other);
+	assert_int_equal(live_streams(), 0);
+	assert_true(stopped);
+	assert_true(still_hung);
+}
+
+/* obs-rust/obs-studio#7981: stopping the last monitor ends the sink event
+ * queue. A reopen on that queue that waits for the server gives up its lookup,
+ * instead of keeping the stop (and the thread that asked for it) waiting, and
+ * opens no stream. */
+static void stopping_the_last_monitor_does_not_wait_for_a_hung_reopen(void **state)
+{
+	UNUSED_PARAMETER(state);
+	reopen_with_a_hung_lookup(NULL);
+
+	pthread_t stopper;
+	os_atomic_set_bool(&monitoring_stopped, false);
+	assert_int_equal(pthread_create(&stopper, NULL, stop_monitoring, source), 0);
+	bool stopped = wait_until(&monitoring_stopped);
+	bool cancelled = os_atomic_load_bool(&lookup_cancelled);
+	if (!stopped)
+		answer_hung_lookup_found();
+	pthread_join(stopper, NULL);
+	assert_true(stopped);
+	assert_true(cancelled);
+	assert_int_equal(live_streams(), 0);
+
+	/* Monitoring starts again, on a new queue that still sees sink events. */
+	obs_source_set_monitoring_enabled(source, true);
+	wait_for_stream_on(SINK_B);
+	plug(&sinks[0]);
+	wait_for_stream_on(SINK_A);
+}
+
+static void *change_device_to_b(void *unused)
+{
+	UNUSED_PARAMETER(unused);
+	obs_set_audio_monitoring_device("Sink B", SINK_B);
+	return NULL;
+}
+
+static void *reset_monitoring(void *unused)
+{
+	UNUSED_PARAMETER(unused);
+	obs_reset_audio_monitoring();
+	return NULL;
+}
+
+/* Starts `reset` on a thread, up to the lookup of the first monitor's reopen,
+ * which the server does not answer. */
+static pthread_t reset_with_a_hung_lookup(void *(*reset)(void *))
+{
+	pthread_t resetter;
+	hang_next_lookup = true;
+	assert_int_equal(pthread_create(&resetter, NULL, reset, NULL), 0);
+	if (!wait_until(&lookup_hangs)) {
+		pthread_join(resetter, NULL);
+		fail_msg("the reset did not look for its sink");
+	}
+	return resetter;
+}
+
+/* obs-rust/obs-studio#7981: a device change (and a server restart, which
+ * resets the same way) opens every monitor again without the monitors' lock,
+ * so another source still starts and stops monitoring while the server does
+ * not answer. */
+static void a_hung_device_change_blocks_no_other_monitor(void **state)
+{
+	UNUSED_PARAMETER(state);
+	obs_source_t *other = obs_source_create_private(SOURCE_ID, "other", NULL);
+	assert_non_null(other);
+	obs_source_set_monitoring_enabled(source, true);
+	wait_for_stream_on(SINK_A);
+	pthread_t changer_thread = reset_with_a_hung_lookup(change_device_to_b);
+
+	pthread_t toggler;
+	os_atomic_set_bool(&other_done, false);
+	assert_int_equal(pthread_create(&toggler, NULL, start_and_stop_monitoring, other), 0);
+	bool done = wait_until(&other_done);
+	bool still_hung = os_atomic_load_bool(&lookup_hangs);
+	answer_hung_lookup_found();
+	pthread_join(toggler, NULL);
+	pthread_join(changer_thread, NULL);
+	obs_source_release(other);
+	assert_true(done);
+	assert_true(still_hung);
+	/* The monitor moved to the new device. */
+	wait_for_stream_on(SINK_B);
+}
+
+/* A monitor stopped while its reset waits for the server stops at once, and
+ * the late answer installs no stream for it. The other monitor is reset onto
+ * its sink after it. */
+static void a_monitor_stopped_during_its_reset_stays_stopped(void **state)
+{
+	UNUSED_PARAMETER(state);
+	obs_source_t *other = obs_source_create_private(SOURCE_ID, "other", NULL);
+	assert_non_null(other);
+	obs_source_inc_active(other);
+	obs_source_set_monitoring_enabled(source, true);
+	wait_for_stream_on(SINK_A);
+	obs_source_set_monitoring_enabled(other, true);
+	pthread_t resetter = reset_with_a_hung_lookup(reset_monitoring);
+
+	pthread_t stopper;
+	os_atomic_set_bool(&monitoring_stopped, false);
+	assert_int_equal(pthread_create(&stopper, NULL, stop_monitoring, source), 0);
+	bool stopped = wait_until(&monitoring_stopped);
+	bool still_hung = os_atomic_load_bool(&lookup_hangs);
+	answer_hung_lookup_found();
+	pthread_join(stopper, NULL);
+	pthread_join(resetter, NULL);
+
+	/* Only the other monitor plays, on a stream of its reset: the two first
+	 * ones, the late one that was closed, and the other's new one. */
+	wait_for_stream_on(SINK_A);
+	assert_int_equal(os_atomic_load_long(&streams_created), 4);
+	/* And no later audio reaches a stopped stream: use() would end the test. */
+	send_audio(source);
+
+	obs_source_set_monitoring_enabled(other, false);
+	obs_source_dec_active(other);
+	obs_source_release(other);
+	assert_int_equal(live_streams(), 0);
+	assert_true(stopped);
+	assert_true(still_hung);
+}
+
+/* The server says now that it has the sink of the held lookup. */
+static void answer_held_lookup(void)
+{
+	pthread_mutex_lock(&mainloop_mutex);
+	pa_sink_info info = {.name = SINK_A, .index = sinks[0].index, .sample_spec = {PA_SAMPLE_FLOAT32LE, 48000, 2}};
+	held_cb((pa_context *)&fake_context, &info, 0, held_userdata);
+	held_cb((pa_context *)&fake_context, NULL, 1, held_userdata);
+	os_atomic_set_bool(&lookup_held, false);
+	pthread_cond_broadcast(&lookup_answered);
+	pthread_mutex_unlock(&mainloop_mutex);
+}
+
+/* Until `created` streams were made and exactly one of them is live. */
+static bool wait_for_streams(long created)
+{
+	uint64_t start = os_gettime_ns();
+	while (os_gettime_ns() - start < WAIT_NS) {
+		if (os_atomic_load_long(&streams_created) == created && live_streams() == 1)
+			return true;
+		usleep(1000);
+	}
+	return false;
+}
+
+/* obs-rust/obs-studio#7981: a sink event opens the monitor again for the old
+ * device, and that reopen waits for the server. The device changes meanwhile,
+ * and the reset's reopen waits too. The older reopen is answered first: its
+ * stream must not stay, or the monitor ends on the old device. */
+static void a_device_change_wins_over_an_older_reopen(void **state)
+{
+	UNUSED_PARAMETER(state);
+	obs_source_set_monitoring_enabled(source, true);
+	wait_for_stream_on(SINK_A);
+
+	/* The sink's index changes: the event queue opens the monitor again,
+	 * for SINK_A, and the server does not answer yet. */
+	hold_next_lookup = true;
+	sink_event(PA_SUBSCRIPTION_EVENT_REMOVE, sinks[0].index);
+	if (!wait_until(&lookup_held))
+		fail_msg("the sink event did not reopen the monitor");
+
+	pthread_t changer_thread = reset_with_a_hung_lookup(change_device_to_b);
+
+	/* The older reopen gets its answer first and opens its stream. */
+	answer_held_lookup();
+	bool older_done = wait_for_streams(2);
+	answer_hung_lookup_found();
+	pthread_join(changer_thread, NULL);
+	assert_true(older_done);
+
+	/* The first stream, the older reopen's and the reset's: only the last
+	 * one plays. */
+	wait_for_stream_on(SINK_B);
+	assert_int_equal(os_atomic_load_long(&streams_created), 3);
+	obs_source_set_monitoring_enabled(source, false);
+	assert_int_equal(live_streams(), 0);
+}
+
 static void the_device_changes_while_audio_plays(void **state)
 {
 	UNUSED_PARAMETER(state);
@@ -809,6 +1158,135 @@ static void the_device_changes_while_audio_plays(void **state)
 	pthread_join(feeder, NULL);
 }
 
+/* ---- Two threads set the monitoring of one source (#7982) ---- */
+
+static os_event_t *changed;
+static pthread_t changer;
+
+static void *turn_off(void *unused)
+{
+	UNUSED_PARAMETER(unused);
+	obs_source_set_monitoring_enabled(source, false);
+	os_event_signal(changed);
+	return NULL;
+}
+
+static void *turn_off_and_on(void *unused)
+{
+	UNUSED_PARAMETER(unused);
+	obs_source_set_monitoring_enabled(source, false);
+	obs_source_set_monitoring_enabled(source, true);
+	os_event_signal(changed);
+	return NULL;
+}
+
+static void *turn_on(void *unused)
+{
+	UNUSED_PARAMETER(unused);
+	obs_source_set_monitoring_enabled(source, true);
+	os_event_signal(changed);
+	return NULL;
+}
+
+/* The other thread gets the time to finish. One that waits for the thread it
+ * interrupts goes on when that one does. */
+static void change_on_another_thread(void *(*change)(void *))
+{
+	os_event_reset(changed);
+	if (pthread_create(&changer, NULL, change, NULL) != 0)
+		_exit(1);
+	os_event_timedwait(changed, 1000);
+}
+
+static void off_while_opening(struct test_sink *sink)
+{
+	UNUSED_PARAMETER(sink);
+	change_on_another_thread(turn_off);
+}
+
+static void off_and_on_while_opening(struct test_sink *sink)
+{
+	UNUSED_PARAMETER(sink);
+	change_on_another_thread(turn_off_and_on);
+}
+
+static void on_while_stopping(void)
+{
+	change_on_another_thread(turn_on);
+}
+
+static void monitoring_turned_off_while_it_starts_is_off(void **state)
+{
+	UNUSED_PARAMETER(state);
+	change_while_opening = off_while_opening;
+	obs_source_set_monitoring_enabled(source, true);
+	pthread_join(changer, NULL);
+	assert_false(obs_source_get_monitoring_enabled(source));
+	assert_int_equal(live_streams(), 0);
+}
+
+static void monitoring_turned_off_while_it_starts_can_start_again(void **state)
+{
+	UNUSED_PARAMETER(state);
+	change_while_opening = off_while_opening;
+	obs_source_set_monitoring_enabled(source, true);
+	pthread_join(changer, NULL);
+	obs_source_set_monitoring_enabled(source, true);
+	assert_int_equal(live_streams(), 1);
+	obs_source_set_monitoring_enabled(source, false);
+	assert_int_equal(live_streams(), 0);
+}
+
+static void monitoring_turned_off_and_on_while_it_starts_plays_once(void **state)
+{
+	UNUSED_PARAMETER(state);
+	change_while_opening = off_and_on_while_opening;
+	obs_source_set_monitoring_enabled(source, true);
+	pthread_join(changer, NULL);
+	assert_true(obs_source_get_monitoring_enabled(source));
+	assert_int_equal(live_streams(), 1);
+	obs_source_set_monitoring_enabled(source, false);
+	assert_int_equal(live_streams(), 0);
+}
+
+static void monitoring_turned_on_while_it_stops_is_on(void **state)
+{
+	UNUSED_PARAMETER(state);
+	obs_source_set_monitoring_enabled(source, true);
+	stream_ended = false;
+	change_while_stopping = on_while_stopping;
+	obs_source_set_monitoring_enabled(source, false);
+	pthread_join(changer, NULL);
+	assert_true(obs_source_get_monitoring_enabled(source));
+	assert_int_equal(live_streams(), 1);
+	obs_source_set_monitoring_enabled(source, false);
+	assert_int_equal(live_streams(), 0);
+}
+
+static void *switch_monitoring(void *unused)
+{
+	UNUSED_PARAMETER(unused);
+	for (int i = 0; i < 40; i++) {
+		obs_source_set_monitoring_enabled(source, true);
+		obs_source_set_monitoring_enabled(source, false);
+	}
+	return NULL;
+}
+
+/* Whatever they did, the source has the monitor it says it has. */
+static void two_threads_switch_monitoring(void **state)
+{
+	UNUSED_PARAMETER(state);
+	pthread_t threads[2];
+	for (size_t i = 0; i < 2; i++)
+		assert_int_equal(pthread_create(&threads[i], NULL, switch_monitoring, NULL), 0);
+	for (size_t i = 0; i < 2; i++)
+		pthread_join(threads[i], NULL);
+	assert_int_equal(live_streams(), obs_source_get_monitoring_enabled(source) ? 1 : 0);
+	obs_source_set_monitoring_enabled(source, true);
+	assert_int_equal(live_streams(), 1);
+}
+
 int main(void)
 {
 	long before = bnum_allocs();
@@ -824,7 +1302,8 @@ int main(void)
 	if (!obs_reset_audio(&audio))
 		return 1;
 	if (os_event_init(&write_held, OS_EVENT_TYPE_MANUAL) != 0 ||
-	    os_event_init(&write_release, OS_EVENT_TYPE_MANUAL) != 0)
+	    os_event_init(&write_release, OS_EVENT_TYPE_MANUAL) != 0 ||
+	    os_event_init(&changed, OS_EVENT_TYPE_MANUAL) != 0)
 		return 1;
 	struct obs_source_info info = {
 		.id = SOURCE_ID,
@@ -851,7 +1330,27 @@ int main(void)
 						close_source),
 		cmocka_unit_test_setup_teardown(a_hung_lookup_blocks_no_other_monitor, open_source, close_source),
 		cmocka_unit_test_setup_teardown(a_monitor_reset_during_its_lookup_stays, open_source, close_source),
+		cmocka_unit_test_setup_teardown(a_start_hung_in_the_server_plays_on_the_new_device, open_source,
+						close_source),
+		cmocka_unit_test_setup_teardown(a_hung_reopen_blocks_no_other_monitor, open_source, close_source),
+		cmocka_unit_test_setup_teardown(a_monitor_stopped_during_its_reopen_stays_stopped, open_source,
+						close_source),
+		cmocka_unit_test_setup_teardown(stopping_the_last_monitor_does_not_wait_for_a_hung_reopen, open_source,
+						close_source),
+		cmocka_unit_test_setup_teardown(a_hung_device_change_blocks_no_other_monitor, open_source,
+						close_source),
+		cmocka_unit_test_setup_teardown(a_monitor_stopped_during_its_reset_stays_stopped, open_source,
+						close_source),
+		cmocka_unit_test_setup_teardown(a_device_change_wins_over_an_older_reopen, open_source, close_source),
 		cmocka_unit_test_setup_teardown(the_device_changes_while_audio_plays, open_source, close_source),
+		cmocka_unit_test_setup_teardown(monitoring_turned_off_while_it_starts_is_off, open_source,
+						close_source),
+		cmocka_unit_test_setup_teardown(monitoring_turned_off_while_it_starts_can_start_again, open_source,
+						close_source),
+		cmocka_unit_test_setup_teardown(monitoring_turned_off_and_on_while_it_starts_plays_once, open_source,
+						close_source),
+		cmocka_unit_test_setup_teardown(monitoring_turned_on_while_it_stops_is_on, open_source, close_source),
+		cmocka_unit_test_setup_teardown(two_threads_switch_monitoring, open_source, close_source),
 	};
 	int result = cmocka_run_group_tests(tests, NULL, NULL);
 	if (result)
@@ -859,6 +1358,7 @@ int main(void)
 	obs_shutdown();
 	os_event_destroy(write_held);
 	os_event_destroy(write_release);
+	os_event_destroy(changed);
 	pthread_mutex_destroy(&mainloop_mutex);
 	if (bnum_allocs() != before) {
 		fprintf(stderr, "Unbalanced libobs allocations: %ld (expected %ld)\n", bnum_allocs(), before);

@@ -1133,7 +1133,7 @@ fn premature_prune_needs_every_track() {
 }
 
 #[test]
-fn premature_prune_uses_the_last_audio_track() {
+fn premature_prune_checks_every_audio_track() {
     let mut out = Out::setup();
     out.use_tracks(1, 2);
 
@@ -1141,15 +1141,18 @@ fn premature_prune_uses_the_last_audio_track() {
     out.queue_packet(audio_packet(1, 48000, T + 1000, 2), 1);
     out.queue_packet(audio_packet(0, 48000, T + 40000, 3), 0);
 
-    // Characterized, not endorsed: the decision uses the difference of the
-    // last audio track checked (track 1, 1 ms), not the largest one (track
-    // 0, 40 ms, computed as max_diff but not used), so this is not pruned.
-    assert_eq!(prune_premature_packets(&mut out).c_value(), 0);
+    // Track 0 starts 40 ms late, beyond the 33.333 ms video frame.
+    assert_eq!(prune_premature_packets(&mut out).c_value(), 3);
 
-    // with the late audio on track 1 it is, through the latest first audio
+    // The same packets with the late audio on track 1 give the same result.
     out.queued_at(1).dts_usec = T + 40000;
     out.queued_at(2).dts_usec = T + 1000;
     assert_eq!(prune_premature_packets(&mut out).c_value(), 3);
+
+    // At the exact limit the first keyframe stays, even with early audio.
+    out.queued_at(1).dts_usec = T - 40000;
+    out.queued_at(2).dts_usec = T + FRAME_US;
+    assert_eq!(prune_premature_packets(&mut out).c_value(), 0);
     out.teardown();
 }
 

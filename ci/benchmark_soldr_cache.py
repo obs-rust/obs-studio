@@ -13,7 +13,6 @@ import argparse
 import hashlib
 import json
 import os
-import re
 import subprocess
 import time
 from pathlib import Path
@@ -41,8 +40,7 @@ def benchmark(  # noqa: C901
     version = subprocess.run(
         [soldr, "--version"], capture_output=True, text=True, check=True
     ).stdout.strip()
-    expected = re.search(r"set\(OBS_SOLDR_VERSION ([0-9.]+(?:\+[0-9A-Za-z.-]+)?)\)",
-                         (ROOT / "cmake/common/soldr.cmake").read_text())[1]
+    expected = json.loads((ROOT / "ci" / "soldr-bootstrap.json").read_text())["version"]
     if version != f"soldr {expected}":
         raise ValueError(f"Expected the CI pin soldr {expected}, got {version}")
 

@@ -612,16 +612,18 @@ QMenu {
 
 /* macOS Separator Fix */
 
+/* This is also the area that the mouse can grab, so it does not get smaller
+ * with the density. */
 QMainWindow::separator {
     background: transparent;
-    width: var(--spacing_large);
-    height: var(--spacing_large);
+    width: 6px;
+    height: 6px;
     margin: 0px;
 }
 
 QMainWindow::separator:hover {
     border: 1px solid var(--separator_hover);
-    margin: 1px;
+    margin: 2px;
 }
 
 /* General Widgets */
@@ -1190,6 +1192,12 @@ QTabBar::tab {
     min-width: 50px;
     margin: 1px 0px;
     margin-right: 2px;
+}
+
+/* Two tabs fit next to each other in a dock at its minimum width. Qt shortens
+ * their names with an ellipsis (obs-rust/obs-studio#7798). */
+QMainWindow > QTabBar::tab {
+    min-width: 20px;
 }
 
 QTabBar::tab:pressed {

@@ -79,6 +79,51 @@ static inline void remove_script_callback(struct script_callback *cb)
 		cb->on_remove(cb);
 }
 
+/* #7947: a script's signal callback is connected with a reference on its
+ * signal handler (signal_handler_connect_ref()), so the handler stays valid
+ * until the callback is disconnected, also after its source is destroyed. The
+ * disconnect runs on the deferred-call thread when the callback is removed, or
+ * at obs_scripting_unload() when the deferred call did not run. Only those two
+ * places, and the connect before them, touch `connected`.
+ *
+ * libobs takes the reference only when the handler has the signal, and says
+ * so only in its log. So only a callback that libobs has called (`called`) is
+ * known to hold one and is disconnected. Any other may sit on a handler that
+ * is already gone: obs_scripting_unload() leaves it allocated and connected.
+ *
+ * A removed callback that libobs still calls returns without
+ * signal_handler_remove_current(): that would give the reference back while
+ * the deferred disconnect still uses the handler. */
+struct script_signal_link {
+	bool connected;
+	volatile bool called;
+};
+
+static inline void script_signal_called(struct script_signal_link *link)
+{
+	if (!os_atomic_load_bool(&link->called))
+		os_atomic_set_bool(&link->called, true);
+}
+
+static inline bool script_signal_holds_ref(struct script_signal_link *link)
+{
+	return link->connected && os_atomic_load_bool(&link->called);
+}
+
+/* #7947: takes a detached callback that libobs may still call off the list
+ * that obs_scripting_unload() frees, and leaves it allocated. */
+static inline void keep_detached_script_callback(struct script_callback *cb)
+{
+	pthread_mutex_lock(&detach_mutex);
+	struct script_callback *next = cb->next;
+	if (next)
+		next->p_prev_next = cb->p_prev_next;
+	*cb->p_prev_next = next;
+	cb->next = NULL;
+	cb->p_prev_next = &cb->next;
+	pthread_mutex_unlock(&detach_mutex);
+}
+
 static inline void just_free_script_callback(struct script_callback *cb)
 {
 	calldata_free(&cb->extra);

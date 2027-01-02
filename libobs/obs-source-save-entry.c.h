@@ -32,8 +32,14 @@ obs_data_t *obs_save_source(obs_source_t *source)
 	hotkeys = obs_hotkeys_save_source(source);
 
 	if (hotkeys) {
-		obs_data_release(hotkey_data);
+		/* Swapped under the hotkey mutex, which the readers of the source's
+		 * hotkey data on other threads hold (#8421); the data released is
+		 * the one replaced. */
+		obs_hotkeys_mutex_lock();
+		obs_data_t *old = source->context.hotkey_data;
 		source->context.hotkey_data = hotkeys;
+		obs_hotkeys_mutex_unlock();
+		obs_data_release(old);
 		hotkey_data = hotkeys;
 	}
 

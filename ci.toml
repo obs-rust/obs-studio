@@ -241,7 +241,7 @@ cache = "machine"
 
 # -- Allowlists ---------------------------------------------------------------
 [allow]
-workflows = { "ci.yml" = ["workflow_dispatch", "pull_request", "merge_group"], "cache-probe.yml" = ["workflow_dispatch"], "ci-pre.yml" = ["workflow_call"], "push.yaml" = ["push"], "build-project.yaml" = ["workflow_call"], "analyze-project.yaml" = ["workflow_call"], "ai-rebase.yaml" = ["schedule", "workflow_dispatch", "workflow_run"], "check-format.yaml" = ["workflow_call"], "sign-windows.yaml" = ["workflow_call"], "appimage.yaml" = ["push", "workflow_call", "workflow_dispatch"], "claim-bot.yaml" = ["issue_comment", "pull_request", "schedule", "workflow_dispatch"], "dispatch.yaml" = ["workflow_dispatch"], "leaderboard.yml" = ["schedule", "workflow_dispatch"], "publish.yaml" = ["release"], "release-rust.yaml" = ["schedule", "workflow_dispatch"], "release-hygiene.yaml" = ["schedule", "workflow_dispatch"], "sanitizers.yaml" = ["workflow_call", "workflow_dispatch", "schedule"], "apt-seed.yaml" = ["workflow_dispatch", "schedule"], "apt-seed-request.yaml" = ["pull_request"], "apt-updates.yaml" = ["schedule", "workflow_dispatch"], "pool-signal-canary.yaml" = ["schedule", "workflow_dispatch", "push"], "s3-cache-canary.yaml" = ["schedule", "workflow_dispatch"], "scheduled.yaml" = ["workflow_dispatch", "schedule"], "welcome.yaml" = ["issues", "schedule", "workflow_dispatch"], "vcam-audio-hardware.yaml" = ["workflow_dispatch", "schedule"] }
+workflows = { "ci.yml" = ["workflow_dispatch", "pull_request", "merge_group"], "cache-probe.yml" = ["workflow_dispatch"], "ci-pre.yml" = ["workflow_call"], "push.yaml" = ["push"], "build-project.yaml" = ["workflow_call"], "analyze-project.yaml" = ["workflow_call"], "ai-rebase.yaml" = ["schedule", "workflow_dispatch", "workflow_run"], "check-format.yaml" = ["workflow_call"], "sign-windows.yaml" = ["workflow_call"], "appimage.yaml" = ["push", "workflow_call", "workflow_dispatch"], "claim-bot.yaml" = ["issue_comment", "pull_request", "schedule", "workflow_dispatch"], "dispatch.yaml" = ["workflow_dispatch"], "leaderboard.yml" = ["schedule", "workflow_dispatch"], "publish.yaml" = ["release"], "release-rust.yaml" = ["schedule", "workflow_dispatch"], "release-hygiene.yaml" = ["schedule", "workflow_dispatch"], "sanitizers.yaml" = ["workflow_call", "workflow_dispatch", "schedule"], "apt-seed.yaml" = ["workflow_dispatch", "schedule"], "apt-seed-request.yaml" = ["pull_request"], "apt-updates.yaml" = ["schedule", "workflow_dispatch"], "pool-signal-canary.yaml" = ["schedule", "workflow_dispatch", "push"], "scheduled.yaml" = ["workflow_dispatch", "schedule"], "welcome.yaml" = ["issues", "schedule", "workflow_dispatch"], "vcam-audio-hardware.yaml" = ["workflow_dispatch", "schedule"] }
 actions = [
   "actions/attest", "actions/cache", "actions/checkout", "actions/download-artifact", "actions/upload-artifact",
   "andriivitiv/setup-steamcmd", "andriivitiv/steam-totp", "astral-sh/setup-uv", "cloudflare/wrangler-action",
@@ -258,7 +258,7 @@ secrets = [
   "GCS_ACCESS_KEY_ID", "GCS_ACCESS_KEY_SECRET", "GPU_PRIORITY_VAL", "MACOS_KEYCHAIN_PASSWORD",
   "MACOS_NOTARIZATION_PASSWORD", "MACOS_NOTARIZATION_USERNAME", "MACOS_SIGNING_CERT", "MACOS_SIGNING_CERT_PASSWORD",
   "MACOS_SIGNING_IDENTITY", "MACOS_SIGNING_PROVISIONING_PROFILE", "OPENROUTER_API_KEY", "AI_REBASE_TOKEN", "PVS_KEY", "PVS_NAME", "RESTREAM_CLIENTID",
-  "RESTREAM_HASH", "SOLDR_S3_CACHE_ACCESS_KEY", "SOLDR_S3_CACHE_SECRET_KEY", "SPARKLE_PRIVATE_KEY",
+  "RESTREAM_HASH", "SPARKLE_PRIVATE_KEY",
   "STEAM_PASSWORD", "STEAM_SHARED_SECRET", "STEAM_USER", "TWITCH_CLIENT_ID",
   "TWITCH_HASH", "YOUTUBE_CLIENTID", "YOUTUBE_CLIENTID_HASH", "YOUTUBE_SECRET", "YOUTUBE_SECRET_HASH",
 ]
@@ -775,12 +775,6 @@ rule = "WF-004"
 path = ".github/workflows/sanitizers.yaml"
 reason = "sanitize skips with the selection job `matrix`, which is gated so a fork's schedule does not run the marathon (#1258). In this repository `matrix` always runs, so the cascade cannot hide a real skip."
 issue = "https://github.com/obs-rust/obs-studio/issues/2953"
-expires = "2027-04-15"
-[[exceptions]]
-rule = "WF-004"
-path = ".github/workflows/push.yaml"
-reason = "asan-cache-refresh skips with asan-cache-state, which runs only on master in this repository: a release branch, a tag and a fork have no archive to refresh."
-issue = "https://github.com/obs-rust/obs-studio/issues/3501"
 expires = "2027-04-15"
 [[exceptions]]
 rule = "WF-004"

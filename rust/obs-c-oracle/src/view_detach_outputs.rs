@@ -21,6 +21,8 @@ use core::ffi::c_void;
 pub const MIXES: usize = 16;
 /// Most outputs a fixture holds (`VD_OUTPUTS`).
 pub const OUTPUTS: usize = 4;
+/// Most encoders a fixture holds (`VD_ENCODERS`).
+pub const ENCODERS: usize = 4;
 /// Video code for NULL.
 pub const NONE: u8 = 0xff;
 /// Video code for the foreign pointer no mix or output is meant to hold.
@@ -44,6 +46,13 @@ pub struct VdCase {
     pub output_video: [u8; OUTPUTS],
     /// The view passed to the call (`0`, `1`, else NULL).
     pub target: u8,
+    /// Number of encoders linked, clamped to [`ENCODERS`].
+    pub encoders: u8,
+    /// Each encoder's media code, as a video code.
+    pub encoder_media: [u8; ENCODERS],
+    /// Each encoder's `fps_override` code, as a video code (`NONE` for
+    /// none). The stand-in free traces `free_fps_override` with the code.
+    pub encoder_fps: [u8; ENCODERS],
 }
 
 /// One run's outcome, mirroring `struct vd_result`.
@@ -52,10 +61,15 @@ pub struct VdCase {
 pub struct VdResult {
     /// Each output's video code after the run.
     pub output_video: [u8; OUTPUTS],
-    /// Both locks were released when the run ended.
+    /// Each encoder's media code after the run.
+    pub encoder_media: [u8; ENCODERS],
+    /// Each encoder's `fps_override` code after the run.
+    pub encoder_fps: [u8; ENCODERS],
+    /// Every lock was released when the run ended.
     pub unlocked: bool,
-    /// Nothing but an output's video field changed (the videos are compared
-    /// in `output_video`, so any other byte differs).
+    /// Nothing but an output's video field or an encoder's media field
+    /// changed (those are compared in `output_video` and `encoder_media`, so
+    /// any other byte differs).
     pub untouched: bool,
 }
 

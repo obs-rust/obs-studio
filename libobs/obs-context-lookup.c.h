@@ -89,8 +89,8 @@ obs_source_t *obs_get_transition_by_name(const char *name)
 	while (source) {
 		/* A private transition created without a name has none to
 		 * match (#6964). */
-		if (source->info.type == OBS_SOURCE_TYPE_TRANSITION && source->context.name &&
-		    strcmp(source->context.name, name) == 0) {
+		const char *source_name = obs_context_name_load(&source->context);
+		if (source->info.type == OBS_SOURCE_TYPE_TRANSITION && source_name && strcmp(source_name, name) == 0) {
 			source = obs_source_addref_safe_(source);
 			break;
 		}

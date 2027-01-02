@@ -1,0 +1,55 @@
+{
+  "schema": 1,
+  "targets": {
+    "test_eq_recovery": {
+      "sources": [
+        "test/cmocka/test_eq_recovery.c"
+      ],
+      "requires": "HAVE_OBS_FILTERS",
+      "watch_inputs": [
+        "plugins/obs-filters/eq-filter.c.h",
+        "plugins/obs-filters/build/obs-filters.pch.h"
+      ],
+      "libraries": [
+        "OBS::libobs",
+        {
+          "name": "m",
+          "requires": {
+            "not": "MSVC"
+          }
+        },
+        {
+          "name": "OBS::w32-pthreads",
+          "requires": "OS_WINDOWS"
+        }
+      ],
+      "compile_options": [
+        {
+          "name": "/fp:strict",
+          "requires": "MSVC"
+        },
+        {
+          "name": "-fno-fast-math",
+          "requires": {
+            "not": "MSVC"
+          }
+        },
+        {
+          "name": "-ffp-contract=off",
+          "requires": {
+            "not": "MSVC"
+          }
+        }
+      ],
+      "includes": [
+        "."
+      ]
+    }
+  },
+  "tests": {
+    "test_eq_recovery": {
+      "target": "test_eq_recovery",
+      "requires": "HAVE_OBS_FILTERS"
+    }
+  }
+}

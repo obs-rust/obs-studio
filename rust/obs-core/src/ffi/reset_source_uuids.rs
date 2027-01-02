@@ -1,5 +1,5 @@
 //! `obs_reset_source_uuids()` (#5520) over the registry of sources
-//! ([`crate::ffi::context_registry`], #7702). The mutex and the UUID's free and
+//! ([`crate::ffi::context_registry`], #7702). The mutex and the UUID's keeping and
 //! generation are C, behind the private adapters of
 //! `libobs/obs-reset-source-uuids-fields.c.h`. The walk is the safe core's
 //! ([`crate::reset_source_uuids`]).
@@ -14,7 +14,7 @@ use crate::source_walk::Listed;
 unsafe extern "C" {
     fn obs_reset_source_uuids_lock();
     fn obs_reset_source_uuids_unlock();
-    fn obs_reset_source_uuids_free_uuid(ctx: *mut c_void);
+    fn obs_reset_source_uuids_keep_uuid(ctx: *mut c_void);
     fn obs_reset_source_uuids_new_uuid(ctx: *mut c_void) -> *const c_char;
 }
 
@@ -38,13 +38,13 @@ impl Listed for CoreSources {
 }
 
 impl Uuids for CoreSources {
-    fn free_uuid(&mut self, source: NonNull<c_void>) {
+    fn keep_uuid(&mut self, source: NonNull<c_void>) {
         // SAFETY: a listed source, under the mutex; `new_uuid` replaces the
         // UUID before anything reads it.
-        unsafe { obs_reset_source_uuids_free_uuid(source.as_ptr()) }
+        unsafe { obs_reset_source_uuids_keep_uuid(source.as_ptr()) }
     }
     fn new_uuid(&mut self, source: NonNull<c_void>) {
-        // SAFETY: a listed source whose old UUID is freed.
+        // SAFETY: a listed source whose old UUID is kept.
         self.0 = unsafe { obs_reset_source_uuids_new_uuid(source.as_ptr()) };
     }
     fn list_uuid(&mut self, source: NonNull<c_void>) {

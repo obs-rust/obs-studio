@@ -1,27 +1,27 @@
 //! `obs_init_video_mix()` and `obs_create_video_mix()`, from
 //! `libobs/obs-video-mix-init.c.h`: a video mix's initialization.
 //!
-//! The mix is prepared in the original's order: the two GPU encoder mutexes
+//! The mix is prepared in the original's order: the GPU encoder mutex
 //! marked, the local `struct video_output_info` built from the caller's
 //! `struct obs_video_info` and copied into the mix, the main canvas's frame
 //! rate shared with the mix under the mix lock, the conversion flag stored,
 //! the three activity flags cleared, the color matrix set, the video output
-//! opened, the GPU encoder mutex, lifecycle mutex and teardown condition
-//! variable initialized, the tearing-down flag cleared, and, inside the
+//! opened, the GPU encoder mutex initialized and the GPU encoders' teardown
+//! gate created (#7707), and, inside the
 //! graphics context, the GPU conversion textures (only when `gpu_conversion`
 //! is set) and then the mix's textures created.
 //!
 //! `obs_init_video_mix()` returns `OBS_VIDEO_SUCCESS`, `OBS_VIDEO_INVALID_PARAM`
 //! when the video output rejected its parameters (the output never opened, so
 //! nothing is unwound), or `OBS_VIDEO_FAIL` after unwinding through the step
-//! that failed: the initialized condition variable and mutexes destroyed and
-//! marked, the video output closed and its pointer cleared. `obs_create_video_mix()`
+//! that failed: the created gate destroyed and cleared, the initialized mutex
+//! destroyed and marked, the video output closed and its pointer cleared. `obs_create_video_mix()`
 //! allocates the mix zeroed, runs the initialization, and frees the mix and
 //! returns `None` (the original's NULL) when it failed.
 //!
 //! [`Host`] is the seam: every method is one step of the original, in the
 //! order the original took it, and every field, the graphics context, the
-//! mutex and condition-variable calls, the release builds and the logs stay C.
+//! mutex calls, the gate's creation and destruction, the release builds and the logs stay C.
 
 #![deny(
     clippy::arithmetic_side_effects,
@@ -56,8 +56,6 @@ pub trait Host {
 
     /// `pthread_mutex_init_value(&video->gpu_encoder_mutex)`.
     fn mark_gpu_encoder_mutex(&mut self, mix: Self::Mix);
-    /// `pthread_mutex_init_value(&video->gpu_encoder_lifecycle_mutex)`.
-    fn mark_gpu_encoder_lifecycle_mutex(&mut self, mix: Self::Mix);
 
     /// `make_video_info(&vi, ovi)`: the host fills its local
     /// `struct video_output_info` from the caller's info. The matrix and the
@@ -91,12 +89,9 @@ pub trait Host {
 
     /// `pthread_mutex_init(&video->gpu_encoder_mutex, NULL) == 0`.
     fn init_gpu_encoder_mutex(&mut self, mix: Self::Mix) -> bool;
-    /// `pthread_mutex_init(&video->gpu_encoder_lifecycle_mutex, NULL) == 0`.
-    fn init_gpu_encoder_lifecycle_mutex(&mut self, mix: Self::Mix) -> bool;
-    /// `pthread_cond_init(&video->gpu_encoder_teardown_cond, NULL) == 0`.
-    fn init_gpu_encoder_teardown_cond(&mut self, mix: Self::Mix) -> bool;
-    /// `video->gpu_encoder_tearing_down = false`.
-    fn clear_tearing_down(&mut self, mix: Self::Mix);
+    /// `video->gpu_encode_gate = obs_gpu_encode_gate_create()`, true when
+    /// it is not NULL.
+    fn create_gpu_encode_gate(&mut self, mix: Self::Mix) -> bool;
 
     /// `gs_enter_context(obs->video.graphics)`.
     fn enter_graphics(&mut self);
@@ -111,10 +106,9 @@ pub trait Host {
     /// `obs_free_render_textures(video)`.
     fn free_render_textures(&mut self, mix: Self::Mix);
 
-    /// `pthread_cond_destroy(&video->gpu_encoder_teardown_cond)`.
-    fn destroy_gpu_encoder_teardown_cond(&mut self, mix: Self::Mix);
-    /// `pthread_mutex_destroy(&video->gpu_encoder_lifecycle_mutex)`.
-    fn destroy_gpu_encoder_lifecycle_mutex(&mut self, mix: Self::Mix);
+    /// `obs_gpu_encode_gate_destroy(video->gpu_encode_gate)` and
+    /// `video->gpu_encode_gate = NULL`.
+    fn destroy_gpu_encode_gate(&mut self, mix: Self::Mix);
     /// `pthread_mutex_destroy(&video->gpu_encoder_mutex)`.
     fn destroy_gpu_encoder_mutex(&mut self, mix: Self::Mix);
     /// `video_output_close(video->video)` and `video->video = NULL`.
@@ -126,11 +120,8 @@ pub trait Host {
     fn log_video_output_open_failed(&mut self);
     /// `blog(LOG_ERROR, "Could not initialize GPU encoder mutex")`.
     fn log_gpu_encoder_mutex_failed(&mut self);
-    /// `blog(LOG_ERROR, "Could not initialize GPU encoder lifecycle mutex")`.
-    fn log_gpu_encoder_lifecycle_mutex_failed(&mut self);
-    /// `blog(LOG_ERROR, "Could not initialize GPU encoder teardown condition
-    /// variable")`.
-    fn log_gpu_encoder_teardown_cond_failed(&mut self);
+    /// `blog(LOG_ERROR, "Could not initialize GPU encoder teardown gate")`.
+    fn log_gpu_encode_gate_failed(&mut self);
     /// `blog(LOG_ERROR, "Could not initialize GPU video conversion textures")`.
     fn log_gpu_conversion_textures_failed(&mut self);
     /// `blog(LOG_ERROR, "Could not initialize video mix textures")`.
@@ -146,7 +137,6 @@ pub trait Host {
 /// the `OBS_VIDEO_*` code it returned.
 pub fn init_video_mix<H: Host>(host: &mut H, ovi: H::Ovi, mix: H::Mix) -> i32 {
     host.mark_gpu_encoder_mutex(mix);
-    host.mark_gpu_encoder_lifecycle_mutex(mix);
 
     host.make_video_info(ovi);
     host.copy_ovi(mix, ovi);
@@ -177,31 +167,25 @@ pub fn init_video_mix<H: Host>(host: &mut H, ovi: H::Ovi, mix: H::Mix) -> i32 {
         fail_video_output(host, mix);
         return FAIL;
     }
-    if !host.init_gpu_encoder_lifecycle_mutex(mix) {
-        host.log_gpu_encoder_lifecycle_mutex_failed();
+    if !host.create_gpu_encode_gate(mix) {
+        host.log_gpu_encode_gate_failed();
         fail_gpu_encoder_mutex(host, mix);
         return FAIL;
     }
-    if !host.init_gpu_encoder_teardown_cond(mix) {
-        host.log_gpu_encoder_teardown_cond_failed();
-        fail_gpu_encoder_lifecycle_mutex(host, mix);
-        return FAIL;
-    }
-    host.clear_tearing_down(mix);
 
     host.enter_graphics();
     if gpu_conversion && !host.init_gpu_conversion(mix) {
         host.leave_graphics();
         host.free_render_textures(mix);
         host.log_gpu_conversion_textures_failed();
-        fail_gpu_encoder_teardown_cond(host, mix);
+        fail_gpu_encode_gate(host, mix);
         return FAIL;
     }
     if !host.init_textures(mix) {
         host.leave_graphics();
         host.free_render_textures(mix);
         host.log_video_mix_textures_failed();
-        fail_gpu_encoder_teardown_cond(host, mix);
+        fail_gpu_encode_gate(host, mix);
         return FAIL;
     }
 
@@ -220,18 +204,10 @@ pub fn create_video_mix<H: Host>(host: &mut H, ovi: H::Ovi) -> Option<H::Mix> {
     Some(mix)
 }
 
-/// `fail_gpu_encoder_teardown_cond`: the condition variable destroyed, then
-/// the two mutexes and the video output unwound.
-fn fail_gpu_encoder_teardown_cond<H: Host>(host: &mut H, mix: H::Mix) {
-    host.destroy_gpu_encoder_teardown_cond(mix);
-    fail_gpu_encoder_lifecycle_mutex(host, mix);
-}
-
-/// `fail_gpu_encoder_lifecycle_mutex`: the lifecycle mutex destroyed and
-/// marked, then the encoder mutex and the video output unwound.
-fn fail_gpu_encoder_lifecycle_mutex<H: Host>(host: &mut H, mix: H::Mix) {
-    host.destroy_gpu_encoder_lifecycle_mutex(mix);
-    host.mark_gpu_encoder_lifecycle_mutex(mix);
+/// `fail_gpu_encode_gate`: the gate destroyed and cleared, then the encoder
+/// mutex and the video output unwound.
+fn fail_gpu_encode_gate<H: Host>(host: &mut H, mix: H::Mix) {
+    host.destroy_gpu_encode_gate(mix);
     fail_gpu_encoder_mutex(host, mix);
 }
 

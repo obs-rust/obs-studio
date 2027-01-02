@@ -1,0 +1,11 @@
+{
+  "reason": "one adapter says where an encoder's timebase and frame rate divisor are; the accessors of eleven callers go",
+  "areas": {
+    "core": {
+      "accessor": {
+        "files": 1,
+        "lines": -71
+      }
+    }
+  }
+}

@@ -36,17 +36,6 @@ bool obs_source_audio_settings_seam_is_private(const obs_source_t *source)
 	return source->context.private;
 }
 
-/* Locking synchronizes the reads without changing the logical source. */
-void obs_source_audio_settings_seam_lock_actions(const obs_source_t *source)
-{
-	pthread_mutex_lock((pthread_mutex_t *)(uintptr_t)&source->audio_actions_mutex);
-}
-
-void obs_source_audio_settings_seam_unlock_actions(const obs_source_t *source)
-{
-	pthread_mutex_unlock((pthread_mutex_t *)(uintptr_t)&source->audio_actions_mutex);
-}
-
 float obs_source_audio_settings_seam_get_user_volume(const obs_source_t *source)
 {
 	return source->user_volume;
@@ -102,18 +91,19 @@ void obs_source_audio_settings_seam_set_monitoring_enabled(obs_source_t *source,
 	os_atomic_set_bool(&source->monitoring_enabled, value);
 }
 
-void obs_source_audio_settings_seam_push_volume_action(obs_source_t *source, uint64_t timestamp, float volume)
+volatile long *obs_source_audio_settings_seam_monitoring_changes(obs_source_t *source)
 {
-	struct audio_action action = {.timestamp = timestamp, .type = AUDIO_ACTION_VOL, .vol = volume};
-
-	da_push_back(source->audio_actions, &action);
+	return &source->monitoring_changes;
 }
 
-void obs_source_audio_settings_seam_push_mute_action(obs_source_t *source, uint64_t timestamp, bool muted)
+bool obs_source_audio_settings_seam_get_monitoring_running(const obs_source_t *source)
 {
-	struct audio_action action = {.timestamp = timestamp, .type = AUDIO_ACTION_MUTE, .set = muted};
+	return source->monitoring_running;
+}
 
-	da_push_back(source->audio_actions, &action);
+void obs_source_audio_settings_seam_set_monitoring_running(obs_source_t *source, bool value)
+{
+	source->monitoring_running = value;
 }
 
 double obs_source_audio_settings_seam_signal_volume(obs_source_t *source, double volume, bool also_core)

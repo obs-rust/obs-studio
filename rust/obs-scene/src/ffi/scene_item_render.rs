@@ -22,7 +22,6 @@ unsafe extern "C" {
     fn obs_scene_item_render_format(space: i32) -> i32;
     fn obs_scene_item_render_has_texrender(item: *const c_void) -> bool;
     fn obs_scene_item_render_texrender_format(item: *mut c_void) -> i32;
-    fn obs_scene_item_render_user_visible(item: *mut c_void) -> bool;
     fn obs_scene_item_render_transition_active(item: *mut c_void, which: i32) -> bool;
     fn obs_scene_item_render_triggers(
         item: *const c_void,
@@ -134,7 +133,7 @@ impl ItemRender for Live {
 
     fn user_visible(&mut self) -> bool {
         // SAFETY: see the impl.
-        unsafe { obs_scene_item_render_user_visible(self.item) }
+        unsafe { super::item_state::user_visible(self.item) }
     }
 
     fn transition_active(&mut self, which: Child) -> bool {

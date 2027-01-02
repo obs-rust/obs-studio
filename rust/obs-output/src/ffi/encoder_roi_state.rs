@@ -1,15 +1,11 @@
-//! Borrow field addresses from the real private header, without mirroring the encoder.
+//! C ABI for `libobs/obs-encoder-roi-state.c.h`: two reads without the ROI mutex,
+//! as in C, through the owner of the regions ([`super::encoder_regions`], #7706).
+use super::encoder_regions::{peek_changes, peek_len};
 use crate::encoder_roi_state;
 use core::ffi::{c_char, c_int, c_void};
-
-#[repr(C)]
-pub struct RoiStateFields {
-    pub count: *const usize,
-    pub increment: *const u32,
-}
+use core::ptr::NonNull;
 
 unsafe extern "C" {
-    fn obs_encoder_roi_state_fields(encoder: *const c_void) -> RoiStateFields;
     fn blog(level: c_int, format: *const c_char, ...);
 }
 
@@ -18,10 +14,9 @@ unsafe extern "C" {
 /// call, with the same synchronization the original C getter requires.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn obs_encoder_has_roi(encoder: *const c_void) -> bool {
-    // SAFETY: the adapter only borrows field addresses, or returns null fields.
-    let fields = unsafe { obs_encoder_roi_state_fields(encoder) };
-    // SAFETY: the caller keeps the encoder live and the requested field readable.
-    encoder_roi_state::has_roi(unsafe { fields.count.as_ref() }.copied(), || {
+    // SAFETY: a live encoder (caller contract).
+    let len = NonNull::new(encoder.cast_mut()).map(|encoder| unsafe { peek_len(encoder) });
+    encoder_roi_state::has_roi(len, || {
         // SAFETY: static NUL-terminated format without conversion arguments.
         unsafe {
             blog(
@@ -37,10 +32,9 @@ pub unsafe extern "C" fn obs_encoder_has_roi(encoder: *const c_void) -> bool {
 /// this call, with the original C getter's synchronization requirements.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn obs_encoder_get_roi_increment(encoder: *const c_void) -> u32 {
-    // SAFETY: the adapter only borrows field addresses, or returns null fields.
-    let fields = unsafe { obs_encoder_roi_state_fields(encoder) };
-    // SAFETY: the caller keeps the encoder live and the requested field readable.
-    encoder_roi_state::roi_increment(unsafe { fields.increment.as_ref() }.copied(), || {
+    // SAFETY: a live encoder (caller contract).
+    let changes = NonNull::new(encoder.cast_mut()).map(|encoder| unsafe { peek_changes(encoder) });
+    encoder_roi_state::roi_increment(changes, || {
         // SAFETY: static NUL-terminated format without conversion arguments.
         unsafe {
             blog(

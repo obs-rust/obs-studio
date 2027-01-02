@@ -4,7 +4,11 @@ use super::*;
 fn canonical_encoder_preferred_color_setters_is_registered() {
     use obs_build::validation::graph::{Graph, Source};
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
-    let mut graph = Graph::load(&root.join("test/cmocka/build/test-graph.d")).unwrap();
+    let mut graph = Graph::load_fragment(
+        &root.join("test/cmocka/build/test-graph.d"),
+        "test_encoder_preferred_color_setters",
+    )
+    .unwrap();
     let name = "test_encoder_preferred_color_setters";
     graph.targets.retain(|key, _| key == name);
     graph.tests.retain(|key, _| key == name);
@@ -46,5 +50,5 @@ fn canonical_encoder_preferred_color_setters_is_registered() {
     assert!(group.contains("#include \"libobs/obs-encoder-preferred-color-setters.c.h\""));
     let hybrid = fs::read_to_string(root.join("libobs/build/libobs.core-output+.h.c")).unwrap();
     assert!(!hybrid.contains("#include \"libobs/obs-encoder-preferred-color-setters.c.h\""));
-    assert!(hybrid.contains("#include \"libobs/obs-encoder-preferred-color-setters-fields.c.h\""));
+    assert!(hybrid.contains("#include \"libobs/obs-encoder-video-request-fields.c.h\""));
 }

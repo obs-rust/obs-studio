@@ -1,0 +1,8 @@
+# Seeds for failure cases proptest has generated in the past. It is
+# automatically read and these particular cases re-run before any
+# novel cases are generated.
+#
+# It is recommended to check this file in to source control so that
+# everyone who runs the test benefits from these saved cases.
+cc 0c64cb7233b71661a1c80d0f0b39cb2a4c7c4939d751ed4336da6bad3ce6c751 # shrinks to script = Script { open: OpenFacts { has_format_name: false, has_ffmpeg_options: false, measure_duration: false, options: OpenOptions { buffer_size: false, no_buffer: false, live_probe: false, network: false } }, seek: SeekFacts { has_duration: false, is_local_file: false, has_video: false, has_audio: false, seek_next_ts: false, paused: false, has_preload_cb: false }, format_found: false, parse_err: 0, open_ret: 0, reconnecting: false, stream_info: false, has_video: false, has_audio: false, seek_ret: 0, prepared: false, log: [] }, pos = 0, exact = false
+cc 7c9e8bf4f3b75ade32741a287b333da92d9b9eac56e7dfc5d012e3e7a759bc7b # shrinks to script = Script { open: OpenFacts { has_format_name: false, has_ffmpeg_options: false, measure_duration: false, options: OpenOptions { buffer_size: false, no_buffer: false, live_probe: false, network: false } }, seek: SeekFacts { has_duration: false, is_local_file: false, has_video: false, has_audio: false, seek_next_ts: false, paused: false, has_preload_cb: false }, format_found: false, parse_err: 0, open_ret: 0, reconnecting: false, stream_info: false, has_video: false, has_audio: false, seek_ret: 0, prepared: false, log: [] }

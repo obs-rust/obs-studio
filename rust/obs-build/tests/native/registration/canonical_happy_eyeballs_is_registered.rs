@@ -7,7 +7,18 @@ fn canonical_happy_eyeballs_is_registered() {
     use obs_build::validation::graph::{Graph, Source};
 
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
-    let graph = Graph::load(&root.join("test/cmocka/build/test-graph.d")).unwrap();
+    let graph = Graph::load_fragments(
+        &root.join("test/cmocka/build/test-graph.d"),
+        &[
+            "test_happy_eyeballs",
+            "test_happy_eyeballs_c_reference",
+            "test_happy_eyeballs_cloexec",
+            "test_happy_eyeballs_cloexec_c_reference",
+            "test_happy_eyeballs_gai_error",
+            "test_happy_eyeballs_gai_error_c_reference",
+        ],
+    )
+    .unwrap();
 
     for (name, source) in [
         ("test_happy_eyeballs", "test/cmocka/test_happy_eyeballs.c"),

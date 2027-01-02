@@ -122,6 +122,7 @@ pub mod update_transforms;
 #[allow(unsafe_code)]
 pub mod ffi;
 
+pub mod item_state;
 pub mod item_state_getters;
 
 pub mod item_bounds_getters;

@@ -61,3 +61,10 @@ void OBSSourceLabel::mousePressEvent(QMouseEvent *event)
 
 	QLabel::mousePressEvent(event);
 }
+
+void OBSSourceLabel::paintEvent(QPaintEvent *event)
+{
+	if (!PaintElidedLabel(*this)) {
+		QLabel::paintEvent(event);
+	}
+}

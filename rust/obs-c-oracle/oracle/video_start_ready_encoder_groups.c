@@ -19,7 +19,7 @@
  * that includes them, which lets a COFF link pull this member into an
  * unrelated test; keep them declarations only. */
 #define _NO_CRT_STDIO_INLINE
-#include "libobs/build/libobs.pch.h"
+#include "encoder_group.h"
 #include <stddef.h>
 #include <stdint.h>
 #include <string.h>
@@ -300,10 +300,15 @@ static void sr_finish(struct sr_result *out)
 	pthread_mutex_destroy(&sr_video.encoder_group_mutex);
 }
 
+/* The Rust owner of a group's members locks through the same recorder. */
+static const struct oracle_encoder_group_hooks sr_group_hooks = {sr_lock, sr_unlock};
+
 static void sr_run(sr_drain_fn drain, const struct sr_case *c, struct sr_result *out)
 {
 	sr_arm(c);
+	oracle_encoder_group_set(&sr_group_hooks);
 	drain(&sr_video, c->frame_time);
+	oracle_encoder_group_set(NULL);
 	sr_finish(out);
 }
 
@@ -339,7 +344,8 @@ void oracle_video_start_ready_encoder_groups_original(const struct sr_case *c, s
 	sr_run(oracle_obs_video_start_ready_encoder_groups, c, out);
 }
 
-/* The adapters against the real fields. */
+/* The adapters against the real fields. The group has its own
+ * (encoder_group.c). */
 bool oracle_video_start_ready_encoder_groups_adapters(void);
 bool oracle_video_start_ready_encoder_groups_adapters(void)
 {
@@ -353,24 +359,13 @@ bool oracle_video_start_ready_encoder_groups_adapters(void)
 	};
 	sr_arm(&c);
 	struct obs_core_video *v = &sr_video;
-	struct obs_encoder_group *g = &sr_groups[1];
 	bool ok = obs_video_start_ready_encoder_groups_count(v) == 3 &&
 		  obs_video_start_ready_encoder_groups_at(v, 0) == &sr_weaks[2] &&
-		  obs_video_start_ready_encoder_groups_at(v, 1) == NULL &&
-		  obs_video_start_ready_encoder_groups_group(&sr_encoders[1]) == g &&
-		  obs_video_start_ready_encoder_groups_group(&sr_encoders[0]) == NULL &&
-		  obs_video_start_ready_encoder_groups_group_started(g) == 2 &&
-		  obs_video_start_ready_encoder_groups_group_count(g) == 2 &&
-		  obs_video_start_ready_encoder_groups_group_member(g, 1) == &sr_encoders[2] &&
-		  obs_video_start_ready_encoder_groups_group_start(g) == 55;
-	obs_video_start_ready_encoder_groups_set_group_start(g, 77);
-	ok = ok && g->start_timestamp == 77;
+		  obs_video_start_ready_encoder_groups_at(v, 1) == NULL;
 	obs_video_start_ready_encoder_groups_lock(v);
-	obs_video_start_ready_encoder_groups_group_lock(g);
-	obs_video_start_ready_encoder_groups_group_unlock(g);
 	obs_video_start_ready_encoder_groups_clear(v);
 	obs_video_start_ready_encoder_groups_unlock(v);
-	ok = ok && strcmp(sr_trace, "L[s0w0]l1[s0w0]u1[s0w0]U[s0w0]") == 0;
+	ok = ok && strcmp(sr_trace, "L[s0w0]U[s0w0]") == 0;
 	struct sr_result result;
 	sr_finish(&result);
 	return ok && result.emptied && result.untouched;

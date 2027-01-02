@@ -129,17 +129,25 @@ Rust compiles go through soldr's managed zccache wrapper in every workflow:
 no workflow sets `SOLDR_RUSTC_WRAPPER=none` (#3437, #6876;
 `ci/test_rust_cache_policy.py` fails one that does). All seventeen
 setup-soldr call sites set `build-cache: false`, which keeps the compiler
-store out of the 10 GB Actions cache budget, and carry it on the two remote
-tiers instead (#7241): the fleet cache (`fleet-cache: auto`, forge-ci/cache)
-and S3 (`s3-bucket: forge-ci`, DO Spaces). Since forge-ci/setup-soldr#797,
-`build-cache: false` turns off only the Actions transport. Pull requests
-restore the remote tiers and never write them (`save-cache-remote: false`,
-`fleet-cache-publish: off`). Master writes everything. A merge-group run
-writes the remote tiers (`save-cache-remote: auto`), and its Actions saves
-stay off because its `gh-readonly-queue` ref is not the default branch. The
-fleet service answers 503 until forge-ci/signal.forge-ci.com#301 lands, so
-each fleet restore is a logged miss and S3 serves the store. A remote-tier
-restore sets the Rust counter warm for the cache floors below. Cook, registry
+store out of the 10 GB Actions cache budget. On Forge Dell NVMe runners,
+Forge-native local disk caching is the primary cache architecture (#8233):
+`setup-soldr` auto-detects the host's `persistent-root` btrfs node cache
+(`FORGE_NODE_CACHE`, `SETUP_SOLDR_PERSISTENT_CHECKPOINT=boot`), reuses the
+slot/host cook store (`SETUP_SOLDR_SHARED_COOK_STORE`) and read-only
+toolchain/cargo CAS (`SOLDR_TOOLCHAIN_LOWER`), and cargo workspace jobs reuse
+the leader's compiled seed under `SOLDRIX_WORKSPACE` alongside
+`SOLDR_CACHE_LIFECYCLE=job` and `ZCCACHE_STAGED_REFLINK_DIR` — with zero
+network tarball round-trips. On hosted, non-Linux, and fork runners (where no
+Forge local disk exists), `fleet-cache: auto` (`forge-ci/cache`, failing open
+when unavailable) plus the Actions foundation layers (cook, cargo-registry,
+toolchain, verdicts) serve the build; DigitalOcean Spaces S3 was retired in
+#8233. Pull requests restore the remote tier and never write it
+(`save-cache-remote: false`, `fleet-cache-publish: off`). Master writes
+everything; a merge-group run writes the fleet tier (`save-cache-remote: auto`,
+`fleet-cache-publish: auto`), while its Actions saves stay off because its
+`gh-readonly-queue` ref is not the default branch. Either a remote-tier
+restore (`build-cache-matched-key`) or a Forge `persistent-root` local disk
+store sets the Rust counter warm for the cache floors below. Cook, registry
 and toolchain layers are kept (the
 Tier 2 builds set `prebuild-deps: none`: Linux compiles Rust only in
 Corrosion's own target dir, #3027, and macOS/Windows only there and in
@@ -172,7 +180,9 @@ artifacts, evicts only once they reach it (then to 80%), and a Pressure pass may
 skip below half of it without logging. So the bound measures the directory as
 `du` does, gives the artifacts the cap minus everything else in the directory,
 and removes the daily-Full marker so the pass always runs (#7293). A budget of
-the whole 2 GiB cap never got the directory under it.
+the whole cap never got the directory under it. The cap is 3072 MiB: a pass
+evicts to 80% of the artifacts' budget, which must stay above what one build
+reads (about 1450 MiB), or the saved cache misses what the build just stored.
 Soldr 0.9.38 fixes source mtime truncation during archive replay (#1359).
 Regenerated local `obs-util` full and base plus delta archives preserve the
 exact nanosecond timestamp and report Fresh with the wrapper disabled. The
@@ -283,7 +293,7 @@ input header's recorded mtime before clang loads it; real content changes
 remain subject to clang's validation. This fixes `#pragma once` redefinitions
 after touches or checkouts without relaxing PCH validation.
 
-The pinned soldr 0.9.69 embeds zccache 1.15.29, including the wrapper
+The pinned soldr 0.9.70 embeds zccache 1.15.29, including the wrapper
 selected by the optional `ENABLE_ZCCACHE` CMake module. Updating the standalone
 installer alone does not update that embedded wrapper. Matching the versions
 does not establish Rust compiler-cache correctness: the Rust wrapper bypass
@@ -706,8 +716,8 @@ and cargo caches live in bosn volumes, and the AppImage lands in
 Tier 2 Linux in CI builds once in `rust-linux-tier2-build`, using the pinned
 stock Ubuntu job container and full `apt-packages.txt` development inputs.
 It transfers both implementations' compiled tree and an exact runtime-package
-manifest. `rust-linux-tier2` runs one complete suite per OFF/ON matrix mode,
-with no shards. Its host invokes `rust/tools/linux-validate/ci-runtime.py`:
+manifest. `rust-linux-tier2` runs a suite and two serial partitions per
+OFF/ON matrix mode. Its host invokes `rust/tools/linux-validate/ci-runtime.py`:
 the helper downloads and verifies the immutable prepared runtime pinned in
 `prepared-runtime.json`, then runs `validate.sh` in a four-CPU container with
 the original source/build paths and writable CTest timing history. Source is
@@ -780,9 +790,10 @@ the paths that select them, so a change only triggers the tests it can affect.
 - **`local-gate.toml`** declares the local lanes and what they attest:
   - `lint`: formatters, clippy, dylints, the `ci/` Python tests;
   - `rust-test`: Rust Tiers 1-3;
-  - `cross`: clippy, dylint, and a link of every test binary
+  - `cross`: clippy (tests included), dylint, and a link of every test binary
     (`test --no-run`) for the Windows and macOS targets, cross-compiled from
-    Linux with soldr;
+    Linux with soldr. In CI the link, like `rust-test`'s windows-gnu link,
+    runs in the nightly and for release only (`OBS_GATE_CROSS_TEST_LINK`);
   - `tier2-linux`: the cmocka suite against libobs and libobs-c-reference, in
     Docker. It declares `group = "docker"`, its own heavy chain, so it runs
     beside the host lanes instead of after them (#2769); the gate's wall time
@@ -825,8 +836,8 @@ the paths that select them, so a change only triggers the tests it can affect.
   from the target branch's merge-base to the event head,
   including both native Rust/Tier 2 hosts for core/shared changes, selected
   platform paths, Linux Tier 2 OFF/ON, Qt and C/C++ cross work. Every non-docs
-  group also runs Windows MSVC test linking and all-six-target clippy/Dylint:
-  host, the two linked cross targets and three lint-only targets. Native app
+  group also runs all-six-target clippy/Dylint: host, the two cross targets
+  (test code included, not linked) and three lint-only targets. Native app
   builds remain on nightly/manual/release events.
   CI Gate resolves the queue's full scope directly from the merge-group
   event's target-branch merge-base/head git diff, independently of reusable-workflow outputs.
@@ -929,7 +940,7 @@ never claims a lint stamp proves a native target build.
 | Paths | Lane |
 |---|---|
 | everything | Fast Gate: 1) fmt, clippy, Dylint; 2) unit tests of the touched crates; 3) Linux build of touched `plugins/<x>`/`shared/<x>` targets (ENABLE_FRONTEND=OFF, no Qt) |
-| `libobs/` (not platform-only files), crates linked into libobs, `test/cmocka/`, `deps/`, `rust/tools/linux-validate/`, Cargo files | Tier 2 Linux: compilation overlaps Fast Gate; OFF/ON tests wait for the Tier 2 build, with one complete suite per mode |
+| `libobs/` (not platform-only files), crates linked into libobs, `test/cmocka/`, `deps/`, `rust/tools/linux-validate/`, Cargo files | Tier 2 Linux: compilation overlaps Fast Gate; OFF/ON tests wait for the Tier 2 build, with a suite and two serial partitions per mode |
 | core (`libobs/`, `rust/`, Cargo files), `ci/ci_scope.py` | Windows Rust tests and Tier 2 on PRs; both native platforms on master pushes and merge groups |
 | `frontend/`, Qt-linked tests, `shared/qt`, the Qt job's own files | Qt Frontend Linux (the only Qt). Frontend platform files start no Windows/macOS Rust or Tier 2 job; Windows/macOS Qt lanes are a follow-up |
 | files matching `/platform[/-](windows, macos, linux, posix)[/.]` (posix = linux+macos), legacy OS names, shared build files (`cmake/common`, `cmake/finders`, `libobs/cmake`, root CMake, crate-root `build.rs`, `platform/mod.rs`, C++ cmocka tests) | macOS / Windows Rust tests, Tier 2, cross lint |
@@ -956,13 +967,12 @@ independent work can finish after Fast Gate fails.
 Measure runner cost and actual gate time rather than treating the theoretical
 overlap as a proven speedup (#930, #1286).
 
-Tier 2 uses one complete suite per mode on PRs and merge groups, each in its
-own runner environment: two test jobs rather than six. Queue groups always use
-these two complete suites, including when a caller requests full coverage.
-Main pushes, nightly and release runs retain the suite plus two serial partitions
-per backend.
-The [runner-capacity measurement](ci-tier2-queue-capacity.md) explains the
-earlier tradeoff: fewer allocations while retaining every test in that lane.
+Tier 2 runs the suite plus two serial partitions per backend on every event,
+each in its own runner environment: six test jobs. PRs and merge groups ran one
+complete suite per backend while runner waits outweighed the serial tests; with
+small waits that added about 100 seconds to their critical path.
+The [runner-capacity measurement](ci-tier2-queue-capacity.md) explains that
+earlier tradeoff.
 Deinterlacing retains
 `RUN_SERIAL` because CI still dropped fields with bounded software-renderer
 workers. The other nine former barriers
@@ -1229,6 +1239,9 @@ another generator) the precompiled-header rule applies.
 - Re-run a single job only for a clear infrastructure flake (a network
   timeout, a runner image download): `gh run rerun --job <id>`. Never re-run a
   whole workflow to "see if it passes this time".
+- `Fatal glibc error: tpp.c:86` in a Linux test is a known bug in Mesa's software
+  renderer, not in your PR: [what to check before you run the job
+  again](knowledge/mesa-llvmpipe-fence-crash.md).
 - Platform-only failures (macOS, Windows) can't be reproduced on Linux. The
   Tier 2 harnesses print crash stacks (`cdb` on Windows, `lldb` on macOS) to
   read in the log; use those before pushing guesses.
@@ -1283,9 +1296,8 @@ the app build to the transport job as a one-day artifact.
 A branch dispatch of the `asan` pass restores only the archive master saved, so that archive has
 its own family, `zccache-sanitize-asan`. `tsan` and `valgrind` keep no archive.
 Master builds fresh and never restores: a restored archive kept the old entries
-beside the new ones and outgrew the family. The nightly saves one, and a master
-push calls `sanitizers.yaml` with `build_only` when `ci/asan_cache_state.py` finds
-no archive or one older than 6 hours (#3501). A restored archive builds in about
+beside the new ones and outgrew the family. Only the nightly saves one: a master push builds none, because the
+refresh took about 40 minutes of a push run and only a branch dispatch reads it. A restored archive builds in about
 4 minutes under 6 hours old and about 8 at 6-15 hours, against about 24 cold.
 
 Cache cleanup is best-effort maintenance. It has no dependents in the Pull

@@ -1,5 +1,5 @@
 #!/usr/bin/env -S uv run --script
-"""Measure the cache paths this repo actually has, in one job.
+"""Measure the Actions cache streaming path in one job.
 
 Phases (each independent — one failing does not stop the others):
 
@@ -9,9 +9,6 @@ Phases (each independent — one failing does not stop the others):
                written to disk. This is the path actions/cache hides.
   gha-actions  the same payload through actions/cache's own save/restore, as a
                baseline for the direct client (run by the workflow, not here).
-  s3           PUT and GET of the same payload against the S3-compatible bucket
-               the workflows already configure (DigitalOcean Spaces), so the
-               faster tier is chosen on evidence and not on geography.
 
 Everything is scoped to a per-run key, so a probe never reads or deletes a real
 cache entry. Run it from a workflow_dispatch job; ACTIONS_CACHE_URL and
@@ -23,13 +20,11 @@ from __future__ import annotations
 import argparse
 import binascii
 import hashlib
-import hmac
 import json
 import os
 import shutil
 import subprocess
 import sys
-import tarfile
 import tempfile
 import time
 import urllib.error
@@ -37,7 +32,6 @@ import urllib.parse
 import urllib.request
 import uuid
 from dataclasses import dataclass, field
-from datetime import datetime, timezone
 from pathlib import Path
 
 
@@ -284,98 +278,6 @@ def probe_gha_stream(archive: Path, report: Report, key: str) -> None:  # noqa: 
             pass
 
 
-# --- S3 ----------------------------------------------------------------------
-
-
-def _sigv4_headers(
-    method: str, url: str, region: str, access: str, secret: str, payload: bytes | None
-) -> tuple[dict, str]:
-    parsed = urllib.parse.urlsplit(url)
-    amz_date = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%SZ")
-    date_stamp = amz_date[:8]
-    payload_hash = hashlib.sha256(payload or b"").hexdigest()
-    canonical_headers = f"host:{parsed.netloc}\nx-amz-content-sha256:{payload_hash}\nx-amz-date:{amz_date}\n"
-    signed_headers = "host;x-amz-content-sha256;x-amz-date"
-    canonical_request = (
-        f"{method}\n{parsed.path or '/'}\n{parsed.query}\n{canonical_headers}\n"
-        f"{signed_headers}\n{payload_hash}"
-    )
-    scope = f"{date_stamp}/{region}/s3/aws4_request"
-    string_to_sign = (
-        "AWS4-HMAC-SHA256\n"
-        f"{amz_date}\n{scope}\n"
-        f"{hashlib.sha256(canonical_request.encode()).hexdigest()}"
-    )
-    key = f"AWS4{secret}".encode()
-    for part in (date_stamp, region, "s3", "aws4_request"):
-        key = hmac.new(key, part.encode(), hashlib.sha256).digest()
-    signing = hmac.new(key, string_to_sign.encode(), hashlib.sha256).hexdigest()
-    headers = {
-        "x-amz-date": amz_date,
-        "x-amz-content-sha256": payload_hash,
-        "authorization": (
-            f"AWS4-HMAC-SHA256 Credential={access}/{scope}, "
-            f"SignedHeaders={signed_headers}, Signature={signing}"
-        ),
-    }
-    return headers, payload_hash
-
-
-def probe_s3(archive: Path, report: Report) -> None:
-    bucket = os.environ.get("PROBE_S3_BUCKET", "").strip()
-    endpoint = os.environ.get("PROBE_S3_ENDPOINT", "").strip()
-    region = os.environ.get("PROBE_S3_REGION", "").strip() or "us-east-1"
-    access = os.environ.get("SOLDR_S3_CACHE_ACCESS_KEY", "").strip()
-    secret = os.environ.get("SOLDR_S3_CACHE_SECRET_KEY", "").strip()
-    if not (bucket and endpoint and access and secret):
-        report.add(Phase("s3", note="no bucket/endpoint/credentials", ok=False))
-        return
-    object_key = f"cache-probe/{uuid.uuid4().hex}.tar.zst"
-    url = f"https://{endpoint}/{bucket}/{object_key}"
-    size = archive.stat().st_size
-
-    started = time.monotonic()
-    payload = archive.read_bytes()
-    sign_started = time.monotonic()
-    headers, _hash = _sigv4_headers("PUT", url, region, access, secret, payload)
-    headers["content-length"] = str(len(payload))
-    status, _hdrs, body = _http("PUT", url, headers, payload, timeout=900)
-    sign_seconds = time.monotonic() - sign_started
-    if status not in (200, 201):
-        report.add(Phase("s3-put", time.monotonic() - started, size, note=f"HTTP {status} {body[:120]!r}", ok=False))
-        return
-    report.add(
-        Phase(
-            "s3-put",
-            time.monotonic() - started,
-            size,
-            note=f"sigv4={sign_seconds:.2f}s",
-        )
-    )
-
-    started = time.monotonic()
-    headers, _hash = _sigv4_headers("GET", url, region, access, secret, None)
-    received = 0
-    try:
-        request = urllib.request.Request(url, method="GET", headers=headers)
-        with urllib.request.urlopen(request, timeout=900) as response:
-            while True:
-                piece = response.read(1024 * 1024)
-                if not piece:
-                    break
-                received += len(piece)
-        report.add(Phase("s3-get", time.monotonic() - started, received, ok=received == size))
-    except Exception as error:
-        report.add(Phase("s3-get", time.monotonic() - started, received, note=str(error)[:160], ok=False))
-
-    # Leaving the object behind would pollute the bucket; a probe run deletes it.
-    try:
-        headers, _hash = _sigv4_headers("DELETE", url, region, access, secret, None)
-        _http("DELETE", url, headers, None)
-    except Exception:
-        pass
-
-
 # --- main --------------------------------------------------------------------
 
 
@@ -384,7 +286,6 @@ def main(argv: list[str]) -> int:
     parser.add_argument("--size-mib", type=int, default=512, help="payload size before compression")
     parser.add_argument("--key", default="", help="cache key for the streaming phase")
     parser.add_argument("--skip-gha", action="store_true")
-    parser.add_argument("--skip-s3", action="store_true")
     parser.add_argument("--json-out", default="")
     args = parser.parse_args(argv[1:])
 
@@ -405,8 +306,6 @@ def main(argv: list[str]) -> int:
         key = args.key or f"cache-probe-{uuid.uuid4().hex[:12]}"
         if not args.skip_gha:
             probe_gha_stream(archive, report, key)
-        if not args.skip_s3:
-            probe_s3(archive, report)
     finally:
         shutil.rmtree(work, ignore_errors=True)
 

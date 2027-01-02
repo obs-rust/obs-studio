@@ -78,6 +78,8 @@ unsafe extern "C" {
     pub fn oracle_tick_free(world: *mut c_void);
     /// Adds a source; its index.
     pub fn oracle_tick_add_source(world: *mut c_void, init: *const SourceInit) -> c_int;
+    /// The source of an index [`oracle_tick_add_source`] gave.
+    pub fn oracle_tick_source(world: *mut c_void, id: c_int) -> *mut c_void;
     /// What `obs_source_enum_active_tree()` visits for `source`, in order.
     pub fn oracle_tick_set_tree(world: *mut c_void, source: c_int, tree: *const c_int, len: usize);
     /// Links the audio source list in `order`.

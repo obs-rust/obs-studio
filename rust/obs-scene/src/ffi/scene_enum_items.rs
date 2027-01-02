@@ -14,7 +14,6 @@ unsafe extern "C" {
     fn obs_scene_enum_items_next(item: *mut c_void) -> *mut c_void;
     fn obs_scene_enum_items_addref(item: *mut c_void);
     fn obs_scene_enum_items_release(item: *mut c_void);
-    fn obs_scene_enum_items_removed(item: *mut c_void) -> bool;
     fn obs_scene_enum_items_generation(scene: *mut c_void) -> i64;
 }
 
@@ -67,7 +66,7 @@ impl Walk for Libobs {
     fn removed(&mut self, item: Item) -> bool {
         // SAFETY: the core reads the flag only of an item in the scene's
         // list, under its lock.
-        unsafe { obs_scene_enum_items_removed(item.0.as_ptr()) }
+        unsafe { super::item_state::removed(item.0.as_ptr()) }
     }
 
     fn generation(&mut self) -> i64 {

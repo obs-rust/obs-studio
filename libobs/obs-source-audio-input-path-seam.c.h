@@ -161,6 +161,16 @@ void obs_source_audio_input_path_seam_set_audio_failed(obs_source_t *source, boo
 	source->audio_failed = value;
 }
 
+long obs_source_audio_input_path_seam_get_audio_output_generation(const obs_source_t *source)
+{
+	return source->audio_output_generation;
+}
+
+void obs_source_audio_input_path_seam_set_audio_output_generation(obs_source_t *source, long value)
+{
+	source->audio_output_generation = value;
+}
+
 size_t obs_source_audio_input_path_seam_get_audio_storage_size(const obs_source_t *source)
 {
 	return source->audio_storage_size;
@@ -219,6 +229,14 @@ void obs_source_audio_input_path_seam_resample(obs_source_t *source, uint8_t *ou
 void obs_source_audio_input_path_seam_free_storage(obs_source_t *source, size_t plane)
 {
 	bfree(source->audio_data.data[plane]);
+}
+
+void obs_source_audio_input_path_seam_clear_storage(obs_source_t *source)
+{
+	for (size_t i = 0; i < MAX_AV_PLANES; i++) {
+		bfree(source->audio_data.data[i]);
+		source->audio_data.data[i] = NULL;
+	}
 }
 
 void obs_source_audio_input_path_seam_alloc_storage(obs_source_t *source, size_t plane, size_t size)

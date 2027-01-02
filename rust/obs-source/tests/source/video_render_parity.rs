@@ -99,9 +99,9 @@ unsafe extern "C" {
     fn obs_source_video_render_has_filters(source: *const c_void) -> bool;
     fn obs_source_video_render_has_video_render(source: *const c_void) -> bool;
     fn obs_source_video_render_filter_target(source: *const c_void) -> *mut c_void;
+    fn obs_source_video_render_filter_target_ref(source: *mut c_void) -> *mut c_void;
     fn obs_source_video_render_draw_filters(source: *mut c_void);
     fn obs_source_video_render_draw_main(source: *mut c_void);
-    fn obs_source_video_render_draw_target(target: *mut c_void);
     fn obs_source_video_render_draw_deinterlace(source: *mut c_void);
     fn obs_source_video_render_draw_async(source: *mut c_void);
     fn obs_source_video_render_marker_begin(format: *const c_char, source: *mut c_void);
@@ -273,14 +273,14 @@ impl Host for MutantHost {
     fn filter_target(&self, s: Source) -> Option<Source> {
         source(unsafe { obs_source_video_render_filter_target(ptr(s)) })
     }
+    fn filter_target_ref(&self, s: Source) -> Option<Source> {
+        source(unsafe { obs_source_video_render_filter_target_ref(ptr(s)) })
+    }
     fn render_filters(&self, s: Source) {
         unsafe { obs_source_video_render_draw_filters(ptr(s)) }
     }
     fn main_render(&self, s: Source) {
         unsafe { obs_source_video_render_draw_main(ptr(s)) }
-    }
-    fn video_render(&self, target: Option<Source>) {
-        unsafe { obs_source_video_render_draw_target(raw(target)) }
     }
     fn deinterlace_render(&self, s: Source) {
         if self.is(Mutant::AsyncNotDeinterlace) {
@@ -360,17 +360,18 @@ unsafe extern "C" fn mutant_entry(raw_source: *mut c_void) {
                 self.0.has_video_render(s)
             }
             fn filter_target(&self, s: Source) -> Option<Source> {
+                self.0.filter_target(s)
+            }
+            fn filter_target_ref(&self, s: Source) -> Option<Source> {
                 // the route sees the real target; the draw gets the source
-                self.0.filter_target(s).map(|_| s)
+                self.0.release(self.0.filter_target_ref(s)?);
+                self.0.get_ref(s)
             }
             fn render_filters(&self, s: Source) {
                 self.0.render_filters(s)
             }
             fn main_render(&self, s: Source) {
                 self.0.main_render(s)
-            }
-            fn video_render(&self, target: Option<Source>) {
-                self.0.video_render(target)
             }
             fn deinterlace_render(&self, s: Source) {
                 self.0.deinterlace_render(s)
@@ -649,7 +650,7 @@ fn the_logs_see_every_call_in_order() {
             (FILTERS, 0, 1, 0, 0),
             (VALID, 1, 1, 1, 1),
             (GET_REF, 1, 1, 1, 0),
-            (VALID, 0, 2, 1, 1),
+            // the filter holds its target while it is drawn
             (GET_REF, 0, 2, 1, 0),
             (MAIN, 0, 3, 1, 0),
             (RELEASE, 0, 2, 1, 0),

@@ -2,7 +2,7 @@
 autotests = false
 name = "obs-ipc-util"
 version = "0.1.0"
-description = "Rust port of the shared/ipc-util named-pipe server; see rust/README.md"
+description = "Rust port of game capture's pipe server (shared/ipc-util) and inject helper start; see rust/README.md"
 edition.workspace = true
 rust-version.workspace = true
 license.workspace = true

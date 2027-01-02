@@ -2,14 +2,15 @@
 //! original `libobs/obs-view-detach-outputs.c.h` (oracle/view_detach_outputs.c,
 //! renamed), on the same fixture core.
 //!
-//! Each case arms the fixture (mixes, outputs, videos, a target view), runs
-//! one side, and compares: the trace (every lock, unlock, bad lock and bad
-//! unlock, in order), the outputs' videos after the run, whether both locks
-//! were released, and whether nothing but an output's video field changed.
-//! The fixed cases cover the shapes the C's walk can meet (no mixes, no
-//! outputs, NULL videos, non-matching mixes, several mixes and outputs,
-//! duplicate videos, a NULL target, a foreign video, a full list); the
-//! proptest covers random ones.
+//! Each case arms the fixture (mixes, outputs, encoders, videos, a target
+//! view), runs one side, and compares: the trace (every lock, unlock, bad
+//! lock and bad unlock, in order), the outputs' videos and the encoders'
+//! media after the run, whether every lock was released, and whether nothing
+//! but those fields changed. The fixed cases cover the shapes the C's walk
+//! can meet (no mixes, no outputs, NULL videos, non-matching mixes, several
+//! mixes and outputs, duplicate videos, a NULL target, a foreign video, a
+//! full list, encoders on the view's videos and on others, and their frame
+//! rate divisor's children, #7707); the proptest covers random ones.
 
 use std::sync::MutexGuard;
 
@@ -17,7 +18,7 @@ use obs_c_oracle::view::{
     oracle_view_flush, oracle_view_mix_num, oracle_view_reset, oracle_view_set_trace,
 };
 use obs_c_oracle::view_detach_outputs::{
-    FOREIGN, MIXES, NONE, OUTPUTS, VdCase, VdResult, oracle_vd_arm, oracle_vd_finish,
+    ENCODERS, FOREIGN, MIXES, NONE, OUTPUTS, VdCase, VdResult, oracle_vd_arm, oracle_vd_finish,
     oracle_vd_original,
 };
 use obs_core::ffi::view as shim;
@@ -58,8 +59,9 @@ fn run(case: &VdCase, rust: bool) -> (Vec<String>, VdResult) {
     }
 }
 
-/// Both sides on `case`: the traces and the results must agree, and the
-/// original's run must leave both locks released and nothing else written.
+/// Both sides on `case`: the traces (including each `free_fps_override`)
+/// and the results must agree, and the original's run must leave both locks
+/// released and nothing else written.
 fn compare(case: VdCase) {
     let _guard = lock();
     let (c_trace, c_result) = run(&case, false);
@@ -69,7 +71,7 @@ fn compare(case: VdCase) {
     assert!(c_result.unlocked, "a lock was left held, case {case:?}");
     assert!(
         c_result.untouched,
-        "the run wrote outside an output's video, case {case:?}"
+        "the run wrote outside an output's video or an encoder's media or fps_override, case {case:?}"
     );
 }
 
@@ -87,6 +89,25 @@ fn case(mixes: &[(u8, u8)], outputs: &[u8], target: u8) -> VdCase {
     }
     for (i, &video) in outputs.iter().enumerate() {
         c.output_video[i] = video;
+    }
+    c
+}
+
+/// `c` with encoders whose media are the video codes in `encoders`, none
+/// with a frame rate divisor's child.
+fn with_encoders(mut c: VdCase, encoders: &[u8]) -> VdCase {
+    c.encoders = encoders.len() as u8;
+    c.encoder_fps = [NONE; ENCODERS];
+    for (i, &media) in encoders.iter().enumerate() {
+        c.encoder_media[i] = media;
+    }
+    c
+}
+
+/// `c` with the encoders' `fps_override` codes set from `fps`.
+fn with_fps(mut c: VdCase, fps: &[u8]) -> VdCase {
+    for (i, &code) in fps.iter().enumerate() {
+        c.encoder_fps[i] = code;
     }
     c
 }
@@ -120,6 +141,20 @@ fn detach_outputs_parity_fixed() {
         case(&[(0, 0)], &[FOREIGN, NONE, FOREIGN, NONE], 0),
         // The target view has no mix, but others do.
         case(&[(0, 1), (1, 1)], &[0, 1], 0),
+        // #7707: encoders on the view's videos are detached, the others kept.
+        with_encoders(case(&[(0, 0), (1, 1)], &[0], 0), &[0, 1, NONE, FOREIGN]),
+        // Encoders but no outputs.
+        with_encoders(case(&[(2, 0), (3, 0)], &[], 0), &[3, 2]),
+        // No mix of the view: the encoders lock is skipped too.
+        with_encoders(case(&[(0, 1)], &[], 0), &[0]),
+        // #7707: a detached encoder's divisor child is freed; one on another
+        // video, and one without a child, are left alone.
+        with_fps(
+            with_encoders(case(&[(0, 0), (1, 1)], &[], 0), &[0, 1, 0]),
+            &[2, 3, NONE],
+        ),
+        // A child whose code is the view's video itself still goes.
+        with_fps(with_encoders(case(&[(0, 0)], &[0], 0), &[0]), &[0]),
     ];
     for c in cases {
         compare(c);
@@ -133,7 +168,7 @@ proptest! {
     })]
 
     /// Random fixtures: mixes with and without videos, views 0/1/NULL,
-    /// outputs, and a target view (2 and up are NULL).
+    /// outputs, encoders, and a target view (2 and up are NULL).
     #[test]
     fn detach_outputs_parity_random(
         mixes in prop::collection::vec(
@@ -148,8 +183,16 @@ proptest! {
             0..=OUTPUTS,
         ),
         target in prop_oneof![Just(0u8), Just(1u8), Just(2u8), Just(9u8)],
+        encoders in prop::collection::vec(
+            prop_oneof![Just(NONE), Just(FOREIGN), 0u8..4, Just(9u8)],
+            0..=ENCODERS,
+        ),
+        fps in prop::collection::vec(
+            prop_oneof![Just(NONE), Just(FOREIGN), 0u8..4],
+            ENCODERS,
+        ),
     ) {
-        compare(case(&mixes, &outputs, target));
+        compare(with_fps(with_encoders(case(&mixes, &outputs, target), &encoders), &fps));
     }
 }
 

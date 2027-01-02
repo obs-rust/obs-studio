@@ -46,6 +46,8 @@ struct Live(*mut c_void);
 
 impl Output for Live {
     fn wait_stopping(&mut self) {
+        // SAFETY: the output is the caller's live one.
+        unsafe { super::output_actual_stop::end_idle_stop(self.0) }
         // SAFETY: the output is the caller's live one; the adapter waits on
         // its stopping event.
         unsafe { obs_output_actual_start_entry_wait_stopping(self.0) }

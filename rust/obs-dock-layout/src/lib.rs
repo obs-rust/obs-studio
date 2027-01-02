@@ -7,7 +7,8 @@
 //! The frontend's Qt adapter gives this model a [`Snapshot`] of the docks
 //! after each change, with its [`Cause`]. The model keeps the sizes the user
 //! wants ([`Sizes`]: the depth of each dock area in pixels, and the length of
-//! each dock in its row, applied as its share of the row, decision D1), and
+//! each dock in its row, applied as its share of the row, decision D1; the
+//! docks of a tab group have one length, #7665), and
 //! returns the [`Resize`] calls that put them back where they fit. It has no
 //! Qt and no platform code: the decisions run on every CI target (W1, W5).
 //!
@@ -100,7 +101,9 @@ pub struct Dock {
     /// Its dock area, `None` when Qt reports none.
     pub area: Option<Area>,
     pub floating: bool,
-    /// On screen: not hidden, and the current tab of its tab group.
+    /// On screen: not hidden, and the current tab of its tab group. Qt also
+    /// says so for a background tab, whose dock it moves out of the window:
+    /// [`Model::observe`] takes a tab out there as not shown.
     pub shown: bool,
     pub rect: Rect,
     pub min_width: i32,
@@ -173,7 +176,16 @@ pub struct Snapshot {
 }
 
 impl Snapshot {
-    /// The snapshot with every number within +-[`LIMIT`].
+    /// Out of the window, where Qt keeps the docks of background tabs.
+    fn outside(&self, rect: Rect) -> bool {
+        rect.x + rect.width <= 0
+            || rect.y + rect.height <= 0
+            || rect.x >= self.width
+            || rect.y >= self.height
+    }
+
+    /// The snapshot with every number within +-[`LIMIT`], and background
+    /// tabs not shown.
     fn sane(&self) -> Self {
         let rect = |r: Rect| Rect {
             x: sane(r.x),
@@ -195,6 +207,8 @@ impl Snapshot {
                     rect: rect(d.rect),
                     min_width: sane(d.min_width),
                     min_height: sane(d.min_height),
+                    shown: d.shown
+                        && (d.floating || d.tabs.is_empty() || !self.outside(rect(d.rect))),
                     ..d.clone()
                 })
                 .collect(),
@@ -405,6 +419,7 @@ impl Model {
             }
             (_, Some(prev)) => self.changed(&prev, snap),
         };
+        self.share_with_tabs(snap);
         for dock in &snap.docks {
             if let Some(area) = dock.docked() {
                 self.home.insert(dock.name.clone(), area);
@@ -464,6 +479,22 @@ impl Model {
         }
         self.learn(snap);
         self.apply(snap)
+    }
+
+    /// A tab group has one length, the one of the tab that is shown: Qt gives
+    /// every tab the same space, so a click on another tab is no resize. A tab
+    /// with no length yet gets it from the screen when it is shown.
+    fn share_with_tabs(&mut self, snap: &Snapshot) {
+        for dock in snap.docks.iter().filter(|d| d.docked().is_some()) {
+            let Some(&shown) = self.sizes.length.get(&dock.name) else {
+                continue;
+            };
+            for tab in &dock.tabs {
+                if let Some(length) = self.sizes.length.get_mut(tab) {
+                    *length = shown;
+                }
+            }
+        }
     }
 
     /// A docked dock in a row, or an area, with no known size.

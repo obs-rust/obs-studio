@@ -1,13 +1,16 @@
-//! Read the real private layout only after rejecting a NULL encoder.
+//! Read the real private layout only after rejecting a NULL encoder. The frame rate
+//! override and the media go through their owners ([`EncoderFpsOverride`] and
+//! [`EncoderMedia`], #7706).
 use crate::media_getters::{Getter, Media, get};
 use core::ffi::{c_char, c_int, c_void};
+use core::ptr::NonNull;
+use obs_core::ffi::encoder_fps_override::EncoderFpsOverride;
+use obs_core::ffi::encoder_media::EncoderMedia;
 
 #[repr(C)]
 #[derive(Clone, Copy)]
 pub struct Fields {
     pub encoder_type: c_int,
-    pub media: *mut c_void,
-    pub fps_override: *mut c_void,
     pub name: *const c_char,
 }
 
@@ -23,10 +26,15 @@ unsafe fn select(encoder: *const c_void, getter: Getter) -> *mut c_void {
         // SAFETY: the public API requires a live encoder; NULL was rejected above.
         Some(unsafe { obs_encoder_media_getters_fields(encoder) })
     };
+    // SAFETY: the same live encoder, which is only read.
+    let fps_override = NonNull::new(encoder.cast_mut())
+        .and_then(|encoder| unsafe { EncoderFpsOverride::of(encoder) }.get());
+    // SAFETY: the live encoder, or NULL.
+    let parent = unsafe { EncoderMedia::of_ptr(encoder) }.and_then(|own| NonNull::new(own.media()));
     let media = fields.map(|fields| Media {
         encoder_type: fields.encoder_type,
-        parent: (!fields.media.is_null()).then_some(fields.media),
-        fps_override: (!fields.fps_override.is_null()).then_some(fields.fps_override),
+        parent: parent.map(NonNull::as_ptr),
+        fps_override: fps_override.map(NonNull::as_ptr),
     });
     get(media, getter, |level, format| {
         // SAFETY: static format has at most one %s, matching the borrowed name.

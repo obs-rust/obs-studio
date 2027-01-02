@@ -2,13 +2,14 @@
 
 /* Private adapters for the Rust do_encode() (#6690), one encode of one frame
  * that receive_video() and send_audio_data() in obs-encoder.c.h call: the
- * do_encode profiler scope, the encoder's encode(<name>) profiler name, its
- * reconfigure_requested flag and the timed info.update(), its timebase and
- * frame rate divisor, os_gettime_ns(), the encode call in its own profiler
- * scope and timed for the source profiler, the append and the fields of an
- * encoder_packet_times entry, and send_off_encoder_packet(). Rust decides
- * which are used, in which order, and computes the packet's timebase. Hidden
- * in libobs: not EXPORT. */
+ * do_encode profiler scope, the encoder's encode(<name>) profiler name, the timed
+ * info.update(), os_gettime_ns(), the
+ * encode call in its own profiler scope and timed for the source profiler, the
+ * frame's pts, and send_off_encoder_packet(). The packet times, the timebase and
+ * divisor, and the requested update have their own owners
+ * (obs-encoder-frames-fields.c.h, obs-encoder-timebase-fields.c.h,
+ * obs-encoder-loop-state-fields.c.h, #7706). Rust decides which are used, in which
+ * order, and computes the packet's timebase. Hidden in libobs: not EXPORT. */
 
 static const char *obs_encoder_do_encode_name = "do_encode";
 
@@ -37,18 +38,6 @@ void obs_encoder_do_encode_store_profile_name(struct obs_encoder *encoder)
 		profile_store_name(obs_get_profiler_name_store(), "encode(%s)", encoder->context.name);
 }
 
-bool obs_encoder_do_encode_reconfigure_requested(const struct obs_encoder *encoder);
-bool obs_encoder_do_encode_reconfigure_requested(const struct obs_encoder *encoder)
-{
-	return encoder->reconfigure_requested;
-}
-
-void obs_encoder_do_encode_clear_reconfigure(struct obs_encoder *encoder);
-void obs_encoder_do_encode_clear_reconfigure(struct obs_encoder *encoder)
-{
-	encoder->reconfigure_requested = false;
-}
-
 /* Timed for the source profiler (#6085), outside the encode time. */
 void obs_encoder_do_encode_update(struct obs_encoder *encoder);
 void obs_encoder_do_encode_update(struct obs_encoder *encoder)
@@ -56,24 +45,6 @@ void obs_encoder_do_encode_update(struct obs_encoder *encoder)
 	const uint64_t start = obs_settings_profiler_begin();
 	encoder->info.update(encoder->context.data, encoder->context.settings);
 	obs_encoder_settings_profiler_end(encoder, SOURCE_PROFILER_SETTINGS_UPDATE, start);
-}
-
-uint32_t obs_encoder_do_encode_timebase_num(const struct obs_encoder *encoder);
-uint32_t obs_encoder_do_encode_timebase_num(const struct obs_encoder *encoder)
-{
-	return encoder->timebase_num;
-}
-
-uint32_t obs_encoder_do_encode_timebase_den(const struct obs_encoder *encoder);
-uint32_t obs_encoder_do_encode_timebase_den(const struct obs_encoder *encoder)
-{
-	return encoder->timebase_den;
-}
-
-uint32_t obs_encoder_do_encode_frame_rate_divisor(const struct obs_encoder *encoder);
-uint32_t obs_encoder_do_encode_frame_rate_divisor(const struct obs_encoder *encoder)
-{
-	return encoder->frame_rate_divisor;
 }
 
 uint64_t obs_encoder_do_encode_now(void);
@@ -97,22 +68,10 @@ bool obs_encoder_do_encode_encode(struct obs_encoder *encoder, struct encoder_fr
 	return success;
 }
 
-/* A new zeroed entry at the end of encoder_packet_times. */
-struct encoder_packet_time *obs_encoder_do_encode_push_time(struct obs_encoder *encoder);
-struct encoder_packet_time *obs_encoder_do_encode_push_time(struct obs_encoder *encoder)
+int64_t obs_encoder_do_encode_frame_pts(const struct encoder_frame *frame);
+int64_t obs_encoder_do_encode_frame_pts(const struct encoder_frame *frame)
 {
-	return da_push_back_new(encoder->encoder_packet_times);
-}
-
-void obs_encoder_do_encode_fill_time(struct encoder_packet_time *ept, const struct encoder_frame *frame,
-				     const uint64_t *frame_cts, uint64_t ferc, uint64_t fer);
-void obs_encoder_do_encode_fill_time(struct encoder_packet_time *ept, const struct encoder_frame *frame,
-				     const uint64_t *frame_cts, uint64_t ferc, uint64_t fer)
-{
-	ept->ferc = ferc;
-	ept->pts = frame->pts;
-	ept->cts = *frame_cts;
-	ept->fer = fer;
+	return frame->pts;
 }
 
 void obs_encoder_do_encode_send_off(struct obs_encoder *encoder, bool success, bool received,

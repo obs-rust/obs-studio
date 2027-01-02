@@ -1,23 +1,16 @@
-//! C ABI bridge borrowing the real encoder type and writable format field.
-use core::ffi::{c_int, c_void};
-
-#[repr(C)]
-pub struct Fields {
-    pub kind: *const c_int,
-    pub format: *mut u32,
-}
-
-unsafe extern "C" {
-    fn obs_encoder_set_preferred_format_fields(encoder: *mut c_void) -> Fields;
-}
+//! C ABI bridge; the encoder's fields go through their owner
+//! ([`EncoderVideoRequest`], #7706).
+use core::ffi::c_void;
+use obs_core::ffi::encoder_video_request::EncoderVideoRequest;
 
 /// # Safety
 /// A non-null encoder must be live, with exclusive access to its preferred format.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn obs_encoder_set_preferred_video_format(encoder: *mut c_void, format: u32) {
-    // SAFETY: the adapter returns live member addresses, or two null pointers.
-    let fields = unsafe { obs_encoder_set_preferred_format_fields(encoder) };
-    // SAFETY: the caller provides readable type and exclusive writable format storage.
-    let values = unsafe { fields.kind.as_ref().copied().zip(fields.format.as_mut()) };
-    crate::encoder_set_preferred_format::set(values, format);
+    // SAFETY: the caller's live encoder, or NULL.
+    if let Some(mut request) = unsafe { EncoderVideoRequest::of_ptr(encoder) } {
+        let mut stored = request.format();
+        crate::encoder_set_preferred_format::set(Some((request.kind(), &mut stored)), format);
+        request.set_format(stored);
+    }
 }

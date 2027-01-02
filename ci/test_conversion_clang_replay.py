@@ -13,15 +13,24 @@ directory the configuration did not compile is reported instead of passing.
 
 from __future__ import annotations
 
+import contextlib
+import io
+import json
+import os
+import re
+import tempfile
 import unittest
 from pathlib import Path
+from unittest import mock
 
 from conversion_clang_replay import (
+    changed_groups,
     clang_command,
     conversion_diagnostics,
     exit_status,
     first_error,
     group_directory,
+    main,
     Replay,
     repo_compdb,
     source_exemptions,
@@ -153,6 +162,104 @@ class GroupSelectionTest(unittest.TestCase):
         self.assertIn("plugins/obs-ffmpeg", ratcheted)
 
 
+class ChangedGroupsTest(unittest.TestCase):
+    """A PR replays only the groups whose files it changed (#8326)."""
+
+    def setUp(self) -> None:
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.root = Path(tmp.name).resolve()
+        self.entries = [
+            self.group("shared/media-playback", "core", "media.c.h", "decode.c.h"),
+            self.group("shared/media-playback", "cache", "cache.c.h"),
+            self.group("plugins/obs-ffmpeg", "core", "obs-ffmpeg.c.h"),
+            self.group("plugins/obs-ffmpeg/ffmpeg-mux", "core", "ffmpeg-mux.c.h"),
+        ]
+
+    def group(self, directory: str, name: str, *sources: str) -> dict[str, str]:
+        path = self.root / directory / "build" / f"{Path(directory).name}.{name}+.h.c"
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text("".join(f'#include "{directory}/{source}"\n' for source in sources))
+        return {**ENTRY, "file": str(path)}
+
+    def changed(self, *paths: str) -> list[str]:
+        groups = changed_groups(self.entries, list(paths), self.root)
+        return [Path(entry["file"]).relative_to(self.root).as_posix() for entry in groups]
+
+    def test_a_source_selects_the_group_that_includes_it(self) -> None:
+        self.assertEqual(
+            self.changed("shared/media-playback/media.c.h"),
+            ["shared/media-playback/build/media-playback.core+.h.c"],
+        )
+
+    def test_a_group_file_selects_itself(self) -> None:
+        path = "shared/media-playback/build/media-playback.cache+.h.c"
+        self.assertEqual(self.changed(path), [path])
+
+    def test_a_header_selects_every_group_of_its_target(self) -> None:
+        # No group includes a header or a precompiled header's list directly,
+        # so any group of the target can be the one that reads it.
+        both = [
+            "shared/media-playback/build/media-playback.core+.h.c",
+            "shared/media-playback/build/media-playback.cache+.h.c",
+        ]
+        for path in ("media.h", "build/media-playback.pch.h", "CMakeLists.txt"):
+            with self.subTest(path=path):
+                self.assertEqual(self.changed(f"shared/media-playback/{path}"), both)
+
+    def test_a_header_belongs_to_the_nearest_target(self) -> None:
+        self.assertEqual(
+            self.changed("plugins/obs-ffmpeg/ffmpeg-mux/ffmpeg-mux.h"),
+            ["plugins/obs-ffmpeg/ffmpeg-mux/build/ffmpeg-mux.core+.h.c"],
+        )
+
+    def test_other_files_select_nothing(self) -> None:
+        self.assertEqual(self.changed("docs/features.md", "plugins/obs-ffmpeg/data/locale/en-US.ini"), [])
+        self.assertEqual(self.changed("frontend/OBSApp.cpp.hpp", "rust/obs-core/src/lib.rs"), [])
+        self.assertEqual(self.changed(), [])
+
+
+class PullRequestStepTest(unittest.TestCase):
+    """Fast Gate replays the changed groups on the plugin tree it configures (#8326)."""
+
+    def setUp(self) -> None:
+        workflow = (ROOT / ".github/workflows/build-project.yaml").read_text(encoding="utf-8")
+        job = re.search(r"^  rust-tests-linux:\n(.*?)(?=^  [a-z0-9-]+:\n)", workflow, re.M | re.S)
+        assert job
+        self.steps = re.split(r"(?m)^(?=      - )", job.group(1))
+
+    def step(self, name: str) -> int:
+        found = [i for i, step in enumerate(self.steps) if step.startswith(f"      - name: {name}")]
+        self.assertEqual(len(found), 1, name)
+        return found[0]
+
+    def test_the_step_reads_the_tree_of_the_touched_targets(self) -> None:
+        build, replay = self.step("Build Touched Linux Targets"), self.step("Replay the Changed Conversion Groups")
+        self.assertLess(build, replay)
+        self.assertIn('-B "${RUNNER_TEMP}/targets"', self.steps[build])
+        self.assertIn("-DCMAKE_EXPORT_COMPILE_COMMANDS=ON", self.steps[build])
+        self.assertIn(
+            'ci/conversion_clang_replay.py --compdb "${RUNNER_TEMP}/targets/compile_commands.json" '
+            '--allow-uncovered --changed-since "${BASE}"',
+            self.steps[replay],
+        )
+
+    def test_the_step_runs_only_where_that_tree_exists_and_has_a_base(self) -> None:
+        replay = self.steps[self.step("Replay the Changed Conversion Groups")]
+        condition = re.search(r"^        if: (.*)$", replay, re.M)
+        assert condition
+        self.assertEqual(
+            condition.group(1),
+            "needs.check-event.outputs.linux_targets != '' && needs.check-event.outputs.deferred == 'true'",
+        )
+        self.assertIn("github.event.merge_group.base_sha || github.event.pull_request.base.sha", replay)
+
+    def test_the_nightly_still_replays_every_group(self) -> None:
+        nightly = (ROOT / ".github/workflows/sanitizers.yaml").read_text(encoding="utf-8")
+        line = next(line for line in nightly.splitlines() if "ci/conversion_clang_replay.py --compdb" in line)
+        self.assertNotIn("--changed-since", line)
+
+
 class DiagnosticsTest(unittest.TestCase):
     ROOT = Path("/tree")
 
@@ -246,6 +353,22 @@ class ExitStatusTest(unittest.TestCase):
         self.assertEqual(exit_status([], ("plugins/vlc-video",), [], allow_uncovered=True), 0)
         # It still fails on a real finding.
         self.assertEqual(exit_status([self.FINDING], ("plugins/vlc-video",), [], allow_uncovered=True), 1)
+
+
+class MainTest(unittest.TestCase):
+    def test_a_change_without_a_group_replays_nothing(self) -> None:
+        # HEAD against itself changes nothing, so a compiler that does not
+        # exist is never started.
+        entry = {**ENTRY, "file": str(ROOT / "libobs/build/libobs.core+.h.c")}
+        with tempfile.TemporaryDirectory() as tmp:
+            compdb = Path(tmp) / "compile_commands.json"
+            compdb.write_text(json.dumps([entry]))
+            arguments = ["--root", str(ROOT), "--compdb", str(compdb), "--compiler", "/nonexistent/clang"]
+            # In a merge group the changed files come from GitHub, not from git.
+            event = mock.patch.dict(os.environ, {"GITHUB_EVENT_NAME": "pull_request"})
+            with event, contextlib.redirect_stdout(io.StringIO()) as output:
+                self.assertEqual(main([*arguments, "--changed-since", "HEAD"]), 0)
+        self.assertIn("no unity group", output.getvalue())
 
 
 class CompileDatabaseTest(unittest.TestCase):

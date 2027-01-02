@@ -1,0 +1,45 @@
+{
+  "schema": 1,
+  "targets": {
+    "test_pipewire_audio_bounds": {
+      "sources": [
+        "test/cmocka/test_pipewire_audio_bounds.c"
+      ],
+      "libraries": [
+        "OBS::libobs",
+        "OBS::pipewire-helpers",
+        "PipeWire::PipeWire",
+        "OBS::native-test-cmocka"
+      ],
+      "includes": [
+        ".",
+        "plugins/linux-pipewire"
+      ],
+      "requires": {
+        "all": [
+          "OS_LINUX",
+          "HAVE_PIPEWIRE_HEADLESS_SDK"
+        ]
+      },
+      "header_libraries": [
+        "Libdrm::Libdrm",
+        "OBS::glad",
+        "gio::gio",
+        "OBS::native-test-glib"
+      ],
+      "watch_inputs": [
+        "plugins/linux-pipewire/pipewire-audio.c.h",
+        "plugins/linux-pipewire/build/linux-pipewire-nix.pch.h"
+      ],
+      "link_options": [
+        "-Wl,--wrap=obs_source_set_async_compensation,--wrap=obs_source_output_audio,--wrap=pw_stream_dequeue_buffer,--wrap=pw_stream_queue_buffer,--wrap=pw_stream_update_params"
+      ]
+    }
+  },
+  "tests": {
+    "test_pipewire_audio_bounds": {
+      "target": "test_pipewire_audio_bounds",
+      "timeout_seconds": 30
+    }
+  }
+}

@@ -1,16 +1,15 @@
 #include "libobs/build/libobs.pch.h"
 
-/* Private adapters for the Rust receive_video() (#6693), the raw-video
- * callback of a non-texture encoder: the receive_video profiler scope, the
- * frame's timestamp, the encoder's group, start_ts, start_ts_set,
- * first_received, paired_encoders, cur_pts, timebase_num and
- * frame_rate_divisor, the group mutex and start_timestamp, the strong
- * reference and the first_received and first_raw_ts of a paired encoder,
- * video_pause_check(), handle_encoder_group_reconfigure_request(), the
- * encode frame's planes, frames and pts, and do_encode() with the frame's
- * timestamp. Rust decides which are used and in which order, and computes
- * the group wait, the paired wait and the pts step. Hidden in libobs: not
- * EXPORT. */
+/* Private adapters for the Rust receive_video() (#6693), the raw-video callback
+ * of a non-texture encoder: the receive_video profiler scope, the frame's
+ * timestamp, the strong reference to a paired encoder, video_pause_check(),
+ * handle_encoder_group_reconfigure_request(), the encode frame's planes, frames
+ * and pts, and do_encode() with the frame's timestamp. Rust decides which are
+ * used and in which order, and computes the group wait, the paired wait and the
+ * pts step. The group, the pairing and start times, the timebase and divisor, and
+ * the pts have their own owners (obs-encoder-group-fields.c.h,
+ * obs-encoder-timing-fields.c.h, obs-encoder-timebase-fields.c.h,
+ * obs-encoder-frames-fields.c.h, #7706). Hidden in libobs: not EXPORT. */
 
 void handle_encoder_group_reconfigure_request(obs_encoder_t *encoder);
 
@@ -34,65 +33,11 @@ uint64_t obs_encoder_receive_video_timestamp(const struct video_data *frame)
 	return frame->timestamp;
 }
 
-bool obs_encoder_receive_video_has_group(const struct obs_encoder *encoder);
-bool obs_encoder_receive_video_has_group(const struct obs_encoder *encoder)
+/* A strong reference to a paired encoder, or NULL when it is gone. */
+obs_encoder_t *obs_encoder_receive_video_paired_get(obs_weak_encoder_t *paired);
+obs_encoder_t *obs_encoder_receive_video_paired_get(obs_weak_encoder_t *paired)
 {
-	return encoder->encoder_group != NULL;
-}
-
-uint64_t obs_encoder_receive_video_start_ts(const struct obs_encoder *encoder);
-uint64_t obs_encoder_receive_video_start_ts(const struct obs_encoder *encoder)
-{
-	return encoder->start_ts;
-}
-
-void obs_encoder_receive_video_group_lock(struct obs_encoder *encoder);
-void obs_encoder_receive_video_group_lock(struct obs_encoder *encoder)
-{
-	pthread_mutex_lock(&encoder->encoder_group->mutex);
-}
-
-uint64_t obs_encoder_receive_video_group_start(const struct obs_encoder *encoder);
-uint64_t obs_encoder_receive_video_group_start(const struct obs_encoder *encoder)
-{
-	return encoder->encoder_group->start_timestamp;
-}
-
-void obs_encoder_receive_video_group_unlock(struct obs_encoder *encoder);
-void obs_encoder_receive_video_group_unlock(struct obs_encoder *encoder)
-{
-	pthread_mutex_unlock(&encoder->encoder_group->mutex);
-}
-
-bool obs_encoder_receive_video_first_received(struct obs_encoder *encoder);
-bool obs_encoder_receive_video_first_received(struct obs_encoder *encoder)
-{
-	return os_atomic_load_bool(&encoder->first_received);
-}
-
-size_t obs_encoder_receive_video_paired_count(const struct obs_encoder *encoder);
-size_t obs_encoder_receive_video_paired_count(const struct obs_encoder *encoder)
-{
-	return encoder->paired_encoders.num;
-}
-
-/* A strong reference to paired encoder index, or NULL when it is gone. */
-obs_encoder_t *obs_encoder_receive_video_paired_get(struct obs_encoder *encoder, size_t index);
-obs_encoder_t *obs_encoder_receive_video_paired_get(struct obs_encoder *encoder, size_t index)
-{
-	return obs_weak_encoder_get_encoder(encoder->paired_encoders.array[index]);
-}
-
-bool obs_encoder_receive_video_paired_first_received(struct obs_encoder *paired);
-bool obs_encoder_receive_video_paired_first_received(struct obs_encoder *paired)
-{
-	return os_atomic_load_bool(&paired->first_received);
-}
-
-uint64_t obs_encoder_receive_video_paired_first_raw_ts(const struct obs_encoder *paired);
-uint64_t obs_encoder_receive_video_paired_first_raw_ts(const struct obs_encoder *paired)
-{
-	return paired->first_raw_ts;
+	return obs_weak_encoder_get_encoder(paired);
 }
 
 void obs_encoder_receive_video_paired_release(struct obs_encoder *paired);
@@ -125,24 +70,6 @@ void obs_encoder_receive_video_frame_planes(struct encoder_frame *enc_frame, con
 	}
 }
 
-void obs_encoder_receive_video_set_start_ts(struct obs_encoder *encoder, uint64_t start_ts);
-void obs_encoder_receive_video_set_start_ts(struct obs_encoder *encoder, uint64_t start_ts)
-{
-	encoder->start_ts = start_ts;
-}
-
-void obs_encoder_receive_video_mark_start_ts_set(struct obs_encoder *encoder);
-void obs_encoder_receive_video_mark_start_ts_set(struct obs_encoder *encoder)
-{
-	os_atomic_set_bool(&encoder->start_ts_set, true);
-}
-
-int64_t obs_encoder_receive_video_cur_pts(const struct obs_encoder *encoder);
-int64_t obs_encoder_receive_video_cur_pts(const struct obs_encoder *encoder)
-{
-	return encoder->cur_pts;
-}
-
 void obs_encoder_receive_video_frame_pts(struct encoder_frame *enc_frame, int64_t pts);
 void obs_encoder_receive_video_frame_pts(struct encoder_frame *enc_frame, int64_t pts)
 {
@@ -157,22 +84,4 @@ bool obs_encoder_receive_video_encode(struct obs_encoder *encoder, struct encode
 				      struct video_data *frame)
 {
 	return do_encode(encoder, enc_frame, &frame->timestamp);
-}
-
-uint32_t obs_encoder_receive_video_timebase_num(const struct obs_encoder *encoder);
-uint32_t obs_encoder_receive_video_timebase_num(const struct obs_encoder *encoder)
-{
-	return encoder->timebase_num;
-}
-
-uint32_t obs_encoder_receive_video_frame_rate_divisor(const struct obs_encoder *encoder);
-uint32_t obs_encoder_receive_video_frame_rate_divisor(const struct obs_encoder *encoder)
-{
-	return encoder->frame_rate_divisor;
-}
-
-void obs_encoder_receive_video_set_cur_pts(struct obs_encoder *encoder, int64_t pts);
-void obs_encoder_receive_video_set_cur_pts(struct obs_encoder *encoder, int64_t pts)
-{
-	encoder->cur_pts = pts;
 }

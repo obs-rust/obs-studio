@@ -64,6 +64,21 @@ typedef void (*pulseaudio_context_failed_cb)(void);
  */
 void pulseaudio_set_context_failed_callback(pulseaudio_context_failed_cb cb);
 
+typedef bool (*pulseaudio_abandoned_cb)(void);
+
+/**
+ * Register the function a request asks, with the mainloop locked, while it
+ * waits for the server: when it returns true, the request is cancelled and
+ * fails with -1. NULL for none. It must not block.
+ */
+void pulseaudio_set_abandoned_callback(pulseaudio_abandoned_cb cb);
+
+/**
+ * Wake every request that waits for the server, so that it asks the abandoned
+ * callback again. Does nothing while there is no mainloop.
+ */
+void pulseaudio_wake_waiters(void);
+
 /**
  * Lock the mainloop
  *

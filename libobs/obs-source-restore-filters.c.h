@@ -28,7 +28,7 @@ void obs_source_restore_filters(obs_source_t *source, obs_data_array_t *array)
 
 	da_free(source->filters);
 	obs_source_filters_publish(source);
-	source->filter_changes++;
+	obs_source_filter_left(source);
 	pthread_mutex_unlock(&source->filter_mutex);
 
 	/* add backed up filters */
@@ -41,7 +41,7 @@ void obs_source_restore_filters(obs_source_t *source, obs_data_array_t *array)
 		/* if backed up filter already exists, don't create */
 		for (size_t j = 0; j < cur_filters.num; j++) {
 			obs_source_t *cur = cur_filters.array[j];
-			const char *cur_name = cur->context.name;
+			const char *cur_name = obs_context_name_load(&cur->context);
 			if (obs_source_filter_chain_restore_matches(cur_name, name)) {
 				filter = obs_source_get_ref(cur);
 				break;

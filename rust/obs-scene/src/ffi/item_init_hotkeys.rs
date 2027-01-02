@@ -12,6 +12,7 @@ use std::ptr;
 
 unsafe extern "C" {
     fn obs_sceneitem_init_hotkeys_data(scene: *const c_void) -> *mut c_void;
+    fn obs_sceneitem_init_hotkeys_release_data(data: *mut c_void);
     fn obs_sceneitem_init_hotkeys_id(item: *const c_void) -> i64;
     fn obs_sceneitem_init_hotkeys_template(show: bool) -> *const c_char;
     fn obs_sceneitem_init_hotkeys_get_array(data: *mut c_void, key: *const c_char) -> *mut c_void;
@@ -64,6 +65,12 @@ impl InitHotkeys for Live {
     fn hotkey_data(&mut self) -> Data {
         // SAFETY: see the impl.
         Data(unsafe { obs_sceneitem_init_hotkeys_data(self.scene) })
+    }
+
+    fn release_data(&mut self, data: Data) {
+        // SAFETY: see the impl; the reference the adapter took is dropped
+        // once (NULL is ignored).
+        unsafe { obs_sceneitem_init_hotkeys_release_data(data.0) }
     }
 
     fn item_id(&mut self) -> i64 {

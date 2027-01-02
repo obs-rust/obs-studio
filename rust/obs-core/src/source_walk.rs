@@ -1,7 +1,7 @@
 //! The walks over the core's sources that run a callback (#7702).
 //!
-//! Both hold the sources' mutex for the whole walk and go in creation order.
-//! The mutex is recursive, so a callback can create, remove, rename and release
+//! [`each`] and [`each_alive`] hold the sources' mutex for the whole walk and go
+//! in creation order. The mutex is recursive, so a callback can create, remove, rename and release
 //! sources. The walk keeps a [`Place`] and no link of a source: whatever the
 //! callback takes out, the next step starts from the registry.
 //!
@@ -15,6 +15,12 @@
 //!   it visits, passes over one that has none left, and gives the references
 //!   back after the unlock. One of them can be the last: that destroys the
 //!   source, which must not run with the mutex held.
+//!
+//! [`next_alive`] is one step of a walk that runs its callback without the mutex
+//! (#8020): the next source with a reference, and its place. The caller holds
+//! that reference during its callback and gives it back without the mutex.
+//! Meanwhile other threads may add, rename and remove sources. One that is gone
+//! before its turn is passed over; a new one is the newest, so it is visited.
 //!
 //! # Why a dying source is still valid memory
 //!
@@ -83,6 +89,26 @@ pub fn each<S: Listed>(sources: &mut S, mut visit: impl FnMut(&mut S, S::Source)
         entry = next.and_then(|(next, _)| sources.at(next));
     }
     sources.unlock();
+}
+
+/// The oldest source at `from` or after it that still has a reference, with its
+/// place and a new reference. The mutex is held only for this step.
+pub fn next_alive<S: Sources>(
+    sources: &mut S,
+    from: Place,
+) -> Option<(Place, S::Source, S::Strong)> {
+    sources.lock();
+    let mut entry = sources.at(from);
+    let mut found = None;
+    while let Some((place, source)) = entry {
+        if let Some(strong) = sources.strong(source) {
+            found = Some((place, source, strong));
+            break;
+        }
+        entry = sources.at(place.past());
+    }
+    sources.unlock();
+    found
 }
 
 /// Visit every source that still has a reference.

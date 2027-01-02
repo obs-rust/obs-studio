@@ -90,6 +90,7 @@ struct av {
 	uint64_t click_sys_ts[MAX_EVENTS];
 	int click_ids[MAX_EVENTS];
 	size_t num_clicks;
+	uint64_t max_late_ns; /* the latest packet, against its time */
 };
 
 static void *av_thread(void *param)
@@ -133,6 +134,12 @@ static void *av_thread(void *param)
 				.samples_per_sec = RATE,
 				.timestamp = next_packet - t0,
 			};
+			const uint64_t now = os_gettime_ns();
+			const uint64_t late_ns = now > next_packet ? now - next_packet : 0;
+			pthread_mutex_lock(&c->mutex);
+			if (late_ns > c->max_late_ns)
+				c->max_late_ns = late_ns;
+			pthread_mutex_unlock(&c->mutex);
 			obs_source_output_audio(c->source, &audio);
 
 			if (is_click) {
@@ -436,30 +443,63 @@ static void listen(void)
 	pthread_mutex_unlock(&program.mutex);
 }
 
-static void expect_continuous_tone(int delay_ms)
+/* May a failed tone case run again (#838)? One thread hands over the video
+ * and the audio of the source. When the machine starves it, the delayed video
+ * moves and the audio follows it to stay in sync, on the C reference too: that
+ * is a break in the tone, but the source made it. The shortest stall that did
+ * so was 140 ms. Up to MAX_ATTEMPTS in total; with every packet on time the
+ * case fails at once. */
+#define LATE_NS (100 * MSEC)
+#define MAX_ATTEMPTS 3
+static bool may_repeat(uint64_t late_ns, int attempt)
 {
-	start_delayed(false, delay_ms);
+	return attempt < MAX_ATTEMPTS && late_ns >= LATE_NS;
+}
+
+/* Listens once. Returns whether the tone was whole; late_ns is how late the
+ * source was at worst. */
+static bool try_continuous_tone(int delay_ms, uint64_t *late_ns)
+{
+	struct av *c = start_delayed(false, delay_ms);
 	listen();
 
 	pthread_mutex_lock(&program.mutex);
 	size_t samples = program.samples, loud = program.loud, breaks = program.breaks;
 	pthread_mutex_unlock(&program.mutex);
+	pthread_mutex_lock(&c->mutex);
+	*late_ns = c->max_late_ns;
+	pthread_mutex_unlock(&c->mutex);
 
-	fprintf(stderr, "video delay %d ms: %zu samples heard, %zu loud, tone broken %zu times\n", delay_ms, samples,
-		loud, breaks);
+	fprintf(stderr,
+		"video delay %d ms: %zu samples heard, %zu loud, tone broken %zu times, source up to %.1f ms late\n",
+		delay_ms, samples, loud, breaks, (double)*late_ns / MSEC);
 
 	if (samples < (size_t)RATE * (LISTEN_MS / 1000) * 9 / 10) {
 		fprintf(stderr, "video delay %d ms: the program audio did not run\n", delay_ms);
-		fail();
+		return false;
 	}
 	if (loud < samples / 2) {
 		fprintf(stderr, "video delay %d ms: the tone did not reach the program\n", delay_ms);
-		fail();
+		return false;
 	}
 	if (breaks != 0) {
 		fprintf(stderr, "video delay %d ms: the tone was broken up %zu times in %d ms\n", delay_ms, breaks,
 			LISTEN_MS);
-		fail();
+		return false;
+	}
+	return true;
+}
+
+static void expect_continuous_tone(int delay_ms)
+{
+	uint64_t late_ns = 0;
+	for (int attempt = 1; !try_continuous_tone(delay_ms, &late_ns); attempt++) {
+		if (!may_repeat(late_ns, attempt))
+			fail();
+		fprintf(stderr,
+			"attempt %d of %d failed with the source up to %.1f ms late: the case runs again (#838)\n",
+			attempt, MAX_ATTEMPTS, (double)late_ns / MSEC);
+		case_teardown(NULL);
 	}
 }
 
@@ -564,9 +604,21 @@ static void audio_not_delayed_without_filter(void **state)
 	expect_audio_delay(-1);
 }
 
+/* The rule for a repeat, without video. */
+static void only_a_late_source_runs_again(void **state)
+{
+	UNUSED_PARAMETER(state);
+	assert_true(may_repeat(LATE_NS, 1));
+	assert_true(may_repeat(5 * LATE_NS, MAX_ATTEMPTS - 1));
+	assert_false(may_repeat(0, 1));
+	assert_false(may_repeat(LATE_NS - 1, 1));
+	assert_false(may_repeat(5 * LATE_NS, MAX_ATTEMPTS));
+}
+
 int main(void)
 {
 	const struct CMUnitTest tests[] = {
+		cmocka_unit_test(only_a_late_source_runs_again),
 		cmocka_unit_test_teardown(tone_continuous_with_3s_video_delay, case_teardown),
 		cmocka_unit_test_teardown(tone_continuous_with_5s_video_delay, case_teardown),
 		cmocka_unit_test_teardown(audio_follows_3s_video_delay, case_teardown),

@@ -97,8 +97,8 @@ static bool async_pacing_ready(struct obs_source_async_pacing_result *result, co
 		frame = true;
 		next_frame = timestamps[first + 1];
 
-		/* more timestamp checking and compensating */
-		if ((next_frame - frame_time) > OBS_SOURCE_ASYNC_PACING_MAX_TS_VAR) {
+		/* A small backwards step is jitter, not a clock reset. */
+		if (async_pacing_out_of_bounds(frame_time, next_frame)) {
 			result->last_frame_ts = next_frame - frame_offset;
 		}
 

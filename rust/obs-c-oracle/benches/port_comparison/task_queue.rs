@@ -25,7 +25,10 @@ pub fn benchmarks(criterion: &mut Criterion) {
     // SAFETY: each queue is created here and destroyed at the end.
     let rust = unsafe { rs_task::os_task_queue_create() };
     let c = unsafe { c_task::oracle_os_task_queue_create() };
-    assert!(!rust.is_null() && !c.is_null(), "task queue creation failed");
+    assert!(
+        !rust.is_null() && !c.is_null(),
+        "task queue creation failed"
+    );
     let count = AtomicUsize::new(0);
     let param = core::ptr::from_ref(&count).cast_mut().cast::<c_void>();
 

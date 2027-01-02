@@ -11,7 +11,9 @@
 use std::cell::{Cell, RefCell};
 
 use obs_source::audio_input::{FORCE_MONO, Format, SPEAKERS_STEREO};
-use obs_source::audio_input_path::{Audio, MAX_PLANES, Planes, Resampled, Source, output_audio};
+use obs_source::audio_input_path::{
+    Audio, MAX_PLANES, Planes, Resampled, Source, output_audio, output_audio_entered,
+};
 use proptest::prelude::*;
 
 const FLOAT_PLANAR: i32 = 8;
@@ -80,6 +82,7 @@ struct Fake {
     compensation: Cell<bool>,
     failed: Cell<bool>,
     resample_offset: Cell<u64>,
+    generation: Cell<i32>,
     storage: Cell<usize>,
     data_frames: Cell<u32>,
     data_timestamp: Cell<u64>,
@@ -113,6 +116,7 @@ impl Default for Fake {
             compensation: Cell::default(),
             failed: Cell::default(),
             resample_offset: Cell::default(),
+            generation: Cell::default(),
             storage: Cell::default(),
             data_frames: Cell::default(),
             data_timestamp: Cell::default(),
@@ -270,6 +274,13 @@ impl Source for Fake {
         self.resample_offset.set(value);
         self.rec("unlock buf");
     }
+    fn audio_output_generation(&self) -> i32 {
+        self.generation.get()
+    }
+    fn set_audio_output_generation(&self, value: i32) {
+        self.rec(format!("generation={value}"));
+        self.generation.set(value);
+    }
     fn audio_storage_size(&self) -> usize {
         self.storage.get()
     }
@@ -320,6 +331,9 @@ impl Source for Fake {
     }
     fn free_storage(&self, plane: usize) {
         self.rec(format!("free {plane}"));
+    }
+    fn clear_storage(&self) {
+        self.rec("clear storage");
     }
     fn alloc_storage(&self, plane: usize, size: usize) {
         self.rec(format!("alloc {plane} {size}"));
@@ -376,6 +390,44 @@ fn a_null_packet_stops_at_the_third_check() {
     audio.frames = u32::MAX;
     fake.input.set(audio);
     assert_eq!(fake.run(), ["valid", "destroying", "input_valid"]);
+}
+
+/// With the core's audio output closed (#7877), the packet is dropped after
+/// the checks and before it reads anything of the output.
+#[test]
+fn a_closed_gate_drops_the_packet_after_the_checks() {
+    let fake = Fake::default();
+    let asked = Cell::new(0);
+    output_audio_entered(&fake, (), || {
+        asked.set(asked.get() + 1);
+        fake.rec("enter");
+        None::<((), i32)>
+    });
+    assert_eq!(asked.get(), 1);
+    assert_eq!(fake.take(), ["valid", "destroying", "input_valid", "enter"]);
+}
+
+/// The packet is inside the gate from before its first read of the output
+/// until after its last unlock (#7877).
+#[test]
+fn an_open_gate_is_held_until_the_packet_is_done() {
+    struct Inside<'a>(&'a Fake);
+    impl Drop for Inside<'_> {
+        fn drop(&mut self) {
+            self.0.rec("leave");
+        }
+    }
+    let fake = Fake::default();
+    output_audio_entered(&fake, (), || {
+        fake.rec("enter");
+        Some((Inside(&fake), 0))
+    });
+    let log = fake.take();
+    assert_eq!(log[..4], ["valid", "destroying", "input_valid", "enter"]);
+    assert_eq!(log[log.len() - 2..], ["unlock filter", "leave"]);
+    let mut without = log.clone();
+    without.retain(|line| line != "enter" && line != "leave");
+    assert_eq!(without, Fake::default().run());
 }
 
 #[test]
@@ -496,6 +548,44 @@ fn the_resampler_runs_on_a_copy_of_the_offset_with_the_mutex_released() {
         *fake.copied.borrow(),
         [(0, Some(7), 400), (1, Some(8), 400)]
     );
+}
+
+/// A reset of the core's audio (a new generation of its output) rebuilds the
+/// resampler and the storage on the next packet, in the same format as the
+/// last one (#8195): the new output may have another format and more planes.
+#[test]
+fn a_new_output_generation_resets_the_resampler_and_the_storage() {
+    let fake = Fake::default();
+    fake.run();
+    assert_eq!(fake.storage.get(), 4096);
+
+    let log = {
+        output_audio_entered(&fake, (), || Some(((), 7)));
+        fake.take()
+    };
+    let generation = position(&log, "generation=7");
+    let clear = position(&log, "clear storage");
+    let storage = position(&log, "storage=0");
+    let reset = position(&log, "destroy");
+    assert!(
+        generation < clear && clear < storage && storage < reset,
+        "{log:?}"
+    );
+    assert!(log.contains(&"lock buf".to_string()), "{log:?}");
+    assert!(log.contains(&"free 1".to_string()), "{log:?}");
+    assert!(log.contains(&"alloc 1 4096".to_string()), "{log:?}");
+    assert_eq!(fake.generation.get(), 7);
+
+    // The same generation again: nothing is rebuilt.
+    output_audio_entered(&fake, (), || Some(((), 7)));
+    let log = fake.take();
+    assert!(
+        !log.iter().any(|line| line.starts_with("generation")),
+        "{log:?}"
+    );
+    assert!(!log.contains(&"destroy".to_string()), "{log:?}");
+    assert!(!log.contains(&"clear storage".to_string()), "{log:?}");
+    assert!(!log.iter().any(|line| line.starts_with("alloc")), "{log:?}");
 }
 
 #[test]

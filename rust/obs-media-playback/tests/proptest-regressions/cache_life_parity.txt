@@ -1,0 +1,8 @@
+# Seeds for failure cases proptest has generated in the past. It is
+# automatically read and these particular cases re-run before any
+# novel cases are generated.
+#
+# It is recommended to check this file in to source control so that
+# everyone who runs the test benefits from these saved cases.
+cc d3ea3aeb095d445ff642ea29ac361fe1934404d7f977ee9c828d92bf13e3f08a # shrinks to (planes, total, bytes_per_channel, frames) = (0, 0, 0, 0)
+cc 8966d01843b2a493f37bfe054541c7044fadd8dc35884ce59bf4f2d11a5cf0f5 # shrinks to script = Script { media_ok: false, open_ok: false, mutex_ok: false, sem_ok: false, wake_ok: false, thread_ok: false, media: CacheMedia { duration: 0, has_video: false, has_audio: false }, thread_valid: false, has_wake: false, preload: LifePreload { request_preload: false, thread_valid: false, has_preload_cb: false }, video_frames: 0, audio_segments: 0, position: CachePosition { base_pts: 0, speed: 0 }, frames: 0, duration: 0, next_video: Next { send: None, index: 0, timestamp: 0 }, next_audio: Next { send: None, index: 0, timestamp: 0 }, has_video_cb: false, has_audio_cb: false, seek_ok: false, log: [] }, entry = Init

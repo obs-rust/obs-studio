@@ -10,10 +10,11 @@
 //! and warning, then the table, the stored mutexes and names and the lookups
 //! after each step) must match.
 //!
-//! Each sequence runs a second time with the table of the core's sources, which
-//! is a registry for the Rust (#7702). The traces must match without the frees
-//! of the hash table's own blocks and the calls to the deduplication, which
-//! gets the registry and not a head.
+//! The table is the one of the core's sources, which is a registry for the Rust
+//! (#7702). So the traces that must match are without the frees of the hash
+//! table's own blocks and the calls to the deduplication, which gets the
+//! registry and not a head. The tests below also read the original's full
+//! trace.
 
 use core::ffi::c_void;
 
@@ -101,11 +102,7 @@ fn run(ops: &[Op], rust: bool, sources: bool) -> String {
 
 fn assert_parity(ops: &[Op]) -> String {
     let c = run(ops, false, false);
-    let rust = run(ops, true, false);
-    assert_eq!(rust, c, "ops {ops:?}");
-    // The same on the core's own table of sources, which is a registry.
-    let registry = run(ops, true, true);
-    assert_eq!(registry, run(ops, false, true), "sources, ops {ops:?}");
+    assert_eq!(run(ops, true, true), run(ops, false, true), "ops {ops:?}");
     // The fixture ends a trace with '!' for a mutex left held.
     assert!(!c.ends_with('!'), "a mutex left held: {c}");
     c

@@ -12,6 +12,7 @@ pub const GL_ARRAY_BUFFER: c_uint = 0x8892;
 pub const GL_ELEMENT_ARRAY_BUFFER: c_uint = 0x8893;
 pub const GL_PIXEL_PACK_BUFFER: c_uint = 0x88EB;
 pub const GL_PIXEL_UNPACK_BUFFER: c_uint = 0x88EC;
+const GL_UNPACK_ALIGNMENT: c_uint = 0x0CF5;
 pub const GL_TEXTURE_2D: c_uint = 0x0DE1;
 pub const GL_TEXTURE_3D: c_uint = 0x806F;
 pub const GL_TEXTURE_CUBE_MAP: c_uint = 0x8513;
@@ -82,6 +83,7 @@ pub mod glad {
         pub static mut glad_glGenTextures: Option<Names>;
         pub static mut glad_glDeleteTextures: Option<ConstNames>;
         pub static mut glad_glBindTexture: Option<unsafe extern "system" fn(c_uint, c_uint)>;
+        pub static mut glad_glPixelStorei: Option<unsafe extern "system" fn(c_uint, c_int)>;
         pub static mut glad_glTexParameteri:
             Option<unsafe extern "system" fn(c_uint, c_uint, c_int)>;
         pub static mut glad_glTexImage2D: Option<
@@ -326,6 +328,17 @@ impl Gl {
         self.success_hot("glTexParameteri")
     }
 
+    /// `gl_unpack_tight_rows`: whether the rows of an image in the caller's
+    /// memory follow each other without padding, as the ones for
+    /// `gs_texture_create` do. GL's default is a multiple of 4 bytes, which
+    /// the buffers of `gs_texture_map` have (#8314).
+    fn unpack_tight_rows(self, tight: bool) {
+        gl!(glad_glPixelStorei(
+            GL_UNPACK_ALIGNMENT,
+            if tight { 1 } else { 4 }
+        ));
+    }
+
     /// Makes one level of the bound texture, with a copy of `data`, or with
     /// undefined content if that is null.
     ///
@@ -343,6 +356,11 @@ impl Gl {
             ..
         } = image;
         let internal = internal_format as c_int;
+        // Compressed images have no rows to pad.
+        let has_rows = image.compressed_size.is_none();
+        if has_rows {
+            self.unpack_tight_rows(true);
+        }
         self.clear_errors();
         let function = match (image.depth, image.compressed_size) {
             (None, None) => {
@@ -385,7 +403,11 @@ impl Gl {
                 "glCompressedTexImage3D"
             }
         };
-        self.success(function)
+        let success = self.success(function);
+        if has_rows {
+            self.unpack_tight_rows(false);
+        }
+        success
     }
 
     /// Replaces the content of a 2D image from the bound unpack buffer.

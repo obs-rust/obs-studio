@@ -5,7 +5,8 @@
       "sources": [
         "test/cmocka/test_pulse_default_id.c",
         "libobs/audio-monitoring/pulse/pulseaudio-monitor-format.c.h",
-        "libobs/audio-monitoring/pulse/pulseaudio-wrapper.c.h"
+        "libobs/audio-monitoring/pulse/pulseaudio-wrapper.c.h",
+        "test/cmocka/pulse-operation-cancel-link-support.c"
       ],
       "includes": [
         "libobs/audio-monitoring/pulse",

@@ -1,7 +1,7 @@
 //! Placement changes by the user: kept, also with a window change at the
 //! same time (rule R4, #5230).
 
-use obs_dock_layout::{Area, Cause};
+use obs_dock_layout::{Area, Axis, Cause, Snapshot};
 
 use crate::dock_layout::fixture::{FULL, applied, bottom, full_record, lengths, settle, started};
 
@@ -130,4 +130,90 @@ fn a_tab_click_keeps_the_sizes() {
     let out = model.observe(&clicked, Cause::Change);
     assert_eq!(out.resizes, vec![]);
     assert_eq!(model.sizes().length["audio"], 396);
+}
+
+/// `FULL` with Audio in a tab with Mixer, Mixer shown. Qt moves the dock of a
+/// background tab out of the window and still calls it visible. It keeps the
+/// size it had when it was last shown.
+fn with_tabs(row: &[(&str, i32); 3]) -> Snapshot {
+    let mut snap = bottom(1600, 900, 200, row);
+    let mut audio = snap.docks[2].clone();
+    audio.name = "audio".into();
+    audio.tabs = vec!["mixer".into()];
+    snap.docks[2].tabs = vec!["audio".into()];
+    snap.docks.push(audio);
+    to_background(&mut snap, 3);
+    snap
+}
+
+fn to_background(snap: &mut Snapshot, dock: usize) {
+    let rect = &mut snap.docks[dock].rect;
+    rect.x = -500 - rect.width;
+    rect.y = -500 - rect.height;
+}
+
+/// A click on the tab of the pair in the background: the row stays as it is.
+fn click_tab(snap: &Snapshot) -> Snapshot {
+    let mut clicked = snap.clone();
+    let (from, to) = if snap.docks[2].rect.x >= 0 {
+        (2, 3)
+    } else {
+        (3, 2)
+    };
+    clicked.docks[to].rect = snap.docks[from].rect;
+    to_background(&mut clicked, from);
+    clicked
+}
+
+/// #7665: the user drags with one tab shown, then clicks the other tab. The
+/// tab group has the size the user gave it, whichever tab was shown then.
+#[test]
+fn a_tab_click_after_a_drag_keeps_the_sizes() {
+    let (mut model, _) = started(Some(&full_record()), "h1", &bottom(1600, 900, 200, &FULL));
+    let mut snap = with_tabs(&FULL);
+    model.observe(&snap, Cause::Change);
+    // Both tabs have been shown once.
+    for _ in 0..2 {
+        snap = click_tab(&snap);
+        assert_eq!(model.observe(&snap, Cause::Change).resizes, vec![]);
+    }
+
+    let mut dragged = with_tabs(&[("scenes", 597), ("sources", 395), ("mixer", 596)]);
+    dragged.docks[3].rect = snap.docks[3].rect;
+    assert_eq!(
+        model.observe(&dragged, Cause::SeparatorDrag).resizes,
+        vec![]
+    );
+    snap = dragged;
+    for _ in 0..3 {
+        snap = click_tab(&snap);
+        assert_eq!(model.observe(&snap, Cause::Change).resizes, vec![]);
+    }
+    assert_eq!(model.sizes().length["mixer"], 596);
+    assert_eq!(model.sizes().length["audio"], 596);
+}
+
+/// A saved layout from before #7665 can hold two lengths for one tab group:
+/// the shown tab's is the one on screen.
+#[test]
+fn a_record_with_two_lengths_for_a_tab_group_keeps_the_shown_one() {
+    let record = "v1;h1;aB=200;daudio=150;dmixer=396;dscenes=597;dsources=595";
+    let snap = with_tabs(&FULL);
+    let (mut model, out) = started(Some(record), "h1", &snap);
+    assert_eq!(out.resizes, vec![]);
+    let out = model.observe(&click_tab(&snap), Cause::Change);
+    assert_eq!(out.resizes, vec![]);
+}
+
+/// The depth of an area is kept with a tab in the background too.
+#[test]
+fn an_area_with_a_background_tab_keeps_its_depth() {
+    let (mut model, _) = started(Some(&full_record()), "h1", &with_tabs(&FULL));
+    let mut squeezed = with_tabs(&FULL);
+    for dock in &mut squeezed.docks[..3] {
+        dock.rect.height = 120;
+    }
+    let out = model.observe(&squeezed, Cause::Change);
+    let sizes: Vec<_> = out.resizes.iter().map(|r| (r.axis, &r.sizes)).collect();
+    assert_eq!(sizes, vec![(Axis::Vertical, &vec![200])]);
 }

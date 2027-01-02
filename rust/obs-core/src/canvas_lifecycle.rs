@@ -136,21 +136,23 @@ pub trait Host {
     fn signal_destroy(&mut self, canvas: Self::Canvas);
     /// `obs_canvas_clear_mix(canvas)`.
     fn clear_mix(&mut self, canvas: Self::Canvas);
+    /// The destroy's step for the canvas's mix (#7707): detach the outputs and
+    /// encoders on its `video_t` and take the mix off the canvas's view, as
+    /// `obs_view_remove(&canvas->view)` does, then clear `canvas->mix`. The
+    /// graphics thread stops the mix's GPU encode thread and frees it.
+    fn remove_mix(&mut self, canvas: Self::Canvas);
     /// `pthread_mutex_lock(&canvas->sources_mutex)`.
     fn lock_sources(&mut self, canvas: Self::Canvas);
     /// `pthread_mutex_unlock(&canvas->sources_mutex)`.
     fn unlock_sources(&mut self, canvas: Self::Canvas);
-    /// One read of `canvas->sources`.
-    fn source_head(&mut self, canvas: Self::Canvas) -> Option<Self::Source>;
-    /// `HASH_CLEAR(hh, *(struct obs_context_data **)&canvas->sources)`.
-    fn hash_clear_sources(&mut self, canvas: Self::Canvas);
-    /// One read of `source->context.hh.next`.
-    fn source_next(&mut self, source: Self::Source) -> Option<Self::Source>;
+    /// Take the oldest source out of the canvas's list.
+    fn take_source(&mut self, canvas: Self::Canvas) -> Option<Self::Source>;
     /// `source->context.mutex == &canvas->sources_mutex`.
     fn source_waits_on_canvas(&mut self, source: Self::Source, canvas: Self::Canvas) -> bool;
     /// `source->context.mutex = &obs->data.sources_mutex`.
     fn source_wait_on_global(&mut self, source: Self::Source);
-    /// The source is out of the list: `hh.tbl = NULL` under its link lock.
+    /// The source is out of the list: `listed_in_canvas = false` under its
+    /// link lock.
     fn source_unlisted(&mut self, source: Self::Source);
     /// `obs_source_is_scene(source)`.
     fn source_is_scene(&mut self, source: Self::Source) -> bool;
@@ -307,7 +309,7 @@ pub fn create_private<H: Host>(
 /// `obs_canvas_destroy()`.
 pub fn destroy<H: Host>(host: &mut H, canvas: H::Canvas) {
     // Inside a render, or while the audio thread collects its sources, this
-    // thread holds the mix list's mutex, which `clear_mix` needs, and the
+    // thread holds the mix list's mutex, which `remove_mix` needs, and the
     // canvas's own view may be the one in use (#7763). Another thread may be
     // the one that holds it; then the destroy only comes a little later.
     if host.on_media_thread()
@@ -320,11 +322,13 @@ pub fn destroy<H: Host>(host: &mut H, canvas: H::Canvas) {
 
     host.signal_destroy(canvas);
 
-    host.clear_mix(canvas);
+    // Not `clear_mix`: that frees the mix at once, while outputs and encoders
+    // still hold its `video_t` and an active texture encoder's GPU encode
+    // thread still runs on it (#7707). The C freed it here.
+    host.remove_mix(canvas);
 
-    // Empty the list before releasing anything: HASH_CLEAR reads the table
-    // through the list head, and a release can free the head on the
-    // destruction task thread (#2038, #2049).
+    // Empty the list before releasing anything: a release can free a source
+    // on the destruction task thread (#2038, #2049).
     //
     // The list's mutex keeps the sources alive for the walk: one that is
     // destroyed meanwhile has to leave the list first, which it can only do
@@ -332,18 +336,13 @@ pub fn destroy<H: Host>(host: &mut H, canvas: H::Canvas) {
     // no lock here and read sources freed since the last canvas reference
     // went.
     host.lock_sources(canvas);
-    let mut source = host.source_head(canvas);
-    host.hash_clear_sources(canvas);
-
     // Walk the whole list before releasing anything. Releasing a scene drops
     // its items, and the last reference to a listed group (or any source an
     // item alone kept) can be freed on the destruction task thread before
     // the walk reaches it, so no entry may be read after a release (#6439).
     let holds_scenes = crate::canvas_rules::holds_scenes(host.flags(canvas));
     let mut scenes = Vec::new();
-    while let Some(current) = source {
-        source = host.source_next(current);
-
+    while let Some(current) = host.take_source(canvas) {
         // This canvas mutex is freed below; a source still in the list may
         // have a deferred destroy that waits on it (#2547).
         if host.source_waits_on_canvas(current, canvas) {

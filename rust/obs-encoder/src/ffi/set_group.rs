@@ -1,34 +1,29 @@
 //! The C ABI of `obs_encoder_set_group()`.
 //!
-//! The private encoder and encoder-group layout, the darrays and the group
-//! mutexes stay in one-line C adapters
-//! (`libobs/obs-encoder-set-group-fields.c.h`). The validity, active, name,
-//! destination-count and reference calls are the existing libobs exports. The
-//! safe core ([`crate::set_group`]) owns the order and every lock point, so
-//! the two group mutexes are never held together.
+//! A group's members and started count, each member's group and the group
+//! mutexes go through their owner ([`EncoderGroup`]). The validity check and the
+//! reference pair are one-line C adapters
+//! (`libobs/obs-encoder-set-group-fields.c.h`). The active, name and
+//! destination-count calls are the existing libobs exports. The safe core
+//! ([`crate::set_group`]) owns the order and every lock point, so the two group
+//! mutexes are never held together.
 use crate::set_group::{self as group, Host};
 use core::ffi::{c_char, c_int, c_void};
 use core::ptr::NonNull;
+use obs_core::ffi::encoder_group::{EncoderGroup, group_of};
 
 unsafe extern "C" {
     fn obs_encoder_set_group_valid(encoder: *const c_void) -> bool;
     fn obs_encoder_active(encoder: *const c_void) -> bool;
     fn obs_encoder_get_name(encoder: *const c_void) -> *const c_char;
     fn obs_encoder_group_num_started(group: *mut c_void) -> u32;
-    fn obs_encoder_set_group_group_of(encoder: *const c_void) -> *mut c_void;
-    fn obs_encoder_set_group_lock(group: *mut c_void);
-    fn obs_encoder_set_group_started(group: *const c_void) -> u32;
-    fn obs_encoder_set_group_erase(group: *mut c_void, encoder: *mut c_void);
-    fn obs_encoder_set_group_clear(encoder: *mut c_void);
     fn obs_encoder_set_group_release(encoder: *mut c_void);
-    fn obs_encoder_set_group_unlock(group: *mut c_void);
     fn obs_encoder_set_group_get_ref(encoder: *mut c_void) -> *mut c_void;
-    fn obs_encoder_set_group_push_back(group: *mut c_void, reference: *mut c_void);
-    fn obs_encoder_set_group_set(encoder: *mut c_void, group: *mut c_void);
     fn blog(level: c_int, format: *const c_char, ...);
 }
 
-struct Native;
+/// The members of the group whose mutex the core holds.
+struct Native(Option<EncoderGroup>);
 
 impl Host for Native {
     type Encoder = NonNull<c_void>;
@@ -67,9 +62,9 @@ impl Host for Native {
     }
 
     fn group_of(&mut self, encoder: Self::Encoder) -> Option<Self::Group> {
-        // SAFETY: the caller keeps the live encoder; the adapter returns the
-        // current private group pointer, which may be NULL.
-        NonNull::new(unsafe { obs_encoder_set_group_group_of(encoder.as_ptr()) })
+        // SAFETY: the caller keeps the live encoder, and moves it on no other
+        // thread.
+        unsafe { group_of(encoder) }
     }
 
     fn num_started(&mut self, group: Self::Group) -> u32 {
@@ -89,13 +84,12 @@ impl Host for Native {
 
     fn lock(&mut self, group: Self::Group) {
         // SAFETY: the caller keeps the group alive and its mutex initialized
-        // and not held by this thread; the core unlocks the same group.
-        unsafe { obs_encoder_set_group_lock(group.as_ptr()) }
+        // and not held by this thread; the core unlocks it before it returns.
+        self.0 = Some(unsafe { EncoderGroup::lock(group) });
     }
 
-    fn started(&mut self, group: Self::Group) -> u32 {
-        // SAFETY: the core holds this group's mutex and the group is alive.
-        unsafe { obs_encoder_set_group_started(group.as_ptr()) }
+    fn started(&mut self, _group: Self::Group) -> u32 {
+        self.0.as_ref().map_or(0, EncoderGroup::started)
     }
 
     fn log_old_started(&mut self, encoder: Self::Encoder) {
@@ -112,15 +106,11 @@ impl Host for Native {
         };
     }
 
-    fn erase(&mut self, group: Self::Group, encoder: Self::Encoder) {
-        // SAFETY: the core holds the group's mutex and the encoder is a member.
-        unsafe { obs_encoder_set_group_erase(group.as_ptr(), encoder.as_ptr()) }
-    }
-
-    fn clear_group(&mut self, encoder: Self::Encoder) {
-        // SAFETY: the old group is locked; the encoder is live and still
-        // owned by the caller until the release below.
-        unsafe { obs_encoder_set_group_clear(encoder.as_ptr()) }
+    fn leave(&mut self, _group: Self::Group, encoder: Self::Encoder) {
+        if let Some(members) = &self.0 {
+            // SAFETY: the encoder is live and a member of the locked group.
+            unsafe { members.leave(encoder) }
+        }
     }
 
     fn release(&mut self, encoder: Self::Encoder) {
@@ -129,9 +119,8 @@ impl Host for Native {
         unsafe { obs_encoder_set_group_release(encoder.as_ptr()) }
     }
 
-    fn unlock(&mut self, group: Self::Group) {
-        // SAFETY: the core locked this group and owns the matching unlock.
-        unsafe { obs_encoder_set_group_unlock(group.as_ptr()) }
+    fn unlock(&mut self, _group: Self::Group) {
+        self.0 = None;
     }
 
     fn get_ref(&mut self, encoder: Self::Encoder) -> Option<Self::Encoder> {
@@ -140,16 +129,12 @@ impl Host for Native {
         NonNull::new(unsafe { obs_encoder_set_group_get_ref(encoder.as_ptr()) })
     }
 
-    fn push_back(&mut self, group: Self::Group, reference: Self::Encoder) {
-        // SAFETY: the destination group's mutex is held; the reference is the
-        // one get_ref returned and the darray copies the pointer.
-        unsafe { obs_encoder_set_group_push_back(group.as_ptr(), reference.as_ptr()) }
-    }
-
-    fn set_group(&mut self, encoder: Self::Encoder, group: Self::Group) {
-        // SAFETY: the destination group's mutex is held and the encoder now
-        // owns the group's reference.
-        unsafe { obs_encoder_set_group_set(encoder.as_ptr(), group.as_ptr()) }
+    fn join(&mut self, _group: Self::Group, reference: Self::Encoder) {
+        if let Some(members) = &self.0 {
+            // SAFETY: the reference get_ref() returned, to a live encoder that
+            // is in no group.
+            unsafe { members.join(reference) }
+        }
     }
 }
 
@@ -161,5 +146,9 @@ impl Host for Native {
 /// the groups' mutexes are not held by this thread.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn obs_encoder_set_group(encoder: *mut c_void, group: *mut c_void) -> bool {
-    group::set_group(&mut Native, NonNull::new(encoder), NonNull::new(group))
+    group::set_group(
+        &mut Native(None),
+        NonNull::new(encoder),
+        NonNull::new(group),
+    )
 }

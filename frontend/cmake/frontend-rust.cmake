@@ -29,11 +29,12 @@ if(NOT COMMAND corrosion_import_crate)
 endif()
 
 if(COMMAND corrosion_import_crate)
+  obs_rust_profile()
   corrosion_import_crate(
     MANIFEST_PATH "${CMAKE_SOURCE_DIR}/Cargo.toml"
     CRATES obs-frontend
     CRATE_TYPES staticlib
-    PROFILE release
+    PROFILE "${OBS_RUST_PROFILE}"
   )
   obs_serialize_cargo_build(obs-frontend)
   if(OS_MACOS)

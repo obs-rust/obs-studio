@@ -14,7 +14,18 @@ const CASES: [(&str, Option<u32>); 6] = [
 fn canonical_opengl_video_slice_is_registered() {
     use obs_build::validation::graph::{ConditionalValue, Graph, Source};
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
-    let mut graph = Graph::load(&root.join("test/cmocka/build/test-graph.d")).unwrap();
+    let mut graph = Graph::load_fragments(
+        &root.join("test/cmocka/build/test-graph.d"),
+        &[
+            "test_preview_only_hide",
+            "test_raw_output_video_reset",
+            "test_transition_audio_clock",
+            "test_transition_audio_rescale",
+            "test_transition_removed_child_audio",
+            "test_visibility_transition",
+        ],
+    )
+    .unwrap();
     let cases = CASES;
     for (name, timeout) in cases {
         let target = graph.targets.get(name).unwrap_or_else(|| {

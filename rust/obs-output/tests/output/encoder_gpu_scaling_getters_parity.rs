@@ -25,16 +25,14 @@ unsafe extern "C" {
 
 #[test]
 fn real_header_layout() {
-    let mut layout = [0; 13];
-    // SAFETY: the oracle writes exactly thirteen size_t values.
+    let mut layout = [0; 11];
+    // SAFETY: the oracle writes exactly eleven size_t values.
     unsafe { oracle_encoder_gpu_scaling_layout(layout.as_mut_ptr()) };
     assert_eq!(
         layout,
         [
             size_of::<GpuScalingFields>(),
             align_of::<GpuScalingFields>(),
-            offset_of!(GpuScalingFields, kind),
-            offset_of!(GpuScalingFields, scale),
             offset_of!(GpuScalingFields, name),
             size_of::<c_int>(),
             align_of::<c_int>(),

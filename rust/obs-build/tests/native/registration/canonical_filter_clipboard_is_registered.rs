@@ -4,8 +4,9 @@ use super::*;
 #[test]
 fn canonical_filter_clipboard_is_registered() {
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
-    let graph: serde_json::Value = obs_build::validation::graph::Graph::read_value(
+    let graph: serde_json::Value = obs_build::validation::graph::Graph::read_fragment_value(
         &root.join("test/cmocka/build/test-graph.d"),
+        "test_filter_clipboard",
     )
     .unwrap();
     let target = graph["targets"]

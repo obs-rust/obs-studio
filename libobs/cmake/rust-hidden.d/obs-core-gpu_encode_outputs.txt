@@ -1,0 +1,4 @@
+# obs-gpu-encode-outputs.c.h: the GPU encode thread (obs-video-gpu-encode.c.h) lists the
+# outputs of each parallel job's encoder (#7706). Declared only in obs-internal.h, not in
+# a public header, so the shim stays hidden.
+obs_gpu_encode_add_outputs

@@ -26,11 +26,10 @@
  * callback (the Rust shims walk nothing for one; the original asserts it or
  * calls it) and a table change from another thread, outside the original's
  * contract; the real tables stay unchanged Tier 2 (test_enum_sources,
- * test_enum_scenes). One intentional difference (#7702), not probed: in
- * obs_enum_sources() the original reads the next link of a source after the
- * callback may have destroyed it, which ends the walk or reads freed memory
- * when the link is gone. The registry goes on from its place. So the unlink of
- * that walk leaves the link of the entry, as uthash does until the free. */
+ * test_enum_scenes). No intentional difference: both backends got the
+ * walk that calls back without the mutex (#8020). The walk's reference keeps a
+ * source listed, so the unlink of that walk leaves the link of the entry, as
+ * uthash does until the free. */
 /* The MSVC UCRT headers define snprintf and friends inline in every object
  * that includes them, which lets a COFF link pull this member into an
  * unrelated test; keep them declarations only. */
@@ -221,6 +220,16 @@ static void es_check_locked(void)
 		es_event('X');
 }
 
+/* obs_enum_sources() and obs_canvas_enum_scenes() call back and release without
+ * the mutex (#8020): 'X' marks a step under it. The other walks do both under
+ * theirs. */
+static void es_check_callback(void)
+{
+	bool unlocked = es_current->c->walk == ES_SOURCES || es_current->c->walk == ES_SCENES;
+	if (unlocked == (es_walk_depth() != 0))
+		es_event('X');
+}
+
 static char es_source_name(size_t index)
 {
 	return (char)('a' + (int)index);
@@ -251,7 +260,7 @@ static obs_source_t *es_get_ref(obs_source_t *source)
 static void es_release(obs_source_t *source)
 {
 	size_t i = es_source_index(source);
-	es_check_locked();
+	es_check_callback();
 	if (i == ES_POOL) {
 		es_event('?');
 		return;
@@ -290,15 +299,9 @@ void oracle_obs_canvas_enum_scenes(obs_canvas_t *canvas, bool (*enum_proc)(void 
 #undef obs_enum_all_sources
 #undef obs_enum_sources
 /* The table read adapters are wrapped below to check the lock. */
-#define obs_enum_sources_canvas_first es_inner_canvas_first
-#define obs_enum_sources_canvas_next es_inner_canvas_next
-#define obs_enum_sources_canvases_first es_inner_canvases_first
-#define obs_enum_sources_canvases_next es_inner_canvases_next
+#define obs_enum_sources_canvas_registry es_inner_canvas_registry
 #include "enum-sources-fields.inc"
-#undef obs_enum_sources_canvases_next
-#undef obs_enum_sources_canvases_first
-#undef obs_enum_sources_canvas_next
-#undef obs_enum_sources_canvas_first
+#undef obs_enum_sources_canvas_registry
 #undef group_info
 #undef obs_source_release
 #undef obs_source_get_ref
@@ -308,35 +311,11 @@ void oracle_obs_canvas_enum_scenes(obs_canvas_t *canvas, bool (*enum_proc)(void 
 #pragma pop_macro("pthread_mutex_unlock")
 #pragma pop_macro("pthread_mutex_lock")
 
-obs_source_t *obs_enum_sources_canvas_first(const obs_canvas_t *canvas);
-obs_source_t *obs_enum_sources_canvas_first(const obs_canvas_t *canvas)
+void **obs_enum_sources_canvas_registry(obs_canvas_t *canvas);
+void **obs_enum_sources_canvas_registry(obs_canvas_t *canvas)
 {
 	es_check_locked();
-	return es_inner_canvas_first(canvas);
-}
-
-obs_source_t *obs_enum_sources_canvas_next(const obs_source_t *source);
-obs_source_t *obs_enum_sources_canvas_next(const obs_source_t *source)
-{
-	es_check_locked();
-	return es_inner_canvas_next(source);
-}
-
-/* 'H' marks the canvases head read under their lock: the original reads it
- * before locking. */
-obs_canvas_t *obs_enum_sources_canvases_first(void);
-obs_canvas_t *obs_enum_sources_canvases_first(void)
-{
-	if (es_current->state.depth_canvases)
-		es_event('H');
-	return es_inner_canvases_first();
-}
-
-obs_canvas_t *obs_enum_sources_canvases_next(const obs_canvas_t *canvas);
-obs_canvas_t *obs_enum_sources_canvases_next(const obs_canvas_t *canvas)
-{
-	es_check_locked();
-	return es_inner_canvases_next(canvas);
+	return es_inner_canvas_registry(canvas);
 }
 
 /* Unlinks `index` from a singly walked chain whose links live at
@@ -365,16 +344,26 @@ static void es_unlink(void **head, char *pool, size_t size, size_t count, size_t
 		*target_link = NULL;
 }
 
+static void es_unlink_canvas(struct es_fixture *f, size_t index)
+{
+	struct es_state *s = &f->state;
+
+	es_unlink((void **)&s->core.data.named_canvases, (char *)s->canvases, sizeof(s->canvases[0]), ES_CANVASES,
+		  offsetof(struct obs_canvas, context.hh.next), index, false);
+	if (f->registry)
+		oracle_source_registry_sync();
+}
+
 /* 'c', the entry and its count at the call ('0' for -1, '1' for 0 ...);
  * 'P' marks another param. Then the case's actions: 'K' unlinks the current
  * entry from the table walked, 'D' takes the last reference of the next
- * entry in it. */
+ * entry in it, which destroys a canvas: that one leaves the table. */
 static bool es_visit(void *param, void *object)
 {
 	struct es_fixture *f = es_current;
 	struct es_state *s = &f->state;
 	const struct oracle_es_case *c = f->c;
-	es_check_locked();
+	es_check_callback();
 	if (param != &f->params[0])
 		es_event('P');
 
@@ -398,6 +387,8 @@ static bool es_visit(void *param, void *object)
 		es_event((char)('1' + (int)s->refs[index]));
 	}
 
+	/* Before the current one is unlinked and loses its link. */
+	const void *next_canvas = c->walk == ES_CANVAS_LIST ? s->canvases[index].context.hh.next : NULL;
 	size_t visit = f->visits++;
 	if (visit == c->unlink_at) {
 		es_event('K');
@@ -410,16 +401,24 @@ static bool es_visit(void *param, void *object)
 				oracle_source_registry_sync();
 			break;
 		case ES_CANVAS_LIST:
-			es_unlink((void **)&s->core.data.named_canvases, (char *)s->canvases, sizeof(s->canvases[0]),
-				  ES_CANVASES, offsetof(struct obs_canvas, context.hh.next), index, false);
+			es_unlink_canvas(f, index);
 			break;
 		default:
 			es_unlink((void **)&s->canvases[1].sources, (char *)s->sources, sizeof(s->sources[0]), ES_POOL,
-				  offsetof(struct obs_source, context.hh.next), index, false);
+				  offsetof(struct obs_source, context.hh.next), index, true);
+			if (f->registry)
+				oracle_source_registry_ops()->canvas_remove(&s->canvases[1].sources_registry,
+									    &s->sources[index].context);
 			break;
 		}
 	}
-	if (visit == c->kill_next_at && c->walk != ES_CANVAS_LIST) {
+	if (visit == c->kill_next_at && c->walk == ES_CANVAS_LIST) {
+		size_t n = es_canvas_index(next_canvas);
+		if (n < ES_CANVASES) {
+			es_event('D');
+			es_unlink_canvas(f, n);
+		}
+	} else if (visit == c->kill_next_at) {
 		void *next = c->walk == ES_SCENES ? s->sources[index].context.hh.next
 						  : s->sources[index].context.hh_uuid.next;
 		size_t n = es_source_index(next);
@@ -466,10 +465,12 @@ static void es_arm(struct es_fixture *f, const struct oracle_es_case *c)
 		source->info.id = (flags & ES_GROUP_ID) ? "group" : es_ids[type];
 		source->context.private = (flags & ES_PRIVATE) != 0;
 		source->context.uuid = es_uuids[i];
+		source->context.name = (char *)(uintptr_t)es_uuids[i];
 		s->refs[i] = (flags & ES_DEAD) ? -1 : 0;
 		/* The uuid table in the case's order; canvas 1's table reversed. */
 		source->context.hh_uuid.next = i + 1 < sources ? &s->sources[i + 1] : NULL;
 		source->context.hh.next = i > 0 && i < sources ? &s->sources[i - 1] : NULL;
+		source->canvas_order = ES_POOL - i;
 	}
 	s->core.data.sources = sources ? &s->sources[0] : NULL;
 
@@ -477,7 +478,10 @@ static void es_arm(struct es_fixture *f, const struct oracle_es_case *c)
 	for (size_t i = 0; i < ES_CANVASES; i++) {
 		struct obs_canvas *canvas = &s->canvases[i];
 		canvas->context.hh.next = i + 1 < canvases ? &s->canvases[i + 1] : NULL;
+		canvas->context.name = (char *)(uintptr_t)es_uuids[i];
+		canvas->list_order = (long)i;
 		canvas->sources = NULL;
+		canvas->sources_registry = NULL;
 	}
 	s->core.data.named_canvases = canvases ? &s->canvases[0] : NULL;
 	/* The main canvas (0) holds nothing, so a walk of the wrong canvas
@@ -500,6 +504,8 @@ static void es_run(const struct oracle_es_candidates *fns, const struct oracle_e
 	if (f->registry) {
 		oracle_source_registry_use(&f->state.core);
 		oracle_source_registry_sync();
+		if (c->walk == ES_SCENES)
+			oracle_canvas_registry_fill(&f->state.canvases[1]);
 	}
 	switch (c->walk) {
 	case ES_SOURCES:
@@ -515,8 +521,10 @@ static void es_run(const struct oracle_es_candidates *fns, const struct oracle_e
 		fns->scenes(&f->state.canvases[1], es_visit, &f->params[0]);
 		break;
 	}
-	if (f->registry)
+	if (f->registry) {
+		oracle_canvas_registry_end(&f->state.canvases[1]);
 		oracle_source_registry_end();
+	}
 	es_current = NULL;
 }
 
@@ -611,6 +619,7 @@ bool oracle_enum_sources_adapters(void)
 	obs_enum_sources_lock();
 	ok = ok && s->depth_sources == 1 && obs_enum_sources_get_ref(&src[0]) == &src[0] &&
 	     obs_enum_sources_get_ref(&src[3]) == NULL && s->refs[0] == 1;
+	obs_enum_sources_unlock();
 	obs_enum_sources_release(&src[0]);
 	ok = ok && s->refs[0] == 0;
 	ok = ok && !obs_enum_sources_private(&src[0]) && obs_enum_sources_private(&src[1]);
@@ -620,27 +629,23 @@ bool oracle_enum_sources_adapters(void)
 	     obs_enum_sources_group(&src[2]);
 	ok = ok && !obs_enum_sources_scene(&src[0]) && obs_enum_sources_scene(&src[1]) &&
 	     obs_enum_sources_scene(&src[2]) && !obs_enum_sources_scene(&src[3]);
-	obs_enum_sources_unlock();
 	ok = ok && s->depth_sources == 0;
 
 	/* Each table's steps under the lock its walk takes. */
 	c.walk = ES_SCENES;
 	obs_canvas_t *canvas = &s->canvases[1];
 	obs_enum_sources_canvas_lock(canvas);
-	ok = ok && s->depth_canvas[1] == 1 && obs_enum_sources_canvas_first(canvas) == &src[3] &&
-	     obs_enum_sources_canvas_next(&src[3]) == &src[2] && obs_enum_sources_canvas_next(&src[0]) == NULL;
+	ok = ok && s->depth_canvas[1] == 1 && obs_enum_sources_canvas_registry(canvas) == &canvas->sources_registry;
 	obs_enum_sources_canvas_unlock(canvas);
 	ok = ok && s->depth_canvas[1] == 0;
 
 	c.walk = ES_CANVAS_LIST;
-	ok = ok && obs_enum_sources_canvases_first() == &s->canvases[0];
 	obs_enum_sources_canvases_lock();
-	ok = ok && s->depth_canvases == 1 && obs_enum_sources_canvases_next(&s->canvases[0]) == &s->canvases[1] &&
-	     obs_enum_sources_canvases_next(&s->canvases[1]) == NULL;
+	ok = ok && s->depth_canvases == 1;
 	obs_enum_sources_canvases_unlock();
 	ok = ok && s->depth_canvases == 0;
 
-	ok = ok && strcmp(f->trace, "Lsga+gd-raUsL1U1LnUn") == 0;
+	ok = ok && strcmp(f->trace, "Lsga+gd-UsraL1U1LnUn") == 0;
 	es_current = NULL;
 	free(f);
 	return ok;

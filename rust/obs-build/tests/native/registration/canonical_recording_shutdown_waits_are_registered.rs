@@ -13,9 +13,20 @@ const CASES: [(&str, u32); 2] = [
 fn canonical_recording_shutdown_waits_are_registered() {
     use obs_build::validation::graph::Graph;
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
-    let mut graph = Graph::load(&root.join("test/cmocka/build/test-graph.d")).unwrap();
-    let raw: serde_json::Value = obs_build::validation::graph::Graph::read_value(
+    let mut graph = Graph::load_fragments(
         &root.join("test/cmocka/build/test-graph.d"),
+        &[
+            "test_recording_shutdown_inactive",
+            "test_recording_shutdown_wait",
+        ],
+    )
+    .unwrap();
+    let raw: serde_json::Value = obs_build::validation::graph::Graph::read_fragments_value(
+        &root.join("test/cmocka/build/test-graph.d"),
+        &[
+            "test_recording_shutdown_inactive",
+            "test_recording_shutdown_wait",
+        ],
     )
     .unwrap();
     for (name, timeout) in CASES {

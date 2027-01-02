@@ -65,6 +65,7 @@
 #include <settings/OBSBasicSettings.hpp>
 #include <utility/FirstRunWizard.hpp>
 #include <utility/HideWithDock.hpp>
+#include <utility/LayoutAtMinimum.hpp>
 #include <utility/QuickTransition.hpp>
 #include <utility/RtmpsFallback.hpp>
 #include <utility/SceneRenameDelegate.hpp>

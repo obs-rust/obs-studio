@@ -1,6 +1,7 @@
 """Exercise parallel CMake builds against a nonblocking Cargo-style lock (#1407)."""
 
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -10,6 +11,29 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
 MODULE = ROOT / "libobs/cmake/rust-target.cmake"
+SKIP_DIRS = {".git", ".deps", "target"}
+
+
+def _iter_cmake_files() -> list[Path]:
+    files: list[Path] = []
+    for dirpath, dirnames, filenames in os.walk(ROOT):
+        dirnames[:] = sorted(d for d in dirnames if d not in SKIP_DIRS and not d.startswith("build"))
+        for filename in sorted(filenames):
+            if filename == "CMakeLists.txt" or filename.endswith(".cmake"):
+                files.append(Path(dirpath) / filename)
+    return files
+
+
+def _corrosion_import_sites() -> list[tuple[str, str, int, str]]:
+    """Return (rel_path, args_block, end_offset, source) for every corrosion_import_crate( call."""
+    sites: list[tuple[str, str, int, str]] = []
+    pattern = re.compile(r"(?m)^[ \t]*corrosion_import_crate\s*\((.*?)\)", re.S)
+    for path in _iter_cmake_files():
+        source = path.read_text(encoding="utf-8")
+        rel = path.relative_to(ROOT).as_posix()
+        for match in pattern.finditer(source):
+            sites.append((rel, match.group(1), match.end(), source))
+    return sites
 
 
 @unittest.skipUnless(shutil.which("cmake") and shutil.which("ninja"), "CMake and Ninja required")
@@ -140,15 +164,47 @@ chmod +x "$OBS_NATIVE_TOOL_OUTPUT/x86_64-unknown-linux-gnu/debug/obs-build"
             self.assertIn("ci/native_build.py", text, doc)
 
     def test_every_corrosion_import_joins_the_cargo_build_order(self):
-        imports = {
-            "libobs/cmake/rust.cmake": "libobs-rust",
-            "frontend/cmake/frontend-rust.cmake": "obs-frontend",
-            "plugins/obs-mcp/CMakeLists.txt": "obs-mcp-module",
-            "plugins/obs-mcp/attach/CMakeLists.txt": "obs-studio-rust",
-            "plugins/obs-nvenc/CMakeLists.txt": "obs-nvenc-plugin",
-        }
-        for path, crate in imports.items():
-            with self.subTest(path=path):
-                source = (ROOT / path).read_text()
-                self.assertIn(f"obs_serialize_cargo_build({crate})", source)
-                self.assertLess(source.index("corrosion_import_crate("), source.index(f"obs_serialize_cargo_build({crate})"))
+        sites = _corrosion_import_sites()
+        self.assertGreaterEqual(len(sites), 17, f"expected at least 17 corrosion_import_crate sites, found {len(sites)}")
+        for rel, block, end_offset, source in sites:
+            with self.subTest(path=rel):
+                crate_match = re.search(r"\bCRATES\s+([^\s)]+)", block)
+                self.assertIsNotNone(crate_match, f"{rel}: corrosion_import_crate missing CRATES")
+                crate = crate_match.group(1)
+                tail = source[end_offset:]
+                if crate == "obs-exit-watchdog":
+                    # Binary special-case keeps hyphens in Corrosion's targets and serializes directly.
+                    self.assertIn("add_dependencies(cargo-prebuild_obs-exit-watchdog", tail)
+                    self.assertIn("set_property(GLOBAL PROPERTY OBS_PREVIOUS_CARGO_BUILD cargo-build_obs-exit-watchdog)", tail)
+                else:
+                    serialize_match = re.search(r"\bobs_serialize_cargo_build\(([^)\s]+)\)", tail)
+                    self.assertIsNotNone(
+                        serialize_match,
+                        f"{rel}: corrosion_import_crate({crate}) must be followed by obs_serialize_cargo_build(...)",
+                    )
+                    if rel == "cmake/cross/tier2.cmake":
+                        self.assertEqual(serialize_match.group(1), "libobs-rust")
+
+    def test_every_corrosion_import_honors_obs_rust_profile(self):
+        sites = _corrosion_import_sites()
+        self.assertGreaterEqual(len(sites), 17)
+        for rel, block, _, _ in sites:
+            with self.subTest(path=rel):
+                crate_match = re.search(r"\bCRATES\s+([^\s)]+)", block)
+                self.assertIsNotNone(crate_match, f"{rel}: corrosion_import_crate missing CRATES")
+                crate = crate_match.group(1)
+                if crate == "obs-mux-helper-plugin":
+                    # #7693: obs-ffmpeg-mux requires panic = "unwind" to complete recordings on panic.
+                    self.assertRegex(block, r"\bPROFILE\s+release-unwind\b")
+                else:
+                    self.assertRegex(
+                        block,
+                        r'\bPROFILE\s+"\$\{OBS_RUST_PROFILE\}"',
+                        f'{rel}: corrosion_import_crate({crate}) must pass PROFILE "${{OBS_RUST_PROFILE}}"',
+                    )
+        # Every Corrosion entry point must initialize/validate OBS_RUST_PROFILE via obs_rust_profile().
+        for entry in ("libobs/cmake/rust.cmake", "cmake/cross/tier2.cmake", "frontend/cmake/frontend-rust.cmake"):
+            with self.subTest(entry=entry):
+                source = (ROOT / entry).read_text(encoding="utf-8")
+                self.assertIn("obs_rust_profile()", source)
+                self.assertLess(source.index("obs_rust_profile()"), source.index("corrosion_import_crate("))

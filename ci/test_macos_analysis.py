@@ -73,7 +73,7 @@ class MacosAnalysis(unittest.TestCase):
         expected = gate_jobs.expected_jobs(selected)
         required = {
             "Build 🧱 / Fast Gate ⚡",
-            "Build 🧱 / macOS Rust Artifacts 🐧",
+            "Build 🧱 / Rust Cross Lint 🦀 (aarch64-apple-darwin)",
         }
         self.assertLessEqual(required, expected)
         self.assertNotIn("Build 🧱 / Rust Cross Test Link 🔗 (aarch64-apple-darwin)", expected)

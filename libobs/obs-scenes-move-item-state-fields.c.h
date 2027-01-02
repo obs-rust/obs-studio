@@ -17,7 +17,6 @@
 void obs_scene_move_active_child_run(obs_scene_t *from, obs_scene_t *to, obs_sceneitem_t *item);
 void obs_sceneitem_move_hotkeys_run(obs_scene_t *parent, obs_sceneitem_t *item);
 
-long obs_scene_move_item_state_active_refs(const obs_sceneitem_t *item);
 obs_source_t *obs_scene_move_item_state_scene_source(const obs_scene_t *scene);
 obs_source_t *obs_scene_move_item_state_item_source(const obs_sceneitem_t *item);
 void obs_scene_move_item_state_add_active_child(obs_source_t *parent, obs_source_t *child);
@@ -38,11 +37,6 @@ static inline void move_active_child(obs_scene_t *from, obs_scene_t *to, obs_sce
 static inline void obs_sceneitem_move_hotkeys(obs_scene_t *parent, obs_sceneitem_t *item)
 {
 	obs_sceneitem_move_hotkeys_run(parent, item);
-}
-
-long obs_scene_move_item_state_active_refs(const obs_sceneitem_t *item)
-{
-	return os_atomic_load_long(&item->active_refs);
 }
 
 obs_source_t *obs_scene_move_item_state_scene_source(const obs_scene_t *scene)

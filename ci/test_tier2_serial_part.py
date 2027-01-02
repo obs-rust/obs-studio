@@ -105,12 +105,48 @@ class CompanionsTest(unittest.TestCase):
         n = companions["shards"]
         self.assertEqual(len(companions["companions"]), n)
         parts = [f"serial-{i}-of-{n}" for i in range(1, n + 1)]
-        self.assertEqual(matrix("push")["part"], ["suite", *parts])
+        self.assertEqual(matrix()["part"], ["suite", *parts])
         names = [name for shard in companions["companions"] for name in shard]
         self.assertEqual(len(names), len(set(names)))
         # Stays in the suite: it alone takes ~102 s and would run after the
         # serial tests on a serial runner (47 + 102 s).
         self.assertNotIn("test_slideshow_mem_cap", names)
+
+    def test_no_test_falls_between_the_checked_in_shards(self):
+        """The suite excludes every companion, so each must be on a shard:
+        over the checked-in file, suite plus shards is the whole registry,
+        and a test that belongs to no part fails here."""
+        path = TOOLS / "serial-companions.json"
+        companions = json.loads(path.read_text(encoding="utf-8"))
+        listed = [name for group in companions["companions"] for name in group]
+        names = sorted([*listed, "test_plain", "test_serial_a", "test_serial_b", "test_serial_c"])
+        data = registry(*((name, name.startswith("test_serial_")) for name in names))
+        select = SerialTestsTest.select
+        shards = companions["shards"]
+        excluded = re.compile(select(self, data, companions=companions))
+        parts = [re.compile(select(self, data, f"{i}/{shards}", companions)) for i in range(1, shards + 1)]
+        for name in names:
+            with self.subTest(test=name):
+                owners = int(not excluded.search(name)) + sum(bool(part.search(name)) for part in parts)
+                self.assertEqual(owners, 1)
+
+    def test_companions_are_registered_tests(self):
+        companions = json.loads((TOOLS / "serial-companions.json").read_text(encoding="utf-8"))
+        graph = ROOT / "test/cmocka"
+        text = "".join(p.read_text(encoding="utf-8", errors="replace")
+                       for pattern in ("*.cmake", "CMakeLists.txt", "tests.d/*.cmake", "build/test-graph.d/*.json")
+                       for p in sorted(graph.glob(pattern)))
+        for name in (name for group in companions["companions"] for name in group):
+            with self.subTest(test=name):
+                self.assertRegex(text, rf"\b{name}\b")
+
+    def test_the_longest_timing_tests_leave_the_suites_single_chain(self):
+        # RESOURCE_LOCK timing runs its tests one at a time: 312 s of them were
+        # the whole suite (~155 s without), while the serial runners took ~95 s.
+        companions = json.loads((TOOLS / "serial-companions.json").read_text(encoding="utf-8"))
+        first, second = (set(group) for group in companions["companions"])
+        self.assertLessEqual({"test_e2e_audio_pipeline", "test_e2e_av_sync", "test_e2e_video_pipeline"}, first)
+        self.assertLessEqual({"test_async_audio_own_clock", "test_async_delay_audio"}, second)
 
     def test_validate_passes_the_companions_to_both_parts(self):
         text = (TOOLS / "validate.sh").read_text(encoding="utf-8")
@@ -142,8 +178,8 @@ class RuntimeTest(unittest.TestCase):
 class WorkflowTest(unittest.TestCase):
     def test_each_mode_runs_both_parts_on_separate_runners(self):
         job = test_job()
-        self.assertEqual(matrix("push")["mode"], ["OFF", "ON"])
-        self.assertEqual(matrix("push")["part"], ["suite", "serial-1-of-2", "serial-2-of-2"])
+        self.assertEqual(matrix()["mode"], ["OFF", "ON"])
+        self.assertEqual(matrix()["part"], ["suite", "serial-1-of-2", "serial-2-of-2"])
         self.assertIn("matrix: ${{ fromJSON(needs.check-event.outputs.tier2_matrix) }}", job)
         self.assertIn("--part '${{ matrix.part }}'", job)
         # Two parts of one mode write timing artifacts; the names must differ.

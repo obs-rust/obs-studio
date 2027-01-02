@@ -20,8 +20,17 @@ impl Host for CanvasHost {
         unsafe { super::video_active::obs_video_active() }
     }
     fn reset_internal(&mut self, canvas: Self::Canvas, info: Self::Info) -> bool {
-        // SAFETY: the same live canvas and non-null caller-owned info the C entry passed.
-        unsafe { obs_canvas_reset_video_internal_entry(canvas, info) }
+        // The reset frees the canvas's mix: move the idle outputs and video
+        // encoders on its video_t to the new one, as obs_reset_video() does
+        // (#7707). The C freed the mix under them.
+        // SAFETY: the same live canvas and non-null caller-owned info the C
+        // entry passed; video is inactive (checked first) and this thread
+        // holds no core list lock.
+        unsafe {
+            super::video_reset_repoint::reset_canvas(canvas, || {
+                obs_canvas_reset_video_internal_entry(canvas, info)
+            })
+        }
     }
 }
 

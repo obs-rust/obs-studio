@@ -20,25 +20,17 @@
 //! which takes a rate above 1e9 Hz; a random case that would reach one runs
 //! at 1e9 Hz there instead (`audio_place_parity` has the same exclusion).
 use core::ffi::{c_int, c_void};
+use core::mem::ManuallyDrop;
 use core::ptr::NonNull;
+use obs_c_oracle::source_audio_volume_apply::{
+    CAction, EVENTS, Fields, Log, oracle_avap_get, oracle_avap_log, oracle_avap_samples,
+    oracle_avap_set, oracle_avap_source_free, oracle_avap_source_new, oracle_avap_watch,
+};
+use obs_core::ffi::source_audio_actions::AudioActions;
 use obs_core::ffi::source_audio_buffers::AudioBuffers;
-use obs_source::audio_volume_apply::{self, Action, ActionKind, FRAMES, Host};
+use obs_source::audio_volume_apply::{self, Action, FRAMES, Host, Queue};
 use obs_source::ffi::{source_audio_volume_apply as rust, source_muted_volume, source_volume_mul};
 use proptest::prelude::*;
-
-#[repr(C)]
-#[derive(Debug, Clone, Copy, Default)]
-struct Fields {
-    audio_ts: u64,
-    delay: [u64; 2],
-    stop: [u64; 2],
-    audio_mixers: u32,
-    volume: f32,
-    enabled: bool,
-    muted: bool,
-    key_enabled: [bool; 2],
-    pressed: [bool; 2],
-}
 
 /// [`Fields`] with the volume by its bits.
 type FieldsKey = (
@@ -53,73 +45,26 @@ type FieldsKey = (
     [bool; 2],
 );
 
-impl Fields {
-    /// Everything, the volume by its bits.
-    fn key(&self) -> FieldsKey {
-        (
-            self.audio_ts,
-            self.delay,
-            self.stop,
-            self.audio_mixers,
-            self.volume.to_bits(),
-            self.enabled,
-            self.muted,
-            self.key_enabled,
-            self.pressed,
-        )
-    }
-}
-
-#[repr(C)]
-#[derive(Debug, Clone, Copy, Default)]
-struct CAction {
-    timestamp: u64,
-    kind: c_int,
-    vol: f32,
-    set: bool,
-}
-
-const EVENTS: usize = 64;
-
-#[repr(C)]
-struct Log {
-    events: u32,
-    kind: [u32; EVENTS],
-    queue: [u64; EVENTS],
+/// Everything, the volume by its bits.
+fn key(fields: &Fields) -> FieldsKey {
+    (
+        fields.audio_ts,
+        fields.delay,
+        fields.stop,
+        fields.audio_mixers,
+        fields.volume.to_bits(),
+        fields.enabled,
+        fields.muted,
+        fields.key_enabled,
+        fields.pressed,
+    )
 }
 
 unsafe extern "C" {
-    fn oracle_avap_source_new() -> *mut c_void;
-    fn oracle_avap_source_free(source: *mut c_void);
-    fn oracle_avap_samples() -> usize;
-    fn oracle_avap_set(
-        source: *mut c_void,
-        fields: *const Fields,
-        actions: *const CAction,
-        num_actions: usize,
-        samples: *const f32,
-    );
-    fn oracle_avap_get(
-        source: *const c_void,
-        fields: *mut Fields,
-        actions: *mut CAction,
-        cap: usize,
-        samples: *mut f32,
-    ) -> usize;
     fn oracle_avap_same(a: *const c_void, b: *const c_void) -> bool;
-    fn oracle_avap_watch(source: *mut c_void);
-    fn oracle_avap_log(out: *mut Log);
     fn oracle_avap_apply(source: *mut c_void, mixers: u32, channels: usize, sample_rate: usize);
 
     // The production adapters, for the mutants.
-    fn obs_source_audio_volume_apply_lock(source: *mut c_void);
-    fn obs_source_audio_volume_apply_unlock(source: *mut c_void);
-    fn obs_source_audio_volume_apply_action_count(source: *const c_void) -> usize;
-    fn obs_source_audio_volume_apply_action_timestamp(source: *const c_void, index: usize) -> u64;
-    fn obs_source_audio_volume_apply_action_type(source: *const c_void, index: usize) -> c_int;
-    fn obs_source_audio_volume_apply_action_vol(source: *const c_void, index: usize) -> f32;
-    fn obs_source_audio_volume_apply_action_set(source: *const c_void, index: usize) -> bool;
-    fn obs_source_audio_volume_apply_erase_action(source: *mut c_void, index: usize);
     fn obs_source_audio_volume_apply_audio_mixers(source: *const c_void) -> u32;
     fn obs_source_audio_volume_apply_set_volume(source: *mut c_void, volume: f32);
     fn obs_source_audio_volume_apply_set_muted(source: *mut c_void, muted: bool);
@@ -183,38 +128,39 @@ struct Src(*mut c_void);
 
 struct MutantHost(Mutant);
 
+/// The production queue, with or without its mutex.
+enum MutantQueue {
+    Locked(AudioActions),
+    NoLock(ManuallyDrop<AudioActions>),
+}
+
+impl Queue for MutantQueue {
+    fn first(&self) -> Option<Action> {
+        match self {
+            Self::Locked(queue) => queue.first(),
+            Self::NoLock(queue) => queue.first(),
+        }
+    }
+    fn pop_first(&self) {
+        match self {
+            Self::Locked(queue) => queue.pop_first(),
+            Self::NoLock(queue) => queue.pop_first(),
+        }
+    }
+}
+
 // SAFETY (every call): the oracle's live source with its buffers, called as
 // the core calls the production host.
 impl Host for MutantHost {
     type Source = Src;
-    fn lock_actions(&self, s: Src) {
-        if self.0 != Mutant::NoLock {
-            unsafe { obs_source_audio_volume_apply_lock(s.0) }
+    type Queue<'a> = MutantQueue;
+    fn lock_actions(&self, s: Src) -> MutantQueue {
+        let source = NonNull::new(s.0).unwrap();
+        if self.0 == Mutant::NoLock {
+            MutantQueue::NoLock(unsafe { AudioActions::held(source) })
+        } else {
+            MutantQueue::Locked(unsafe { AudioActions::lock(source) })
         }
-    }
-    fn unlock_actions(&self, s: Src) {
-        if self.0 != Mutant::NoLock {
-            unsafe { obs_source_audio_volume_apply_unlock(s.0) }
-        }
-    }
-    fn action_count(&self, s: Src) -> usize {
-        unsafe { obs_source_audio_volume_apply_action_count(s.0) }
-    }
-    fn action(&self, s: Src, index: usize) -> Action {
-        unsafe {
-            let timestamp = obs_source_audio_volume_apply_action_timestamp(s.0, index);
-            let kind = match obs_source_audio_volume_apply_action_type(s.0, index) {
-                VOL => ActionKind::Volume(obs_source_audio_volume_apply_action_vol(s.0, index)),
-                MUTE => ActionKind::Mute(obs_source_audio_volume_apply_action_set(s.0, index)),
-                PTT => ActionKind::PushToTalk(obs_source_audio_volume_apply_action_set(s.0, index)),
-                PTM => ActionKind::PushToMute(obs_source_audio_volume_apply_action_set(s.0, index)),
-                _ => ActionKind::Other,
-            };
-            Action { timestamp, kind }
-        }
-    }
-    fn erase_action(&self, s: Src, index: usize) {
-        unsafe { obs_source_audio_volume_apply_erase_action(s.0, index) }
     }
     fn audio_ts(&self, s: Src) -> u64 {
         unsafe { AudioBuffers::held(NonNull::new_unchecked(s.0)) }.audio_ts()
@@ -371,7 +317,7 @@ fn run(case: &Case, side: Side) -> (Outcome, *mut c_void) {
         let events = usize::try_from(log.events).unwrap();
         (
             Outcome {
-                fields: fields.key(),
+                fields: key(&fields),
                 queue: queue
                     .iter()
                     .map(|a| (a.timestamp, a.kind, a.vol.to_bits(), a.set))

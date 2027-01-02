@@ -761,6 +761,15 @@ private:
 
 	int disableOutputsRef = 0;
 
+	inline void SetTrayIconActive()
+	{
+		if (trayIcon && trayIcon->isVisible()) {
+			QIcon trayMask = QIcon(OBS_BASIC_TRAY_ACTIVE);
+			trayMask.setIsMask(OBS_BASIC_TRAY_MASK);
+			trayIcon->setIcon(QIcon::fromTheme(OBS_BASIC_TRAY_ACTIVE_THEME, trayMask));
+		}
+	}
+
 	inline void OnActivate(bool force = false)
 	{
 		if (ui->profileMenu->isEnabled() || force) {
@@ -774,11 +783,7 @@ private:
 			lastOutputResolution = {ovi.base_width, ovi.base_height};
 
 			TaskbarOverlaySetStatus(TaskbarOverlayStatusActive);
-			if (trayIcon && trayIcon->isVisible()) {
-				QIcon trayMask = QIcon(OBS_BASIC_TRAY_ACTIVE);
-				trayMask.setIsMask(OBS_BASIC_TRAY_MASK);
-				trayIcon->setIcon(QIcon::fromTheme(OBS_BASIC_TRAY_ACTIVE_THEME, trayMask));
-			}
+			SetTrayIconActive();
 		}
 	}
 
@@ -1682,6 +1687,7 @@ public:
 
 	void SystemTrayInit();
 	void SystemTray(bool firstStarted);
+	void ShowSystemTrayLater();
 
 	/* -------------------------------------
 	 * MARK: - OBSBasic_Transitions

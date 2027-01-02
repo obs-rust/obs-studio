@@ -15,22 +15,10 @@ ROOT = Path(__file__).resolve().parent.parent
 
 
 class Tier2MatrixTest(unittest.TestCase):
-    def test_queue_and_pr_run_both_complete_backends(self):
-        for event in ("merge_group", "pull_request"):
-            with self.subTest(event=event):
-                self.assertEqual(matrix(event), {"mode": ["OFF", "ON"], "part": ["all"]})
-
-    def test_queue_cannot_expand_to_redundant_partitions(self):
-        self.assertEqual(matrix("merge_group", full=True), {"mode": ["OFF", "ON"], "part": ["all"]})
-
-    def test_background_and_release_keep_every_partition(self):
-        for event in ("push", "schedule", "workflow_dispatch", "workflow_call", ""):
-            with self.subTest(event=event):
-                self.assertEqual(matrix(event), {
-                    "mode": ["OFF", "ON"],
-                    "part": ["suite", "serial-1-of-2", "serial-2-of-2"],
-                })
-        self.assertEqual(matrix("pull_request", full=True), matrix("schedule"))
+    def test_every_event_splits_both_backends_into_suite_and_serial_runners(self):
+        # One runner per backend made the serial tests add about 100 s to every
+        # PR and queue run, whose critical path is the Tier 2 build and then these.
+        self.assertEqual(matrix(), {"mode": ["OFF", "ON"], "part": ["suite", "serial-1-of-2", "serial-2-of-2"]})
 
     def test_complete_runtime_explicitly_clears_every_selection(self):
         spec = importlib.util.spec_from_file_location(
@@ -56,9 +44,9 @@ class Tier2MatrixTest(unittest.TestCase):
                 "uv", "run", "--no-project", str(ROOT / "ci/tier2_matrix.py"),
             ], check=True, capture_output=True, env={
                 **os.environ, "GITHUB_OUTPUT": str(output),
-                "GITHUB_EVENT_NAME": "merge_group", "TIER2_FULL": "false",
+                "GITHUB_EVENT_NAME": "merge_group",
             })
-            self.assertEqual(json.loads(output.read_text().removeprefix("matrix=")), matrix("merge_group"))
+            self.assertEqual(json.loads(output.read_text().removeprefix("matrix=")), matrix())
 
     def test_scheduling_changes_invalidate_cached_proofs(self):
         from lane_proof import SURFACES

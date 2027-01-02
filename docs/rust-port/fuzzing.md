@@ -1,8 +1,9 @@
-# Scheduled differential fuzzing
+# Scheduled fuzzing
 
 The cargo-fuzz differential targets in `rust/obs-codec/fuzz/` compare the Rust
-ports with the original C (via `obs-c-oracle`). They run nightly from a local
-cron job, not from GitHub Actions.
+ports with the original C (via `obs-c-oracle`). The target in
+`rust/obs-media-playback/fuzz/` looks for crashes and hangs instead. They run
+nightly from a local cron job, not from GitHub Actions.
 
 | Target | Compares | Documented exclusions |
 |---|---|---|
@@ -12,12 +13,20 @@ cron job, not from GitHub Actions.
 | `config_ini_diff` | `config_open_string`, section order and string lookups | Duplicate section names and keys are compared (uthash model, #681). File I/O and NULL handles are not exercised. |
 | `gl_shader_diff` | shader to GLSL translation of the OpenGL backend, with the shader parser under it | Text with `include`, shaders the C crashes on, and the port's limits; listed in the target's header comment |
 
+| Crash target | Opens | Notes |
+|---|---|---|
+| `media_open` (`rust/obs-media-playback/fuzz`) | a damaged media file through the hybrid `shared/media-playback` (the C, the Rust port under it and the host's FFmpeg), #7691 | The first byte picks the cached or streamed path, the duration measurement, preload, a seek, looping and the speed. Each input plays at most 12 video frames or 1.5 s in real time, so it runs at 2 to 3 inputs a second. libobs is not linked: `support/libobs-host.c` has the few calls media-playback makes. FFmpeg is not instrumented. `-max_len=16384`. The runner seeds an empty corpus with `seeds.py` (damaged copies of small Matroska, MP4, WebM, MPEG-TS, GIF, WAV and Ogg files). |
+
 AMF has no Rust port yet. Add a target when it lands.
 
 ## Requirements
 
 - Linux (the runner uses `flock`), `soldr`, `uv`, and a C toolchain for
   `obs-c-oracle`.
+- For `media_open`: clang, `pkg-config`, the FFmpeg 8 development libraries
+  (`libavformat`, `libavcodec`, `libavdevice`, `libavutil`, `libswscale`) and
+  the `ffmpeg` command for the seeds. Without them only that crate's build
+  fails; the other targets still run.
 - The pinned nightly and cargo-fuzz:
 
   ```sh
@@ -57,7 +66,7 @@ PATH=/home/you/.cargo/bin:/home/you/.local/bin:/usr/local/bin:/usr/bin:/bin
 ## Handling a finding
 
 ```sh
-cd rust/obs-codec
+cd rust/obs-codec    # rust/obs-media-playback for media_open
 soldr cargo +nightly-2026-10-14 fuzz run <target> <state>/artifacts/<target>/crash-...   # replay
 soldr cargo +nightly-2026-10-14 fuzz tmin <target> <state>/artifacts/<target>/crash-...  # minimise
 ```

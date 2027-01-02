@@ -275,6 +275,7 @@ struct producer {
 
 	/* Set under the loop lock. */
 	struct layout layout;
+	uint32_t sent; /* frames queued with this layout */
 };
 
 static struct producer producer;
@@ -309,6 +310,7 @@ static void on_producer_process(void *data)
 		d->chunk->stride = (int32_t)l->stride;
 		d->chunk->size = l->stride * l->rows;
 		d->chunk->flags = 0;
+		producer.sent++;
 	}
 
 	pw_stream_queue_buffer(producer.stream, b);
@@ -397,7 +399,16 @@ static void producer_set_layout(struct layout layout)
 {
 	pw_thread_loop_lock(producer.loop);
 	producer.layout = layout;
+	producer.sent = 0;
 	pw_thread_loop_unlock(producer.loop);
+}
+
+static uint32_t producer_sent(void)
+{
+	pw_thread_loop_lock(producer.loop);
+	const uint32_t sent = producer.sent;
+	pw_thread_loop_unlock(producer.loop);
+	return sent;
 }
 
 static bool producer_start(void)
@@ -664,6 +675,12 @@ static int teardown(void **state)
 		obs_up = false;
 	}
 	producer_stop();
+	/* Each group's setup opens its own display; OBS, which renders
+	 * through it, is down by now. */
+	if (display) {
+		XCloseDisplay(display);
+		display = NULL;
+	}
 	/* The bus and the portal stay for the next group. The bus is not torn
 	 * down at the end either: the portal code keeps its connection, which
 	 * g_test_dbus_down() would wait for. GTestDBus stops the bus when the
@@ -719,13 +736,21 @@ static struct check check_luma(bool inverted)
 
 /* Has the producer send `layout`, waits for frames that show it and checks
  * the output: the left half black and the right half white (the other way
- * around if `expect_inverted`), on every row. */
+ * around if `expect_inverted`), on every row.
+ *
+ * The output runs on while the capture starts or the producer stands still, and
+ * shows black or the picture before (#3997). So count its frames only once the
+ * producer has sent the new layout, and give a wrong picture until the time
+ * limit to turn right: a layout that is read wrong never does. */
 static void expect_output(const char *name, struct layout layout, bool expect_inverted)
 {
 	struct check c = {0};
 	uint64_t start, end = os_gettime_ns() + 5000000000ULL;
 
 	producer_set_layout(layout);
+
+	while (producer_sent() < 3 && os_gettime_ns() < end)
+		iterate_main_loop(5);
 
 	/* Let a few frames of the new layout reach the output. */
 	pthread_mutex_lock(&luma_mutex);
@@ -738,7 +763,8 @@ static void expect_output(const char *name, struct layout layout, bool expect_in
 		pthread_mutex_lock(&luma_mutex);
 		frames = luma_frames;
 		pthread_mutex_unlock(&luma_mutex);
-		if (frames >= start + 15)
+		c = check_luma(expect_inverted);
+		if (frames >= start + 15 && c.bad_rows == 0 && c.grey == 0)
 			break;
 	}
 

@@ -4,13 +4,10 @@
  * export.
  *
  * Both run over the same real-layout struct obs_encoder and struct
- * obs_encoder_group (or none). The export reaches them through the
- * production adapter (libobs/obs-encoder-group-reconfigure-request-fields.c.h,
- * compiled here under its own names, the one definition of each adapter in
- * the oracle library); the original asks the C decision of
+ * obs_encoder_group (or none). The export reaches them through their
+ * owners (obs-core); the original asks the C decision of
  * oracle/encoder_group_reconfig.c, the export the Rust one. Recording
- * stand-ins take the place of the group mutex's lock and unlock and of the
- * group reconfigure copies (group_reconfig_get() and group_reconfig_set()).
+ * stand-ins take the place of the group mutex's lock and unlock.
  *
  * Every field the function reads or writes under the mutex holds a decoy
  * outside it: the lock stand-in puts the script's values in, the unlock
@@ -19,7 +16,7 @@
  * fields again. Planted mutants of the original run through the same
  * probe. */
 #define _NO_CRT_STDIO_INLINE
-#include "libobs/build/libobs.pch.h"
+#include "encoder_group.h"
 #include <stdlib.h>
 #include <string.h>
 
@@ -34,8 +31,6 @@
 enum gr_op {
 	OP_LOCK = 1,
 	OP_UNLOCK,
-	OP_GET,
-	OP_SET,
 	OP_RESULT,
 };
 
@@ -157,8 +152,6 @@ static int gr_unlock(pthread_mutex_t *mutex)
 static inline struct obs_encoder_group_reconfig gr_reconfig_get(const struct obs_encoder_group *group)
 {
 	struct obs_encoder_group_reconfig reconfig;
-	int64_t v[6] = {group == current_run->group, current_run->locks, 0, 0, 0, 0};
-	record(OP_GET, v);
 	reconfig.reconfigure_request = group->reconfigure_request;
 	reconfig.next_pts = group->next_pts;
 	reconfig.encoders_updated_next_pts = group->encoders_updated_next_pts;
@@ -169,15 +162,6 @@ static inline struct obs_encoder_group_reconfig gr_reconfig_get(const struct obs
 
 static inline void gr_reconfig_set(struct obs_encoder_group *group, const struct obs_encoder_group_reconfig *reconfig)
 {
-	int64_t v[6] = {
-		group == current_run->group,
-		current_run->locks,
-		(int64_t)reconfig->reconfigure_request,
-		reconfig->next_pts,
-		(int64_t)((uint64_t)reconfig->encoders_updated_next_pts << 32 | reconfig->encoders_reconfigured),
-		reconfig->reconfigure_again,
-	};
-	record(OP_SET, v);
 	group->reconfigure_request = reconfig->reconfigure_request;
 	group->next_pts = reconfig->next_pts;
 	group->encoders_updated_next_pts = reconfig->encoders_updated_next_pts;
@@ -193,9 +177,6 @@ static inline void gr_reconfig_set(struct obs_encoder_group *group, const struct
 #define pthread_mutex_unlock gr_unlock
 #define group_reconfig_get gr_reconfig_get
 #define group_reconfig_set gr_reconfig_set
-
-/* The production adapter the Rust export calls, under its real names. */
-#include "libobs/obs-encoder-group-reconfigure-request-fields.c.h"
 
 /* The original, on the C decision. */
 bool oracle_obs_encoder_group_reconfig_frame(struct obs_encoder_group_reconfig *group, size_t num_encoders,
@@ -281,6 +262,9 @@ static const struct mutant_shape shapes[GR_MUTANTS] = {
 
 typedef void (*handle_fn)(obs_encoder_t *encoder);
 
+/* The Rust owner of a group's members locks through the same recorder. */
+static const struct oracle_encoder_group_hooks group_hooks = {gr_lock, gr_unlock};
+
 static void run_script(struct gr_log *log, handle_fn fn, const struct gr_script *s)
 {
 	struct gr_run *run = calloc(1, sizeof(*run));
@@ -296,12 +280,14 @@ static void run_script(struct gr_log *log, handle_fn fn, const struct gr_script 
 	struct obs_encoder *e = run->encoder;
 	e->encoder_group = s->has_group ? run->group : NULL;
 	current_run = run;
+	oracle_encoder_group_set(&group_hooks);
 	put_fields(false);
 	e->reconfigure_requested = s->requested != 0;
 
 	fn(e);
 
 	record_fields(OP_RESULT);
+	oracle_encoder_group_set(NULL);
 	current_run = NULL;
 
 	run->group->encoders.num = 0;

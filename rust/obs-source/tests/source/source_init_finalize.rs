@@ -1,20 +1,18 @@
 //! Tier 1: `obs_source_init_finalize()` over a recording model of the
-//! flag and privacy reads, the audio source list under its mutex, and the
+//! flag and privacy reads, the audio source list, and the
 //! name, canvas and UUID insertions, without FFI or unsafe code.
 use obs_source::source_init_finalize::{
     OBS_SOURCE_AUDIO, OBS_SOURCE_REQUIRES_CANVAS, SourceInitFinalize, finalize,
 };
 
+use obs_core::source_audio_list::link_front;
+
+use super::source_audio_list::{List, Slot};
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Event {
     Flags,
-    Lock,
-    SetNextToFirst,
-    SetPrevNextToHead,
-    HasFirst,
-    LinkFirstBack,
-    SetFirst,
-    Unlock,
+    LinkAudio,
     Private,
     CanvasInsert,
     InsertName,
@@ -23,43 +21,6 @@ enum Event {
 }
 
 use Event::*;
-
-/// Where a `prev_next_audio_source` points: the list head
-/// (`&obs->data.first_audio_source`) or a source's `next_audio_source`.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum PrevNext {
-    Head,
-    NextOf(usize),
-}
-
-/// The core's audio source list over numbered sources.
-#[derive(Clone, Debug, Default)]
-struct List {
-    first: Option<usize>,
-    next: Vec<Option<usize>>,
-    prev_next: Vec<Option<PrevNext>>,
-}
-
-impl List {
-    fn with_sources(count: usize) -> Self {
-        Self {
-            first: None,
-            next: vec![None; count],
-            prev_next: vec![None; count],
-        }
-    }
-
-    /// The sources from the head on, following `next_audio_source`.
-    fn order(&self) -> Vec<usize> {
-        let mut order = Vec::new();
-        let mut at = self.first;
-        while let Some(source) = at {
-            order.push(source);
-            at = self.next[source];
-        }
-        order
-    }
-}
 
 /// One source being finalized: its flags and privacy, a change of them (and
 /// of the list head) made by the n-th event, the core's list, and every
@@ -70,7 +31,6 @@ struct Model {
     private: bool,
     change: Option<(usize, u32, bool)>,
     list: List,
-    locked: bool,
     events: Vec<Event>,
 }
 
@@ -86,7 +46,6 @@ impl Model {
             private,
             change: None,
             list,
-            locked: false,
             events: Vec::new(),
         }
     }
@@ -100,12 +59,6 @@ impl Model {
             self.private = private;
         }
     }
-
-    /// A list access: only under the mutex.
-    fn list_event(&mut self, event: Event) {
-        assert!(self.locked, "{event:?} outside audio_sources_mutex");
-        self.push(event);
-    }
 }
 
 impl SourceInitFinalize for Model {
@@ -114,36 +67,9 @@ impl SourceInitFinalize for Model {
         self.push(Flags);
         flags
     }
-    fn lock_audio_sources(&mut self) {
-        assert!(!self.locked);
-        self.locked = true;
-        self.push(Lock);
-    }
-    fn set_next_to_first(&mut self) {
-        self.list_event(SetNextToFirst);
-        self.list.next[self.me] = self.list.first;
-    }
-    fn set_prev_next_to_head(&mut self) {
-        self.list_event(SetPrevNextToHead);
-        self.list.prev_next[self.me] = Some(PrevNext::Head);
-    }
-    fn has_first(&mut self) -> bool {
-        self.list_event(HasFirst);
-        self.list.first.is_some()
-    }
-    fn link_first_back(&mut self) {
-        self.list_event(LinkFirstBack);
-        let first = self.list.first.expect("a head to link back");
-        self.list.prev_next[first] = Some(PrevNext::NextOf(self.me));
-    }
-    fn set_first(&mut self) {
-        self.list_event(SetFirst);
-        self.list.first = Some(self.me);
-    }
-    fn unlock_audio_sources(&mut self) {
-        assert!(self.locked);
-        self.locked = false;
-        self.push(Unlock);
+    fn link_audio_source(&mut self) {
+        self.push(LinkAudio);
+        link_front(&mut self.list, self.me);
     }
     fn is_private(&mut self) -> bool {
         let private = self.private;
@@ -171,19 +97,8 @@ const CANVAS: u32 = OBS_SOURCE_REQUIRES_CANVAS;
 fn run(flags: u32, private: bool) -> Vec<Event> {
     let mut model = Model::new(flags, private);
     finalize(&mut model);
-    assert!(!model.locked);
     model.events
 }
-
-/// The audio block onto an empty list.
-const AUDIO_EMPTY: [Event; 6] = [
-    Lock,
-    SetNextToFirst,
-    SetPrevNextToHead,
-    HasFirst,
-    SetFirst,
-    Unlock,
-];
 
 #[test]
 fn a_public_source_goes_to_the_name_list() {
@@ -215,14 +130,14 @@ fn a_private_source_goes_to_the_uuid_list_only() {
 }
 
 #[test]
-fn an_audio_source_is_linked_under_the_mutex_first() {
+fn an_audio_source_is_linked_first() {
     let mut expected = vec![Flags];
-    expected.extend(AUDIO_EMPTY);
+    expected.push(LinkAudio);
     expected.extend([Private, Flags, InsertName, InsertUuid]);
     assert_eq!(run(AUDIO, false), expected);
 
     let mut expected = vec![Flags];
-    expected.extend(AUDIO_EMPTY);
+    expected.push(LinkAudio);
     expected.extend([Private, Flags, WeakCanvas, InsertUuid]);
     assert_eq!(run(AUDIO | CANVAS, true), expected);
 }
@@ -231,31 +146,18 @@ fn an_audio_source_is_linked_under_the_mutex_first() {
 fn an_audio_source_onto_a_list_links_the_old_head_back() {
     let mut list = List::with_sources(2);
     list.first = Some(0);
-    list.prev_next[0] = Some(PrevNext::Head);
+    list.prev_next[0] = Some(Slot::Head);
     let mut model = Model::on(list, 1, AUDIO, false);
     finalize(&mut model);
     assert_eq!(
         model.events,
-        [
-            Flags,
-            Lock,
-            SetNextToFirst,
-            SetPrevNextToHead,
-            HasFirst,
-            LinkFirstBack,
-            SetFirst,
-            Unlock,
-            Private,
-            Flags,
-            InsertName,
-            InsertUuid
-        ]
+        [Flags, LinkAudio, Private, Flags, InsertName, InsertUuid]
     );
     assert_eq!(model.list.first, Some(1));
     assert_eq!(model.list.next, [None, Some(0)]);
     assert_eq!(
         model.list.prev_next,
-        [Some(PrevNext::NextOf(1)), Some(PrevNext::Head)]
+        [Some(Slot::NextOf(1)), Some(Slot::Head)]
     );
 }
 
@@ -271,9 +173,9 @@ fn audio_sources_go_to_the_front_in_turn() {
         list = model.list;
     }
     assert_eq!(list.order(), [4, 2, 0]);
-    assert_eq!(list.prev_next[4], Some(PrevNext::Head));
-    assert_eq!(list.prev_next[2], Some(PrevNext::NextOf(4)));
-    assert_eq!(list.prev_next[0], Some(PrevNext::NextOf(2)));
+    assert_eq!(list.prev_next[4], Some(Slot::Head));
+    assert_eq!(list.prev_next[2], Some(Slot::NextOf(4)));
+    assert_eq!(list.prev_next[0], Some(Slot::NextOf(2)));
     for video in [1, 3, 5] {
         assert_eq!(list.next[video], None);
         assert_eq!(list.prev_next[video], None);
@@ -284,12 +186,12 @@ fn audio_sources_go_to_the_front_in_turn() {
 fn a_source_that_is_not_audio_leaves_the_list() {
     let mut list = List::with_sources(2);
     list.first = Some(0);
-    list.prev_next[0] = Some(PrevNext::Head);
+    list.prev_next[0] = Some(Slot::Head);
     let mut model = Model::on(list, 1, VIDEO | CANVAS, false);
     finalize(&mut model);
     assert_eq!(model.list.first, Some(0));
     assert_eq!(model.list.next, [None, None]);
-    assert_eq!(model.list.prev_next, [Some(PrevNext::Head), None]);
+    assert_eq!(model.list.prev_next, [Some(Slot::Head), None]);
 }
 
 #[test]
@@ -316,17 +218,17 @@ fn the_flags_are_read_again_for_the_canvas() {
 
 #[test]
 fn privacy_is_read_after_the_audio_list() {
-    // Changed under the mutex: the new privacy decides.
+    // Changed with the list: the new privacy decides.
     let mut model = Model::new(AUDIO, false);
-    model.change = Some((6, AUDIO, true));
+    model.change = Some((1, AUDIO, true));
     finalize(&mut model);
-    assert_eq!(model.events[7..], [Private, Flags, InsertUuid]);
+    assert_eq!(model.events[2..], [Private, Flags, InsertUuid]);
 
     let mut model = Model::new(AUDIO | CANVAS, true);
-    model.change = Some((3, AUDIO | CANVAS, false));
+    model.change = Some((1, AUDIO | CANVAS, false));
     finalize(&mut model);
     assert_eq!(
-        model.events[7..],
+        model.events[2..],
         [Private, Flags, CanvasInsert, InsertUuid]
     );
 }
@@ -337,13 +239,13 @@ fn the_audio_test_is_read_once_before_anything_else() {
     let mut model = Model::new(AUDIO, false);
     model.change = Some((0, VIDEO, false));
     finalize(&mut model);
-    assert_eq!(model.events[1], Lock);
+    assert_eq!(model.events[1], LinkAudio);
     assert_eq!(model.list.first, Some(0));
 
     let mut model = Model::new(VIDEO, false);
     model.change = Some((0, AUDIO, false));
     finalize(&mut model);
-    assert!(!model.events.contains(&Lock));
+    assert!(!model.events.contains(&LinkAudio));
     assert_eq!(model.list.first, None);
 }
 
@@ -359,7 +261,7 @@ fn every_flag_set_and_privacy() {
                     let events = run(flags, private);
                     let mut expected = vec![Flags];
                     if audio {
-                        expected.extend(AUDIO_EMPTY);
+                        expected.push(LinkAudio);
                     }
                     expected.extend([Private, Flags]);
                     match (private, canvas) {

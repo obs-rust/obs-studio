@@ -18,6 +18,7 @@
 #include "obs-windows-keys.h"
 #include "obs-windows-symbol-paths.h"
 #include "obs-windows-system-info.h"
+#include "obs-windows-system-log-host.h"
 
 #include <windows.h>
 #include <wscapi.h>

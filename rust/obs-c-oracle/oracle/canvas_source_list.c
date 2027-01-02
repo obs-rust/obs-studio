@@ -48,6 +48,8 @@ static obs_canvas_t *csl_get_canvas(obs_weak_canvas_t *weak);
 static void csl_release_weak(obs_weak_canvas_t *weak);
 static obs_weak_canvas_t *csl_own_weak(const obs_source_t *source);
 static void csl_remove_name(struct obs_context_data *context, pthread_mutex_t *mutex, void *phead);
+static void csl_registry_insert(void **registry, pthread_mutex_t *mutex, struct obs_context_data *context);
+static void csl_registry_remove(void **registry, struct obs_context_data *context);
 static void csl_release_source(obs_source_t *source);
 static bool csl_is_group(const obs_source_t *source);
 static void csl_enum_scenes(obs_canvas_t *canvas, bool (*callback)(void *, obs_source_t *), void *param);
@@ -84,9 +86,13 @@ void oracle_obs_canvas_remove_source(obs_source_t *source);
 /* The Rust takes a weak reference of its own for the call (#7743). Every source with a live canvas is in its list; Tier 1 and
  * test_canvas_lifetimes cover the others (#7742). */
 #define obs_source_canvas_getter_weak csl_own_weak
-#define obs_canvas_lists_source(canvas, source) ((void)(source), (canvas) != NULL)
+#define obs_canvas_registry_contains(registry, context) ((void)(context), (registry) != NULL)
+#define obs_canvas_registry_insert csl_registry_insert
+#define obs_canvas_registry_remove csl_registry_remove
 #include "canvas_source_list_fields.inc"
-#undef obs_canvas_lists_source
+#undef obs_canvas_registry_remove
+#undef obs_canvas_registry_insert
+#undef obs_canvas_registry_contains
 #undef obs_source_canvas_getter_weak
 #undef obs_canvas_release
 #undef obs_sceneitem_remove
@@ -227,6 +233,27 @@ static void csl_remove_name(struct obs_context_data *context, pthread_mutex_t *m
 	int c = csl_mutex_index(mutex);
 	csl_log("remove_name s%d mutex=%d head=%s\n", csl_source_index((obs_source_t *)context), c,
 		c >= 0 && c < 2 && phead == &f->canvases[c].sources ? "ok" : "other");
+}
+
+/* The Rust's side: the canvas's registry instead of its table (#7702). They
+ * record what the C's two calls do. */
+static void csl_registry_insert(void **registry, pthread_mutex_t *mutex, struct obs_context_data *context)
+{
+	int c = csl_mutex_index(mutex);
+	bool ok = c >= 0 && c < 2 && registry == &csl_current->canvases[c].sources_registry;
+	csl_insert_name(context, mutex, ok ? &csl_current->canvases[c].sources : NULL);
+	/* A case may use a canvas that is already gone, whose destroy took this
+	 * back. Tier 1 covers a canvas that is only going. */
+	((obs_source_t *)context)->listed_in_canvas = false;
+}
+
+static void csl_registry_remove(void **registry, struct obs_context_data *context)
+{
+	for (int c = 0; c < 2; ++c) {
+		obs_canvas_t *canvas = &csl_current->canvases[c];
+		if (registry == &canvas->sources_registry)
+			csl_remove_name(context, &canvas->sources_mutex, &canvas->sources);
+	}
 }
 
 static void csl_release_source(obs_source_t *source)

@@ -45,9 +45,10 @@ use obs_c_oracle::pulse_wrapper::{
     oracle_pulseaudio_get_server_info, oracle_pulseaudio_get_sink_info,
     oracle_pulseaudio_get_sink_info_list, oracle_pulseaudio_get_source_info,
     oracle_pulseaudio_get_source_info_list, oracle_pulseaudio_init, oracle_pulseaudio_lock,
-    oracle_pulseaudio_set_context_failed_callback, oracle_pulseaudio_set_underflow_callback,
-    oracle_pulseaudio_signal, oracle_pulseaudio_stream_new, oracle_pulseaudio_subscribe_sinks,
-    oracle_pulseaudio_unlock, oracle_pulseaudio_unref, oracle_pulseaudio_wait,
+    oracle_pulseaudio_set_abandoned_callback, oracle_pulseaudio_set_context_failed_callback,
+    oracle_pulseaudio_set_underflow_callback, oracle_pulseaudio_signal,
+    oracle_pulseaudio_stream_new, oracle_pulseaudio_subscribe_sinks, oracle_pulseaudio_unlock,
+    oracle_pulseaudio_unref, oracle_pulseaudio_wait, oracle_pulseaudio_wake_waiters,
     oracle_pulseaudio_write_callback, take_trace,
 };
 
@@ -420,6 +421,54 @@ fn info_queries_wait_until_done() {
                 ret += rust::pulseaudio_get_sink_info(None, name.as_ptr(), ptr::null_mut());
                 rust::pulseaudio_unref();
                 ret
+            }
+        },
+    );
+}
+
+/// How often `give_up_on_the_second_ask` was asked in this scenario.
+static ASKS: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
+
+/// An abandoned callback that lets the request wait once, then gives it up.
+unsafe extern "C" fn give_up_on_the_second_ask() -> bool {
+    ASKS.fetch_add(1, std::sync::atomic::Ordering::Relaxed) >= 1
+}
+
+/// obs-rust/obs-studio#7981: a request whose caller gives up while the server
+/// does not answer is cancelled and fails, and the wake signals the mainloop,
+/// on both sides.
+#[test]
+fn an_abandoned_request_is_cancelled() {
+    let plan = Plan::new().operation_states(&[OPERATION_RUNNING]);
+    let name = CString::new("device").unwrap();
+    compare(
+        &plan,
+        || {
+            ASKS.store(0, std::sync::atomic::Ordering::Relaxed);
+            // SAFETY: single-threaded test; the name outlives the calls.
+            unsafe {
+                oracle_pulseaudio_set_abandoned_callback(Some(give_up_on_the_second_ask));
+                oracle_pulseaudio_wake_waiters();
+                oracle_pulseaudio_init();
+                oracle_pulseaudio_wake_waiters();
+                let ret = oracle_pulseaudio_get_sink_info(None, name.as_ptr(), ptr::null_mut());
+                oracle_pulseaudio_set_abandoned_callback(None);
+                oracle_pulseaudio_unref();
+                (ret, ASKS.load(std::sync::atomic::Ordering::Relaxed))
+            }
+        },
+        || {
+            ASKS.store(0, std::sync::atomic::Ordering::Relaxed);
+            // SAFETY: single-threaded test; the name outlives the calls.
+            unsafe {
+                rust::pulseaudio_set_abandoned_callback(Some(give_up_on_the_second_ask));
+                rust::pulseaudio_wake_waiters();
+                rust::pulseaudio_init();
+                rust::pulseaudio_wake_waiters();
+                let ret = rust::pulseaudio_get_sink_info(None, name.as_ptr(), ptr::null_mut());
+                rust::pulseaudio_set_abandoned_callback(None);
+                rust::pulseaudio_unref();
+                (ret, ASKS.load(std::sync::atomic::Ordering::Relaxed))
             }
         },
     );

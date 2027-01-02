@@ -1,0 +1,30 @@
+{
+  "schema": 1,
+  "targets": {
+    "test_source_capture_callback_reentry": {
+      "sources": [
+        "test/cmocka/test_source_capture_callback_reentry.c"
+      ],
+      "libraries": [
+        "OBS::libobs",
+        "OBS::native-test-cmocka"
+      ],
+      "requires": "OS_LINUX"
+    }
+  },
+  "tests": {
+    "test_source_capture_callback_reentry": {
+      "target": "test_source_capture_callback_reentry",
+      "command": [
+        "${target}"
+      ],
+      "timeout_seconds": 60,
+      "optional_prefixes": [
+        [
+          "xvfb-run",
+          "-a"
+        ]
+      ]
+    }
+  }
+}

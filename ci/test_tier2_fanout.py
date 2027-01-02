@@ -84,13 +84,12 @@ class WorkflowTest(unittest.TestCase):
         self.assertNotIn("tier2-tree-OFF", b)
 
     def test_modes_run_one_complete_suite_each(self):
-        """Keep both complete suites on two independent runners."""
+        """Keep both complete suites on independent runners."""
         t = job("rust-linux-tier2")
         self.assertIn("needs: [check-event, ci-mode, rust-linux-tier2-build]", t)
         self.assertIn("fail-fast: false", t)
         self.assertIn("fromJSON(needs.check-event.outputs.tier2_matrix)", t)
-        for event in ("merge_group", "pull_request"):
-            self.assertEqual(matrix(event), {"mode": ["OFF", "ON"], "part": ["all"]})
+        self.assertEqual(matrix()["mode"], ["OFF", "ON"])
         self.assertNotIn("shard:", t)
         self.assertNotIn("OBS_CTEST_SHARD", t)
         self.assertNotIn("matrix.shard", t)

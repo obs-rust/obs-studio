@@ -40,6 +40,31 @@ fn probe(script: &Script) -> u32 {
     unsafe { oracle_output_set_service_probe(obs_output_set_service, script) }
 }
 
+// Split in two so rustfmt does not hit exponential backtracking on 9 nested closures (#8227).
+fn grid_links(
+    null: u8,
+    flags: u32,
+    active: u8,
+    service: u8,
+    service_active: u8,
+) -> impl Iterator<Item = Script> {
+    (0..3u8).flat_map(move |target_link| {
+        (0..3u8).flat_map(move |other_link| {
+            (0..4u8).flat_map(move |first| {
+                (0..4u8).map(move |second| Script {
+                    null,
+                    active,
+                    service,
+                    service_active,
+                    output_service: [target_link, other_link, 0],
+                    service_output: [first, second],
+                    flags,
+                })
+            })
+        })
+    })
+}
+
 /// A NULL output; with and without the service flag (and with unrelated
 /// flags); active or not; a NULL service or either one, active or not;
 /// every service link on the target and one other output, and every output
@@ -52,21 +77,7 @@ fn grid() -> impl Iterator<Item = Script> {
                 (0..2u8).flat_map(move |active| {
                     (0..3u8).flat_map(move |service| {
                         (0..4u8).flat_map(move |service_active| {
-                            (0..3u8).flat_map(move |target_link| {
-                                (0..3u8).flat_map(move |other_link| {
-                                    (0..4u8).flat_map(move |first| {
-                                        (0..4u8).map(move |second| Script {
-                                            null,
-                                            active,
-                                            service,
-                                            service_active,
-                                            output_service: [target_link, other_link, 0],
-                                            service_output: [first, second],
-                                            flags,
-                                        })
-                                    })
-                                })
-                            })
+                            grid_links(null, flags, active, service, service_active)
                         })
                     })
                 })

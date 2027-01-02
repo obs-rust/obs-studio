@@ -159,18 +159,14 @@ impl Host for World {
         ));
     }
 
-    fn erase(&mut self, group: Self::Group, encoder: Self::Encoder) {
-        assert_eq!(self.locked, Some(group), "erase outside the group mutex");
+    fn leave(&mut self, group: Self::Group, encoder: Self::Encoder) {
+        assert_eq!(self.locked, Some(group), "leave outside the group mutex");
         let position = self.groups[group]
             .members
             .iter()
             .position(|&member| member == encoder)
             .expect("the encoder is a member");
         self.groups[group].members.remove(position);
-    }
-
-    fn clear_group(&mut self, encoder: Self::Encoder) {
-        assert!(self.locked.is_some(), "clear outside a group mutex");
         self.encoders[encoder].group = None;
     }
 
@@ -194,14 +190,10 @@ impl Host for World {
         Some(encoder)
     }
 
-    fn push_back(&mut self, group: Self::Group, reference: Self::Encoder) {
-        assert_eq!(self.locked, Some(group), "push outside the group mutex");
+    fn join(&mut self, group: Self::Group, reference: Self::Encoder) {
+        assert_eq!(self.locked, Some(group), "join outside the group mutex");
         self.groups[group].members.push(reference);
-    }
-
-    fn set_group(&mut self, encoder: Self::Encoder, group: Self::Group) {
-        assert_eq!(self.locked, Some(group), "set outside the group mutex");
-        self.encoders[encoder].group = Some(group);
+        self.encoders[reference].group = Some(group);
     }
 }
 

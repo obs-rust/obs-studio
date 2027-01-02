@@ -2,9 +2,9 @@
 
 /* Private adapters for the Rust obs_set_audio_monitoring_device() and
  * obs_reset_audio_monitoring() (#5491). The monitoring fields, their mutex
- * and bmem copies, the monitor list and audio_monitor_reset(), the source
- * enumeration and the Audio Output Capture notice stay in C; Rust decides
- * which runs, and in what order. */
+ * and bmem copies, the monitor list, audio_monitor_reset() and
+ * audio_monitor_reset_finish(), the source enumeration and the Audio Output
+ * Capture notice stay in C; Rust decides which runs, and in what order. */
 
 _Static_assert(OBS_CORE_SETUP_RULES_DO_NOT_SELF_MONITOR == OBS_SOURCE_DO_NOT_SELF_MONITOR,
 	       "OBS_SOURCE_DO_NOT_SELF_MONITOR");
@@ -73,6 +73,13 @@ void obs_audio_monitoring_device_reset_monitor(size_t index);
 void obs_audio_monitoring_device_reset_monitor(size_t index)
 {
 	audio_monitor_reset(obs->audio.monitors.array[index]);
+}
+
+/* Without monitoring_mutex, after the resets (#7981). */
+void obs_audio_monitoring_device_reset_finish(void);
+void obs_audio_monitoring_device_reset_finish(void)
+{
+	audio_monitor_reset_finish();
 }
 
 void obs_audio_monitoring_device_enum_sources(bool (*visit)(void *, obs_source_t *), void *param);

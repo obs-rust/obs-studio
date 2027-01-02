@@ -5,6 +5,8 @@
 //!   C can wait forever. The bounded oversized-chunk regression covers it.
 //! - Disk write failures with a producer waiting for space: Rust wakes the
 //!   producer; C can wait forever. The controlled failure regression covers it.
+//! - Failed seeks: C can write at the previous offset. Compare the complete
+//!   Rust file with the C prefix before the first write at a negative target.
 //! - `buffered_file_serializer_free(NULL)` returns. C crashes on a null serializer.
 //! - A null data pointer with a non-zero size is undefined in C (`deque_push_back`
 //!   reads it). The shim returns 0.
@@ -162,6 +164,7 @@ fn trace_oracle(path: &Path, c_path: &CStr, max_buf: usize, chunk: usize, ops: &
         // SAFETY: the oracle init stored its writer and callbacks.
         let ret = unsafe {
             match op {
+                Op::Write(buf) if !buf.is_empty() && s.get_pos.unwrap()(s.data) < 0 => break,
                 Op::Write(buf) => s.write.unwrap()(s.data, buf.as_ptr().cast(), buf.len()) as i64,
                 Op::Seek(offset, kind) => s.seek.unwrap()(s.data, *offset, *kind),
                 Op::Pos => s.get_pos.unwrap()(s.data),
@@ -195,7 +198,9 @@ fn assert_match(max_buf: usize, chunk: usize, ops: &[Op]) {
     assert_eq!(rust.write_set, oracle.write_set);
     assert_eq!(rust.seek_set, oracle.seek_set);
     assert_eq!(rust.pos_set, oracle.pos_set);
-    assert_eq!(rust.rets, oracle.rets);
+    // Once the invalid write is queued, the point at which the producer
+    // observes the background thread's error depends on scheduling.
+    assert_eq!(&rust.rets[..oracle.rets.len()], oracle.rets);
     assert_eq!(rust.bytes, oracle.bytes);
 }
 

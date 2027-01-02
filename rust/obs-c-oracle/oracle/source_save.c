@@ -464,6 +464,30 @@ static int svs_unlock(pthread_mutex_t *mutex)
 	return 0;
 }
 
+/* The hotkey mutex (#8421): 'K' on lock and 'k' on unlock, each with every
+ * pool source's hotkey data at that moment, so the trace shows the swap
+ * inside the hold. */
+static void svs_hotkey_data_tags(void)
+{
+	for (size_t i = 0; i < SVS_POOL; i++) {
+		svs_text(i ? "," : "");
+		svs_tag(svs_current->sources[i].context.hotkey_data);
+	}
+	svs_text(";");
+}
+
+static void svs_hotkeys_lock(void)
+{
+	svs_text("K");
+	svs_hotkey_data_tags();
+}
+
+static void svs_hotkeys_unlock(void)
+{
+	svs_text("k");
+	svs_hotkey_data_tags();
+}
+
 /* 'G' and the filter; 'X' when no filter mutex is held. */
 static obs_source_t *svs_get_ref(obs_source_t *source)
 {
@@ -531,6 +555,8 @@ obs_data_t *oracle_obs_save_source(obs_source_t *source);
 #define obs_source_get_canvas svs_get_canvas
 #define obs_source_save svs_source_save
 #define obs_hotkeys_save_source svs_hotkeys_save
+#define obs_hotkeys_mutex_lock svs_hotkeys_lock
+#define obs_hotkeys_mutex_unlock svs_hotkeys_unlock
 #define obs_data_release svs_data_release
 #define obs_data_set_int svs_set_int
 #define obs_data_set_string svs_set_string
@@ -563,6 +589,8 @@ obs_data_t *oracle_obs_save_source(obs_source_t *source);
 #undef obs_data_set_string
 #undef obs_data_set_int
 #undef obs_data_release
+#undef obs_hotkeys_mutex_unlock
+#undef obs_hotkeys_mutex_lock
 #undef obs_hotkeys_save_source
 #undef obs_source_save
 #undef obs_source_get_canvas
@@ -742,7 +770,7 @@ bool oracle_source_save_adapters(void)
 	ok = ok && strcmp(obs_source_save_unversioned_id(s), "kind") == 0;
 	ok = ok && strcmp(obs_source_save_versioned_id(s), "kind_v2") == 0;
 	ok = ok && obs_source_save_is_transition(s) && !obs_source_save_is_transition(&f->sources[1]);
-	obs_source_save_set_hotkey_data(s, svs_tag_ptr(7));
+	ok = ok && obs_source_save_swap_hotkey_data(s, svs_tag_ptr(7)) == svs_tag_ptr(SVS_HOTKEY);
 	ok = ok && s->context.hotkey_data == svs_tag_ptr(7);
 	obs_source_save_filter_lock(s);
 	ok = ok && f->depth[0] == 1;
@@ -751,7 +779,7 @@ bool oracle_source_save_adapters(void)
 	     obs_source_save_filter_at(s, 1) == &f->sources[1];
 	obs_source_save_filter_unlock(s);
 	ok = ok && f->depth[0] == 0;
-	ok = ok && strcmp(f->trace, "L0;U0;") == 0;
+	ok = ok && strcmp(f->trace, "K206,207,208,209,210,211;k7,207,208,209,210,211;L0;U0;") == 0;
 
 	svs_current = NULL;
 	free(f);

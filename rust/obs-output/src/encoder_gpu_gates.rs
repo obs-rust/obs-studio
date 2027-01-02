@@ -60,7 +60,7 @@ pub use crate::encoder_audio_start::{group_ready, paired_late, video_pts};
 pub const WAIT_FRAMES: i32 = 1;
 
 /// The frames the Rust OBS thread skips while it starts (#6573): none.
-/// `output_frame()` posts `gpu_encode_semaphore` only after `gs_flush()`,
+/// `output_frame()` posts `gpu_encode_signal` only after `gs_flush()`,
 /// so the first wakeup already sees a submitted texture and the upstream
 /// one-frame lag ([`WAIT_FRAMES`]) is gone.
 pub const WAIT_FRAMES_FLUSHED: i32 = 0;

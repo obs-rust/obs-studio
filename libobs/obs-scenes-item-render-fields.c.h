@@ -26,7 +26,6 @@ int obs_scene_item_render_source_space(obs_sceneitem_t *item, int current_space)
 int obs_scene_item_render_format(int space);
 bool obs_scene_item_render_has_texrender(const obs_sceneitem_t *item);
 int obs_scene_item_render_texrender_format(obs_sceneitem_t *item);
-bool obs_scene_item_render_user_visible(obs_sceneitem_t *item);
 bool obs_scene_item_render_transition_active(obs_sceneitem_t *item, int which);
 bool obs_scene_item_render_triggers(const obs_sceneitem_t *item, struct obs_scene_render_triggers *triggers);
 void obs_scene_item_render_output_scale(const obs_sceneitem_t *item, float *x, float *y);
@@ -106,11 +105,6 @@ bool obs_scene_item_render_has_texrender(const obs_sceneitem_t *item)
 int obs_scene_item_render_texrender_format(obs_sceneitem_t *item)
 {
 	return (int)gs_texrender_get_format(item->item_render);
-}
-
-bool obs_scene_item_render_user_visible(obs_sceneitem_t *item)
-{
-	return os_atomic_load_bool(&item->user_visible);
 }
 
 bool obs_scene_item_render_transition_active(obs_sceneitem_t *item, int which)

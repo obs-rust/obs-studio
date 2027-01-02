@@ -1,5 +1,5 @@
 #!/usr/bin/env -S uv run --script
-"""obs-core owns the registries of outputs, encoders, services and sources (#7702).
+"""obs-core owns the registries of outputs, encoders, services, sources and canvases (#7702).
 
     uv run --no-project python -m unittest ci/test_context_registry_access.py
 
@@ -13,7 +13,11 @@ silently see no objects, so it must call `obs_context_registry_first()` and
 The hash tables `obs->data.sources` and `public_sources` stay NULL too, and
 `source->context.hh_uuid` is not used. Live C walks the sources with
 `obs_source_registry_walk()`. It may pass the address of a table, which names
-the registry.
+the registry. The same goes for `canvases` and `named_canvases`, which live C
+walks with `obs_canvas_list_walk()`.
+
+A canvas's `sources` stays NULL as well: its list is `canvas->sources_registry`,
+which live C only passes on by address to `obs_canvas_registry_*()` or the Rust.
 
 "Live C" is what the `libobs/build/libobs.core*+.h.c` groups compile.
 """
@@ -28,13 +32,13 @@ ROOT = Path(__file__).resolve().parent.parent
 
 INCLUDE = re.compile(r'^#include "(libobs/[^"]+\.c\.h)"', re.M)
 HEAD = re.compile(r"(?<!&obs->data\.)\bfirst_(?:output|encoder|service)\b")
-SOURCES = re.compile(r"(?<!&obs->)\bdata(?:\.|->)(?:public_)?sources\b(?!\s*=\s*NULL;)")
-LINK = re.compile(r"\bcontext(?:\.|->)(?:next|prev_next)\b|\bsource->context\.hh_uuid\b")
-STATE = re.compile(r"\b(?:outputs|encoders|services|(?:public_)?sources)_registry\b")
+SOURCES = re.compile(r"(?<!&obs->)\bdata(?:\.|->)(?:(?:public_)?sources|(?:named_)?canvases)\b(?!\s*=\s*NULL;)")
+CANVAS = re.compile(r"\bcanvas->sources\b|(?<!&canvas->)(?<!&obs->data\.main_canvas->)\bsources_registry\b")
+LINK = re.compile(r"\bcontext(?:\.|->)(?:next|prev_next)\b|\b(?:source|canvas)->context\.hh_uuid\b|\bcanvas->context\.hh\b")
+CANVAS_STATE = re.compile(r"&(?:canvas|obs->data\.main_canvas)->sources_registry\b")
+STATE = re.compile(r"\b(?:outputs|encoders|services|(?:public_)?sources|(?:named_)?canvases)_registry\b")
 
 ADAPTER = "libobs/obs-context-registry-fields.c.h"
-# Walks a canvas table that has no hash; that type is still in C.
-SOURCE_LOOKUP = "libobs/obs-context-lookup-fields.c.h"
 
 
 def strip_comments(text: str) -> str:
@@ -55,7 +59,8 @@ def uses(code: str) -> list[int]:
     return [
         number
         for number, line in enumerate(strip_comments(code).splitlines(), 1)
-        if HEAD.search(line) or SOURCES.search(line) or LINK.search(line) or STATE.search(line)
+        if any(check.search(line) for check in (HEAD, SOURCES, CANVAS, LINK))
+        or STATE.search(CANVAS_STATE.sub("", line))
     ]
 
 
@@ -67,15 +72,15 @@ class ContextRegistryAccess(unittest.TestCase):
         offending = [
             f"{name}:{number}"
             for name in files
-            if name not in (ADAPTER, SOURCE_LOOKUP)
+            if name != ADAPTER
             for number in uses((ROOT / name).read_text(encoding="utf-8", errors="replace"))
         ]
         self.assertEqual(
             [],
             offending,
-            "obs-core owns the lists of outputs, encoders, services and sources; use "
-            "obs_context_registry_first() and _next(), or obs_source_registry_walk() "
-            "(issue #7702)",
+            "obs-core owns the lists of outputs, encoders, services, sources and canvases; "
+            "use obs_context_registry_first() and _next(), obs_source_registry_walk() or "
+            "obs_canvas_list_walk() (issue #7702)",
         )
 
     def test_the_check_sees_a_read(self) -> None:
@@ -86,7 +91,17 @@ class ContextRegistryAccess(unittest.TestCase):
         self.assertEqual([1], uses("HASH_ITER (hh, data->public_sources, a, b) {"))
         self.assertEqual([1], uses("source = source->context.hh_uuid.next;"))
         self.assertEqual([1], uses("data->public_sources_registry = NULL;"))
+        self.assertEqual([1], uses("for (s = canvas->sources; s; s = next(s))"))
+        self.assertEqual([1], uses("first = canvas->sources_registry;"))
+        self.assertEqual([], uses("return &canvas->sources_registry;"))
+        self.assertEqual([], uses("pthread_mutex_lock(&canvas->sources_mutex);"))
+        self.assertEqual([1], uses("HASH_ITER (hh_uuid, obs->data.canvases, a, b) {"))
+        self.assertEqual([1], uses("first = data->named_canvases;"))
+        self.assertEqual([1], uses("next = canvas->context.hh.next;"))
+        self.assertEqual([1], uses("data->named_canvases_registry = NULL;"))
         self.assertEqual([], uses("data->sources = NULL;"))
+        self.assertEqual([], uses("data->named_canvases = NULL;"))
+        self.assertEqual([], uses("insert(c, &obs->data.canvases_mutex, &obs->data.canvases);"))
         self.assertEqual([], uses("remove_uuid(c, &obs->data.sources_mutex, &obs->data.sources);"))
         self.assertEqual([], uses("obs_context_data_insert(c, m, &obs->data.first_encoder);"))
 

@@ -36,7 +36,6 @@ unsafe extern "C" {
         scale: *mut vec2,
         rot: *mut f32,
     );
-    fn obs_scene_save_item_visible(item: *const c_void) -> bool;
     fn obs_scene_save_item_locked(item: *const c_void) -> bool;
     fn obs_scene_save_item_scale_ref(item: *const c_void, scale_ref: *mut vec2);
     fn obs_scene_save_item_align(item: *const c_void) -> c_int;
@@ -232,7 +231,7 @@ impl Save for Live {
 
     fn visible(&mut self, item: Item) -> bool {
         // SAFETY: see the impl.
-        unsafe { obs_scene_save_item_visible(item.0) }
+        unsafe { super::item_state::user_visible(item.0) }
     }
 
     fn locked(&mut self, item: Item) -> bool {

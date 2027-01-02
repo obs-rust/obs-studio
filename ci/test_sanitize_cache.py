@@ -12,8 +12,6 @@ their archives pushed it out and were deleted unused.
 
 from __future__ import annotations
 
-import datetime as dt
-import importlib.util
 import json
 import re
 import tomllib
@@ -35,19 +33,6 @@ def step(text: str, name: str) -> str:
     match = re.search(rf"^ *- name: {name}.*?(?=^ *- |\Z)", text, re.M | re.S)
     assert match, f"no step {name}"
     return match[0]
-
-
-def job(text: str, name: str) -> str:
-    match = re.search(rf"^  {name}:\n(.*?)(?=^  [a-z0-9-]+:\n|\Z)", text, re.M | re.S)
-    assert match, f"no job {name}"
-    return match[1]
-
-
-def load_state():
-    spec = importlib.util.spec_from_file_location("asan_cache_state", ROOT / "ci" / "asan_cache_state.py")
-    module = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(module)
-    return module
 
 
 class FamilyTest(unittest.TestCase):
@@ -96,48 +81,11 @@ class SanitizersWorkflowTest(unittest.TestCase):
 
 
 class PushWorkflowTest(unittest.TestCase):
-    def test_refresh_runs_only_when_the_state_job_asks(self):
-        refresh = job(PUSH, "asan-cache-refresh")
-        self.assertIn("needs: asan-cache-state", refresh)
-        self.assertIn("needs.asan-cache-state.outputs.refresh == 'true'", refresh)
-        self.assertIn("uses: ./.github/workflows/sanitizers.yaml", refresh)
-        self.assertIn("tools: asan", refresh)
-        self.assertIn("build_only: true", refresh)
-
-    def test_state_job_is_master_in_this_repository_only(self):
-        state = job(PUSH, "asan-cache-state")
-        self.assertIn("github.ref == 'refs/heads/master'", state)
-        self.assertIn("github.repository == 'obs-rust/obs-studio'", state)
-        self.assertIn("uv run --no-project ci/asan_cache_state.py", state)
-        self.assertIn("actions: read", state)
-
-
-class StateTest(unittest.TestCase):
-    NOW = dt.datetime(2026, 11, 2, 16, 0, tzinfo=dt.timezone.utc)
-
-    def entry(self, created: str, ref: str = "refs/heads/master") -> dict:
-        return {"key": "zccache-sanitize-asan-ON-abc", "ref": ref, "created_at": created}
-
-    def test_no_archive_asks_for_a_build(self):
-        self.assertTrue(load_state().needs_refresh([], self.NOW))
-
-    def test_a_fresh_archive_does_not(self):
-        self.assertFalse(load_state().needs_refresh([self.entry("2026-11-02T15:28:45.583172Z")], self.NOW))
-
-    def test_an_old_archive_does(self):
-        self.assertTrue(load_state().needs_refresh([self.entry("2026-11-02T09:59:59Z")], self.NOW))
-
-    def test_the_newest_entry_decides(self):
-        entries = [self.entry("2026-11-01T09:00:00Z"), self.entry("2026-11-02T15:00:00Z")]
-        self.assertFalse(load_state().needs_refresh(entries, self.NOW))
-
-    def test_an_entry_of_another_ref_does_not_count(self):
-        entries = [self.entry("2026-11-02T15:00:00Z", "refs/pull/1/merge")]
-        self.assertTrue(load_state().needs_refresh(entries, self.NOW))
-
-    def test_a_failed_query_builds_nothing(self):
-        state = load_state()
-        self.assertFalse(state.decide(lambda: (_ for _ in ()).throw(OSError("no network")), self.NOW))
+    def test_a_master_push_builds_no_asan_archive(self):
+        # Only a branch dispatch restores the archive, and the nightly saves one.
+        # The push refresh took about 40 minutes of every run that found it stale.
+        self.assertNotIn("sanitizers.yaml", PUSH)
+        self.assertRegex(SANITIZERS, r"(?m)^  schedule:\n")
 
 
 if __name__ == "__main__":

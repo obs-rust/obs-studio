@@ -2,7 +2,7 @@
 type: concept
 title: Where a quit hang waits, from the last lines of the log
 description: "When OBS does not exit after a quit, the last shutdown line in its log shows which step waits: the frontend, obs_shutdown, a module unload, or the process's exit handlers after 'Number of memory leaks'. For the exit handlers, the exit watchdog's line names the library and the plugin that loaded it; otherwise take the stacks and remove plugins one at a time."
-sources: ["#3739", "#3933", "#3935", "#3833", "#3846", "#4065", "#4309", "#4525", "#4549", "#4560"]
+sources: ["#3739", "#3933", "#3935", "#3833", "#3846", "#4065", "#4309", "#4525", "#4549", "#4560", "#8381"]
 status: active
 ---
 
@@ -36,6 +36,7 @@ The last line that is present shows where the quit waits:
 
 | Last line in the log | The quit waits in | Example |
 |---|---|---|
+| 1 | `OBSBasic::closeWindow()` before the scene data is cleared: it waits for its own threads (`updateCheckThread` and others) and for a recording to stop. A thread that waits for the UI thread with `Qt::BlockingQueuedConnection` deadlocks there. | #8381: the update thread waited for its dialog. Fixed with `AskOnUiThread()` (`frontend/utility/UiThreadQuestion.hpp`). |
 | 2, and no module unload line | The frontend's own teardown after the scene data: `OBSBasic::applicationShutdown()` destroys the outputs (`outputHandler.reset()`). | #3933: an output that was stopped while it waited to reconnect never finished its stop, and `obs_output_destroy()` waited on it. Fixed in #3935. |
 | 3, before `Freeing OBS context data` | A module's `obs_module_unload()`, in a module after the last one that wrote a line. Most modules write nothing when they unload, so the stacks name the module. | #3833: CEF never finished its start, and obs-browser's unload waited for it. Bounded in #3846. |
 | 6, and the process still runs | The process's exit handlers, on a build without the watchdog (Windows, or a build before #4309). A normal quit also ends at line 6, but then the process ends. | #3739, before #4309. |

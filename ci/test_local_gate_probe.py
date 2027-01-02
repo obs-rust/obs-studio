@@ -137,15 +137,19 @@ def run_scratch(cmd: list[str], *, cwd: Path, env: dict[str, str], timeout: int 
     return subprocess.CompletedProcess(cmd, child.returncode, stdout, stderr)
 
 
-# Route identity a parent soldr exports to its children. The probe's
-# `soldr cargo` is its own front door on its own root, so it must not follow a
-# parent's route (#7309: a 0.9.69 parent's route refused the 0.9.68 probe).
+# Route and cache-root identity a parent soldr / setup-soldr exports to its
+# children. The probe's `soldr cargo` is its own front door on its own root,
+# so it must not follow a parent's route (#7309: a 0.9.69 parent's route
+# refused the 0.9.68 probe) or its zccache cache root (#8225, soldr#5666:
+# under soldr 0.9.70 / zccache 1.15.29, an inherited ZCCACHE_CACHE_DIR makes
+# the probe's isolated daemon try to open the parent daemon's locked store).
 INHERITED_ROUTE_ENV = (
     "SOLDR_BROKER_SERVICE",
     "SOLDR_SESSION_ENDPOINT_PATH",
     "SOLDR_DAEMON_CONTROL_ENDPOINT_PATH",
     "SOLDR_EFFECTIVE_RUSTC_WRAPPER",
     "SOLDR_EFFECTIVE_RUSTC_WRAPPER_ORIGIN",
+    "ZCCACHE_CACHE_DIR",
 )
 
 
@@ -211,7 +215,11 @@ class RustSourceProbeTest(unittest.TestCase):
         hostile = tempfile.NamedTemporaryFile(prefix="obs-gate-probe-root-", delete=False)
         hostile.close()
         self.addCleanup(os.unlink, hostile.name)
-        caller = {"SOLDR_CACHE_DIR": hostile.name, "SOLDR_BROKER_SERVICE": "soldr-daemon-" + "0" * 32}
+        caller = {
+            "SOLDR_CACHE_DIR": hostile.name,
+            "SOLDR_BROKER_SERVICE": "soldr-daemon-" + "0" * 32,
+            "ZCCACHE_CACHE_DIR": hostile.name,
+        }
         with mock.patch.dict(os.environ, caller):
             self.run_probe(version)
 
@@ -411,6 +419,24 @@ class ProbeScopeTest(unittest.TestCase):
                      "SOLDR_EFFECTIVE_RUSTC_WRAPPER", "SOLDR_EFFECTIVE_RUSTC_WRAPPER_ORIGIN"):
             self.assertNotIn(name, env)
         self.assertEqual(caller["SOLDR_CACHE_DIR"], "/home/u/.soldr")
+
+    def test_probe_env_isolates_zccache_cache_dir_from_parent(self):
+        # #8225 / soldr#5666 (FLK-1): setup-soldr exports ZCCACHE_CACHE_DIR for
+        # the job's live daemon. Under soldr 0.9.70 (zccache 1.15.29), leaving
+        # that variable set makes the probe's isolated soldr-daemon try to open
+        # the parent daemon's locked cache root. Stripping it lets soldr derive
+        # `<SOLDR_CACHE_DIR>/cache/zccache` under the probe's own root.
+        root = probe_root("soldr 0.9.70")
+        parent_zccache = "/home/runner/work/_temp/setup-soldr-soldr/cache/zccache"
+        caller = {
+            "PATH": "/bin",
+            "SOLDR_CACHE_DIR": "/home/runner/work/_temp/setup-soldr-soldr",
+            "ZCCACHE_CACHE_DIR": parent_zccache,
+        }
+        env = probe_env(caller, root)
+        self.assertEqual(env["SOLDR_CACHE_DIR"], str(root))
+        self.assertNotIn("ZCCACHE_CACHE_DIR", env)
+        self.assertEqual(caller["ZCCACHE_CACHE_DIR"], parent_zccache)
 
     def test_feature_set_steps_are_skipped_in_the_scratch_crate(self):
         # The scratch crate has no obs-util (#2056).

@@ -427,10 +427,11 @@ int main(void) {
                 self.assertEqual(support[name]["sources"], [adapter])
                 self.assertEqual(graph["targets"][name]["sources"].count(adapter), 1)
                 self.assertIn("libobs", graph["targets"][name]["includes"])
-        for path in [adapter, "libobs/obs-scene-item-visible-fields.c.h"]:
-            text = (ROOT / path).read_text()
-            self.assertIn("return os_atomic_load_bool(&item->user_visible);", text)
-            self.assertNotIn("abort(", text)
+        accessor = "libobs/obs-scene-item-state-fields.c.h"
+        self.assertIn(f'#include "{accessor}"', (ROOT / adapter).read_text())
+        text = (ROOT / accessor).read_text()
+        self.assertIn("return &item->state;", text)
+        self.assertNotIn("abort(", text)
         legacy = (ROOT / "test/cmocka/consolidated-link-support.cmake").read_text()
         self.assertIn("scene-item-visible-link-support.c", legacy)
         self.assertIn("libobs_rust-static", legacy)
@@ -705,7 +706,8 @@ int main(void) {
                      HAVE_X11_DISPLAY=False, HAVE_QT_WIDGETS_TEST_OWNER=False, HAVE_QT_WIDGETS_TESTLIB_OWNER=False,
                      HAVE_PLUGIN_MANAGER_TEST_OWNER=False, HAVE_VST_EDITOR_TEST_OWNER=False,
                      HAVE_PRIVATE_DAEMON_TEST_OWNER=False, HAVE_PIPEWIRE_CAMERA_TEST_OWNER=False,
-                     HAVE_V4L2_VMIC_TEST_OWNER=False, HAVE_PORTAL_TEST_GIO=False)
+                     HAVE_V4L2_VMIC_TEST_OWNER=False, HAVE_PORTAL_TEST_GIO=False,
+                     HAVE_D3D11_NV12_WARP_TEST_OWNER=False)
         facts.update(dict.fromkeys(("OS_LINUX", "UNIX", "HAVE_LIBOBS", "HAVE_LIBOBS_RUST_STATIC",
                                     "HAVE_HAPPY_EYEBALLS", "HAVE_HAPPY_EYEBALLS_C_REFERENCE", "HAVE_OBS_OUTPUTS", "HAVE_OBS_FILTERS",
                                      "HAVE_OBS_ALSA", "HAVE_OBS_PIPEWIRE", "HAVE_OBS_PULSEAUDIO"), True))
@@ -728,7 +730,7 @@ int main(void) {
                     and enabled(graph["targets"][test["target"]].get("requires", True))}
 
         inventories = {}
-        sdk_tests = {"test_pipewire_frame_layout", "test_pulse_default_retry"}
+        sdk_tests = {"test_pipewire_frame_layout", "test_pulse_default_retry", "test_pulse_default_recheck"}
         for pulse in (False, True):
             for hevc in (False, True):
                 with self.subTest(pulse=pulse, hevc=hevc):
@@ -738,13 +740,13 @@ int main(void) {
                     selected = selected_tests()
                     inventories[pulse, hevc] = selected
                     self.assertTrue(sdk_tests.isdisjoint(selected))
-                    # Both SDK additions are independent of core PulseAudio/HEVC.
+                    # The SDK additions are independent of core PulseAudio/HEVC.
                     facts.update(HAVE_PIPEWIRE_FRAME_LAYOUT_SDK=True,
                                  HAVE_PULSE_DEFAULT_RETRY_SDK=True)
                     sdk_selected = selected_tests()
                     self.assertTrue(sdk_tests <= sdk_selected)
                     self.assertEqual(sdk_selected, selected | sdk_tests)
-                    self.assertEqual(len(sdk_selected), len(selected) + 2)
+                    self.assertEqual(len(sdk_selected), len(selected) + len(sdk_tests))
 
         for hevc in (False, True):
             self.assertEqual(inventories[False, hevc] - inventories[True, hevc],

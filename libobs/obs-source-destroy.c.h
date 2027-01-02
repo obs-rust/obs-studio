@@ -54,8 +54,8 @@ void obs_source_destroy(struct obs_source *source)
 	}
 	pthread_mutex_unlock(&obs->data.audio_sources_mutex);
 
-	if (source->filter_parent)
-		obs_source_filter_remove_refless(source->filter_parent, source);
+	if (obs_filter_link_load(&source->filter_parent))
+		obs_source_filter_remove_refless(obs_filter_link_load(&source->filter_parent), source);
 
 	while (source->filters.num)
 		obs_source_filter_remove(source, source->filters.array[0]);

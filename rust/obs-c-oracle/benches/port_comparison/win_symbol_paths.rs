@@ -55,12 +55,22 @@ fn fixtures() -> Vec<Vec<CString>> {
         "c:\\PROGRAM FILES\\OBS-Studio",
         "D:\\obs",
     ];
-    let dirs = ["obs-plugins\\64bit", "obs-plugins/64bit", "bin\\64bit", "plugins\\x"];
+    let dirs = [
+        "obs-plugins\\64bit",
+        "obs-plugins/64bit",
+        "bin\\64bit",
+        "plugins\\x",
+    ];
     (0..SEARCH_PATHS)
         .map(|_| {
             (0..MODULES)
                 .map(|m| {
-                    let path = format!("{}\\{}\\plugin-{}.dll", roots[pick(4)], dirs[pick(4)], m % 7);
+                    let path = format!(
+                        "{}\\{}\\plugin-{}.dll",
+                        roots[pick(4)],
+                        dirs[pick(4)],
+                        m % 7
+                    );
                     CString::new(path).unwrap()
                 })
                 .collect()
@@ -160,11 +170,10 @@ fn search_paths(side: &Side, sets: &[Vec<CString>]) -> u64 {
             }
         }
         let joined = (side.join)(&list);
-        sum = joined
-            .iter()
-            .fold(sum.wrapping_mul(31).wrapping_add(joined.len() as u64), |s, &b| {
-                s.wrapping_mul(31).wrapping_add(u64::from(b))
-            });
+        sum = joined.iter().fold(
+            sum.wrapping_mul(31).wrapping_add(joined.len() as u64),
+            |s, &b| s.wrapping_mul(31).wrapping_add(u64::from(b)),
+        );
     }
     sum
 }
@@ -178,7 +187,9 @@ pub(crate) fn benchmarks(criterion: &mut Criterion) {
     );
     let mut group = criterion.benchmark_group("win_symbol_paths/search_paths");
     group.throughput(Throughput::Elements(SEARCH_PATHS as u64));
-    group.bench_function("rust", |b| b.iter(|| black_box(search_paths(&RUST, &fixtures))));
+    group.bench_function("rust", |b| {
+        b.iter(|| black_box(search_paths(&RUST, &fixtures)))
+    });
     group.bench_function("c", |b| b.iter(|| black_box(search_paths(&C, &fixtures))));
     group.finish();
 }

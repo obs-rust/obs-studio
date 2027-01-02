@@ -1,0 +1,11 @@
+{
+  "reason": "the output list has one adapter; those of the full stop, the unstarted shutdown and the destroy go",
+  "areas": {
+    "core": {
+      "accessor": {
+        "files": 0,
+        "lines": -62
+      }
+    }
+  }
+}

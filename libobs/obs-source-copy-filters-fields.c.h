@@ -12,34 +12,10 @@ bool obs_source_copy_filters_private(const obs_source_t *dst)
 	return dst->context.private;
 }
 
-void obs_source_copy_filters_lock(obs_source_t *src);
-void obs_source_copy_filters_lock(obs_source_t *src)
-{
-	pthread_mutex_lock(&src->filter_mutex);
-}
-
-size_t obs_source_copy_filters_count(const obs_source_t *src);
-size_t obs_source_copy_filters_count(const obs_source_t *src)
-{
-	return src->filters.num;
-}
-
-obs_source_t *obs_source_copy_filters_at(const obs_source_t *src, size_t index);
-obs_source_t *obs_source_copy_filters_at(const obs_source_t *src, size_t index)
-{
-	return src->filters.array[index];
-}
-
 obs_source_t *obs_source_copy_filters_get_ref(obs_source_t *filter);
 obs_source_t *obs_source_copy_filters_get_ref(obs_source_t *filter)
 {
 	return obs_source_get_ref(filter);
-}
-
-void obs_source_copy_filters_unlock(obs_source_t *src);
-void obs_source_copy_filters_unlock(obs_source_t *src)
-{
-	pthread_mutex_unlock(&src->filter_mutex);
 }
 
 bool obs_source_copy_filters_compatible(obs_source_t *dst, obs_source_t *filter);
@@ -51,7 +27,7 @@ bool obs_source_copy_filters_compatible(obs_source_t *dst, obs_source_t *filter)
 char *obs_source_copy_filters_new_name(obs_source_t *dst, obs_source_t *filter);
 char *obs_source_copy_filters_new_name(obs_source_t *dst, obs_source_t *filter)
 {
-	return get_new_filter_name(dst, filter->context.name);
+	return get_new_filter_name(dst, obs_context_name_load(&filter->context));
 }
 
 bool obs_source_copy_filters_enabled(const obs_source_t *filter);

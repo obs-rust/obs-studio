@@ -2,23 +2,22 @@
 //! except for `parent` and `source`, read plainly through the layout-checked
 //! state prefix as the C reads them. Every other operation goes through the
 //! live adapter `libobs/obs-scene-item-set-visible-fields.c.h`, one C
-//! function per operation the original made: the timestamp, the atomic
-//! `user_visible` load and store, the item and group-child transitions, the
-//! group enumeration, the atomic `active_refs` increment and decrement, the
-//! active-child insert, the `item_visible` signal (its calldata stays in C),
-//! the audio check, the queued audio action and the immediate visibility.
+//! function per operation the original made: the timestamp, the item and
+//! group-child transitions, the group enumeration, the active-child insert,
+//! the `item_visible` signal (its calldata stays in C), the audio check, the
+//! queued audio action and the immediate visibility. The `user_visible` flag
+//! and the `active_refs` count are the item state's ([`super::item_state`],
+//! #7704).
 use super::item_parent_getter::peek;
 use super::item_state_getters::SceneItemPrefix;
 use crate::item_set_visible::{self, GroupChild, VisibleItem};
-use core::ffi::{c_long, c_void};
+use core::ffi::c_void;
 use core::ptr::{self, NonNull};
 
 type ChildCallback = unsafe extern "C" fn(*mut c_void, *mut SceneItemPrefix, *mut c_void) -> bool;
 
 unsafe extern "C" {
     fn obs_sceneitem_set_visible_now() -> u64;
-    fn obs_sceneitem_set_visible_user_visible(item: *mut SceneItemPrefix) -> bool;
-    fn obs_sceneitem_set_visible_store_user_visible(item: *mut SceneItemPrefix, visible: bool);
     fn obs_sceneitem_set_visible_transition(item: *mut SceneItemPrefix, visible: bool);
     fn obs_sceneitem_set_visible_is_group(item: *mut SceneItemPrefix) -> bool;
     fn obs_sceneitem_set_visible_enum_group(
@@ -27,8 +26,6 @@ unsafe extern "C" {
         param: *mut c_void,
     );
     fn obs_sceneitem_set_visible_child_visible(item: *mut SceneItemPrefix) -> bool;
-    fn obs_sceneitem_set_visible_inc_refs(item: *mut SceneItemPrefix) -> c_long;
-    fn obs_sceneitem_set_visible_dec_refs(item: *mut SceneItemPrefix);
     fn obs_sceneitem_set_visible_add_active_child(
         scene: *mut c_void,
         item: *mut SceneItemPrefix,
@@ -87,8 +84,8 @@ impl VisibleItem for Item {
         unsafe { obs_sceneitem_set_visible_now() }
     }
     fn user_visible(&self) -> bool {
-        // SAFETY: a live item; one atomic load.
-        unsafe { obs_sceneitem_set_visible_user_visible(self.ptr()) }
+        // SAFETY: a live item.
+        unsafe { super::item_state::user_visible(self.ptr().cast()) }
     }
     fn has_parent(&self) -> bool {
         // SAFETY: a live item; one read of parent.
@@ -115,16 +112,16 @@ impl VisibleItem for Item {
         }
     }
     fn set_user_visible(&mut self, visible: bool) {
-        // SAFETY: a live item; one atomic store.
-        unsafe { obs_sceneitem_set_visible_store_user_visible(self.ptr(), visible) }
+        // SAFETY: a live item.
+        unsafe { super::item_state::set_user_visible(self.ptr().cast(), visible) }
     }
     fn take_active_ref(&mut self) -> bool {
-        // SAFETY: a live item; one atomic increment returning the new count.
-        unsafe { obs_sceneitem_set_visible_inc_refs(self.ptr()) == 1 }
+        // SAFETY: a live item; the new count.
+        unsafe { super::item_state::add_active_refs(self.ptr().cast(), 1) == 1 }
     }
     fn dec_active_refs(&mut self) {
-        // SAFETY: a live item; one atomic decrement.
-        unsafe { obs_sceneitem_set_visible_dec_refs(self.ptr()) }
+        // SAFETY: a live item.
+        unsafe { super::item_state::add_active_refs(self.ptr().cast(), -1) };
     }
     fn add_active_child(&mut self) -> bool {
         // SAFETY: a live item whose parent scene and source the caller keeps.

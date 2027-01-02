@@ -17,6 +17,8 @@
 #define obs_source_get_settings oracle_pulse_output_obs_source_get_settings
 #define obs_data_get_string oracle_pulse_output_obs_data_get_string
 #define obs_data_release oracle_pulse_output_obs_data_release
+#define obs_source_get_ref oracle_pulse_output_obs_source_get_ref
+#define obs_source_release oracle_pulse_output_obs_source_release
 #define obs_source_add_audio_capture_callback oracle_pulse_output_obs_source_add_audio_capture_callback
 #define obs_source_remove_audio_capture_callback oracle_pulse_output_obs_source_remove_audio_capture_callback
 #define obs_reset_audio_monitoring oracle_pulse_output_obs_reset_audio_monitoring
@@ -31,6 +33,7 @@
 #define os_task_queue_create oracle_pulse_output_os_task_queue_create
 #define os_task_queue_destroy oracle_pulse_output_os_task_queue_destroy
 #define os_task_queue_queue_task oracle_pulse_output_os_task_queue_queue_task
+#define os_task_queue_inside oracle_pulse_output_os_task_queue_inside
 
 #define get_default_id oracle_get_default_id
 #define devices_match oracle_devices_match
@@ -39,6 +42,8 @@
 #define pulseaudio_unref oracle_pulseaudio_unref
 #define pulseaudio_context_good oracle_pulseaudio_context_good
 #define pulseaudio_set_context_failed_callback oracle_pulseaudio_set_context_failed_callback
+#define pulseaudio_set_abandoned_callback oracle_pulseaudio_set_abandoned_callback
+#define pulseaudio_wake_waiters oracle_pulseaudio_wake_waiters
 #define pulseaudio_lock oracle_pulseaudio_lock
 #define pulseaudio_unlock oracle_pulseaudio_unlock
 #define pulseaudio_signal oracle_pulseaudio_signal
@@ -132,7 +137,11 @@ void oracle_pulse_output_host_reset(void)
 {
 	static bool mutex_initialized;
 	if (!mutex_initialized) {
-		pthread_mutex_init(&oracle_pulse_output_obs->audio.monitoring_mutex, NULL);
+		pthread_mutexattr_t attr;
+		pthread_mutexattr_init(&attr);
+		pthread_mutexattr_settype(&attr, PTHREAD_MUTEX_RECURSIVE);
+		pthread_mutex_init(&oracle_pulse_output_obs->audio.monitoring_mutex, &attr);
+		pthread_mutexattr_destroy(&attr);
 		mutex_initialized = true;
 	}
 
@@ -310,6 +319,17 @@ void oracle_pulse_output_obs_data_release(obs_data_t *data)
 	}
 }
 
+/* The fake sources live as long as their scenario: a reference holds nothing. */
+obs_source_t *oracle_pulse_output_obs_source_get_ref(obs_source_t *source)
+{
+	return source;
+}
+
+void oracle_pulse_output_obs_source_release(obs_source_t *source)
+{
+	(void)source;
+}
+
 void oracle_pulse_output_obs_source_add_audio_capture_callback(obs_source_t *source,
 							       obs_source_audio_capture_t callback, void *param)
 {
@@ -416,6 +436,13 @@ void oracle_pulse_output_os_task_queue_destroy(os_task_queue_t *queue)
 	if (active_queue == (struct fake_queue *)queue)
 		active_queue = NULL;
 	free(queue);
+}
+
+/* The fake queue has no thread of its own: its tasks run on the test's. */
+bool oracle_pulse_output_os_task_queue_inside(os_task_queue_t *queue)
+{
+	(void)queue;
+	return false;
 }
 
 bool oracle_pulse_output_os_task_queue_queue_task(os_task_queue_t *queue, os_task_t task, void *param)

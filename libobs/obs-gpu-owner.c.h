@@ -22,8 +22,8 @@ static void gpu_memory_created(const void *resource, uint64_t bytes)
 	const obs_source_t *owner = gpu_owner;
 
 	if (owner)
-		source_profiler_gpu_create(resource, owner, owner->context.name, obs_source_get_owner_mod_name(owner),
-					   bytes);
+		source_profiler_gpu_create(resource, owner, obs_context_name_load(&owner->context),
+					   obs_source_get_owner_mod_name(owner), bytes);
 	else
 		source_profiler_gpu_create(resource, NULL, NULL, NULL, bytes);
 }

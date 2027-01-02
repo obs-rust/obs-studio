@@ -133,3 +133,51 @@ fn state_names() {
     assert_eq!(State::Red.as_str(), "red");
     assert_eq!(Vendor::Intel.as_str(), "intel");
 }
+
+/// llvmpipe can crash the program that draws with it (#8306), so the report
+/// says so whenever OBS renders on it, with or without a GPU (#8331).
+#[test]
+fn llvmpipe_has_a_crash_notice() {
+    let gpu = GpuDevice {
+        vendor: Vendor::Amd,
+        device_id: None,
+        name: None,
+        render_node: true,
+    };
+    for devices in [vec![], vec![gpu]] {
+        let r = Report::new(Some("Mesa llvmpipe (LLVM 21.1.8, 256 bits)"), devices, None);
+        let notice = r.notice().expect("a notice for llvmpipe");
+        assert!(
+            notice.english.contains("can crash OBS"),
+            "{}",
+            notice.english
+        );
+        let json = r.to_json();
+        assert!(
+            json.contains(",\"notice\":{\"text\":\"Mesa's CPU renderer"),
+            "{json}"
+        );
+        assert!(
+            json.contains("\"Basic.StatusBar.GpuStatus.Notice.Llvmpipe\""),
+            "{json}"
+        );
+    }
+}
+
+/// The bug is llvmpipe's: a GPU, another software renderer and failed graphics
+/// have no notice.
+#[test]
+fn other_renderers_have_no_notice() {
+    for adapter in [
+        Some("Mesa Intel(R) Graphics (RPL-S)"),
+        Some("NVIDIA GeForce RTX 3060/PCIe/SSE2"),
+        Some("softpipe"),
+        Some("Microsoft Basic Render Driver"),
+        Some("Google SwiftShader"),
+        None,
+    ] {
+        let r = Report::new(adapter, vec![], None);
+        assert!(r.notice().is_none(), "{adapter:?}");
+        assert!(r.to_json().contains(",\"notice\":null"), "{adapter:?}");
+    }
+}

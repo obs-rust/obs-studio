@@ -37,13 +37,13 @@ unsafe extern "C" {
         message_size: usize,
     ) -> bool;
     fn oracle_sfr_layout(which: usize) -> usize;
-    fn obs_source_filter_remove_lock(source: *mut c_void);
-    fn obs_source_filter_remove_count(source: *const c_void) -> usize;
-    fn obs_source_filter_remove_at(source: *const c_void, index: usize) -> *mut c_void;
+    fn obs_source_filters_lock(source: *mut c_void);
+    fn obs_source_filters_count(source: *const c_void) -> usize;
+    fn obs_source_filters_at(source: *const c_void, index: usize) -> *mut c_void;
     fn obs_source_filter_remove_target(filter: *const c_void) -> *mut c_void;
     fn obs_source_filter_remove_set_target(filter: *mut c_void, target: *mut c_void);
     fn obs_source_filter_remove_erase(source: *mut c_void, index: usize);
-    fn obs_source_filter_remove_unlock(source: *mut c_void);
+    fn obs_source_filters_unlock(source: *mut c_void);
     fn obs_source_filter_remove_signal(source: *mut c_void, filter: *mut c_void);
     fn obs_source_filter_remove_log(source: *mut c_void, filter: *mut c_void);
     fn obs_source_filter_remove_has_callback(filter: *const c_void) -> bool;
@@ -190,15 +190,15 @@ impl FilterList for Mutant {
     type Source = *mut c_void;
     fn lock(&self) {
         // SAFETY: a live fixture source.
-        unsafe { obs_source_filter_remove_lock(self.source.as_ptr()) }
+        unsafe { obs_source_filters_lock(self.source.as_ptr()) }
     }
     fn count(&self) -> usize {
         // SAFETY: as the export's.
-        unsafe { obs_source_filter_remove_count(self.source.as_ptr()) }
+        unsafe { obs_source_filters_count(self.source.as_ptr()) }
     }
     fn filter(&self, index: usize) -> *mut c_void {
         // SAFETY: as the export's.
-        unsafe { obs_source_filter_remove_at(self.source.as_ptr(), index) }
+        unsafe { obs_source_filters_at(self.source.as_ptr(), index) }
     }
     fn target(&self, filter: *mut c_void) -> *mut c_void {
         // SAFETY: as the export's.
@@ -216,15 +216,15 @@ impl FilterList for Mutant {
     }
     fn unlock(&self) {
         // SAFETY: as the export's.
-        unsafe { obs_source_filter_remove_unlock(self.source.as_ptr()) }
+        unsafe { obs_source_filters_unlock(self.source.as_ptr()) }
     }
     fn signal(&self, filter: *mut c_void) {
         if self.broken == Break::SignalLocked {
             // SAFETY: as the export's, but under the lock.
             unsafe {
-                obs_source_filter_remove_lock(self.source.as_ptr());
+                obs_source_filters_lock(self.source.as_ptr());
                 obs_source_filter_remove_signal(self.source.as_ptr(), filter);
-                obs_source_filter_remove_unlock(self.source.as_ptr());
+                obs_source_filters_unlock(self.source.as_ptr());
             }
         } else {
             // SAFETY: as the export's.

@@ -1,0 +1,28 @@
+{
+  "schema": 1,
+  "targets": {
+    "test_amf_timestamps": {
+      "sources": [
+        "test/cmocka/test_amf_timestamps.cpp"
+      ],
+      "cpp_standard": "17",
+      "includes": [
+        "plugins/obs-ffmpeg"
+      ],
+      "watch_inputs": [
+        "plugins/obs-ffmpeg/amf-timestamps.hpp"
+      ],
+      "libraries": [
+        "OBS::native-test-cmocka"
+      ]
+    }
+  },
+  "tests": {
+    "test_amf_timestamps": {
+      "target": "test_amf_timestamps",
+      "command": [
+        "${target}"
+      ]
+    }
+  }
+}

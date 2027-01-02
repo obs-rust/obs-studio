@@ -9,7 +9,7 @@
 //! is asked again from the top (`data_valid()` included).
 
 use obs_source::color_space::{ASYNC, Node, TYPE_FILTER, VIDEO};
-use obs_source::get_color_space::{Libobs, SRGB, get};
+use obs_source::get_color_space::{Chain, Libobs, SRGB, get, get_alive};
 use proptest::prelude::*;
 
 const GS_CS_SRGB_16F: i32 = 1;
@@ -34,6 +34,8 @@ enum Call {
     AsyncSpace(usize),
     Pick(i32),
     Callback(usize),
+    Begin(Option<usize>),
+    End(usize),
 }
 
 struct Model<'a> {
@@ -102,6 +104,52 @@ impl<'a> Libobs for Model<'a> {
         self.seen_preferred.push(preferred);
         self.src(i).callback
     }
+}
+
+impl Chain for Model<'_> {
+    type Walk = usize;
+    fn begin_walk(&mut self, source: Option<usize>) -> Option<usize> {
+        self.trace.push(Call::Begin(source));
+        let source = self.src(source?);
+        (source.node.source_type == TYPE_FILTER)
+            .then_some(source.parent)
+            .flatten()
+    }
+    fn end_walk(&mut self, parent: usize) {
+        self.trace.push(Call::End(parent));
+    }
+}
+
+/// The chain is kept from before the first read until after the last call.
+#[test]
+fn the_chain_of_a_filter_is_kept_around_the_query() {
+    let mut first = filter(0, 1);
+    first.parent = Some(2);
+    let mut second = filter(VIDEO, 2);
+    second.parent = Some(2);
+    second.callback = Some(GS_CS_709_SCRGB);
+    let mut m = Model::new(vec![first, second, input(VIDEO)]);
+    assert_eq!(get_alive(&mut m, Some(0), LIST), GS_CS_709_SCRGB);
+    assert_eq!(m.trace.first(), Some(&Call::Begin(Some(0))));
+    assert_eq!(
+        m.trace[m.trace.len() - 2..],
+        [Call::Callback(1), Call::End(2)]
+    );
+    assert_eq!(
+        m.trace.iter().filter(|c| matches!(c, Call::End(_))).count(),
+        1
+    );
+}
+
+#[test]
+fn without_a_chain_nothing_is_ended() {
+    let mut alone = filter(VIDEO, 0);
+    alone.callback = Some(GS_CS_SRGB_16F);
+    let mut m = Model::new(vec![alone]);
+    assert_eq!(get_alive(&mut m, Some(0), LIST), GS_CS_SRGB_16F);
+    assert_eq!(get_alive(&mut m, None, LIST), SRGB);
+    assert!(!m.trace.iter().any(|c| matches!(c, Call::End(_))));
+    assert_eq!(m.logs, 1);
 }
 
 fn input(flags: u32) -> Src {

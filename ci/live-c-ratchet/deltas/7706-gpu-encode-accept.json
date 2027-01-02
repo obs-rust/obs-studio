@@ -1,0 +1,15 @@
+{
+  "reason": "the GPU encode thread asks Rust which encoders take a frame; the block goes, its adapter comes",
+  "areas": {
+    "core": {
+      "accessor": {
+        "files": 1,
+        "lines": 54
+      },
+      "other": {
+        "files": 0,
+        "lines": -49
+      }
+    }
+  }
+}

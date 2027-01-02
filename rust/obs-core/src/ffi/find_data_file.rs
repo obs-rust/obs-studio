@@ -1,8 +1,8 @@
 //! `obs_find_data_file()` (#6207) over the private adapters of
 //! `libobs/obs-find-data-file-fields.c.h` and the data path list of
-//! `libobs/obs-data-paths-fields.c.h`. The host's libobs data directory
-//! lookup, `check_path()`, the error log and the scratch string's free stay
-//! C; the scratch `struct dstr` lives here, on this call's stack, as the
+//! `libobs/obs-data-paths-fields.c.h`. The Windows host looks up built-in
+//! data in [`crate::win_paths`]. C still probes added paths, logs errors
+//! and frees the scratch `struct dstr`, which lives on the stack as the
 //! original's local does. What is asked, in which order, and when the search
 //! ends is the safe core's ([`crate::find_data_file`]).
 use core::ffi::c_char;

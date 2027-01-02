@@ -32,7 +32,8 @@ obs_sceneitem_t *obs_scene_find_source(obs_scene_t *scene, const char *name)
 	while (item) {
 		/* A source created private without a name has none to
 		 * match (#6964). */
-		if (item->source->context.name && strcmp(item->source->context.name, name) == 0)
+		const char *item_name = obs_context_name_load(&item->source->context);
+		if (item_name && strcmp(item_name, name) == 0)
 			break;
 
 		item = item->next;
@@ -56,7 +57,8 @@ obs_sceneitem_t *obs_scene_find_source_recursive(obs_scene_t *scene, const char 
 	while (item) {
 		/* A source created private without a name has none to
 		 * match (#6964). */
-		if (item->source->context.name && strcmp(item->source->context.name, name) == 0)
+		const char *item_name = obs_context_name_load(&item->source->context);
+		if (item_name && strcmp(item_name, name) == 0)
 			break;
 
 		if (item->is_group) {
@@ -111,11 +113,10 @@ obs_sceneitem_t *obs_scene_get_group(obs_scene_t *scene, const char *name)
 
 	item = scene->first_item;
 	while (item) {
-		if (item->is_group && item->source->context.name) {
-			if (strcmp(item->source->context.name, name) == 0) {
-				group = item;
-				break;
-			}
+		const char *item_name = obs_context_name_load(&item->source->context);
+		if (item->is_group && item_name && strcmp(item_name, name) == 0) {
+			group = item;
+			break;
 		}
 
 		item = item->next;

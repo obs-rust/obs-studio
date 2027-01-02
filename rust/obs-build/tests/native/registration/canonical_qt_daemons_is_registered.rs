@@ -14,8 +14,16 @@ fn expected() -> serde_json::Value {
 #[test]
 fn canonical_qt_daemons_is_registered() {
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
-    let raw: serde_json::Value = obs_build::validation::graph::Graph::read_value(
+    let raw: serde_json::Value = obs_build::validation::graph::Graph::read_fragments_value(
         &root.join("test/cmocka/build/test-graph.d"),
+        &[
+            "test_fallback_warning_queue",
+            "test_pipewire_context_fail",
+            "test_plugin_manager",
+            "test_pulse_monitor_device",
+            "test_pulse_two_sources",
+            "test_vst_editor_close",
+        ],
     )
     .unwrap();
     let wanted = expected();
@@ -167,8 +175,16 @@ fn canonical_qt_daemons_frontend_owner_crlf() {
 #[test]
 fn canonical_qt_daemons_link_interfaces() {
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
-    let graph: serde_json::Value = obs_build::validation::graph::Graph::read_value(
+    let graph: serde_json::Value = obs_build::validation::graph::Graph::read_fragments_value(
         &root.join("test/cmocka/build/test-graph.d"),
+        &[
+            "test_fallback_warning_queue",
+            "test_pipewire_context_fail",
+            "test_plugin_manager",
+            "test_pulse_monitor_device",
+            "test_pulse_two_sources",
+            "test_vst_editor_close",
+        ],
     )
     .unwrap();
     // The original fixtures link these SDKs directly; transitive DSOs are

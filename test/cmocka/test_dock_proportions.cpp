@@ -12,11 +12,14 @@
 
 #include <QApplication>
 #include <QDockWidget>
+#include <QEvent>
 #include <QLabel>
+#include <QLayout>
 #include <QMainWindow>
 #include <QTest>
 
 #include "frontend/utility/DockLayout.hpp"
+#include "frontend/utility/LayoutAtMinimum.hpp"
 
 #include <string>
 
@@ -207,6 +210,47 @@ static void dragged_separator_is_kept(void **state)
 	assert_same_shares(before, widths(f));
 }
 
+/* Counts how often the window lays itself out again. */
+class LayoutCounter : public QObject {
+public:
+	int count = 0;
+
+	bool eventFilter(QObject *, QEvent *event) override
+	{
+		count += event->type() == QEvent::LayoutRequest;
+		return false;
+	}
+};
+
+/* A window manager makes the window smaller than its minimum size (#7799). */
+static void below_the_minimum_size_keeps_shares(void **state)
+{
+	auto *f = static_cast<Fixture *>(*state);
+	LayoutAtMinimum(f->window);
+	const QList<int> before = widths(f);
+
+	f->window->layout()->setSizeConstraint(QLayout::SetNoConstraint);
+	f->window->setMinimumSize(1, 1);
+	f->window->resize(300, 120);
+	settle();
+	print_widths("below the minimum", widths(f));
+	assert_int_equal(f->window->width(), 300);
+	for (int width : widths(f)) {
+		assert_true(width >= dock_min_width);
+	}
+
+	LayoutCounter counter;
+	f->window->installEventFilter(&counter);
+	QTest::qWait(200);
+	printf("%d layouts at rest\n", counter.count);
+	assert_int_equal(counter.count, 0);
+
+	f->window->resize(1600, 900);
+	settle();
+	print_widths("large again", widths(f));
+	assert_same_shares(before, widths(f));
+}
+
 static void unclamped_resize_is_untouched(void **state)
 {
 	auto *f = static_cast<Fixture *>(*state);
@@ -218,6 +262,37 @@ static void unclamped_resize_is_untouched(void **state)
 	f->window->resize(1600, 900);
 	settle();
 	assert_same_shares(before, widths(f));
+}
+
+/* The first two docks of the row share a tab group. After a separator drag, a
+ * click on the other tab brought back that tab's width from before the drag,
+ * and resized every dock beside it (obs-rust/obs-studio#7665). */
+static void a_tab_click_keeps_the_dragged_width(void **state)
+{
+	auto *f = static_cast<Fixture *>(*state);
+	QDockWidget *tabs[] = {f->docks[0], f->docks[1]};
+	f->window->tabifyDockWidget(tabs[0], tabs[1]);
+	settle();
+	for (QDockWidget *tab : tabs) {
+		tab->raise();
+		settle();
+	}
+
+	QDockWidget *shown = tabs[1];
+	const int before = shown->width();
+	drag_separator(f->window, QPoint(shown->x() + shown->width() + 2, shown->y() + shown->height() / 2), -300);
+	const int dragged = shown->width();
+	const int neighbour = f->docks[2]->width();
+	assert_true(dragged < before - 200);
+
+	for (int click = 0; click < 4; click++) {
+		QDockWidget *tab = tabs[click % 2];
+		tab->raise();
+		settle();
+		printf("tab %d: %d px, its neighbour %d px\n", click % 2, tab->width(), f->docks[2]->width());
+		assert_true(abs(tab->width() - dragged) <= 2);
+		assert_true(abs(f->docks[2]->width() - neighbour) <= 2);
+	}
 }
 
 /* OBS's default layout also has a column on the left: Scenes above Sources,
@@ -344,6 +419,28 @@ static void dragged_column_width_is_kept(void **state)
 	assert_column_width(f, dragged);
 }
 
+/* The same column with its two docks in one tab group: the one in the
+ * background is outside the window, and the column was not kept (#7665). */
+static void a_column_of_tabs_comes_back_after_narrow_then_wide(void **state)
+{
+	auto *f = static_cast<ColumnFixture *>(*state);
+	f->window->tabifyDockWidget(f->column[0], f->column[1]);
+	settle();
+	for (QDockWidget *tab : {f->column[1], f->column[0]}) {
+		tab->raise();
+		settle();
+	}
+	QDockWidget *shown = f->column[0];
+	const int before = shown->width();
+
+	f->window->resize(500, 900);
+	settle();
+	assert_true(shown->width() < before);
+	f->window->resize(1600, 900);
+	settle();
+	assert_int_equal(shown->width(), before);
+}
+
 /* The state the app writes to its ini must not be a clamped one: a session
  * that is narrow when it saves would otherwise come back cramped at full
  * width on the next start (obs-rust/obs-studio#2225). */
@@ -463,11 +560,15 @@ int main(int argc, char **argv)
 		cmocka_unit_test_setup_teardown(narrow_then_wide_keeps_shares, setup, teardown),
 		cmocka_unit_test_setup_teardown(narrow_in_steps_then_wide_keeps_shares, setup, teardown),
 		cmocka_unit_test_setup_teardown(dragged_separator_is_kept, setup, teardown),
+		cmocka_unit_test_setup_teardown(below_the_minimum_size_keeps_shares, setup, teardown),
 		cmocka_unit_test_setup_teardown(unclamped_resize_is_untouched, setup, teardown),
+		cmocka_unit_test_setup_teardown(a_tab_click_keeps_the_dragged_width, setup, teardown),
 		cmocka_unit_test_setup_teardown(side_column_comes_back_after_narrow_then_wide, setup_column,
 						teardown_column),
 		cmocka_unit_test_setup_teardown(side_column_comes_back_after_steps, setup_column, teardown_column),
 		cmocka_unit_test_setup_teardown(dragged_column_width_is_kept, setup_column, teardown_column),
+		cmocka_unit_test_setup_teardown(a_column_of_tabs_comes_back_after_narrow_then_wide, setup_column,
+						teardown_column),
 		cmocka_unit_test_setup_teardown(clamped_layout_is_not_the_saved_state, setup, teardown),
 		cmocka_unit_test_setup_teardown(restored_layout_survives_a_narrow_first_session, setup, teardown),
 	};

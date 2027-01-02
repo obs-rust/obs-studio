@@ -101,7 +101,7 @@ pub trait GpuEncode {
     fn raise_textures(&mut self, mix: Self::Mix);
     /// `video_output_dec_texture_encoders(video->video)`.
     fn lower_textures(&mut self, mix: Self::Mix);
-    /// `os_event_wait(video->gpu_encode_inactive)`.
+    /// `obs_gpu_encode_signal_wait_idle(video->gpu_encode_signal)`.
     fn wait_inactive(&mut self, mix: Self::Mix);
     /// `video->gpu_encoder_stop_waiters++` (#7093).
     fn add_waiter(&mut self, mix: Self::Mix);

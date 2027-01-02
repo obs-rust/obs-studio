@@ -6,28 +6,10 @@
  * count read under the lock, and writes the filter's links only once it
  * holds the reference obs_source_filter_add_get_ref() returned; each call is
  * one read, one write or one libobs call. */
-void obs_source_filter_add_lock(obs_source_t *source);
-void obs_source_filter_add_lock(obs_source_t *source)
-{
-	pthread_mutex_lock(&source->filter_mutex);
-}
-
-size_t obs_source_filter_add_count(const obs_source_t *source);
-size_t obs_source_filter_add_count(const obs_source_t *source)
-{
-	return source->filters.num;
-}
-
-obs_source_t *obs_source_filter_add_at(const obs_source_t *source, size_t index);
-obs_source_t *obs_source_filter_add_at(const obs_source_t *source, size_t index)
-{
-	return source->filters.array[index];
-}
-
 bool obs_source_filter_add_has_parent(const obs_source_t *filter);
 bool obs_source_filter_add_has_parent(const obs_source_t *filter)
 {
-	return filter->filter_parent != NULL;
+	return obs_filter_link_load(&filter->filter_parent) != NULL;
 }
 
 void obs_source_filter_add_warn_present(void);
@@ -74,12 +56,6 @@ void obs_source_filter_add_insert_front(obs_source_t *source, obs_source_t *filt
 	obs_source_filters_publish(source);
 }
 
-void obs_source_filter_add_unlock(obs_source_t *source);
-void obs_source_filter_add_unlock(obs_source_t *source)
-{
-	pthread_mutex_unlock(&source->filter_mutex);
-}
-
 void obs_source_filter_add_signal(obs_source_t *source, obs_source_t *filter);
 void obs_source_filter_add_signal(obs_source_t *source, obs_source_t *filter)
 {
@@ -110,5 +86,5 @@ bool obs_source_filter_add_has_callback(const obs_source_t *filter)
 void obs_source_filter_add_callback(obs_source_t *filter);
 void obs_source_filter_add_callback(obs_source_t *filter)
 {
-	filter->info.filter_add(filter->context.data, filter->filter_parent);
+	filter->info.filter_add(filter->context.data, obs_filter_link_load(&filter->filter_parent));
 }

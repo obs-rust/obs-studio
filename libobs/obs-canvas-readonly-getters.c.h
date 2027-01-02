@@ -2,7 +2,7 @@
 
 const char *obs_canvas_get_name(const obs_canvas_t *canvas)
 {
-	return canvas->context.name;
+	return obs_context_name_load(&canvas->context);
 }
 
 const char *obs_canvas_get_uuid(const obs_canvas_t *canvas)

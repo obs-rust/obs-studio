@@ -258,13 +258,7 @@ fn replay_cmake(directory: &Path, root: &Path, caption: &Path, core: &str, core_
         }
         if mode != "no-archive" {
             let flags = fs::read_to_string(output.join("link-flags.txt")).unwrap();
-            for flag in [
-                "/FORCE:MULTIPLE",
-                "/INCREMENTAL:NO",
-                "/WX:NO",
-                "/IGNORE:4006",
-                "/IGNORE:4075",
-            ] {
+            for flag in ["/INCREMENTAL:NO", "/WX:NO", "/IGNORE:4075"] {
                 assert_eq!(
                     flags.split(';').any(|f| f == flag),
                     mode == "windows",

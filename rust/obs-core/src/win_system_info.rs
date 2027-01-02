@@ -13,11 +13,9 @@
 //! - [`product_state`] and [`product_type`]: the labels
 //!   `log_security_products_by_type()` logs for a security product.
 //!
-//! The C keeps `get_win_ver()`, `GlobalMemoryStatusEx()`, every registry
-//! read, the COM calls, the 32-bit memory note, every `blog()` call and
-//! format string, and the `win_ver` and `win_build` statics, each at its
-//! point, and passes their values in. Nothing here keeps state or
-//! allocates; the labels are `'static` C strings the C logs as they are.
+//! [`crate::win_system_log`] applies these rules during startup. The COM
+//! product walk in `obs-windows.c.h` uses the C shims for its labels.
+//! The rules keep no state and return static C strings.
 //!
 //! The core is OS-free: it takes the C's integer values.
 //!

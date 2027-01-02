@@ -88,6 +88,9 @@ pub trait Output {
     fn delay_capturing(&mut self) -> bool;
     /// `os_atomic_load_bool(&output->delivered_packet)`.
     fn delivered_packet(&mut self) -> bool;
+    /// Of an output that got no packet yet, only the video is missing: its
+    /// encoder still fills its lookahead (#8296).
+    fn waits_for_video(&mut self) -> bool;
     /// `output->info.flags`.
     fn flags(&mut self) -> u32;
     /// `output->context.data` is not NULL.
@@ -292,7 +295,9 @@ fn stop_seen<O: Output>(output: &mut O, force: bool, ts: u64, was_stopping: bool
             true,
         ));
 
-        if end_capture {
+        // Not while the first video packet is still to come (#8296): the
+        // recording would be lost. A forced stop does not wait for it.
+        if end_capture && (force || !output.waits_for_video()) {
             output.end_data_capture();
         }
         // After that end, which is an answer.

@@ -55,6 +55,10 @@ class Tier2VolumeTest(unittest.TestCase):
         (repo / "ci").mkdir()
         # The Python task runner (ci/docker_task.py) the module execs through uv.
         shutil.copy(ROOT / "ci" / "docker_task.py", repo / "ci" / "docker_task.py")
+        # docker_task.py loads its verified soldr bootstrap next to itself
+        # (#8148): the fixture needs the module and the record it reads.
+        shutil.copy(ROOT / "ci" / "soldr_bootstrap.py", repo / "ci" / "soldr_bootstrap.py")
+        shutil.copy(ROOT / "ci" / "soldr-bootstrap.json", repo / "ci" / "soldr-bootstrap.json")
         (repo / "cmake" / "common").mkdir(parents=True)
         shutil.copy(ROOT / "cmake" / "common" / "soldr.cmake", repo / "cmake" / "common" / "soldr.cmake")
         shutil.copy(ROOT / "rust-toolchain.toml", repo / "rust-toolchain.toml")
@@ -210,7 +214,7 @@ class Tier2VolumeTest(unittest.TestCase):
         self.assertIn("prune-target --keep-latest --force", log)
         self.assertRegex(
             run,
-            r"-v docker-task-soldr-[0-9]+\.[0-9]+\.[0-9]+(?:-[0-9A-Za-z.-]+)?:/opt/docker-task-soldr:ro",
+            r"-v docker-task-soldr-[0-9]+\.[0-9]+\.[0-9]+(?:-[0-9A-Za-z.-]+)?-[a-z0-9_]+(?:-[a-z0-9_]+)*-[0-9a-f]{12}:/opt/docker-task-soldr:ro",
         )
         # One du per budgeted volume after the run...
         self.assertEqual(sum(1 for l in log.splitlines() if "--entrypoint du" in l), 4, log)

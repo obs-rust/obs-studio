@@ -10,7 +10,12 @@
 static void init_hotkeys(obs_scene_t *scene, obs_sceneitem_t *item, const char *name)
 {
 	struct obs_data_array *hotkey_array;
+	/* A reference of its own, taken under the hotkey mutex, which
+	 * obs_save_source() holds while it swaps the data out (#8421). */
+	obs_hotkeys_mutex_lock();
 	obs_data_t *hotkey_data = scene->source->context.hotkey_data;
+	obs_data_addref(hotkey_data);
+	obs_hotkeys_mutex_unlock();
 
 	struct dstr show = {0};
 	struct dstr hide = {0};
@@ -40,6 +45,7 @@ static void init_hotkeys(obs_scene_t *scene, obs_sceneitem_t *item, const char *
 		obs_data_set_array(hotkey_data, hide.array, hotkey_array);
 		obs_data_array_release(hotkey_array);
 	}
+	obs_data_release(hotkey_data);
 
 	item->toggle_visibility =
 		obs_hotkey_pair_register_source(scene->source, show.array, show_desc.array, hide.array, hide_desc.array,

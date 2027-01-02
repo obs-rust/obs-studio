@@ -244,7 +244,9 @@ void DockLayout::Observe()
 			       min.height(), tabs.back().empty() ? nullptr : tabs.back().data(), tabs.back().size()});
 	}
 
-	obs_dock_layout_window snap = {window->width(), window->height(), true, 0, 0, 0, 0, 0, 0};
+	/* The space the docks were given, also in a window that is too small. */
+	const QSize space = LayoutSize(window);
+	obs_dock_layout_window snap = {space.width(), space.height(), true, 0, 0, 0, 0, 0, 0};
 	if (QWidget *central = window->centralWidget()) {
 		const QRect rect = central->geometry();
 		const QSize min = central->minimumSizeHint().expandedTo(central->minimumSize());

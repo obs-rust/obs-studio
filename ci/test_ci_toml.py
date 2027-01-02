@@ -59,7 +59,7 @@ VIA_PREFIXES = {
 # table (and ci.toml) moves the layers from "kept" to "deleted on the next
 # merge-queue run": #3061 pinned this commit on 2026-10-30 and v2 keys stopped
 # being written, while `deps` still resolved to cook-base-v2- (#3166).
-SETUP_SOLDR_PIN = "aa891823d4fea1bcf09d22c9713b447469588e7d"  # forge-ci/setup-soldr main: #823 verify-compile-cache reports verdict-hit for verdict-only jobs, #822 S3 build generations, #821 catalogue-v2 bundle + plan keys, #817 S3 save counts journal-only history, #818 verify-compile-cache judges remote tiers, #797 remote tiers, #794 solo-toolchain-v4, #793 soldr 0.9.69; preserves cook-base-v4
+SETUP_SOLDR_PIN = "4e8ca709287ad3cb2d95284f3f582596d8de2d06"  # forge-ci/setup-soldr main: #860 soldr 0.9.70, #859 isolated SOLDR_VERDICT_DIR, #850 retire unused setup-cache lookup, #848 portable verdicts, #846 empty cargo-registry guard, #826 symlinked GITHUB_WORKSPACE + S3 bundles, #824/#825 per-lane S3 generations; preserves cook-base-v4
 SETUP_SOLDR_COOK_PREFIX = "cook-base-v4-"  # src/lib/cook-cache.ts: COOK_BASE_KEY_PREFIX = "cook-base-v4"
 
 
@@ -1005,32 +1005,34 @@ def setup_soldr_steps(path: Path | None = None) -> list[str]:
 
 
 class AllowSecretsTest(unittest.TestCase):
-    """Repository secrets a workflow reads are recorded in ci.toml (#3115).
+    """Retired S3 build-cache credentials and canary stay out of ci.toml and workflows (#8233).
 
-    #3061 gave every `zackees/setup-soldr` step in build-project.yaml the S3
-    remote cache's two credentials, but did not record them in
-    [allow].secrets, so ci-lint's SEC-001 reported 22 violations instead of an
-    approved baseline. The allowlist is where this repository says which
-    repository secrets its workflows may read, and the S3 half has to be
-    all-or-nothing: a step with one key configured is a silent cache miss.
+    Forge-native local disk caching and `fleet-cache: auto` replaced the DO
+    Spaces S3 build-cache tier. Neither S3 secret may remain in [allow].secrets
+    or any workflow, and s3-cache-canary.yaml must remain absent from
+    [allow].workflows and .github/workflows/.
     """
 
     S3_SECRETS = ("SOLDR_S3_CACHE_ACCESS_KEY", "SOLDR_S3_CACHE_SECRET_KEY")
 
-    def test_s3_cache_secrets_are_allowlisted(self):
+    def test_s3_cache_secrets_are_not_allowlisted_or_used(self):
         allowed = set(load()["allow"]["secrets"])
         for name in self.S3_SECRETS:
             with self.subTest(secret=name):
-                self.assertIn(name, allowed, f"{name} is read by a workflow but not in [allow].secrets")
+                self.assertNotIn(name, allowed, f"Retired {name} must be removed from [allow].secrets")
+        for path in sorted(WORKFLOWS.glob("*.y*ml")):
+            text = path.read_text(encoding="utf-8")
+            for name in self.S3_SECRETS:
+                with self.subTest(workflow=path.name, secret=name):
+                    self.assertNotIn(name, text, f"Retired {name} must not appear in {path.name}")
 
-    def test_every_setup_soldr_step_configures_both_s3_credentials(self):
-        steps = setup_soldr_steps()
-        self.assertTrue(steps, "build-project.yaml calls zackees/setup-soldr")
-        for index, step in enumerate(steps):
-            configured = [name for name in self.S3_SECRETS if f"secrets.{name}" in step]
-            with self.subTest(step=index):
-                self.assertEqual(configured, list(self.S3_SECRETS),
-                                 f"setup-soldr step {index} configures only {configured}")
+    def test_s3_cache_canary_is_retired(self):
+        allowed_workflows = load()["allow"]["workflows"]
+        self.assertNotIn("s3-cache-canary.yaml", allowed_workflows)
+        self.assertFalse((WORKFLOWS / "s3-cache-canary.yaml").exists())
+        self.assertFalse((ROOT / "ci" / "s3_cache_canary.sh").exists())
+        canary = (WORKFLOWS / "pool-signal-canary.yaml").read_text(encoding="utf-8")
+        self.assertNotIn("s3-cache-canary", canary)
 
 
 if __name__ == "__main__":

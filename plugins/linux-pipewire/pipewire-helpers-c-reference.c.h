@@ -302,3 +302,514 @@ enum obs_pipewire_reconnect_stream_state obs_pipewire_reconnect_check_stream(boo
 	 * source is shown again. */
 	return showing ? OBS_PIPEWIRE_RECONNECT_STREAM_FAILED : OBS_PIPEWIRE_RECONNECT_STREAM_WAIT;
 }
+
+/* The C backend's obs_pipewire_audio_capture_layout and
+ * obs_pipewire_audio_output_frames: the sizes pipewire-audio.c.h read and
+ * wrote before the Rust port (#7694), with every block checked as the Rust
+ * does. */
+
+/* A block the audio reads: mapped, its chunk inside it and starting on a
+ * sample. */
+static bool audio_block_valid(const struct obs_pipewire_block *d)
+{
+	return d->has_data && d->has_chunk && (uint64_t)d->offset + d->size <= d->maxsize &&
+	       d->offset % sizeof(float) == 0;
+}
+
+bool obs_pipewire_audio_capture_layout(const struct obs_pipewire_audio_capture *capture,
+				       const struct obs_pipewire_block *blocks, uint32_t n_blocks,
+				       struct obs_pipewire_audio_layout *layout)
+{
+	if (!capture || !blocks || !layout)
+		return false;
+
+	const uint32_t ch = capture->channels;
+	struct obs_pipewire_audio_layout found = {0};
+
+	if (ch == 0 || ch > OBS_PIPEWIRE_MAX_AUDIO_CHANNELS || capture->src_channels < ch)
+		return false;
+
+	if (capture->planar && n_blocks >= ch) {
+		/* One block per channel, as many frames from each. */
+		found.frames = UINT32_MAX;
+		found.planar = true;
+		for (uint32_t i = 0; i < ch; i++) {
+			if (!audio_block_valid(&blocks[i]))
+				return false;
+			found.offset[i] = blocks[i].offset;
+			if (blocks[i].size / sizeof(float) < found.frames)
+				found.frames = (uint32_t)(blocks[i].size / sizeof(float));
+		}
+	} else {
+		/* All channels interleaved in block 0. */
+		if (n_blocks == 0 || !audio_block_valid(&blocks[0]))
+			return false;
+		found.offset[0] = blocks[0].offset;
+		found.frames = (uint32_t)(blocks[0].size / (sizeof(float) * (uint64_t)capture->src_channels));
+	}
+
+	if (found.frames == 0)
+		return false;
+	*layout = found;
+	return true;
+}
+
+uint32_t obs_pipewire_audio_output_frames(uint32_t channels, uint32_t quantum, uint64_t requested,
+					  const struct obs_pipewire_block *blocks, uint32_t n_blocks)
+{
+	if (!blocks || n_blocks == 0 || !blocks[0].has_data)
+		return 0;
+
+	uint32_t frames = quantum;
+	if (requested > 0 && requested < (uint64_t)frames)
+		frames = (uint32_t)requested;
+
+	const uint32_t ch = channels > OBS_PIPEWIRE_MAX_AUDIO_CHANNELS ? OBS_PIPEWIRE_MAX_AUDIO_CHANNELS : channels;
+	uint32_t holds = (uint32_t)(blocks[0].maxsize / sizeof(float));
+	/* Only the blocks it writes: all channels' when there are enough, and
+	 * only those mapped with a chunk. */
+	if (n_blocks >= ch) {
+		for (uint32_t i = 0; i < ch; i++) {
+			const struct obs_pipewire_block *d = &blocks[i];
+			if (d->has_data && d->has_chunk && d->maxsize / sizeof(float) < holds)
+				holds = (uint32_t)(d->maxsize / sizeof(float));
+		}
+	}
+	return frames < holds ? frames : holds;
+}
+
+/* The C backend's audio clock, consumer channels, speaker layouts and
+ * quantum: pw_capture_consumer_thread, pw_audio_chunk_timestamp_ns,
+ * pw_audio_channels_to_speakers and pw_audio_clamp_quantum before the Rust
+ * port (#7694). */
+
+static uint64_t audio_chunk_timestamp_ns(uint64_t end_ts, uint64_t remaining_frames, uint32_t sample_rate)
+{
+	if (sample_rate == 0)
+		return end_ts;
+	const uint64_t remaining_ns = util_mul_div64(remaining_frames, 1000000000ULL, (uint64_t)sample_rate);
+	return end_ts >= remaining_ns ? end_ts - remaining_ns : 0ULL;
+}
+
+void obs_pipewire_audio_clock_batch(struct obs_pipewire_audio_clock *clock, uint64_t end_ts)
+{
+	clock->stale_anchor = clock->has_emitted && end_ts == clock->anchor_end_ts;
+	clock->anchor_end_ts = end_ts;
+}
+
+uint64_t obs_pipewire_audio_clock_chunk(struct obs_pipewire_audio_clock *clock, uint64_t remaining, uint32_t frames,
+					uint32_t rate)
+{
+	uint64_t chunk_ts = clock->stale_anchor ? clock->next_expected_ts
+						: audio_chunk_timestamp_ns(clock->anchor_end_ts, remaining, rate);
+	if (clock->has_emitted && chunk_ts <= clock->last_chunk_ts)
+		chunk_ts = clock->next_expected_ts;
+
+	clock->last_chunk_ts = chunk_ts;
+	clock->next_expected_ts =
+		chunk_ts + (rate ? util_mul_div64((uint64_t)frames, 1000000000ULL, (uint64_t)rate) : 0);
+	clock->has_emitted = true;
+	return chunk_ts;
+}
+
+uint32_t obs_pipewire_audio_consumer_channels(uint32_t configured, long negotiated)
+{
+	const uint32_t max_ch = (configured > 0 && configured <= OBS_PIPEWIRE_MAX_AUDIO_CHANNELS)
+					? configured
+					: OBS_PIPEWIRE_MAX_AUDIO_CHANNELS;
+	uint32_t ch = (uint32_t)negotiated;
+	if (ch > max_ch)
+		ch = max_ch;
+	return ch;
+}
+
+uint32_t obs_pipewire_audio_speakers(uint32_t channels)
+{
+	switch (channels) {
+	case 1:
+		return SPEAKERS_MONO;
+	case 2:
+		return SPEAKERS_STEREO;
+	case 3:
+		return SPEAKERS_2POINT1;
+	case 4:
+		return SPEAKERS_4POINT0;
+	case 5:
+		return SPEAKERS_4POINT1;
+	case 6:
+		return SPEAKERS_5POINT1;
+	case 8:
+		return SPEAKERS_7POINT1;
+	default:
+		return SPEAKERS_UNKNOWN;
+	}
+}
+
+uint32_t obs_pipewire_audio_quantum(int64_t raw)
+{
+	switch (raw) {
+	case 32:
+	case 64:
+	case 128:
+	case 256:
+	case 512:
+	case 1024:
+		return (uint32_t)raw;
+	default:
+		return 128;
+	}
+}
+
+/* The C backend's negotiated format and buffer requests:
+ * pw_capture_on_param_changed and pw_output_on_param_changed before the Rust
+ * port (#7694). */
+
+struct obs_pipewire_audio_capture obs_pipewire_audio_negotiated(uint32_t configured, uint32_t format_channels,
+								bool planar)
+{
+	const uint32_t max_ch = (configured > 0 && configured <= OBS_PIPEWIRE_MAX_AUDIO_CHANNELS)
+					? configured
+					: OBS_PIPEWIRE_MAX_AUDIO_CHANNELS;
+	const uint32_t ch = format_channels > max_ch ? max_ch : format_channels;
+	const struct obs_pipewire_audio_capture capture = {ch, format_channels, planar};
+	return capture;
+}
+
+enum {
+	OBS_PIPEWIRE_AUDIO_MAX_SERVER_QUANTUM = 8192,
+};
+
+struct obs_pipewire_audio_buffers obs_pipewire_audio_capture_buffers(uint32_t src_channels, bool planar)
+{
+	const uint32_t wire_ch = src_channels > 0 ? src_channels : 1u;
+	const int32_t blocks = (planar && src_channels > 0) ? (int32_t)src_channels : 1;
+	const int32_t stride = planar ? (int32_t)sizeof(float) : (int32_t)(sizeof(float) * wire_ch);
+	const struct obs_pipewire_audio_buffers buffers = {
+		blocks,
+		stride,
+		32 * stride,
+		OBS_PIPEWIRE_AUDIO_MAX_SERVER_QUANTUM * stride,
+	};
+	return buffers;
+}
+
+struct obs_pipewire_audio_buffers obs_pipewire_audio_output_buffers(uint32_t channels)
+{
+	const int32_t stride = (int32_t)sizeof(float);
+	const struct obs_pipewire_audio_buffers buffers = {
+		(int32_t)channels,
+		stride,
+		32 * stride,
+		OBS_PIPEWIRE_AUDIO_MAX_SERVER_QUANTUM * stride,
+	};
+	return buffers;
+}
+
+/* The C backend's device list and settings: pipewire-audio-nodes.h and the
+ * update callbacks of pipewire-audio.c.h before the Rust port (#7694). */
+
+struct obs_pipewire_audio_nodes {
+	struct pw_audio_node_list list;
+	bool for_output;
+};
+
+struct obs_pipewire_audio_nodes *obs_pipewire_audio_nodes_create(bool for_output)
+{
+	struct obs_pipewire_audio_nodes *nodes = malloc(sizeof(*nodes));
+	if (nodes) {
+		pw_audio_node_list_init(&nodes->list);
+		nodes->for_output = for_output;
+	}
+	return nodes;
+}
+
+bool obs_pipewire_audio_nodes_add(struct obs_pipewire_audio_nodes *nodes, const char *name, const char *description,
+				  const char *nick, const char *media_class)
+{
+	return nodes && pw_audio_node_list_add(&nodes->list, name, description, nick, media_class, nodes->for_output);
+}
+
+size_t obs_pipewire_audio_nodes_count(const struct obs_pipewire_audio_nodes *nodes)
+{
+	return nodes ? nodes->list.count : 0;
+}
+
+const char *obs_pipewire_audio_nodes_id(const struct obs_pipewire_audio_nodes *nodes, size_t i)
+{
+	return nodes && i < nodes->list.count ? nodes->list.items[i].id : NULL;
+}
+
+const char *obs_pipewire_audio_nodes_label(const struct obs_pipewire_audio_nodes *nodes, size_t i)
+{
+	return nodes && i < nodes->list.count ? nodes->list.items[i].label : NULL;
+}
+
+void obs_pipewire_audio_nodes_destroy(struct obs_pipewire_audio_nodes *nodes)
+{
+	if (nodes) {
+		pw_audio_node_list_free(&nodes->list);
+		free(nodes);
+	}
+}
+
+uint32_t obs_pipewire_audio_channels(int64_t raw)
+{
+	if (raw < 1)
+		raw = 1;
+	if (raw > OBS_PIPEWIRE_MAX_AUDIO_CHANNELS)
+		raw = OBS_PIPEWIRE_MAX_AUDIO_CHANNELS;
+	return (uint32_t)raw;
+}
+
+size_t obs_pipewire_audio_mix(int64_t raw)
+{
+	if (raw < 0 || raw >= OBS_PIPEWIRE_MAX_AUDIO_MIXES)
+		raw = 0;
+	return (size_t)raw;
+}
+
+/* The C backend's video view, colour mapping and version checks: the crop,
+ * push_rotation, get_buffer_flip, the size getters, the colour mappings and
+ * parse_pw_version/check_pw_version of pipewire.c.h before the Rust port.
+ * The values are SPA_META_TRANSFORMATION_*, GS_FLIP_*, SPA_VIDEO_COLOR_* and
+ * VIDEO_CS_* and VIDEO_RANGE_* (pipewire.c.h checks them). */
+
+enum {
+	PW_REF_TRANSFORM_NONE,
+	PW_REF_TRANSFORM_90,
+	PW_REF_TRANSFORM_180,
+	PW_REF_TRANSFORM_270,
+	PW_REF_TRANSFORM_FLIPPED,
+	PW_REF_TRANSFORM_FLIPPED_90,
+	PW_REF_TRANSFORM_FLIPPED_180,
+	PW_REF_TRANSFORM_FLIPPED_270,
+};
+
+bool obs_pipewire_video_has_crop(const struct obs_pipewire_video_view *view)
+{
+	return view->crop_valid && (view->crop_x != 0 || view->crop_y != 0 || view->crop_width < view->width ||
+				    view->crop_height < view->height);
+}
+
+static void pw_ref_shown(const struct obs_pipewire_video_view *view, uint32_t *width, uint32_t *height)
+{
+	const bool has_crop = obs_pipewire_video_has_crop(view);
+	*width = has_crop ? view->crop_width : view->width;
+	*height = has_crop ? view->crop_height : view->height;
+}
+
+static uint32_t pw_ref_turned(const struct obs_pipewire_video_view *view, bool want_width)
+{
+	uint32_t width, height;
+	pw_ref_shown(view, &width, &height);
+
+	switch (view->transform) {
+	case PW_REF_TRANSFORM_NONE:
+	case PW_REF_TRANSFORM_FLIPPED:
+	case PW_REF_TRANSFORM_180:
+	case PW_REF_TRANSFORM_FLIPPED_180:
+		return want_width ? width : height;
+	case PW_REF_TRANSFORM_90:
+	case PW_REF_TRANSFORM_FLIPPED_90:
+	case PW_REF_TRANSFORM_270:
+	case PW_REF_TRANSFORM_FLIPPED_270:
+		return want_width ? height : width;
+	default:
+		return 0;
+	}
+}
+
+uint32_t obs_pipewire_video_width(const struct obs_pipewire_video_view *view)
+{
+	return pw_ref_turned(view, true);
+}
+
+uint32_t obs_pipewire_video_height(const struct obs_pipewire_video_view *view)
+{
+	return pw_ref_turned(view, false);
+}
+
+uint32_t obs_pipewire_video_flip(uint32_t transform)
+{
+	switch (transform) {
+	case PW_REF_TRANSFORM_FLIPPED:
+	case PW_REF_TRANSFORM_FLIPPED_180:
+		return 1; /* GS_FLIP_U */
+	case PW_REF_TRANSFORM_FLIPPED_90:
+	case PW_REF_TRANSFORM_FLIPPED_270:
+		return 2; /* GS_FLIP_V */
+	default:
+		return 0;
+	}
+}
+
+struct obs_pipewire_video_rotation obs_pipewire_video_rotation(const struct obs_pipewire_video_view *view)
+{
+	struct obs_pipewire_video_rotation rotation = {0};
+	uint32_t width, height;
+	pw_ref_shown(view, &width, &height);
+
+	switch (view->transform) {
+	case PW_REF_TRANSFORM_90:
+	case PW_REF_TRANSFORM_FLIPPED_90:
+		rotation = (struct obs_pipewire_video_rotation){90, 0, height};
+		break;
+	case PW_REF_TRANSFORM_180:
+	case PW_REF_TRANSFORM_FLIPPED_180:
+		rotation = (struct obs_pipewire_video_rotation){180, width, height};
+		break;
+	case PW_REF_TRANSFORM_270:
+	case PW_REF_TRANSFORM_FLIPPED_270:
+		rotation = (struct obs_pipewire_video_rotation){270, width, 0};
+		break;
+	default:
+		break;
+	}
+	return rotation;
+}
+
+int obs_pipewire_video_colorspace(uint32_t matrix)
+{
+	switch (matrix) {
+	case 4:           /* SPA_VIDEO_COLOR_MATRIX_BT601 */
+		return 1; /* VIDEO_CS_601 */
+	case 3:           /* SPA_VIDEO_COLOR_MATRIX_BT709 */
+		return 2; /* VIDEO_CS_709 */
+	default:
+		return 0; /* VIDEO_CS_DEFAULT */
+	}
+}
+
+int obs_pipewire_video_range(uint32_t range)
+{
+	switch (range) {
+	case 1:           /* SPA_VIDEO_COLOR_RANGE_0_255 */
+		return 2; /* VIDEO_RANGE_FULL */
+	case 2:           /* SPA_VIDEO_COLOR_RANGE_16_235 */
+		return 1; /* VIDEO_RANGE_PARTIAL */
+	default:
+		return 0; /* VIDEO_RANGE_DEFAULT */
+	}
+}
+
+bool obs_pipewire_version_parse(const char *text, struct obs_pipewire_version *version)
+{
+	if (!text)
+		return false;
+	return sscanf(text, "%d.%d.%d", &version->major, &version->minor, &version->micro) == 3;
+}
+
+bool obs_pipewire_version_at_least(const struct obs_pipewire_version *version, int major, int minor, int micro)
+{
+	if (version->major != major)
+		return version->major > major;
+	if (version->minor != minor)
+		return version->minor > minor;
+	return version->micro >= micro;
+}
+
+/* The C backend's cursor read: the cursor block of process_video_sync() in
+ * pipewire.c.h, with its offsets checked against the meta (#7694). The
+ * original read a bitmap wherever the offsets pointed. */
+
+#define PW_REF_CURSOR_SIZE 28u
+#define PW_REF_BITMAP_SIZE 20u
+
+static uint32_t pw_ref_u32_at(const uint8_t *meta, uint32_t at)
+{
+	uint32_t value;
+	memcpy(&value, meta + at, sizeof(value));
+	return value;
+}
+
+static int32_t pw_ref_i32_at(const uint8_t *meta, uint32_t at)
+{
+	int32_t value;
+	memcpy(&value, meta + at, sizeof(value));
+	return value;
+}
+
+bool obs_pipewire_cursor_read(const void *meta_data, uint32_t size, struct obs_pipewire_cursor *cursor)
+{
+	const uint8_t *meta = meta_data;
+	struct obs_pipewire_cursor read = {0};
+
+	if (!meta || size < PW_REF_CURSOR_SIZE)
+		return false;
+	read.id = pw_ref_u32_at(meta, 0);
+	if (read.id == 0)
+		return false;
+	read.x = pw_ref_i32_at(meta, 8);
+	read.y = pw_ref_i32_at(meta, 12);
+	read.hotspot_x = pw_ref_i32_at(meta, 16);
+	read.hotspot_y = pw_ref_i32_at(meta, 20);
+
+	const uint32_t bitmap_offset = pw_ref_u32_at(meta, 24);
+	read.has_bitmap = bitmap_offset != 0;
+	if (read.has_bitmap && bitmap_offset <= size && size - bitmap_offset >= PW_REF_BITMAP_SIZE) {
+		const uint32_t width = pw_ref_u32_at(meta, bitmap_offset + 4);
+		const uint32_t height = pw_ref_u32_at(meta, bitmap_offset + 8);
+		const uint32_t offset = pw_ref_u32_at(meta, bitmap_offset + 16);
+
+		if (width && height && offset <= UINT32_MAX - bitmap_offset && bitmap_offset + offset <= size) {
+			read.format = pw_ref_u32_at(meta, bitmap_offset);
+			read.width = width;
+			read.height = height;
+			read.stride = pw_ref_i32_at(meta, bitmap_offset + 12);
+			read.data_offset = bitmap_offset + offset;
+			read.data_room = size - read.data_offset;
+		}
+	}
+
+	*cursor = read;
+	return true;
+}
+
+uint32_t obs_pipewire_cursor_pitch(const struct obs_pipewire_cursor *cursor, uint32_t bpp)
+{
+	if (!cursor->width || !cursor->height || !bpp)
+		return 0;
+
+	const uint64_t row = (uint64_t)cursor->width * bpp;
+	uint64_t pitch = cursor->stride > 0 ? (uint64_t)cursor->stride : 0;
+	if (pitch < row)
+		pitch = row;
+	/* pitch is below 2^35 and height below 2^32: no overflow before the
+	 * division. */
+	if (cursor->height - 1 > 0 && pitch > (UINT64_MAX - row) / (cursor->height - 1))
+		return 0;
+	if (pitch * (cursor->height - 1) + row > cursor->data_room)
+		return 0;
+	return (uint32_t)pitch;
+}
+
+#undef PW_REF_CURSOR_SIZE
+#undef PW_REF_BITMAP_SIZE
+
+/* The C backend's DMA-BUF modifier lists: drm_format_available() and
+ * remove_modifier_from_format() of pipewire.c.h (#7694). The original kept
+ * the last modifier from a server before 0.3.40, and wrote through a NULL
+ * list when it was empty. */
+
+bool obs_pipewire_drm_format_available(uint32_t drm_format, const uint32_t *drm_formats, size_t n_drm_formats)
+{
+	for (size_t i = 0; i < n_drm_formats; i++) {
+		if (drm_formats[i] == drm_format)
+			return true;
+	}
+	return false;
+}
+
+size_t obs_pipewire_modifiers_remove(uint64_t *modifiers, size_t n_modifiers, uint64_t modifier,
+				     const struct obs_pipewire_version *server_version)
+{
+	size_t kept = 0;
+
+	if (!obs_pipewire_version_at_least(server_version, 0, 3, 40))
+		return 0;
+	for (size_t i = 0; i < n_modifiers; i++) {
+		if (modifiers[i] != modifier)
+			modifiers[kept++] = modifiers[i];
+	}
+	return kept;
+}

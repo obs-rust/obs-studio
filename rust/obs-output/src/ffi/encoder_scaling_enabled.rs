@@ -1,15 +1,10 @@
-//! Borrowed scaled-axis addresses from the real private encoder layout.
+//! C ABI bridge; the scaled size goes through its owner
+//! ([`EncoderVideoRequest`], #7706).
 use crate::encoder_scaling_enabled;
 use core::ffi::{CStr, c_char, c_int, c_void};
-
-#[repr(C)]
-pub struct ScalingFields {
-    pub width: *const u32,
-    pub height: *const u32,
-}
+use obs_core::ffi::encoder_video_request::EncoderVideoRequest;
 
 unsafe extern "C" {
-    fn obs_encoder_scaling_enabled_fields(encoder: *const c_void) -> ScalingFields;
     fn blog(level: c_int, format: *const c_char, ...);
 }
 
@@ -29,15 +24,7 @@ fn null_log(function: &'static CStr, parameter: &'static CStr) {
 /// A non-null encoder must remain live with readable scaled dimensions for the call.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn obs_encoder_scaling_enabled(encoder: *const c_void) -> bool {
-    // SAFETY: the adapter only borrows field addresses, or returns null for no encoder.
-    let fields = unsafe { obs_encoder_scaling_enabled_fields(encoder) };
-    // SAFETY: both field pointers belong to the caller's live encoder, or are null.
-    let values = unsafe {
-        fields
-            .width
-            .as_ref()
-            .copied()
-            .zip(fields.height.as_ref().copied())
-    };
-    encoder_scaling_enabled::get(values, null_log)
+    // SAFETY: the caller's live encoder, or NULL.
+    let request = unsafe { EncoderVideoRequest::of_ptr(encoder) };
+    encoder_scaling_enabled::get(request.map(|request| request.scaled_size()), null_log)
 }

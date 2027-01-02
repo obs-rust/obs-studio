@@ -10,7 +10,6 @@ use std::ffi::CString;
 
 unsafe extern "C" {
     fn obs_scene_item_data_parent(item: *mut c_void) -> *mut c_void;
-    fn obs_scene_item_data_user_visible(item: *mut c_void) -> bool;
     fn obs_scene_item_data_hide(item: *mut c_void);
     fn obs_scene_item_data_copy_fields(dst: *mut c_void, src: *mut c_void);
     fn obs_scene_item_data_transition(item: *mut c_void, show: bool) -> *mut c_void;
@@ -83,7 +82,7 @@ impl ItemData for Live {
 
     fn user_visible(&mut self, item: Item) -> bool {
         // SAFETY: see the impl.
-        unsafe { obs_scene_item_data_user_visible(item.0) }
+        unsafe { super::item_state::user_visible(item.0) }
     }
 
     fn hide(&mut self, item: Item) {

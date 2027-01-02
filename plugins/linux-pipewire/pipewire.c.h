@@ -46,12 +46,6 @@ struct spa_meta_videotransform {
 #define CURSOR_META_SIZE(width, height) \
 	(sizeof(struct spa_meta_cursor) + sizeof(struct spa_meta_bitmap) + width * height * 4)
 
-struct obs_pw_version {
-	int major;
-	int minor;
-	int micro;
-};
-
 struct format_info {
 	uint32_t spa_format;
 	uint32_t drm_format;
@@ -68,7 +62,7 @@ struct _obs_pipewire {
 	struct spa_hook core_listener;
 	int sync_id;
 
-	struct obs_pw_version server_version;
+	struct obs_pipewire_version server_version;
 
 	struct pw_registry *registry;
 	struct spa_hook registry_listener;
@@ -147,6 +141,7 @@ struct _obs_pipewire_stream {
 	bool negotiated;
 	bool streamed;
 	bool bad_frame_layout_logged;
+	bool bad_cursor_logged;
 
 	DARRAY(struct format_info) format_info;
 
@@ -163,28 +158,13 @@ struct _obs_pipewire_stream {
 
 /* auxiliary methods */
 
-static bool parse_pw_version(struct obs_pw_version *dst, const char *version)
-{
-	int n_matches = sscanf(version, "%d.%d.%d", &dst->major, &dst->minor, &dst->micro);
-	return n_matches == 3;
-}
-
-static bool check_pw_version(const struct obs_pw_version *pw_version, int major, int minor, int micro)
-{
-	if (pw_version->major != major)
-		return pw_version->major > major;
-	if (pw_version->minor != minor)
-		return pw_version->minor > minor;
-	return pw_version->micro >= micro;
-}
-
 static void update_pw_versions(obs_pipewire *obs_pw, const char *version)
 {
 	blog(LOG_INFO, "[pipewire] Server version: %s", version);
 	blog(LOG_INFO, "[pipewire] Library version: %s", pw_get_library_version());
 	blog(LOG_INFO, "[pipewire] Header version: %s", pw_get_headers_version());
 
-	if (!parse_pw_version(&obs_pw->server_version, version))
+	if (!obs_pipewire_version_parse(version, &obs_pw->server_version))
 		blog(LOG_WARNING, "[pipewire] failed to parse server version");
 }
 
@@ -214,77 +194,56 @@ static void teardown_pipewire(obs_pipewire *obs_pw)
 	}
 }
 
+/* The values pipewire-helpers.h's video view and colour mapping use. */
+_Static_assert(SPA_META_TRANSFORMATION_None == 0 && SPA_META_TRANSFORMATION_90 == 1 &&
+		       SPA_META_TRANSFORMATION_180 == 2 && SPA_META_TRANSFORMATION_270 == 3 &&
+		       SPA_META_TRANSFORMATION_Flipped == 4 && SPA_META_TRANSFORMATION_Flipped90 == 5 &&
+		       SPA_META_TRANSFORMATION_Flipped180 == 6 && SPA_META_TRANSFORMATION_Flipped270 == 7,
+	       "pipewire-helpers.h");
+_Static_assert(GS_FLIP_U == 1 && GS_FLIP_V == 2, "pipewire-helpers.h");
+_Static_assert(SPA_VIDEO_COLOR_MATRIX_BT709 == 3 && SPA_VIDEO_COLOR_MATRIX_BT601 == 4, "pipewire-helpers.h");
+_Static_assert(SPA_VIDEO_COLOR_RANGE_0_255 == 1 && SPA_VIDEO_COLOR_RANGE_16_235 == 2, "pipewire-helpers.h");
+_Static_assert(VIDEO_CS_DEFAULT == 0 && VIDEO_CS_601 == 1 && VIDEO_CS_709 == 2, "pipewire-helpers.h");
+_Static_assert(VIDEO_RANGE_DEFAULT == 0 && VIDEO_RANGE_PARTIAL == 1 && VIDEO_RANGE_FULL == 2, "pipewire-helpers.h");
+
+/* What the Rust port sizes, turns and flips a draw by (pipewire-helpers.h). */
+static struct obs_pipewire_video_view stream_view(const obs_pipewire_stream *obs_pw_stream)
+{
+	return (struct obs_pipewire_video_view){
+		.width = obs_pw_stream->format.info.raw.size.width,
+		.height = obs_pw_stream->format.info.raw.size.height,
+		.transform = (uint32_t)obs_pw_stream->transform,
+		.crop_valid = obs_pw_stream->crop.valid,
+		.crop_x = obs_pw_stream->crop.x,
+		.crop_y = obs_pw_stream->crop.y,
+		.crop_width = obs_pw_stream->crop.width,
+		.crop_height = obs_pw_stream->crop.height,
+	};
+}
+
 static inline bool has_effective_crop(obs_pipewire_stream *obs_pw_stream)
 {
-	return obs_pw_stream->crop.valid && (obs_pw_stream->crop.x != 0 || obs_pw_stream->crop.y != 0 ||
-					     obs_pw_stream->crop.width < obs_pw_stream->format.info.raw.size.width ||
-					     obs_pw_stream->crop.height < obs_pw_stream->format.info.raw.size.height);
+	const struct obs_pipewire_video_view view = stream_view(obs_pw_stream);
+	return obs_pipewire_video_has_crop(&view);
 }
 
 static int get_buffer_flip(obs_pipewire_stream *obs_pw_stream)
 {
-	int flip = 0;
-
-	switch (obs_pw_stream->transform) {
-	case SPA_META_TRANSFORMATION_Flipped:
-	case SPA_META_TRANSFORMATION_Flipped180:
-		flip = GS_FLIP_U;
-		break;
-	case SPA_META_TRANSFORMATION_Flipped90:
-	case SPA_META_TRANSFORMATION_Flipped270:
-		flip = GS_FLIP_V;
-		break;
-	case SPA_META_TRANSFORMATION_None:
-	case SPA_META_TRANSFORMATION_90:
-	case SPA_META_TRANSFORMATION_180:
-	case SPA_META_TRANSFORMATION_270:
-		break;
-	}
-
-	return flip;
+	return (int)obs_pipewire_video_flip((uint32_t)obs_pw_stream->transform);
 }
 
 static bool push_rotation(obs_pipewire_stream *obs_pw_stream)
 {
-	double offset_x = 0;
-	double offset_y = 0;
-	double rotation = 0;
-	bool has_crop;
+	const struct obs_pipewire_video_view view = stream_view(obs_pw_stream);
+	const struct obs_pipewire_video_rotation rotation = obs_pipewire_video_rotation(&view);
 
-	has_crop = has_effective_crop(obs_pw_stream);
-
-	switch (obs_pw_stream->transform) {
-	case SPA_META_TRANSFORMATION_Flipped:
-	case SPA_META_TRANSFORMATION_None:
-		rotation = 0;
-		break;
-	case SPA_META_TRANSFORMATION_Flipped90:
-	case SPA_META_TRANSFORMATION_90:
-		rotation = 90;
-		offset_x = 0;
-		offset_y = has_crop ? obs_pw_stream->crop.height : obs_pw_stream->format.info.raw.size.height;
-		break;
-	case SPA_META_TRANSFORMATION_Flipped180:
-	case SPA_META_TRANSFORMATION_180:
-		rotation = 180;
-		offset_x = has_crop ? obs_pw_stream->crop.width : obs_pw_stream->format.info.raw.size.width;
-		offset_y = has_crop ? obs_pw_stream->crop.height : obs_pw_stream->format.info.raw.size.height;
-		break;
-	case SPA_META_TRANSFORMATION_Flipped270:
-	case SPA_META_TRANSFORMATION_270:
-		rotation = 270;
-		offset_x = has_crop ? obs_pw_stream->crop.width : obs_pw_stream->format.info.raw.size.width;
-		offset_y = 0;
-		break;
-	}
-
-	if (rotation != 0) {
+	if (rotation.degrees != 0) {
 		gs_matrix_push();
-		gs_matrix_rotaa4f(0.0f, 0.0f, 1.0f, RAD((float)rotation));
-		gs_matrix_translate3f((float)-offset_x, (float)-offset_y, 0.0f);
+		gs_matrix_rotaa4f(0.0f, 0.0f, 1.0f, RAD((float)rotation.degrees));
+		gs_matrix_translate3f((float)-(double)rotation.offset_x, (float)-(double)rotation.offset_y, 0.0f);
 	}
 
-	return rotation != 0;
+	return rotation.degrees != 0;
 }
 
 static const uint32_t supported_formats_async[] = {
@@ -411,7 +370,7 @@ static bool build_format_params(obs_pipewire_stream *obs_pw_stream, struct spa_p
 		return false;
 	}
 
-	if (!check_pw_version(&obs_pw->server_version, 0, 3, 33))
+	if (!obs_pipewire_version_at_least(&obs_pw->server_version, 0, 3, 33))
 		goto build_shm;
 
 	for (size_t i = 0; i < obs_pw_stream->format_info.num; i++) {
@@ -432,16 +391,6 @@ build_shm:
 	*param_list = params;
 	*n_params = params_count;
 	return true;
-}
-
-static bool drm_format_available(uint32_t drm_format, uint32_t *drm_formats, size_t n_drm_formats)
-{
-	for (size_t j = 0; j < n_drm_formats; j++) {
-		if (drm_format == drm_formats[j]) {
-			return true;
-		}
-	}
-	return false;
 }
 
 static void init_format_info_async(obs_pipewire_stream *obs_pw_stream)
@@ -486,7 +435,7 @@ static void init_format_info_sync(obs_pipewire_stream *obs_pw_stream)
 		info->drm_format = obs_pw_video_format.drm_format;
 
 		if (!capabilities_queried ||
-		    !drm_format_available(obs_pw_video_format.drm_format, drm_formats, n_drm_formats))
+		    !obs_pipewire_drm_format_available(obs_pw_video_format.drm_format, drm_formats, n_drm_formats))
 			continue;
 
 		size_t n_modifiers;
@@ -544,20 +493,14 @@ static void remove_modifier_from_format(obs_pipewire_stream *obs_pw_stream, uint
 	obs_pipewire *obs_pw = obs_pw_stream->obs_pw;
 
 	for (size_t i = 0; i < obs_pw_stream->format_info.num; i++) {
-		if (obs_pw_stream->format_info.array[i].spa_format != spa_format)
+		struct format_info *info = &obs_pw_stream->format_info.array[i];
+
+		if (info->spa_format != spa_format)
 			continue;
 
-		if (!check_pw_version(&obs_pw->server_version, 0, 3, 40)) {
-			da_erase_range(obs_pw_stream->format_info.array[i].modifiers, 0,
-				       obs_pw_stream->format_info.array[i].modifiers.num - 1);
-			continue;
-		}
-
-		size_t idx = da_find(obs_pw_stream->format_info.array[i].modifiers, &modifier, 0);
-		while (idx != DARRAY_INVALID) {
-			da_erase(obs_pw_stream->format_info.array[i].modifiers, idx);
-			idx = da_find(obs_pw_stream->format_info.array[i].modifiers, &modifier, 0);
-		}
+		/* obs_pipewire_modifiers_remove (pipewire-helpers.h). */
+		info->modifiers.num = obs_pipewire_modifiers_remove(info->modifiers.array, info->modifiers.num,
+								    modifier, &obs_pw->server_version);
 	}
 }
 
@@ -636,28 +579,12 @@ static uint32_t get_spa_buffer_plane_count(const struct spa_buffer *buffer)
 
 static enum video_colorspace video_colorspace_from_spa_color_matrix(enum spa_video_color_matrix matrix)
 {
-	switch (matrix) {
-	case SPA_VIDEO_COLOR_MATRIX_RGB:
-		return VIDEO_CS_DEFAULT;
-	case SPA_VIDEO_COLOR_MATRIX_BT601:
-		return VIDEO_CS_601;
-	case SPA_VIDEO_COLOR_MATRIX_BT709:
-		return VIDEO_CS_709;
-	default:
-		return VIDEO_CS_DEFAULT;
-	}
+	return (enum video_colorspace)obs_pipewire_video_colorspace((uint32_t)matrix);
 }
 
 static enum video_range_type video_color_range_from_spa_color_range(enum spa_video_color_range colorrange)
 {
-	switch (colorrange) {
-	case SPA_VIDEO_COLOR_RANGE_0_255:
-		return VIDEO_RANGE_FULL;
-	case SPA_VIDEO_COLOR_RANGE_16_235:
-		return VIDEO_RANGE_PARTIAL;
-	default:
-		return VIDEO_RANGE_DEFAULT;
-	}
+	return (enum video_range_type)obs_pipewire_video_range((uint32_t)colorrange);
 }
 
 static bool prepare_obs_frame(obs_pipewire_stream *obs_pw_stream, struct obs_source_frame *frame,
@@ -801,7 +728,8 @@ static gs_texture_t *copy_dmabuf_frame(struct obs_pw_frame *frame, gs_texture_t 
 static void process_video_sync(obs_pipewire_stream *obs_pw_stream)
 {
 	obs_pipewire *obs_pw = obs_pw_stream->obs_pw;
-	struct spa_meta_cursor *cursor;
+	struct spa_meta *cursor_meta;
+	struct obs_pipewire_cursor cursor;
 	struct spa_meta_header *header;
 	struct spa_meta_region *region;
 	struct spa_meta_videotransform *video_transform;
@@ -1019,40 +947,53 @@ static void process_video_sync(obs_pipewire_stream *obs_pw_stream)
 
 read_metadata:
 
-	/* Cursor */
-	cursor = spa_buffer_find_meta_data(buffer, SPA_META_Cursor, sizeof(*cursor));
-	obs_pw_stream->cursor.valid = cursor && spa_meta_cursor_is_valid(cursor);
+	/* Cursor: the meta and its bitmap are read only inside the meta
+	 * (obs_pipewire_cursor_read, pipewire-helpers.h). */
+	cursor_meta = spa_buffer_find_meta(buffer, SPA_META_Cursor);
+	obs_pw_stream->cursor.valid = cursor_meta && cursor_meta->data &&
+				      obs_pipewire_cursor_read(cursor_meta->data, cursor_meta->size, &cursor);
 	if (obs_pw_stream->cursor.visible && obs_pw_stream->cursor.valid) {
-		struct spa_meta_bitmap *bitmap = NULL;
+		uint32_t pitch = 0;
 
-		if (cursor->bitmap_offset)
-			bitmap = SPA_MEMBER(cursor, cursor->bitmap_offset, struct spa_meta_bitmap);
-
-		if (bitmap)
+		if (cursor.has_bitmap)
 			g_clear_pointer(&obs_pw_stream->cursor.texture, gs_texture_destroy);
 
-		if (bitmap && bitmap->size.width > 0 && bitmap->size.height > 0 &&
-		    obs_pw_video_format_from_spa_format(bitmap->format, &obs_pw_video_format) &&
-		    obs_pw_video_format.gs_format != GS_UNKNOWN) {
-			const uint8_t *bitmap_data;
+		if (cursor.has_bitmap && obs_pw_video_format_from_spa_format(cursor.format, &obs_pw_video_format) &&
+		    obs_pw_video_format.gs_format != GS_UNKNOWN)
+			pitch = obs_pipewire_cursor_pitch(&cursor, obs_pw_video_format.bpp);
 
-			bitmap_data = SPA_MEMBER(bitmap, bitmap->offset, uint8_t);
-			obs_pw_stream->cursor.hotspot_x = cursor->hotspot.x;
-			obs_pw_stream->cursor.hotspot_y = cursor->hotspot.y;
-			obs_pw_stream->cursor.width = bitmap->size.width;
-			obs_pw_stream->cursor.height = bitmap->size.height;
+		if (pitch) {
+			const uint8_t *bitmap_data = (const uint8_t *)cursor_meta->data + cursor.data_offset;
+
+			obs_pw_stream->cursor.hotspot_x = cursor.hotspot_x;
+			obs_pw_stream->cursor.hotspot_y = cursor.hotspot_y;
+			obs_pw_stream->cursor.width = cursor.width;
+			obs_pw_stream->cursor.height = cursor.height;
 
 			assert(obs_pw_stream->cursor.texture == NULL);
-			obs_pw_stream->cursor.texture =
-				gs_texture_create(obs_pw_stream->cursor.width, obs_pw_stream->cursor.height,
-						  obs_pw_video_format.gs_format, 1, &bitmap_data, GS_DYNAMIC);
+			if (pitch == cursor.width * obs_pw_video_format.bpp) {
+				obs_pw_stream->cursor.texture = gs_texture_create(cursor.width, cursor.height,
+										  obs_pw_video_format.gs_format, 1,
+										  &bitmap_data, GS_DYNAMIC);
+			} else {
+				/* Padded rows: copied one by one. */
+				obs_pw_stream->cursor.texture = gs_texture_create(cursor.width, cursor.height,
+										  obs_pw_video_format.gs_format, 1,
+										  NULL, GS_DYNAMIC);
+				if (obs_pw_stream->cursor.texture)
+					gs_texture_set_image(obs_pw_stream->cursor.texture, bitmap_data, pitch, false);
+			}
 
-			if (obs_pw_video_format.swap_red_blue)
+			if (obs_pw_stream->cursor.texture && obs_pw_video_format.swap_red_blue)
 				swap_texture_red_blue(obs_pw_stream->cursor.texture);
+		} else if (cursor.has_bitmap && cursor.width && cursor.height && !obs_pw_stream->bad_cursor_logged) {
+			blog(LOG_WARNING, "[pipewire] Hiding the cursor: its %ux%u bitmap does not fit in its meta",
+			     cursor.width, cursor.height);
+			obs_pw_stream->bad_cursor_logged = true;
 		}
 
-		obs_pw_stream->cursor.x = cursor->position.x;
-		obs_pw_stream->cursor.y = cursor->position.y;
+		obs_pw_stream->cursor.x = cursor.x;
+		obs_pw_stream->cursor.y = cursor.y;
 	}
 
 	if (release_point_exported)
@@ -1111,7 +1052,7 @@ static void on_param_changed_cb(void *user_data, uint32_t id, const struct spa_p
 
 	buffer_types = 1 << SPA_DATA_MemPtr;
 	bool has_modifier = spa_pod_find_prop(param, NULL, SPA_FORMAT_VIDEO_modifier) != NULL;
-	if ((has_modifier || check_pw_version(&obs_pw->server_version, 0, 3, 24)) &&
+	if ((has_modifier || obs_pipewire_version_at_least(&obs_pw->server_version, 0, 3, 24)) &&
 	    (output_flags & OBS_SOURCE_ASYNC_VIDEO) != OBS_SOURCE_ASYNC_VIDEO) {
 		buffer_types |= 1 << SPA_DATA_DmaBuf;
 #if PW_CHECK_VERSION(1, 2, 0)
@@ -1186,7 +1127,7 @@ static void on_param_changed_cb(void *user_data, uint32_t id, const struct spa_p
 							SPA_POD_Int(sizeof(struct spa_meta_header)));
 
 #if PW_CHECK_VERSION(0, 3, 62)
-	if (check_pw_version(&obs_pw->server_version, 0, 3, 62)) {
+	if (obs_pipewire_version_at_least(&obs_pw->server_version, 0, 3, 62)) {
 		/* Video transformation */
 		params[n_params++] = spa_pod_builder_add_object(&pod_builder, SPA_TYPE_OBJECT_ParamMeta, SPA_PARAM_Meta,
 								SPA_PARAM_META_type,
@@ -1571,52 +1512,20 @@ void obs_pipewire_stream_hide(obs_pipewire_stream *obs_pw_stream)
 
 uint32_t obs_pipewire_stream_get_width(obs_pipewire_stream *obs_pw_stream)
 {
-	bool has_crop;
-
 	if (!obs_pw_stream->negotiated)
 		return 0;
 
-	has_crop = has_effective_crop(obs_pw_stream);
-
-	switch (obs_pw_stream->transform) {
-	case SPA_META_TRANSFORMATION_Flipped:
-	case SPA_META_TRANSFORMATION_None:
-	case SPA_META_TRANSFORMATION_Flipped180:
-	case SPA_META_TRANSFORMATION_180:
-		return has_crop ? obs_pw_stream->crop.width : obs_pw_stream->format.info.raw.size.width;
-	case SPA_META_TRANSFORMATION_Flipped90:
-	case SPA_META_TRANSFORMATION_90:
-	case SPA_META_TRANSFORMATION_Flipped270:
-	case SPA_META_TRANSFORMATION_270:
-		return has_crop ? obs_pw_stream->crop.height : obs_pw_stream->format.info.raw.size.height;
-	default:
-		return 0;
-	}
+	const struct obs_pipewire_video_view view = stream_view(obs_pw_stream);
+	return obs_pipewire_video_width(&view);
 }
 
 uint32_t obs_pipewire_stream_get_height(obs_pipewire_stream *obs_pw_stream)
 {
-	bool has_crop;
-
 	if (!obs_pw_stream->negotiated)
 		return 0;
 
-	has_crop = has_effective_crop(obs_pw_stream);
-
-	switch (obs_pw_stream->transform) {
-	case SPA_META_TRANSFORMATION_Flipped:
-	case SPA_META_TRANSFORMATION_None:
-	case SPA_META_TRANSFORMATION_Flipped180:
-	case SPA_META_TRANSFORMATION_180:
-		return has_crop ? obs_pw_stream->crop.height : obs_pw_stream->format.info.raw.size.height;
-	case SPA_META_TRANSFORMATION_Flipped90:
-	case SPA_META_TRANSFORMATION_90:
-	case SPA_META_TRANSFORMATION_Flipped270:
-	case SPA_META_TRANSFORMATION_270:
-		return has_crop ? obs_pw_stream->crop.width : obs_pw_stream->format.info.raw.size.width;
-	default:
-		return 0;
-	}
+	const struct obs_pipewire_video_view view = stream_view(obs_pw_stream);
+	return obs_pipewire_video_height(&view);
 }
 
 /* Moves on to the next captured frame, once per video tick however often

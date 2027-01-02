@@ -54,7 +54,12 @@ struct test_source {
 	 * packets once measure_from_ns is set. */
 	volatile uint64_t last_ns;
 	volatile uint64_t max_gap_ns;
+	struct test_source *next_dead;
 };
+
+/* Destroyed sources, freed once the UI thread is gone: queued tasks may
+ * hold weak refs to them until then. */
+static struct test_source *dead_sources;
 
 static volatile uint64_t measure_from_ns;
 
@@ -324,7 +329,7 @@ static struct test_source *create_capture(const char *name, const char *device)
 	return source;
 }
 
-/* Sources are leaked on purpose: queued tasks may still hold weak refs. */
+/* Freed in teardown: queued tasks may still hold weak refs. */
 static void destroy_capture(struct test_source *source)
 {
 	drain_ui_tasks();
@@ -335,6 +340,8 @@ static void destroy_capture(struct test_source *source)
 		if (live_sources[i] == source)
 			live_sources[i] = NULL;
 	}
+	source->next_dead = dead_sources;
+	dead_sources = source;
 }
 
 static uint64_t frames(struct test_source *source)
@@ -474,6 +481,11 @@ static int teardown(void **state)
 	pthread_cond_broadcast(&ui_cond);
 	pthread_mutex_unlock(&ui_mutex);
 	pthread_join(ui_thread, NULL);
+	while (dead_sources) {
+		struct test_source *next = dead_sources->next_dead;
+		free(dead_sources);
+		dead_sources = next;
+	}
 	return 0;
 }
 

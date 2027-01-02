@@ -7,6 +7,8 @@
 //! - [`Config`] is written while nobody else can reach the monitor: before it
 //!   is registered, and by a reset, which holds `monitoring_mutex` and has
 //!   removed the capture callback. Everyone else reads it.
+//! - The opening number is read and written under `monitoring_mutex`, also
+//!   while the capture callback runs, so it is an atomic of its own.
 //! - [`Playback`] belongs to the holder of the playback lock, or to a thread
 //!   that has removed the capture callback.
 
@@ -19,6 +21,7 @@ use std::cell::UnsafeCell;
 use std::collections::VecDeque;
 use std::ffi::{CString, c_void};
 use std::ptr;
+use std::sync::Mutex;
 use std::sync::atomic::{AtomicBool, AtomicPtr, AtomicU32, AtomicU64};
 
 use super::libpulse::{pa_buffer_attr, pa_sample_spec};
@@ -72,7 +75,25 @@ pub struct SinkEvents {
     pub(super) server_lost_queued: AtomicBool,
     pub(super) server_lost_delay_ms: AtomicU32,
     pub(super) stream_lost_retry_ns: AtomicU64,
+    /// The monitors `audio_monitor_reset()` noted for
+    /// `audio_monitor_reset_finish()` (#7981).
+    pub(super) resets: Mutex<Vec<NotedReset>>,
+    /// The queues being destroyed, by address: their tasks give up waiting
+    /// for the server (#7981).
+    pub(super) retiring: Mutex<Vec<usize>>,
 }
+
+/// One noted reset: the monitor, its opening and a source reference.
+pub(super) struct NotedReset {
+    pub(super) monitor: *mut c_void,
+    pub(super) opening: u64,
+    pub(super) source: *mut c_void,
+}
+
+// SAFETY: two addresses libobs owns, handed from the thread that noted them to
+// the one that finishes the reset; the reference keeps the source alive, and
+// the monitor is only used once it is found on the list again.
+unsafe impl Send for NotedReset {}
 
 impl SinkEvents {
     pub const fn new() -> Self {
@@ -82,6 +103,8 @@ impl SinkEvents {
             server_lost_queued: AtomicBool::new(false),
             server_lost_delay_ms: AtomicU32::new(SERVER_LOST_FIRST_DELAY_MS),
             stream_lost_retry_ns: AtomicU64::new(0),
+            resets: Mutex::new(Vec::new()),
+            retiring: Mutex::new(Vec::new()),
         }
     }
 }
@@ -108,8 +131,6 @@ pub(super) struct Config {
     /// default sink only because the chosen one is missing.
     pub(super) sink_idx: u32,
     pub(super) fallback: bool,
-    /// A number no other opening has.
-    pub(super) opening: u64,
 }
 
 impl Default for Config {
@@ -126,7 +147,6 @@ impl Default for Config {
             ignore: false,
             sink_idx: 0,
             fallback: false,
-            opening: 0,
         }
     }
 }
@@ -182,4 +202,8 @@ pub(super) struct AudioMonitor {
     pub(super) playback_lock: RawLock,
     pub(super) config: UnsafeCell<Config>,
     pub(super) playback: UnsafeCell<Playback>,
+    /// A number no other opening has. Outside [`Config`]: a reset gives a
+    /// playing monitor a new one under `monitoring_mutex` while its capture
+    /// callback still reads the configuration (#7981).
+    pub(super) opening: AtomicU64,
 }

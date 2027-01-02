@@ -7,7 +7,8 @@
 //! `libobs/obs-source-audio-settings-seam.h`, still C in
 //! `libobs.core-source`: one seam call per method. `struct obs_source` is
 //! never mirrored. Except for `sync_offset`
-//! (`obs_core::ffi::source_audio_buffers`), the fields are read and written in
+//! (`obs_core::ffi::source_audio_buffers`) and the action queue
+//! (`obs_core::ffi::source_audio_actions`), the fields are read and written in
 //! C, so ThreadSanitizer sees that. The locking is the C's: no signal goes out with a
 //! lock held.
 //!
@@ -16,11 +17,13 @@
 
 use std::ptr::NonNull;
 
+use obs_core::ffi::source_audio_actions::{Action, ActionKind, AudioActions};
 use obs_core::ffi::source_audio_buffers::AudioBuffers;
 use std::ffi::{CStr, c_char, c_int, c_void};
 use std::ptr;
 
 use obs_source::audio_settings::{self as core, Source};
+use obs_util::platform::CLongAtomic;
 
 unsafe extern "C" {
     fn os_gettime_ns() -> u64;
@@ -28,9 +31,6 @@ unsafe extern "C" {
     fn obs_source_audio_settings_seam_valid(source: *const c_void, func: *const c_char) -> bool;
     fn obs_source_audio_settings_seam_warn(message: *const c_char);
     fn obs_source_audio_settings_seam_is_private(source: *const c_void) -> bool;
-
-    fn obs_source_audio_settings_seam_lock_actions(source: *const c_void);
-    fn obs_source_audio_settings_seam_unlock_actions(source: *const c_void);
 
     fn obs_source_audio_settings_seam_get_user_volume(source: *const c_void) -> f32;
     fn obs_source_audio_settings_seam_set_user_volume(source: *mut c_void, value: f32);
@@ -44,17 +44,6 @@ unsafe extern "C" {
     fn obs_source_audio_settings_seam_set_monitor_only_muted(source: *mut c_void, value: bool);
     fn obs_source_audio_settings_seam_get_monitoring_enabled(source: *const c_void) -> bool;
     fn obs_source_audio_settings_seam_set_monitoring_enabled(source: *mut c_void, value: bool);
-
-    fn obs_source_audio_settings_seam_push_volume_action(
-        source: *mut c_void,
-        timestamp: u64,
-        volume: f32,
-    );
-    fn obs_source_audio_settings_seam_push_mute_action(
-        source: *mut c_void,
-        timestamp: u64,
-        muted: bool,
-    );
 
     fn obs_source_audio_settings_seam_signal_volume(
         source: *mut c_void,
@@ -70,6 +59,10 @@ unsafe extern "C" {
         monitoring_type: c_int,
     );
 
+    fn obs_source_audio_settings_seam_monitoring_changes(source: *mut c_void)
+    -> *const CLongAtomic;
+    fn obs_source_audio_settings_seam_get_monitoring_running(source: *const c_void) -> bool;
+    fn obs_source_audio_settings_seam_set_monitoring_running(source: *mut c_void, value: bool);
     fn obs_source_audio_settings_seam_monitor_create(source: *mut c_void);
     fn obs_source_audio_settings_seam_monitor_destroy(source: *mut c_void);
 }
@@ -82,6 +75,7 @@ pub struct Seam(*mut c_void);
 // each call is the one seam function that names it.
 impl Source for Seam {
     type Buffers<'a> = AudioBuffers;
+    type Actions<'a> = AudioActions;
 
     fn valid(source: Option<&Self>, func: &'static CStr) -> bool {
         let ptr = source.map_or(ptr::null(), |s| s.0.cast_const());
@@ -105,13 +99,10 @@ impl Source for Seam {
         // holds its audio_buf_mutex.
         unsafe { AudioBuffers::lock(NonNull::new_unchecked(self.0)) }
     }
-    fn lock_actions(&self) {
-        // SAFETY: see the impl.
-        unsafe { obs_source_audio_settings_seam_lock_actions(self.0) }
-    }
-    fn unlock_actions(&self) {
-        // SAFETY: see the impl; the core locked it.
-        unsafe { obs_source_audio_settings_seam_unlock_actions(self.0) }
+    fn lock_actions(&self) -> AudioActions {
+        // SAFETY: a live, non-null source that outlives the value; no caller
+        // holds its audio_actions_mutex.
+        unsafe { AudioActions::lock(NonNull::new_unchecked(self.0)) }
     }
     fn user_volume(&self, _: &AudioBuffers) -> f32 {
         // SAFETY: see the impl; the core holds audio_buf_mutex.
@@ -163,13 +154,26 @@ impl Source for Seam {
         // SAFETY: see the impl.
         unsafe { obs_source_audio_settings_seam_set_monitoring_enabled(self.0, value) }
     }
-    fn push_volume_action(&self, timestamp: u64, volume: f32) {
-        // SAFETY: see the impl; the core holds audio_actions_mutex.
-        unsafe { obs_source_audio_settings_seam_push_volume_action(self.0, timestamp, volume) }
+    fn monitoring_changes(&self) -> &CLongAtomic {
+        // SAFETY: see the impl; the live source's aligned native long, which C
+        // accesses atomically too.
+        unsafe { &*obs_source_audio_settings_seam_monitoring_changes(self.0) }
     }
-    fn push_mute_action(&self, timestamp: u64, muted: bool) {
-        // SAFETY: see the impl; the core holds audio_actions_mutex.
-        unsafe { obs_source_audio_settings_seam_push_mute_action(self.0, timestamp, muted) }
+    fn monitoring_running(&self) -> bool {
+        // SAFETY: see the impl; only the thread that follows the changes.
+        unsafe { obs_source_audio_settings_seam_get_monitoring_running(self.0) }
+    }
+    fn set_monitoring_running(&self, value: bool) {
+        // SAFETY: see the impl; only the thread that follows the changes.
+        unsafe { obs_source_audio_settings_seam_set_monitoring_running(self.0, value) }
+    }
+    fn push_volume_action(&self, actions: &AudioActions, timestamp: u64, volume: f32) {
+        let kind = ActionKind::Volume(volume);
+        actions.push(Action { timestamp, kind });
+    }
+    fn push_mute_action(&self, actions: &AudioActions, timestamp: u64, muted: bool) {
+        let kind = ActionKind::Mute(muted);
+        actions.push(Action { timestamp, kind });
     }
     fn signal_volume(&self, volume: f64, also_core: bool) -> f64 {
         // SAFETY: see the impl; the core holds no lock.

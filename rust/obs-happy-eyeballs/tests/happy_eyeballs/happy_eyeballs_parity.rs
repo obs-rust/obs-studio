@@ -8,10 +8,11 @@ use obs_happy_eyeballs::{HappyEyeballs, INVALID_SOCKET};
 use std::ffi::{CStr, CString};
 use std::net::{Ipv4Addr, TcpListener};
 use std::ptr;
+use std::time::{Duration, Instant};
 
 struct COutcome {
     connect: i32,
-    timedwait: i32,
+    timedwait: Option<i32>,
     error: i32,
     message: Option<String>,
     fd: c::CSocket,
@@ -21,7 +22,7 @@ struct COutcome {
 
 struct RustOutcome {
     connect: i32,
-    timedwait: i32,
+    timedwait: Option<i32>,
     error: i32,
     message: Option<String>,
     fd: obs_happy_eyeballs::RawSocket,
@@ -29,7 +30,7 @@ struct RustOutcome {
     connection_time_ns: u64,
 }
 
-fn run_c(host: &str, port: u16) -> COutcome {
+fn run_c(host: &str, port: u16, wait: bool) -> COutcome {
     let host = CString::new(host).expect("host has no NUL");
     let mut context = ptr::null_mut();
     // SAFETY: the oracle has the original create contract.
@@ -38,8 +39,13 @@ fn run_c(host: &str, port: u16) -> COutcome {
     // SAFETY: a live oracle context and a NUL-terminated host.
     let connect =
         unsafe { c::oracle_happy_eyeballs_connect(context, host.as_ptr(), i32::from(port)) };
-    // SAFETY: a live oracle context.
-    let timedwait = unsafe { c::oracle_happy_eyeballs_timedwait_default(context) };
+    // Only wait for the connection race when the caller expects one; after a
+    // failed DNS lookup the C oracle never signals `race_completed_event`, so
+    // `timedwait_default` would block for 25 s (#8228).
+    let timedwait = wait.then(|| {
+        // SAFETY: a live oracle context with an active connection race.
+        unsafe { c::oracle_happy_eyeballs_timedwait_default(context) }
+    });
     // SAFETY: read-only getters on a live oracle context.
     let error = unsafe { c::oracle_happy_eyeballs_get_error_code(context) };
     let message_ptr = unsafe { c::oracle_happy_eyeballs_get_error_message(context) };
@@ -77,10 +83,10 @@ fn run_c(host: &str, port: u16) -> COutcome {
     }
 }
 
-fn run_rust(host: &str, port: u16) -> RustOutcome {
+fn run_rust(host: &str, port: u16, wait: bool) -> RustOutcome {
     let mut connector = HappyEyeballs::new();
     let connect = connector.connect(host, port);
-    let timedwait = connector.timedwait_default();
+    let timedwait = wait.then(|| connector.timedwait_default());
     let error = connector.error_code();
     let message = connector
         .error_message()
@@ -112,18 +118,18 @@ fn loopback_ipv4_matches_the_c() {
     let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).expect("IPv4 listener");
     let port = listener.local_addr().expect("listener address").port();
 
-    let c = run_c("127.0.0.1", port);
+    let c = run_c("127.0.0.1", port, true);
     assert_eq!(c.connect, 0);
-    assert_eq!(c.timedwait, 0);
+    assert_eq!(c.timedwait, Some(0));
     assert_eq!(c.error, 0);
     assert_eq!(c.family, Some(4));
     assert_ne!(c.fd, (-1_isize as c::CSocket));
     listener.accept().expect("C connection accepted");
     close(c.fd);
 
-    let rust = run_rust("127.0.0.1", port);
+    let rust = run_rust("127.0.0.1", port, true);
     assert_eq!(rust.connect, 0);
-    assert_eq!(rust.timedwait, 0);
+    assert_eq!(rust.timedwait, Some(0));
     assert_eq!(rust.error, 0);
     assert_eq!(rust.family, Some(4));
     assert_ne!(rust.fd, INVALID_SOCKET);
@@ -140,10 +146,10 @@ fn refused_matches_the_c_error_classification() {
     let port = listener.local_addr().expect("listener address").port();
     drop(listener);
 
-    let c = run_c("127.0.0.1", port);
-    let rust = run_rust("127.0.0.1", port);
-    assert_ne!(c.timedwait, 0);
-    assert_ne!(rust.timedwait, 0);
+    let c = run_c("127.0.0.1", port, true);
+    let rust = run_rust("127.0.0.1", port, true);
+    assert!(c.timedwait.is_some_and(|rc| rc != 0));
+    assert!(rust.timedwait.is_some_and(|rc| rc != 0));
     assert_ne!(c.error, 0);
     assert_ne!(rust.error, 0);
     assert!(c.message.is_some_and(|message| !message.is_empty()));
@@ -154,10 +160,18 @@ fn refused_matches_the_c_error_classification() {
 fn unresolved_matches_the_c_lookup_error() {
     // Initialize Winsock before the C oracle runs without a listener.
     let _winsock = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).expect("Winsock fixture");
-    let c = run_c("obs-rust-test.invalid", 80);
-    let rust = run_rust("obs-rust-test.invalid", 80);
+    let started = Instant::now();
+    let c = run_c("obs-rust-test.invalid", 80, false);
+    let rust = run_rust("obs-rust-test.invalid", 80, false);
+    let elapsed = started.elapsed();
+    assert!(
+        elapsed < Duration::from_secs(5),
+        "failed-connect lookup waited {elapsed:?}; must not block for the 25s timedwait default"
+    );
     assert_ne!(c.connect, 0);
     assert_ne!(rust.connect, 0);
+    assert_eq!(c.timedwait, None);
+    assert_eq!(rust.timedwait, None);
     assert_ne!(c.error, 0);
     assert_ne!(rust.error, 0);
     assert!(

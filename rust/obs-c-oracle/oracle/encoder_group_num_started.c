@@ -1,24 +1,17 @@
-/* Original obs_encoder_group_num_started() and the real-header adapters of
- * obs-encoder-group-num-started-fields.c.h on two recording fixture groups.
- * Under cargo test these adapters are the only definitions of their real
- * names, so the Rust shim reaches this fixture. Every lock and unlock of the
- * group mutex is recorded; either can rewrite the count, as the unchanged
- * test_encoder_group_num_started.c does, so a read outside the pair, a
- * second read or a value taken after the unlock shows. The probe runs the
- * original and a candidate on the same case and reports any difference in
+/* Original obs_encoder_group_num_started() on two recording fixture groups. The
+ * Rust shim reaches them through the owner of an encoder group
+ * (oracle/encoder_group.c), which locks through the same recorder. Every lock
+ * and unlock of the group mutex is recorded; either can rewrite the count, as
+ * the unchanged test_encoder_group_num_started.c does, so a read outside the
+ * pair, a second read or a value taken after the unlock shows. The probe runs
+ * the original and a candidate on the same case and reports any difference in
  * the result, the trace or the groups left behind, instead of aborting, so
- * mutants are observable.
- *
- * The interleave parity fixture (rust/obs-output/tests/output/
- * interleave_parity.rs) has groups of its own that the same shim reaches:
- * it installs per-thread handlers, and the adapters forward every group that
- * is not one of these two to them. One definition of each name serves both
- * (the scene_enum_items.c shape). */
+ * mutants are observable. */
 /* The MSVC UCRT headers define snprintf and friends inline in every object
  * that includes them, which lets a COFF link pull this member into an
  * unrelated test; keep them declarations only. */
 #define _NO_CRT_STDIO_INLINE
-#include "libobs/build/libobs.pch.h"
+#include "encoder_group.h"
 #include <stddef.h>
 #include <string.h>
 
@@ -31,8 +24,6 @@
 #define EGNS_SECOND 0x04
 
 typedef uint32_t (*egns_query_fn)(struct obs_encoder_group *group);
-typedef void (*egns_foreign_fn)(void *group);
-typedef uint32_t (*egns_foreign_read_fn)(const void *group);
 
 static _Thread_local struct obs_encoder_group egns_groups[2];
 static _Thread_local struct obs_encoder_group *egns_selected;
@@ -40,8 +31,6 @@ static _Thread_local bool egns_locked, egns_change_on_lock, egns_change_on_unloc
 static _Thread_local uint32_t egns_locked_value, egns_unlocked_value;
 static _Thread_local char egns_trace[EGNS_TRACE];
 static _Thread_local size_t egns_trace_len;
-static _Thread_local egns_foreign_fn egns_foreign_lock, egns_foreign_unlock;
-static _Thread_local egns_foreign_read_fn egns_foreign_read;
 
 static void egns_event(char value)
 {
@@ -87,8 +76,7 @@ static int egns_unlock(pthread_mutex_t *mutex)
 uint32_t oracle_obs_encoder_group_num_started(struct obs_encoder_group *group);
 
 /* winpthreads defines the lock functions as macros: rename them to the
- * recorders only for the original and the adapters. The adapters keep
- * private names here; the real names below dispatch to them. */
+ * recorders only for the original. */
 #pragma push_macro("pthread_mutex_lock")
 #pragma push_macro("pthread_mutex_unlock")
 #undef pthread_mutex_lock
@@ -98,55 +86,28 @@ uint32_t oracle_obs_encoder_group_num_started(struct obs_encoder_group *group);
 #define obs_encoder_group_num_started oracle_obs_encoder_group_num_started
 #include "libobs/obs-encoder-group-num-started.c.h"
 #undef obs_encoder_group_num_started
-#define obs_encoder_group_num_started_lock egns_adapter_lock
-#define obs_encoder_group_num_started_read egns_adapter_read
-#define obs_encoder_group_num_started_unlock egns_adapter_unlock
-#include "encoder_group_num_started_fields.inc"
-#undef obs_encoder_group_num_started_unlock
-#undef obs_encoder_group_num_started_read
-#undef obs_encoder_group_num_started_lock
 #pragma pop_macro("pthread_mutex_unlock")
 #pragma pop_macro("pthread_mutex_lock")
 
-static bool egns_own(const struct obs_encoder_group *group)
+static const struct oracle_encoder_group_hooks egns_hooks = {egns_lock, egns_unlock};
+
+/* The three steps on their own, for the mutants. */
+void oracle_encoder_group_num_started_lock(struct obs_encoder_group *group);
+void oracle_encoder_group_num_started_lock(struct obs_encoder_group *group)
 {
-	return group == &egns_groups[0] || group == &egns_groups[1];
+	egns_lock(&group->mutex);
 }
 
-/* Another fixture's groups on this thread go to its handlers; NULL clears
- * them. */
-void oracle_encoder_group_num_started_foreign(egns_foreign_fn lock, egns_foreign_read_fn read, egns_foreign_fn unlock);
-void oracle_encoder_group_num_started_foreign(egns_foreign_fn lock, egns_foreign_read_fn read, egns_foreign_fn unlock)
+uint32_t oracle_encoder_group_num_started_read(const struct obs_encoder_group *group);
+uint32_t oracle_encoder_group_num_started_read(const struct obs_encoder_group *group)
 {
-	egns_foreign_lock = lock;
-	egns_foreign_read = read;
-	egns_foreign_unlock = unlock;
+	return group->num_encoders_started;
 }
 
-void obs_encoder_group_num_started_lock(struct obs_encoder_group *group);
-void obs_encoder_group_num_started_lock(struct obs_encoder_group *group)
+void oracle_encoder_group_num_started_unlock(struct obs_encoder_group *group);
+void oracle_encoder_group_num_started_unlock(struct obs_encoder_group *group)
 {
-	if (!egns_own(group) && egns_foreign_lock)
-		egns_foreign_lock(group);
-	else
-		egns_adapter_lock(group);
-}
-
-uint32_t obs_encoder_group_num_started_read(const struct obs_encoder_group *group);
-uint32_t obs_encoder_group_num_started_read(const struct obs_encoder_group *group)
-{
-	if (!egns_own(group) && egns_foreign_read)
-		return egns_foreign_read(group);
-	return egns_adapter_read(group);
-}
-
-void obs_encoder_group_num_started_unlock(struct obs_encoder_group *group);
-void obs_encoder_group_num_started_unlock(struct obs_encoder_group *group)
-{
-	if (!egns_own(group) && egns_foreign_unlock)
-		egns_foreign_unlock(group);
-	else
-		egns_adapter_unlock(group);
+	egns_unlock(&group->mutex);
 }
 
 struct egns_case {
@@ -186,7 +147,9 @@ static void egns_reset(const struct egns_case *c)
 static void egns_run(egns_query_fn query, const struct egns_case *c, struct egns_result *out)
 {
 	egns_reset(c);
+	oracle_encoder_group_set(&egns_hooks);
 	out->value = query(egns_selected);
+	oracle_encoder_group_set(NULL);
 	if (egns_locked)
 		egns_event('K');
 	memcpy(out->trace, egns_trace, sizeof(out->trace));
@@ -249,25 +212,4 @@ void oracle_encoder_group_num_started_layout(size_t *mutex, size_t *count, size_
 	*mutex = offsetof(struct obs_encoder_group, mutex);
 	*count = offsetof(struct obs_encoder_group, num_encoders_started);
 	*count_size = sizeof(((struct obs_encoder_group *)0)->num_encoders_started);
-}
-
-/* The adapters against the real fields: the lock and unlock on the group's
- * own mutex, and a read of exactly num_encoders_started, which changes
- * nothing. */
-bool oracle_encoder_group_num_started_adapters(void);
-bool oracle_encoder_group_num_started_adapters(void)
-{
-	const struct egns_case c = {0x12345678u, 0x9abcdef0u, 0, 0, EGNS_SECOND};
-	egns_reset(&c);
-	unsigned char before[sizeof(egns_groups)];
-	memcpy(before, egns_groups, sizeof(egns_groups));
-	struct obs_encoder_group *group = &egns_groups[1];
-	obs_encoder_group_num_started_lock(group);
-	bool ok = egns_locked && obs_encoder_group_num_started_read(group) == 0x9abcdef0u &&
-		  obs_encoder_group_num_started_read(&egns_groups[0]) == 0x12345678u;
-	obs_encoder_group_num_started_unlock(group);
-	ok = ok && !egns_locked && strcmp(egns_trace, "LU") == 0;
-	ok = ok && memcmp(before, egns_groups, sizeof(egns_groups)) == 0;
-	egns_selected = NULL;
-	return ok;
 }

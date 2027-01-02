@@ -27,9 +27,9 @@
 //!   it: once before the loop, and for each action once for the clamp, again
 //!   when the clamp applies, and again for the frame.
 //!
-//! Every field, the queue, its mutex, `get_source_volume()`, the memset and
-//! the buffers stay C, reached through the [`Host`] trait one access at a
-//! time.
+//! Every field, `get_source_volume()`, the memset and the buffers stay C,
+//! reached through the [`Host`] trait one access at a time. The queue and its
+//! mutex are the [`Queue`] of `obs_core::ffi::source_audio_actions`.
 //!
 //! No intentional differences from C.
 
@@ -55,46 +55,27 @@ pub const FRAMES: usize = crate::audio_place::FRAMES;
 /// `MAX_AUDIO_MIXES`.
 pub const MAX_AUDIO_MIXES: usize = crate::volume_apply::MAX_AUDIO_MIXES;
 
-/// What a queued `struct audio_action` does: its `type` and the union
-/// member that type reads.
-#[derive(Debug, Clone, Copy, PartialEq)]
-pub enum ActionKind {
-    /// `AUDIO_ACTION_VOL`: `source->volume = vol`.
-    Volume(f32),
-    /// `AUDIO_ACTION_MUTE`: `source->muted = set`.
-    Mute(bool),
-    /// `AUDIO_ACTION_PTT`: `source->push_to_talk_pressed = set`.
-    PushToTalk(bool),
-    /// `AUDIO_ACTION_PTM`: `source->push_to_mute_pressed = set`.
-    PushToMute(bool),
-    /// Any other `type`: the C's switch has no case for it.
-    Other,
-}
+pub use obs_core::ffi::source_audio_actions::{Action, ActionKind};
 
-/// A copy of one queued `struct audio_action`.
-#[derive(Debug, Clone, Copy, PartialEq)]
-pub struct Action {
-    /// `timestamp`.
-    pub timestamp: u64,
-    /// `type` and its value.
-    pub kind: ActionKind,
+/// The queue of actions while its mutex is held; dropping it is
+/// `pthread_mutex_unlock(&source->audio_actions_mutex)`.
+pub trait Queue {
+    /// A copy of `source->audio_actions.array[0]`; `None` when it is empty.
+    fn first(&self) -> Option<Action>;
+    /// `da_erase(source->audio_actions, 0)`.
+    fn pop_first(&self);
 }
 
 /// The source's fields, queue and buffers the steps use, in the C's terms.
 pub trait Host {
     /// A live, non-null source.
     type Source: Copy;
+    /// The queue of a source, locked.
+    type Queue<'a>: Queue
+    where
+        Self: 'a;
     /// `pthread_mutex_lock(&source->audio_actions_mutex)`.
-    fn lock_actions(&self, source: Self::Source);
-    /// `pthread_mutex_unlock(&source->audio_actions_mutex)`.
-    fn unlock_actions(&self, source: Self::Source);
-    /// `source->audio_actions.num`; the caller holds the mutex.
-    fn action_count(&self, source: Self::Source) -> usize;
-    /// A copy of `source->audio_actions.array[index]`, `index` below
-    /// [`Host::action_count`]; the caller holds the mutex.
-    fn action(&self, source: Self::Source, index: usize) -> Action;
-    /// `da_erase(source->audio_actions, index)`; the caller holds the mutex.
-    fn erase_action(&self, source: Self::Source, index: usize);
+    fn lock_actions(&self, source: Self::Source) -> Self::Queue<'_>;
     /// `source->audio_ts`.
     fn audio_ts(&self, source: Self::Source) -> u64;
     /// `source->audio_mixers`.
@@ -124,11 +105,6 @@ pub trait Host {
 /// wide product is this exact value on every platform.
 const TICK_NUMERATOR: u64 = 1_024_000_000_000;
 
-/// The front of the queue. The C walks it with `i`, but every pass either
-/// stops or erases element `i` and steps back (`da_erase(..., i--)`), so
-/// `i` is 0 on every pass.
-const FRONT: usize = 0;
-
 /// `conv_frames_to_time(sample_rate, AUDIO_OUTPUT_FRAMES)`: the tick's
 /// length in nanoseconds, rounded down; 0 for no sample rate.
 #[must_use]
@@ -149,7 +125,7 @@ pub fn apply_audio_action<H: Host>(host: &H, source: H::Source, action: &Action)
         ActionKind::Mute(set) => host.set_muted(source, set),
         ActionKind::PushToTalk(set) => host.set_push_to_talk_pressed(source, set),
         ActionKind::PushToMute(set) => host.set_push_to_mute_pressed(source, set),
-        ActionKind::Other => {}
+        ActionKind::Other(_) => {}
     }
 }
 
@@ -177,10 +153,11 @@ pub fn apply_audio_actions<H: Host>(
     let mut cur_vol = host.source_volume(source, host.audio_ts(source));
     let mut frame_num: usize = 0;
 
-    host.lock_actions(source);
+    let queue = host.lock_actions(source);
 
-    while FRONT < host.action_count(source) {
-        let action = host.action(source, FRONT);
+    // The C walks the queue with `i`, but every pass either stops or erases
+    // element `i` and steps back (`da_erase(..., i--)`), so `i` stays 0.
+    while let Some(action) = queue.first() {
         let mut timestamp = action.timestamp;
 
         if audio_place::older(timestamp, host.audio_ts(source)) {
@@ -194,7 +171,7 @@ pub fn apply_audio_actions<H: Host>(
             break;
         }
 
-        host.erase_action(source, FRONT);
+        queue.pop_first();
 
         apply_audio_action(host, source, &action);
 
@@ -211,7 +188,7 @@ pub fn apply_audio_actions<H: Host>(
         frames.fill(cur_vol);
     }
 
-    host.unlock_actions(source);
+    drop(queue);
 
     // audio_mixers is read once per mix, as in the C.
     for mix in 0..MAX_AUDIO_MIXES {
@@ -229,15 +206,9 @@ pub fn apply_audio_volume<H: Host>(
     channels: usize,
     sample_rate: usize,
 ) {
-    host.lock_actions(source);
-
-    let first = if host.action_count(source) > 0 {
-        Some(host.action(source, FRONT))
-    } else {
-        None
-    };
-
-    host.unlock_actions(source);
+    let queue = host.lock_actions(source);
+    let first = queue.first();
+    drop(queue);
 
     if let Some(action) = first {
         let duration = duration(sample_rate);

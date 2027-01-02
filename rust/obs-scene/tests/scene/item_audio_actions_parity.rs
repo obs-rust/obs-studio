@@ -11,11 +11,12 @@
 //! - its queue: `num`, `capacity` and every byte of the items it held,
 //!   the stale ones past `num` included;
 //! - the gain buffer bit for bit, and the gain past the tick;
-//! - the trace of every lock, unlock, `visible` load and store,
-//!   `active_refs` decrement (with its result) and child removal (with its
-//!   two sources), in order. The C reaches them directly, the Rust through
-//!   the production field adapter; the oracle compiles both with the same
-//!   recorders.
+//! - the trace of every lock, unlock, `visible` load and store and child
+//!   removal (with its two sources), in order, each lock, unlock and removal
+//!   with the item's `active_refs` at that moment, so a decrement moved
+//!   under the lock or past the removal shows. The C reaches them directly,
+//!   the Rust through the production field adapter and, for the count, the
+//!   item state (#7704); the oracle compiles both with the same recorders.
 //!
 //! With an opt-in clobber, every unlock then rewrites the time of the first
 //! queued action (on both sides alike), so a read of the queue moved out of

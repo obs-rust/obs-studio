@@ -5,8 +5,8 @@ run-name: Sanitizers (${{ inputs.tools || 'all' }}) 🧪
 #   gh workflow run sanitizers.yaml -f tools=tsan -f launch_seconds=90
 # Runs nightly; PRs that change the harness dispatch it on their branch (#491).
 # ASan runs here only: nightly and on dispatch, never on a PR or in the merge
-# queue (maintainer directive 2026-11-09). push.yaml calls it build-only to
-# refresh the asan compiler archive a branch dispatch restores (#3501).
+# queue (maintainer directive 2026-11-09). The nightly saves the asan compiler
+# archive a branch dispatch restores (#3501).
 on:
   workflow_call:
     inputs:

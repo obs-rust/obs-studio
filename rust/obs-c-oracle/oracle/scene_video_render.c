@@ -7,7 +7,8 @@
  * update_transforms_and_prune_sources() (the size flag and group it got; it
  * prunes the script's removed items into the release list, as the real walk
  * does), gs_blend_state_push(), gs_reset_blend_state() and
- * gs_blend_state_pop(), os_atomic_load_bool() (which item's user_visible),
+ * gs_blend_state_pop(), os_atomic_load_bool() (any but an item's user_visible,
+ * which is the Rust item state's, #7704),
  * scene_transition_active() (which item's hide transition), render_item()
  * and obs_sceneitem_release() (which item); the export goes through the
  * production adapter (libobs/obs-scenes-video-render-fields.c.h, compiled
@@ -171,7 +172,11 @@ static bool rec_load_bool(const volatile bool *ptr)
 	for (long long i = 0; i < SVR_ITEMS; i++)
 		if (ptr == &current->items[i].user_visible)
 			index = i;
-	record(OP_VISIBLE, index, 0);
+	/* An item's user_visible is the Rust item state's (#7704): the export
+	 * reads it there, not through this atomic, so only other loads are
+	 * events. Its effect, the items drawn, is logged either way. */
+	if (index == -2)
+		record(OP_VISIBLE, index, 0);
 	return *ptr;
 }
 

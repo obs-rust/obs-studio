@@ -157,7 +157,9 @@
     "utility/ObsRustUpdateManifest.hpp",
     "utility/update-helpers.hpp",
     "build/frontend.linux-updatethread+.hpp.cpp",
-    "utility/LinuxUpdateThread.hpp"
+    "utility/LinuxUpdateThread.hpp",
+    "utility/UiThreadDialog.hpp",
+    "utility/UiThreadQuestion.hpp"
   ],
   "LINUX": [
     "build/frontend.utility-config-dir-private-host-posix+.h.c",
@@ -178,7 +180,8 @@
     "build/frontend.native-event-filter+.hpp.cpp"
   ],
   "WINDOWS_PLUGIN_MANAGER": [
-    "build/frontend.plugin-manager-pluginmoduleloader_windows+.hpp.cpp"
+    "build/frontend.plugin-manager-pluginmoduleloader_windows+.hpp.cpp",
+    "plugin-manager/UpstreamPluginPaths.hpp"
   ],
   "WINDOWS": [
     "cmake/windows/obs.manifest",
@@ -189,6 +192,8 @@
     "obs.rc",
     "build/frontend.windows-autoupdatethread+.hpp.cpp",
     "utility/AutoUpdateThread.hpp",
+    "utility/UiThreadDialog.hpp",
+    "utility/UiThreadQuestion.hpp",
     "utility/obs-rust-update.hpp",
     "utility/ObsRustUpdateManifest.hpp",
     "build/frontend.windows-nativeeventfilter+.hpp.cpp",
@@ -453,6 +458,7 @@
     "build/frontend.utility-visibility-transition+.h.c",
     "utility/visibility-transition.h",
     "utility/HideWithDock.hpp",
+    "utility/LayoutAtMinimum.hpp",
     "utility/NativeChildPosition.hpp",
     "utility/OBSCanvas.hpp",
     "utility/OBSEventFilter.hpp",
@@ -460,6 +466,7 @@
     "utility/OBSTheme.hpp",
     "utility/OBSThemeVariable.hpp",
     "utility/OBSTranslator.hpp",
+    "utility/PaintElidedLabel.hpp",
     "utility/PortraitCanvas.hpp",
     "utility/PreviewProgramSizeObserver.hpp",
     "utility/QuickTransition.hpp",

@@ -15,6 +15,7 @@ enum Call {
     UnlockInit,
     HasData,
     HasMedia,
+    Initialize,
     LockCallbacks,
     UnlockCallbacks,
     Count,
@@ -35,6 +36,8 @@ struct Model {
     encoder: bool,
     callback: bool,
     data: bool,
+    /// Whether the plugin data can be created again.
+    creates: bool,
     media: bool,
     /// The (callback, parameter) pairs, by id.
     callbacks: Vec<u32>,
@@ -59,6 +62,7 @@ impl Model {
             encoder: true,
             callback: true,
             data: true,
+            creates: true,
             media: true,
             callbacks: callbacks.to_vec(),
             target,
@@ -114,6 +118,12 @@ impl Encoder for Model {
         assert!(self.init_held && !self.callbacks_held);
         self.calls.push(Call::HasMedia);
         self.media
+    }
+    fn initialize(&mut self) -> bool {
+        assert!(self.init_held && !self.callbacks_held && self.media);
+        self.calls.push(Call::Initialize);
+        self.data = self.creates;
+        self.creates
     }
     fn lock_callbacks(&mut self) {
         assert!(self.init_held && !self.callbacks_held);
@@ -228,15 +238,77 @@ fn null_callback_is_refused() {
     assert!(model.untouched());
 }
 
-/// No plugin data: the media is not even read.
+/// The plugin data is gone: the last output on the encoder stopped after this
+/// one initialized it (#8375). It is created again before anything else, and
+/// the start goes on as any first one.
 #[test]
-fn no_data_leaves_the_encoder_alone() {
+fn no_data_initializes_the_encoder_again() {
     let mut model = Model::new(&[], 1, VIDEO);
     model.data = false;
     let model = run(model);
+    let mut want = vec![
+        Valid,
+        CallbackValid,
+        LockInit,
+        HasData,
+        HasMedia,
+        Initialize,
+    ];
+    want.extend(&LOCKED_LOOKUP[5..]);
+    want.extend([
+        UnlockCallbacks,
+        Unpause,
+        PauseReset,
+        ClearPacketTimes,
+        ZeroPts,
+        AddConnection,
+        UnlockInit,
+    ]);
+    assert_eq!(model.calls, want);
+    assert_eq!(model.callbacks, [1]);
+    assert_eq!(model.connections, 1);
+}
+
+/// It cannot be created again: the encoder is left alone.
+#[test]
+fn a_failed_initialization_leaves_the_encoder_alone() {
+    let mut model = Model::new(&[], 1, VIDEO);
+    model.data = false;
+    model.creates = false;
+    let model = run(model);
     assert_eq!(
         model.calls,
-        [Valid, CallbackValid, LockInit, HasData, UnlockInit]
+        [
+            Valid,
+            CallbackValid,
+            LockInit,
+            HasData,
+            HasMedia,
+            Initialize,
+            UnlockInit
+        ]
+    );
+    assert!(model.callbacks.is_empty());
+    assert!(model.untouched());
+}
+
+/// Without media there is nothing to initialize it for.
+#[test]
+fn no_data_and_no_media_leaves_the_encoder_alone() {
+    let mut model = Model::new(&[], 1, VIDEO);
+    model.data = false;
+    model.media = false;
+    let model = run(model);
+    assert_eq!(
+        model.calls,
+        [
+            Valid,
+            CallbackValid,
+            LockInit,
+            HasData,
+            HasMedia,
+            UnlockInit
+        ]
     );
     assert!(model.callbacks.is_empty());
     assert!(model.untouched());

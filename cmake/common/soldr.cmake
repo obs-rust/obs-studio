@@ -17,16 +17,36 @@
 
 include_guard(GLOBAL)
 
-# Keep in step with `version:` of zackees/setup-soldr in .github/workflows/
-# (ci/test_soldr_pin.py checks it).
-set(OBS_SOLDR_VERSION 0.9.69)
-# From soldr-v0.9.69-SHA256SUMS.txt on the release.
-set(_obs_soldr_sha256_x86_64-unknown-linux-gnu caced5124b80742ee593313762a7c3521e25fec9f1b00f35d6ca63078a5417d1)
-set(_obs_soldr_sha256_aarch64-unknown-linux-gnu a64dc3923a0040444e85c10a4c591ba73543641cd6edb7294588c717424791f9)
-set(_obs_soldr_sha256_x86_64-apple-darwin 394937a3449ea59271fae8275b280f43db2f9cb28c50229eccb246b71800f726)
-set(_obs_soldr_sha256_aarch64-apple-darwin d904c7aa0e551db947297a1cc0d4fed2b84098a743c3a60c4f4c832a16c99f9f)
-set(_obs_soldr_sha256_x86_64-pc-windows-msvc 361344f36501e47d07ba627f2a3fad36f4df8492f0b930f15eb54b3ff0cd25dc)
-set(_obs_soldr_sha256_aarch64-pc-windows-msvc 52897b33a1cec2030bed3c222c2c6280e5be5603a8e22c336223d39a8dc89d21)
+# Shared bootstrap record: ci/soldr-bootstrap.json is the single source of truth
+# for the soldr version, repository, release tag and per-target SHA-256 +
+# archive name (#8148). CMake and Docker (ci/docker_task.py) read this record so
+# they select identical verified bytes, and bootstrap without soldr installed
+# first. The digests mirror the release's SHA256SUMS (the verified installer
+# metadata setup-soldr reuses). Keep in step with `version:` of
+# zackees/setup-soldr in .github/workflows/ (ci/test_soldr_pin.py checks it).
+set(_obs_soldr_bootstrap "${CMAKE_CURRENT_LIST_DIR}/../../ci/soldr-bootstrap.json")
+if(NOT EXISTS "${_obs_soldr_bootstrap}")
+  message(FATAL_ERROR "soldr: bootstrap record ${_obs_soldr_bootstrap} not found")
+endif()
+file(READ "${_obs_soldr_bootstrap}" _obs_soldr_record)
+string(JSON OBS_SOLDR_VERSION GET "${_obs_soldr_record}" version)
+string(JSON _obs_soldr_repo GET "${_obs_soldr_record}" repo)
+string(JSON _obs_soldr_tag GET "${_obs_soldr_record}" release_tag)
+string(REPLACE "+" "%2B" _obs_soldr_tag "${_obs_soldr_tag}")
+foreach(
+  _obs_triple
+  x86_64-unknown-linux-gnu
+  aarch64-unknown-linux-gnu
+  x86_64-apple-darwin
+  aarch64-apple-darwin
+  x86_64-pc-windows-msvc
+  aarch64-pc-windows-msvc
+)
+  string(JSON _obs_sha GET "${_obs_soldr_record}" targets ${_obs_triple} sha256)
+  string(JSON _obs_archive GET "${_obs_soldr_record}" targets ${_obs_triple} archive)
+  set(_obs_soldr_sha256_${_obs_triple} "${_obs_sha}")
+  set(_obs_soldr_archive_${_obs_triple} "${_obs_archive}")
+endforeach()
 
 # Cross aliases: Rust/LLVM triple, CMake system name and processor.
 set(_obs_cross_win-x64 x86_64-pc-windows-msvc Windows AMD64)
@@ -74,17 +94,29 @@ function(obs_soldr_find out)
 
   _obs_soldr_host_triple(triple)
   string(REPLACE "+" "-" _obs_soldr_file_ver "${OBS_SOLDR_VERSION}")
-  string(REPLACE "+" "%2B" _obs_soldr_tag_ver "${OBS_SOLDR_VERSION}")
   set(
     OBS_SOLDR_DOWNLOAD_DIR
     "${CMAKE_BINARY_DIR}/_deps/soldr-${_obs_soldr_file_ver}"
     CACHE PATH
     "Where to unpack soldr"
   )
-  set(name "soldr-v${_obs_soldr_file_ver}-${triple}.tar.zst")
+  set(name "${_obs_soldr_archive_${triple}}")
   set(archive "${OBS_SOLDR_DOWNLOAD_DIR}/${name}")
-  set(url "https://github.com/zackees/soldr/releases/download/v${_obs_soldr_tag_ver}/${name}")
-  if(NOT EXISTS "${archive}")
+  set(url "https://github.com/${_obs_soldr_repo}/releases/download/${_obs_soldr_tag}/${name}")
+  set(_obs_download TRUE)
+  if(EXISTS "${archive}")
+    # A warm hit only counts when the cached bytes still match the record's
+    # digest; a corrupt or stale archive is discarded and re-fetched (#8148).
+    file(SHA256 "${archive}" _obs_cached_sha)
+    if(_obs_cached_sha STREQUAL "${_obs_soldr_sha256_${triple}}")
+      set(_obs_download FALSE)
+      message(STATUS "soldr: verified cached archive ${archive}")
+    else()
+      message(STATUS "soldr: cached archive ${archive} failed SHA256; re-downloading")
+      file(REMOVE "${archive}")
+    endif()
+  endif()
+  if(_obs_download)
     message(STATUS "soldr: downloading ${url}")
     file(
       DOWNLOAD "${url}"

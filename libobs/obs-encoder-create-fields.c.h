@@ -28,7 +28,6 @@ void obs_encoder_create_entry_set_owner(obs_encoder_t *encoder, const struct obs
 void obs_encoder_create_entry_assign_serial(obs_encoder_t *encoder);
 void obs_encoder_create_entry_init_control(obs_encoder_t *encoder);
 void obs_encoder_create_entry_insert(obs_encoder_t *encoder);
-void obs_encoder_create_entry_set_frame_rate_divisor(obs_encoder_t *encoder);
 void obs_encoder_create_entry_log_created(const char *name, const char *id);
 void obs_encoder_create_entry_log_deprecated(const char *id);
 
@@ -111,11 +110,6 @@ void obs_encoder_create_entry_init_control(obs_encoder_t *encoder)
 void obs_encoder_create_entry_insert(obs_encoder_t *encoder)
 {
 	obs_context_data_insert(&encoder->context, &obs->data.encoders_mutex, &obs->data.first_encoder);
-}
-
-void obs_encoder_create_entry_set_frame_rate_divisor(obs_encoder_t *encoder)
-{
-	encoder->frame_rate_divisor = 1;
 }
 
 void obs_encoder_create_entry_log_created(const char *name, const char *id)

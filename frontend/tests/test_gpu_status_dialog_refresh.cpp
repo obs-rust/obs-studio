@@ -503,6 +503,27 @@ static void test_a_new_row_keeps_the_others()
 	checkCount(before.Gone(), 0, "widgets replaced when a GPU and a process appear");
 }
 
+/* The report's notice is shown as it is, and hidden when there is none (#8331). */
+static void test_notice_follows_the_report()
+{
+	GpuStatus::Info i = info(0, 10);
+	Host host(i);
+	auto *notice = host.dialog.findChild<QFrame *>("rendererNoticeBanner");
+	check(notice != nullptr, "the dialog has a notice banner");
+	if (!notice) {
+		return;
+	}
+	check(notice->isHidden(), "no banner without a notice");
+	i.notice = "It can crash <now>";
+	host.Refresh(i);
+	check(notice->isVisible(), "the banner shows a notice");
+	auto *label = notice->findChild<QLabel *>();
+	check(label && label->text() == i.notice && label->textFormat() == Qt::PlainText, "the notice's own text");
+	i.notice.clear();
+	host.Refresh(i);
+	check(notice->isHidden(), "the banner goes with the notice");
+}
+
 int main(int argc, char **argv)
 {
 	qputenv("QT_QPA_PLATFORM", "offscreen");
@@ -516,6 +537,7 @@ int main(int argc, char **argv)
 	test_steady_refresh_keeps_the_card_widgets();
 	test_changed_cards_look_like_new();
 	test_a_new_row_keeps_the_others();
+	test_notice_follows_the_report();
 	if (failures) {
 		std::fprintf(stderr, "%d failure(s)\n", failures);
 		return 1;

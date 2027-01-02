@@ -17,6 +17,7 @@
 //! own stack copies.
 
 use crate::encoder_group_reconfig::{self as core, Encoder, FrameInput, Group};
+use obs_core::ffi::encoder_group::Reconfig;
 
 /// `struct obs_encoder_group_reconfig` (`obs-encoder-group-reconfig.h`).
 #[repr(C)]
@@ -59,6 +60,30 @@ impl From<Group> for obs_encoder_group_reconfig {
             encoders_updated_next_pts: group.encoders_updated_next_pts,
             encoders_reconfigured: group.encoders_reconfigured,
             reconfigure_again: group.reconfigure_again,
+        }
+    }
+}
+
+impl From<Reconfig> for Group {
+    fn from(group: Reconfig) -> Self {
+        Self {
+            reconfigure_request: group.request,
+            next_pts: group.next_pts,
+            encoders_updated_next_pts: group.updated_next_pts,
+            encoders_reconfigured: group.reconfigured,
+            reconfigure_again: group.again,
+        }
+    }
+}
+
+impl From<Group> for Reconfig {
+    fn from(group: Group) -> Self {
+        Self {
+            request: group.reconfigure_request,
+            next_pts: group.next_pts,
+            updated_next_pts: group.encoders_updated_next_pts,
+            reconfigured: group.encoders_reconfigured,
+            again: group.reconfigure_again,
         }
     }
 }

@@ -83,52 +83,16 @@ void obs_source_destroy_transition_clear(obs_source_t *source)
 	obs_transition_clear(source);
 }
 
-void obs_source_destroy_lock_audio_sources(void);
-void obs_source_destroy_lock_audio_sources(void)
-{
-	pthread_mutex_lock(&obs->data.audio_sources_mutex);
-}
-
-bool obs_source_destroy_has_prev_next(const obs_source_t *source);
-bool obs_source_destroy_has_prev_next(const obs_source_t *source)
-{
-	return source->prev_next_audio_source != NULL;
-}
-
-void obs_source_destroy_unlink(obs_source_t *source);
-void obs_source_destroy_unlink(obs_source_t *source)
-{
-	*source->prev_next_audio_source = source->next_audio_source;
-}
-
-bool obs_source_destroy_has_next(const obs_source_t *source);
-bool obs_source_destroy_has_next(const obs_source_t *source)
-{
-	return source->next_audio_source != NULL;
-}
-
-void obs_source_destroy_link_next_back(obs_source_t *source);
-void obs_source_destroy_link_next_back(obs_source_t *source)
-{
-	source->next_audio_source->prev_next_audio_source = source->prev_next_audio_source;
-}
-
-void obs_source_destroy_unlock_audio_sources(void);
-void obs_source_destroy_unlock_audio_sources(void)
-{
-	pthread_mutex_unlock(&obs->data.audio_sources_mutex);
-}
-
 bool obs_source_destroy_has_filter_parent(const obs_source_t *source);
 bool obs_source_destroy_has_filter_parent(const obs_source_t *source)
 {
-	return source->filter_parent != NULL;
+	return obs_filter_link_load(&source->filter_parent) != NULL;
 }
 
 void obs_source_destroy_remove_from_parent(obs_source_t *source);
 void obs_source_destroy_remove_from_parent(obs_source_t *source)
 {
-	obs_source_filter_remove_refless(source->filter_parent, source);
+	obs_source_filter_remove_refless(obs_filter_link_load(&source->filter_parent), source);
 }
 
 bool obs_source_destroy_has_filters(const obs_source_t *source);

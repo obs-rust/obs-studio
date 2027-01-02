@@ -6,9 +6,10 @@
 //! so the shim stays hidden (`rust-hidden.d`).
 //!
 //! Runs the safe core ([`crate::audio_volume_apply`]) over the C-owned
-//! source: the queue, its mutex, `audio_ts`, `audio_mixers`, the four
-//! fields an action sets, the memset and the output buffers are one access
-//! each through the adapters of `obs-source-audio-volume-apply-fields.c.h`.
+//! source: `audio_mixers`, the four fields an action sets, the memset and the
+//! output buffers are one access each through the adapters of
+//! `obs-source-audio-volume-apply-fields.c.h`. The queue and `audio_ts` go
+//! through their owners in obs-core.
 //! `get_source_volume()` is the Rust export of
 //! [`super::source_muted_volume`] and the multiplies the shims of
 //! [`super::source_volume_mul`], called as the C called them. Like the C,
@@ -17,22 +18,15 @@
 //!
 //! No intentional differences from C.
 
-use core::ffi::{c_int, c_void};
+use core::ffi::c_void;
 use core::ptr::NonNull;
+use obs_core::ffi::source_audio_actions::AudioActions;
 use obs_core::ffi::source_audio_buffers::AudioBuffers;
 
 use super::{source_muted_volume, source_volume_mul};
-use crate::audio_volume_apply::{self, Action, ActionKind, FRAMES, Host};
+use crate::audio_volume_apply::{self, Action, FRAMES, Host, Queue};
 
 unsafe extern "C" {
-    fn obs_source_audio_volume_apply_lock(source: *mut c_void);
-    fn obs_source_audio_volume_apply_unlock(source: *mut c_void);
-    fn obs_source_audio_volume_apply_action_count(source: *const c_void) -> usize;
-    fn obs_source_audio_volume_apply_action_timestamp(source: *const c_void, index: usize) -> u64;
-    fn obs_source_audio_volume_apply_action_type(source: *const c_void, index: usize) -> c_int;
-    fn obs_source_audio_volume_apply_action_vol(source: *const c_void, index: usize) -> f32;
-    fn obs_source_audio_volume_apply_action_set(source: *const c_void, index: usize) -> bool;
-    fn obs_source_audio_volume_apply_erase_action(source: *mut c_void, index: usize);
     fn obs_source_audio_volume_apply_audio_mixers(source: *const c_void) -> u32;
     fn obs_source_audio_volume_apply_set_volume(source: *mut c_void, volume: f32);
     fn obs_source_audio_volume_apply_set_muted(source: *mut c_void, muted: bool);
@@ -46,11 +40,14 @@ unsafe extern "C" {
     ) -> *mut f32;
 }
 
-/// `enum audio_action_type`'s values (checked in the adapters).
-const AUDIO_ACTION_VOL: c_int = 0;
-const AUDIO_ACTION_MUTE: c_int = 1;
-const AUDIO_ACTION_PTT: c_int = 2;
-const AUDIO_ACTION_PTM: c_int = 3;
+impl Queue for AudioActions {
+    fn first(&self) -> Option<Action> {
+        self.first()
+    }
+    fn pop_first(&self) {
+        self.pop_first();
+    }
+}
 
 /// The caller's live source.
 #[derive(Clone, Copy)]
@@ -60,48 +57,14 @@ struct Source(*mut c_void);
 struct Libobs;
 
 // SAFETY (every method): `source` is the caller's live, non-null source
-// with its output buffers; the queue methods run with the mutex held and an
-// index below the count, as the core calls them.
+// with its output buffers.
 impl Host for Libobs {
     type Source = Source;
-    fn lock_actions(&self, source: Source) {
-        // SAFETY: a live source.
-        unsafe { obs_source_audio_volume_apply_lock(source.0) }
-    }
-    fn unlock_actions(&self, source: Source) {
-        // SAFETY: a live source whose mutex this thread holds.
-        unsafe { obs_source_audio_volume_apply_unlock(source.0) }
-    }
-    fn action_count(&self, source: Source) -> usize {
-        // SAFETY: a live source, the mutex held.
-        unsafe { obs_source_audio_volume_apply_action_count(source.0) }
-    }
-    fn action(&self, source: Source, index: usize) -> Action {
-        // SAFETY: a live source, the mutex held, `index` below the count;
-        // each union member is read only for the types that read it.
-        unsafe {
-            let timestamp = obs_source_audio_volume_apply_action_timestamp(source.0, index);
-            let kind = match obs_source_audio_volume_apply_action_type(source.0, index) {
-                AUDIO_ACTION_VOL => {
-                    ActionKind::Volume(obs_source_audio_volume_apply_action_vol(source.0, index))
-                }
-                AUDIO_ACTION_MUTE => {
-                    ActionKind::Mute(obs_source_audio_volume_apply_action_set(source.0, index))
-                }
-                AUDIO_ACTION_PTT => ActionKind::PushToTalk(
-                    obs_source_audio_volume_apply_action_set(source.0, index),
-                ),
-                AUDIO_ACTION_PTM => ActionKind::PushToMute(
-                    obs_source_audio_volume_apply_action_set(source.0, index),
-                ),
-                _ => ActionKind::Other,
-            };
-            Action { timestamp, kind }
-        }
-    }
-    fn erase_action(&self, source: Source, index: usize) {
-        // SAFETY: a live source, the mutex held, `index` below the count.
-        unsafe { obs_source_audio_volume_apply_erase_action(source.0, index) }
+    type Queue<'a> = AudioActions;
+    fn lock_actions(&self, source: Source) -> AudioActions {
+        // SAFETY: a live, non-null source that outlives the value; the audio
+        // thread does not hold its audio_actions_mutex.
+        unsafe { AudioActions::lock(NonNull::new_unchecked(source.0)) }
     }
     fn audio_ts(&self, source: Source) -> u64 {
         // SAFETY: a live, non-null source; the caller holds audio_buf_mutex.

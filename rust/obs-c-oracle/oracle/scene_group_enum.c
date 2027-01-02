@@ -88,12 +88,6 @@ static void group_enum_ref(obs_sceneitem_t *item)
 	(void)item;
 }
 
-static bool group_enum_removed(obs_sceneitem_t *item)
-{
-	(void)item;
-	return false;
-}
-
 static const struct oracle_scene_enum_ops group_enum_ops = {
 	.lock = group_enum_lock,
 	.unlock = group_enum_unlock,
@@ -101,7 +95,6 @@ static const struct oracle_scene_enum_ops group_enum_ops = {
 	.next = group_enum_next,
 	.addref = group_enum_ref,
 	.release = group_enum_ref,
-	.removed = group_enum_removed,
 };
 
 const struct oracle_scene_enum_ops *oracle_group_enum_enum_ops(void)

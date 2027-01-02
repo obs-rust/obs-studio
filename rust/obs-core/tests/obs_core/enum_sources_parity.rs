@@ -8,20 +8,19 @@
 //! wrong table shows. Compared: the trace of every lock and unlock with its
 //! mutex, every get_ref with its answer, every release and every callback
 //! with the entry's count at the call (with its checks that each step runs
-//! under the walk's lock, that the canvases' head is read before their lock
-//! is taken and that the callback gets the caller's param), and the final
+//! under the walk's lock, or without it for the callback and the release of
+//! `obs_enum_sources()`, and that the callback gets the caller's param), and the final
 //! entries, links and counts, and every mutex released. Cases: the C test's
 //! tables, every flag of one entry, early stops, the callback unlinking the
-//! current entry or taking the next one's last reference, and proptest
+//! current entry or taking the next one's last reference (which takes a
+//! canvas out of the table), and proptest
 //! tables.
 //!
 //! Excluded: an uninitialized core, a dead canvas or listed entry, a NULL
 //! callback and a table change from another thread, outside the original's
 //! contract. The core's sources are in the registry for the shims (#7702).
-//! One intentional difference, not probed: `obs_enum_sources()` goes on after
-//! a callback that destroyed the source, where the original reads the next
-//! link from the freed source (`source_walk.rs`, and Tier 2
-//! `test_source_registry_threads`). Mutants show the probe catches each broken
+//! No intentional differences: both call back without the mutex (#8020), and
+//! Tier 2 `test_source_registry_threads` has the other threads. Mutants show the probe catches each broken
 //! step.
 use super::source_registry_ops;
 use core::ffi::{CStr, c_char, c_void};
@@ -162,23 +161,29 @@ fn real_adapters_read_the_real_fields() {
 
 #[test]
 fn original_c_is_the_characterized_walk() {
-    // Public inputs and groups only, each referenced for its call and
-    // released before the next link is read.
+    // Public inputs and groups only, each referenced for its call, which runs
+    // without the mutex, and released once the next one is found.
     assert_eq!(
         original(&POPULATED, SOURCES, NONE),
-        "Lsga+ca2ragb+rbgc+rcgd+rdge+ce2regf+cf2rfgg+rggh+rhUs"
+        "Lsga+Usca2Lsgb+UsraLsgc+UsrbLsgd+UsrcLsge+Usrdce2Lsgf+Usrecf2Lsgg+UsrfLsgh+UsrgLsUsrh"
     );
     // Every source, no reference.
     assert_eq!(
         original(&[0, PRIVATE | DEAD, TRANSITION], ALL, NONE),
         "Lsca1cb0cc1Us"
     );
-    // The canvases' head before their lock.
+    // The canvases under their lock, without a reference.
     assert_eq!(original(&[0, 0, 0], CANVASES, NONE), "LncAcBcCUn");
+    // One that is destroyed before its turn is not visited.
+    let kill = Actions {
+        kill_next_at: 0,
+        ..NONE
+    };
+    assert_eq!(original(&[0, 0, 0], CANVASES, kill), "LncADcCUn");
     // Canvas 1's own table, reversed; a non-scene skipped, a stop releases.
     assert_eq!(
         original(&[SCENE, 0, GROUP], SCENES, stop(0)),
-        "L1gc+cc2rcU1"
+        "L1gc+U1cc2rc"
     );
 }
 
@@ -234,30 +239,43 @@ unsafe extern "C" {
     fn obs_enum_sources_release(source: *mut c_void);
     fn obs_enum_sources_canvases_lock();
     fn obs_enum_sources_canvases_unlock();
-    fn obs_enum_sources_canvases_first() -> *mut c_void;
-    fn obs_enum_sources_canvases_next(canvas: *const c_void) -> *mut c_void;
+}
+
+/// obs_enum_sources calling back under the mutex, as it did before #8020.
+unsafe extern "C" fn calls_under_the_lock(enum_proc: EnumProc, param: *mut c_void) {
+    // SAFETY: the fixture's adapters, on this thread's fixture.
+    unsafe {
+        obs_enum_sources_lock();
+        obs_enum_sources(enum_proc, param);
+        obs_enum_sources_unlock();
+    }
 }
 
 /// obs_enum_sources calling back every referenced source, private and
 /// non-input ones included.
 unsafe extern "C" fn every_source(enum_proc: EnumProc, param: *mut c_void) {
     let enum_proc = enum_proc.unwrap();
-    // SAFETY: the fixture's adapters, on this thread's fixture.
+    // SAFETY: as above.
     unsafe {
-        obs_enum_sources_lock();
-        let mut entry = source_registry_ops::at(Place::default());
-        while let Some((place, source)) = entry {
-            let s = obs_enum_sources_get_ref(source);
-            if !s.is_null() {
-                let more = enum_proc(param, s);
-                obs_enum_sources_release(s);
-                if !more {
+        let next = |mut place: Place| {
+            obs_enum_sources_lock();
+            let mut found = None;
+            while let Some((at, source)) = source_registry_ops::at(place) {
+                place = at.past();
+                if !obs_enum_sources_get_ref(source).is_null() {
+                    found = Some((place, source));
                     break;
                 }
             }
-            entry = source_registry_ops::at(place.past());
+            obs_enum_sources_unlock();
+            found
+        };
+        let mut entry = next(Place::default());
+        while let Some((past, source)) = entry {
+            let more = enum_proc(param, source);
+            entry = if more { next(past) } else { None };
+            obs_enum_sources_release(source);
         }
-        obs_enum_sources_unlock();
     }
 }
 
@@ -282,20 +300,38 @@ unsafe extern "C" fn skips_dying(enum_proc: EnumProc, param: *mut c_void) {
     }
 }
 
-/// obs_enum_canvases reading the head under the lock.
-unsafe extern "C" fn head_under_lock(enum_proc: EnumProc, param: *mut c_void) {
+/// Every named canvas, read before any callback.
+fn canvas_list() -> Vec<*mut c_void> {
+    let mut place = Place::default();
+    core::iter::from_fn(|| {
+        let (at, canvas) = source_registry_ops::canvas_at(place)?;
+        place = at.past();
+        Some(canvas)
+    })
+    .collect()
+}
+
+/// obs_enum_canvases calling back without the mutex.
+unsafe extern "C" fn canvases_without_the_lock(enum_proc: EnumProc, param: *mut c_void) {
     let enum_proc = enum_proc.unwrap();
     // SAFETY: as above.
     unsafe {
         obs_enum_sources_canvases_lock();
-        let mut canvas = obs_enum_sources_canvases_first();
-        while !canvas.is_null() {
-            let next = obs_enum_sources_canvases_next(canvas);
-            if !enum_proc(param, canvas) {
-                break;
-            }
-            canvas = next;
-        }
+        let canvases = canvas_list();
+        obs_enum_sources_canvases_unlock();
+        let _ = canvases.into_iter().all(|canvas| enum_proc(param, canvas));
+    }
+}
+
+/// obs_enum_canvases going on to a canvas that left the table.
+unsafe extern "C" fn reads_every_canvas_first(enum_proc: EnumProc, param: *mut c_void) {
+    let enum_proc = enum_proc.unwrap();
+    // SAFETY: as above.
+    unsafe {
+        obs_enum_sources_canvases_lock();
+        let _ = canvas_list()
+            .into_iter()
+            .all(|canvas| enum_proc(param, canvas));
         obs_enum_sources_canvases_unlock();
     }
 }
@@ -315,10 +351,21 @@ fn mutants_are_caught() {
     };
     let every = mutant(|c| c.sources = every_source);
     assert_ne!(probe_with(&every, &POPULATED, SOURCES, NONE), 0);
+    // Alone, that walk is right: a table of inputs has nothing to skip.
+    assert_eq!(probe_with(&every, &[0, DEAD, 0], SOURCES, NONE), 0);
+    let locked = mutant(|c| c.sources = calls_under_the_lock);
+    assert_ne!(probe_with(&locked, &[0], SOURCES, NONE), 0);
     let alive = mutant(|c| c.all = skips_dying);
     assert_ne!(probe_with(&alive, &[0, DEAD, 0], ALL, NONE), 0);
-    let locked = mutant(|c| c.canvases = head_under_lock);
-    assert_ne!(probe_with(&locked, &[0, 0], CANVASES, NONE), 0);
+    let unlocked = mutant(|c| c.canvases = canvases_without_the_lock);
+    assert_ne!(probe_with(&unlocked, &[0, 0], CANVASES, NONE), 0);
+    let ahead = mutant(|c| c.canvases = reads_every_canvas_first);
+    assert_eq!(probe_with(&ahead, &[0, 0, 0], CANVASES, NONE), 0);
+    let kill = Actions {
+        kill_next_at: 0,
+        ..NONE
+    };
+    assert_ne!(probe_with(&ahead, &[0, 0, 0], CANVASES, kill), 0);
     let wrong = mutant(|c| c.scenes = wrong_table);
     assert_ne!(probe_with(&wrong, &[SCENE, SCENE], SCENES, NONE), 0);
     // The shims themselves match on the same cases.

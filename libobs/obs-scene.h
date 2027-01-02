@@ -96,6 +96,11 @@ struct obs_scene_item {
 	/* would do **prev_next, but not really great for reordering */
 	struct obs_scene_item *prev;
 	struct obs_scene_item *next;
+
+	/* Appended: the Rust-owned state of removed, active_refs and
+	 * user_visible (#7704). The hybrid mirrors them into the fields above;
+	 * the C reference and items built by hand leave it NULL. */
+	void *state;
 };
 
 struct obs_scene {

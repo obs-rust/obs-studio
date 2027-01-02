@@ -1,0 +1,14 @@
+# obs-video-gpu-encode-queue.c.h: a mix's render and GPU encode thread hand
+# texture frames on through it inside libobs; declared in obs-internal.h
+# without EXPORT, so the shims stay hidden (#7707).
+obs_gpu_encode_queue_create
+obs_gpu_encode_queue_destroy
+obs_gpu_encode_queue_drain
+obs_gpu_encode_queue_add
+obs_gpu_encode_queue_available
+obs_gpu_encode_queue_queued
+obs_gpu_encode_queue_repeat_last
+obs_gpu_encode_queue_take
+obs_gpu_encode_queue_push
+obs_gpu_encode_queue_pop
+obs_gpu_encode_queue_requeue

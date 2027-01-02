@@ -49,6 +49,7 @@ void wasapi_playback_unlock(struct audio_monitor *monitor);
 int64_t wasapi_playback_activate_refs(obs_source_t *source);
 float wasapi_playback_user_volume(const obs_source_t *source);
 bool wasapi_playback_has_client(const struct audio_monitor *monitor);
+bool wasapi_playback_is_ignored(const struct audio_monitor *monitor);
 bool wasapi_playback_resample(struct wasapi_playback *playback, const struct audio_data *audio_data);
 uint64_t wasapi_playback_audio_ts(const struct wasapi_playback *playback, const struct audio_data *audio_data);
 int32_t wasapi_playback_get_current_padding(struct wasapi_playback *playback);

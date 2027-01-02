@@ -1,26 +1,22 @@
 //! Safe mirrors of test_enum_sources.c over a recording host: one hash table
 //! of entries (a source's type, whether its id is the group's, its private
-//! flag and its reference count, `-1` for none left), linked head first, with
+//! flag and its reference count, `-1` for none left) in a registry, with
 //! a re-entrant mutex, and a caller callback that records each visit with
 //! the entry's count at the call, can stop the walk and can unlink the
 //! current entry. Every case of the C test is mirrored on the walk it uses:
-//! `obs_enum_sources()` ([`enum_sources`]), `obs_enum_all_sources()`
-//! ([`each`]), `obs_enum_canvases()` ([`enum_canvases`]) and
+//! `obs_enum_sources()` ([`enum_sources`]), `obs_enum_all_sources()` and
+//! `obs_enum_canvases()` ([`each`]) and
 //! `obs_canvas_enum_scenes()` ([`canvas_enum_scenes`]).
 //!
 //! Plus what the C test cannot see: the exact order of every read and call
-//! (the head and each next read under the lock, except the canvases' head,
-//! which the original reads before locking; a reference released before the
-//! next link is read; the private flag, input type and group id asked of a
-//! referenced source in that order), uthash's next read before each
-//! callback of the unreferenced walks, an input whose id is the group's
+//! (each read under the lock; the callback and the release of
+//! `obs_enum_sources()` and `obs_canvas_enum_scenes()` without the lock; the private flag, input type and group id asked of a
+//! referenced source in that order), an input whose id is the group's
 //! called back twice, and the scene type asked of every referenced entry of
 //! a canvas.
 use obs_core::context_registry::{Place, Registry};
-use obs_core::enum_sources::{
-    Referenced, Scenes, Sources, Table, canvas_enum_scenes, enum_canvases, enum_sources,
-};
-use obs_core::source_walk::{Listed, each};
+use obs_core::enum_sources::{Scenes, Sources, canvas_enum_scenes, enum_sources};
+use obs_core::source_walk::{self, Listed, each};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Kind {
@@ -34,9 +30,6 @@ enum Kind {
 enum Event {
     Lock,
     Unlock,
-    /// The head read, with the mutex's hold count at the read.
-    First(u32),
-    Next(usize),
     GetRef(usize, bool),
     Release(usize),
     Private(usize),
@@ -78,12 +71,10 @@ fn group() -> Entry {
     }
 }
 
-/// One table, head first, and the callback's behaviour.
+/// One table and the callback's behaviour.
 struct Host {
     entries: Vec<Entry>,
-    head: Option<usize>,
-    next: Vec<Option<usize>>,
-    /// The same entries as a registry, for `each`.
+    /// The entries that are in the table.
     listed: Registry<usize>,
     depth: u32,
     events: Vec<Event>,
@@ -93,6 +84,8 @@ struct Host {
     stop_after: Option<usize>,
     /// Unlink the current entry in its callback at this zero-based visit.
     unlink_at: Option<usize>,
+    /// Unlink the next one too.
+    and_the_next: bool,
 }
 
 impl Host {
@@ -105,15 +98,12 @@ impl Host {
         Host {
             listed,
             entries: entries.to_vec(),
-            head: (count > 0).then_some(0),
-            next: (0..count)
-                .map(|i| (i + 1 < count).then_some(i + 1))
-                .collect(),
             depth: 0,
             events: Vec::new(),
             seen: Vec::new(),
             stop_after: None,
             unlink_at: None,
+            and_the_next: false,
         }
     }
 
@@ -126,19 +116,6 @@ impl Host {
 
     fn unlink(&mut self, id: usize) {
         self.listed.remove(id);
-        let next = self.next[id];
-        if self.head == Some(id) {
-            self.head = next;
-            return;
-        }
-        let mut at = self.head;
-        while let Some(e) = at {
-            if self.next[e] == Some(id) {
-                self.next[e] = next;
-                return;
-            }
-            at = self.next[e];
-        }
     }
 
     fn visited(&self) -> Vec<usize> {
@@ -155,12 +132,12 @@ impl Host {
     }
 
     fn all(&mut self) {
-        each(self, Table::visit);
+        each(self, Host::visit);
         assert_eq!(self.depth, 0, "mutex left held");
     }
 
     fn canvases(&mut self) {
-        enum_canvases(self);
+        each(self, Host::visit);
         assert_eq!(self.depth, 0, "mutex left held");
     }
 
@@ -177,20 +154,6 @@ impl Host {
 impl Listed for Host {
     type Source = usize;
     fn lock(&mut self) {
-        Table::lock(self);
-    }
-    fn unlock(&mut self) {
-        Table::unlock(self);
-    }
-    fn at(&mut self, place: Place) -> Option<(Place, usize)> {
-        self.assert_locked("next read");
-        self.listed.at(place)
-    }
-}
-
-impl Table for Host {
-    type Entry = usize;
-    fn lock(&mut self) {
         self.depth += 1;
         self.events.push(Event::Lock);
     }
@@ -199,29 +162,44 @@ impl Table for Host {
         self.depth -= 1;
         self.events.push(Event::Unlock);
     }
-    fn first(&mut self) -> Option<usize> {
-        self.events.push(Event::First(self.depth));
-        self.head
-    }
-    fn next(&mut self, entry: usize) -> Option<usize> {
+    fn at(&mut self, place: Place) -> Option<(Place, usize)> {
         self.assert_locked("next read");
-        self.events.push(Event::Next(entry));
-        self.next[entry]
+        self.listed.at(place)
     }
+}
+
+impl Host {
+    /// The callback of a walk that holds the lock for it.
     fn visit(&mut self, entry: usize) -> bool {
         self.assert_locked("callback");
+        self.visited_entry(entry)
+    }
+
+    /// What the caller's callback does.
+    fn visited_entry(&mut self, entry: usize) -> bool {
         self.events.push(Event::Visit(entry));
         let visit = self.seen.len();
         self.seen.push((entry, self.entries[entry].refs));
         if self.unlink_at == Some(visit) {
             self.unlink(entry);
+            if self.and_the_next {
+                self.unlink(entry + 1);
+            }
         }
         self.stop_after.is_none_or(|stop| self.seen.len() < stop)
     }
+
+    fn released_entry(&mut self, entry: usize) {
+        let e = &mut self.entries[entry];
+        assert!(e.refs > -1, "release of a source with no reference");
+        e.refs -= 1;
+        self.events.push(Event::Release(entry));
+    }
 }
 
-impl Referenced for Host {
-    fn get_ref(&mut self, entry: usize) -> Option<usize> {
+impl source_walk::Sources for Host {
+    type Strong = usize;
+    fn strong(&mut self, entry: usize) -> Option<usize> {
         self.assert_locked("get_ref");
         let e = &mut self.entries[entry];
         let got = e.refs > -1;
@@ -231,16 +209,17 @@ impl Referenced for Host {
         self.events.push(Event::GetRef(entry, got));
         got.then_some(entry)
     }
-    fn release(&mut self, entry: usize) {
-        self.assert_locked("release");
-        let e = &mut self.entries[entry];
-        assert!(e.refs > -1, "release of a source with no reference");
-        e.refs -= 1;
-        self.events.push(Event::Release(entry));
-    }
 }
 
 impl Sources for Host {
+    fn call(&mut self, source: usize) -> bool {
+        assert_eq!(self.depth, 0, "a callback under the lock");
+        self.visited_entry(source)
+    }
+    fn give_back(&mut self, source: usize) {
+        assert_eq!(self.depth, 0, "a release under the lock");
+        self.released_entry(source);
+    }
     fn private(&mut self, source: usize) -> bool {
         self.events.push(Event::Private(source));
         self.entries[source].private
@@ -256,6 +235,12 @@ impl Sources for Host {
 }
 
 impl Scenes for Host {
+    fn call(&mut self, source: usize) -> bool {
+        Sources::call(self, source)
+    }
+    fn give_back(&mut self, source: usize) {
+        Sources::give_back(self, source);
+    }
     fn scene(&mut self, source: usize) -> bool {
         self.events.push(Event::Scene(source));
         self.entries[source].kind == Kind::Scene
@@ -294,10 +279,7 @@ fn empty_core() {
     let mut sources = Host::new(&[]);
     sources.sources();
     assert!(sources.seen.is_empty());
-    assert_eq!(
-        sources.events,
-        [Event::Lock, Event::First(1), Event::Unlock]
-    );
+    assert_eq!(sources.events, [Event::Lock, Event::Unlock]);
 
     let mut all = Host::new(&[]);
     all.all();
@@ -336,11 +318,10 @@ fn enum_sources_stops_on_false() {
             assert_eq!(refs, before[id] + 1);
         }
         assert_eq!(host.refs(), before);
-        // A stop releases, then unlocks without reading on.
-        assert_eq!(
-            host.events[host.events.len() - 2..],
-            [Event::Release(expected[stop - 1]), Event::Unlock]
-        );
+        // A stop releases without looking for the next one.
+        let last = expected[stop - 1];
+        assert_eq!(host.events.last(), Some(&Event::Release(last)));
+        assert!(!host.events.contains(&Event::GetRef(last + 1, true)));
     }
 }
 
@@ -473,34 +454,36 @@ fn enum_sources_step_order() {
         host.events,
         [
             Lock,
-            First(1),
             GetRef(0, true),
+            Unlock,
             Private(0),
             Input(0),
             Visit(0),
             Group(0),
-            Release(0),
-            Next(0),
+            Lock,
             GetRef(1, true),
+            Unlock,
+            Release(0),
             Private(1),
-            Release(1),
-            Next(1),
+            Lock,
             GetRef(2, false),
-            Next(2),
             GetRef(3, true),
+            Unlock,
+            Release(1),
             Private(3),
             Input(3),
             Group(3),
-            Release(3),
-            Next(3),
+            Lock,
             GetRef(4, true),
+            Unlock,
+            Release(3),
             Private(4),
             Input(4),
             Group(4),
             Visit(4),
-            Release(4),
-            Next(4),
+            Lock,
             Unlock,
+            Release(4),
         ]
     );
 }
@@ -550,28 +533,23 @@ fn every_source_is_visited_under_the_lock() {
 }
 
 #[test]
-fn enum_canvases_reads_head_before_locking() {
+fn enum_canvases_goes_on_after_unlinked_canvases() {
     use Event::*;
     let mut host = Host::new(&canvases());
     host.canvases();
-    assert_eq!(
-        host.events,
-        [
-            First(0),
-            Lock,
-            Next(0),
-            Visit(0),
-            Next(1),
-            Visit(1),
-            Next(2),
-            Visit(2),
-            Unlock
-        ]
-    );
+    assert_eq!(host.events, [Lock, Visit(0), Visit(1), Visit(2), Unlock]);
+
     let mut unlinking = Host::new(&canvases());
     unlinking.unlink_at = Some(0);
     unlinking.canvases();
     assert_eq!(unlinking.visited(), [0, 1, 2]);
+
+    // The next one is freed: it must not be visited.
+    let mut unlinking = Host::new(&canvases());
+    unlinking.unlink_at = Some(0);
+    unlinking.and_the_next = true;
+    unlinking.canvases();
+    assert_eq!(unlinking.visited(), [0, 2]);
 }
 
 #[test]
@@ -591,39 +569,44 @@ fn canvas_enum_scenes_step_order() {
         host.events,
         [
             Lock,
-            First(1),
             GetRef(0, true),
+            Unlock,
             Scene(0),
             Visit(0),
-            Release(0),
-            Next(0),
+            Lock,
             GetRef(1, false),
-            Next(1),
             GetRef(2, true),
+            Unlock,
+            Release(0),
             Scene(2),
-            Release(2),
-            Next(2),
+            Lock,
             GetRef(3, true),
+            Unlock,
+            Release(2),
             Scene(3),
             Visit(3),
-            Release(3),
-            Next(3),
+            Lock,
             Unlock,
+            Release(3),
         ]
     );
-    // A stop releases, then unlocks without reading on.
+    // A stop releases without reading on.
     let mut stop = Host::stopping(&[entry(Kind::Scene); 2], 1);
     stop.scenes();
     assert_eq!(
         stop.events,
         [
             Lock,
-            First(1),
             GetRef(0, true),
+            Unlock,
             Scene(0),
             Visit(0),
             Release(0),
-            Unlock
         ]
     );
+    // A scene that leaves the canvas in its callback does not end the walk.
+    let mut leaving = Host::new(&[entry(Kind::Scene); 3]);
+    leaving.unlink_at = Some(0);
+    leaving.scenes();
+    assert_eq!(leaving.visited(), [0, 1, 2]);
 }

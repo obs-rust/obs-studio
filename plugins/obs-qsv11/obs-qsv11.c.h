@@ -654,12 +654,12 @@ static void update_params(struct obs_qsv *obsqsv, obs_data_t *settings)
 		obsqsv->params.nQPP = (mfxU16)actual_cqp;
 		obsqsv->params.nQPB = (mfxU16)actual_cqp;
 	}
-	obsqsv->params.nTargetBitRate = (mfxU16)target_bitrate;
-	obsqsv->params.nMaxBitRate = (mfxU16)max_bitrate;
+	obsqsv->params.nTargetBitRate = (mfxU32)target_bitrate;
+	obsqsv->params.nMaxBitRate = (mfxU32)max_bitrate;
 	obsqsv->params.nWidth = (mfxU16)width;
 	obsqsv->params.nHeight = (mfxU16)height;
-	obsqsv->params.nFpsNum = (mfxU16)voi->fps_num;
-	obsqsv->params.nFpsDen = (mfxU16)voi->fps_den;
+	obsqsv->params.nFpsNum = voi->fps_num;
+	obsqsv->params.nFpsDen = voi->fps_den;
 	obsqsv->params.nbFrames = (mfxU16)bFrames;
 	obsqsv->params.nKeyIntSec = (mfxU16)keyint_sec;
 	obsqsv->params.nICQQuality = (mfxU16)icq_quality;
@@ -769,8 +769,8 @@ static void load_headers(struct obs_qsv *obsqsv)
 static bool obs_qsv_update(void *data, obs_data_t *settings)
 {
 	struct obs_qsv *obsqsv = data;
-	obsqsv->params.nTargetBitRate = (mfxU16)obs_data_get_int(settings, "bitrate");
-	obsqsv->params.nMaxBitRate = (mfxU16)obs_data_get_int(settings, "max_bitrate");
+	obsqsv->params.nTargetBitRate = (mfxU32)obs_data_get_int(settings, "bitrate");
+	obsqsv->params.nMaxBitRate = (mfxU32)obs_data_get_int(settings, "max_bitrate");
 
 	/* The reset touches the device every QSV session shares, like open
 	 * and close: libobs runs this on the encoder's own thread while the

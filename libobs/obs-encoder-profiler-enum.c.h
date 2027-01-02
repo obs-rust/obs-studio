@@ -14,7 +14,7 @@ void obs_encoder_profiler_enum(void (*cb)(void *param, const struct obs_encoder_
 		const obs_module_t *owner = obs_context_owner(&encoder->context);
 		const struct obs_encoder_profiler_info info = {
 			.serial = encoder->profiler_serial,
-			.name = encoder->context.name,
+			.name = obs_context_name_load(&encoder->context),
 			.plugin = owner ? owner->mod_name : NULL,
 			.video = encoder->info.type == OBS_ENCODER_VIDEO,
 			.ns = (uint32_t)os_atomic_load_long(&encoder->profiler_ns),

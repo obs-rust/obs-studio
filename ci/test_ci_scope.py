@@ -317,7 +317,7 @@ class CiScopeTest(unittest.TestCase):
         heavy = {
             "rust-cross-lint", "rust-cross-lint-release", "rust-tests-macos-build",
             "rust-linux-tier2-build", "rust-linux-tier2", "rust-windows-link", "cmocka-link",
-            "rust-tests-linux", "cross-compile", "linux-qt-frontend",
+            "rust-tests-linux", "rust-lint-linux", "cross-compile", "linux-qt-frontend",
             "rust-tier2-macos-build",
         }
         # macos-build routes only its arm64 leg (#7123); the x86_64 leg stays on macos-26.
@@ -404,7 +404,8 @@ class CiScopeTest(unittest.TestCase):
         for job in ("check-format", "build-project"):
             self.assertIn("select-mq-runner", blocks[job].split("    if:", 1)[0])
             if job == "check-format":
-                self.assertIn("build-project", blocks[job].split("    if:", 1)[0])
+                # The format checks overlap the build (ci/test_format_overlap.py).
+                self.assertNotIn("build-project", blocks[job].split("    if:", 1)[0])
             if job == "build-project":
                 self.assertIn("mq-heavy-labels: ${{ needs.select-mq-runner.outputs.heavy-labels }}", blocks[job])
             else:
@@ -788,7 +789,8 @@ class LaneTableTest(unittest.TestCase):
 
     def test_tier2_runs_for_its_own_scripts(self):
         """A smaller Tier 2 pack got green PR checks without one Tier 2 job (#7733)."""
-        for f in ("ci/tier2_pack.py", "ci/tier2_configure.py", "ci/tier2_kept_tree.py", "ci/tier2_matrix.py"):
+        for f in ("ci/tier2_pack.py", "ci/tier2_configure.py", "ci/tier2_kept_tree.py", "ci/tier2_matrix.py",
+                  "ci/tier2_front_cache.py"):
             with self.subTest(path=f):
                 self.assertTrue((ROOT / f).is_file())
                 self.assertTrue(self.sc(f).tier2)

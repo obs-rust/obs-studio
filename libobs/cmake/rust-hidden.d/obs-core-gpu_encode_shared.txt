@@ -1,0 +1,4 @@
+# obs-video-gpu-encode-shared.c.h: the GPU encode thread marks the outputs
+# more than one of its parallel jobs delivers to inside libobs; declared in
+# obs-internal.h without EXPORT, so the shim stays hidden (#7707).
+obs_gpu_encode_mark_shared

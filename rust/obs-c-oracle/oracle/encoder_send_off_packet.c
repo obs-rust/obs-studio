@@ -21,7 +21,8 @@
  * the timing array (count and every field), and the packet's fields.
  * Planted mutants of the original run through the same probe. */
 #define _NO_CRT_STDIO_INLINE
-#include "libobs/build/libobs.pch.h"
+#include "encoder_callbacks.h"
+#include "pause_record.h"
 #include <stdarg.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -232,6 +233,12 @@ struct mutant_shape {
 
 static SO_TLS const struct mutant_shape *current_shape;
 
+/* The Rust owner of the pause record locks through the same recorder. */
+static const struct oracle_pause_record_hooks pause_hooks = {so_lock, so_unlock};
+
+/* The Rust owner of the callback list locks through the same recorder. */
+static const struct oracle_encoder_callbacks_hooks callbacks_hooks = {so_lock, so_unlock};
+
 static void mutant_send_off(obs_encoder_t *encoder, bool success, bool received, struct encoder_packet *pkt)
 {
 	const struct mutant_shape *m = current_shape;
@@ -375,6 +382,8 @@ static void run_script(struct so_log *log, send_off_fn send_off, const struct so
 	run->original = *p;
 
 	current_run = run;
+	oracle_encoder_callbacks_set(&callbacks_hooks);
+	oracle_pause_record_set(&pause_hooks);
 	send_off(e, s->success != 0, s->received != 0, p);
 
 	record(OP_ENCODER, os_atomic_load_bool(&e->first_received), e->offset_usec, e->encoded_frames, run->held);
@@ -394,6 +403,8 @@ static void run_script(struct so_log *log, send_off_fn send_off, const struct so
 		 rest.drop_priority == run->original.drop_priority && rest.track_idx == run->original.track_idx &&
 		 rest.encoder == run->original.encoder);
 	record(OP_PACKET, p->dts_usec, p->sys_dts_usec, untouched, 0);
+	oracle_encoder_callbacks_set(NULL);
+	oracle_pause_record_set(NULL);
 	current_run = NULL;
 
 	da_free(e->callbacks);

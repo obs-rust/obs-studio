@@ -5,8 +5,15 @@ use super::*;
 fn canonical_fade_and_host_tests_are_registered() {
     use obs_build::validation::graph::Graph;
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
-    let raw: serde_json::Value = obs_build::validation::graph::Graph::read_value(
+    let raw: serde_json::Value = obs_build::validation::graph::Graph::read_fragments_value(
         &root.join("test/cmocka/build/test-graph.d"),
+        &[
+            "test_fade_to_color_mix",
+            "test_ffmpeg_mux_helper_host",
+            "test_frontend_obs_main_host",
+            "test_frontend_obsbasic_host",
+            "test_frontend_settings_host",
+        ],
     )
     .unwrap();
     let names = [

@@ -17,5 +17,5 @@
  * makes nv-codec-headers' dynlink_nvml.h (newer than n13.1.15.0) skip its
  * own, which clash; older headers ignore it. */
 #define NVML_API_VERSION 1
-#include <ffnvcodec/nvEncodeAPI.h>
+#include "plugins/obs-nvenc/nvenc-api.h"
 #include <ffnvcodec/dynlink_loader.h>

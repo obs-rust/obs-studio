@@ -23,6 +23,9 @@
 //! - `obs_source_set_muted()` reads the clock before it checks its source.
 //!   `obs_source_get_monitoring_type()` logs before it checks its source.
 //! - No signal goes out with a lock held.
+//! - The last monitoring state that a thread stored wins (#7982): one thread at
+//!   a time starts and stops the monitor, without a lock, and looks at the state
+//!   again when it is done. A thread that comes meanwhile does not wait for it.
 
 #![deny(
     clippy::arithmetic_side_effects,
@@ -37,6 +40,9 @@
 )]
 
 use std::ffi::CStr;
+use std::sync::atomic::Ordering::SeqCst;
+
+use obs_util::platform::CLongAtomic;
 
 use crate::monitoring::{self, Monitor, Route, TYPE_NONE};
 
@@ -63,6 +69,12 @@ pub trait Source {
     where
         Self: 'a;
 
+    /// `audio_actions_mutex` held, with the queue it guards; dropping it is
+    /// `pthread_mutex_unlock(&source->audio_actions_mutex)`.
+    type Actions<'a>
+    where
+        Self: 'a;
+
     /// `obs_source_valid()`: logs `func` for `None`.
     fn valid(source: Option<&Self>, func: &'static CStr) -> bool;
     /// `os_gettime_ns()`.
@@ -75,10 +87,8 @@ pub trait Source {
 
     /// Lock `audio_buf_mutex` until the value is dropped.
     fn lock_audio_buf(&self) -> Self::Buffers<'_>;
-    /// Lock `audio_actions_mutex`.
-    fn lock_actions(&self);
-    /// Unlock `audio_actions_mutex`.
-    fn unlock_actions(&self);
+    /// Lock `audio_actions_mutex` until the value is dropped.
+    fn lock_actions(&self) -> Self::Actions<'_>;
 
     /// Read `user_volume`, under `audio_buf_mutex`.
     fn user_volume(&self, buffers: &Self::Buffers<'_>) -> f32;
@@ -108,10 +118,17 @@ pub trait Source {
     /// Atomic store of `monitoring_enabled`.
     fn set_monitoring_enabled(&self, value: bool);
 
+    /// `monitoring_changes`: the changes the monitor does not follow yet.
+    fn monitoring_changes(&self) -> &CLongAtomic;
+    /// Read `monitoring_running`; only the thread that follows the changes.
+    fn monitoring_running(&self) -> bool;
+    /// Write `monitoring_running`; only the thread that follows the changes.
+    fn set_monitoring_running(&self, value: bool);
+
     /// Queue an `AUDIO_ACTION_VOL`, under `audio_actions_mutex`.
-    fn push_volume_action(&self, timestamp: u64, volume: f32);
+    fn push_volume_action(&self, actions: &Self::Actions<'_>, timestamp: u64, volume: f32);
     /// Queue an `AUDIO_ACTION_MUTE`, under `audio_actions_mutex`.
-    fn push_mute_action(&self, timestamp: u64, muted: bool);
+    fn push_mute_action(&self, actions: &Self::Actions<'_>, timestamp: u64, muted: bool);
 
     /// The `volume` signal of the source and, with `also_core`, the
     /// `source_volume` signal of libobs, on one calldata. Returns the volume
@@ -172,9 +189,9 @@ pub fn set_volume<S: Source>(source: Option<&S>, volume: f32) {
     // A handler may change it.
     let stored = clamp_volume(to_f32(source.signal_volume(f64::from(volume), also_core)));
 
-    source.lock_actions();
-    source.push_volume_action(timestamp, volume);
-    source.unlock_actions();
+    let actions = source.lock_actions();
+    source.push_volume_action(&actions, timestamp, volume);
+    drop(actions);
 
     let buffers = source.lock_audio_buf();
     source.set_user_volume(&buffers, stored);
@@ -247,9 +264,9 @@ pub fn set_muted<S: Source>(source: Option<&S>, muted: bool) {
 
     source.signal_muted(muted);
 
-    source.lock_actions();
-    source.push_mute_action(timestamp, muted);
-    source.unlock_actions();
+    let actions = source.lock_actions();
+    source.push_mute_action(&actions, timestamp, muted);
+    drop(actions);
 }
 
 /// `obs_source_set_monitoring_enabled()`.
@@ -274,16 +291,37 @@ pub fn set_monitoring_enabled<S: Source>(source: Option<&S>, enabled: bool) {
     source.signal_monitor(enabled);
     source.signal_audio_monitoring(compat_type);
 
-    let was_on = source.monitoring_enabled();
     source.set_monitoring_enabled(enabled);
-    let buffers = source.lock_audio_buf();
-    source.set_monitoring_type(&buffers, monitoring::stored_type(enabled));
-    drop(buffers);
+    follow_monitoring(source);
+}
 
-    match monitoring::monitor(was_on, enabled) {
-        Monitor::Create => source.monitor_create(),
-        Monitor::Destroy => source.monitor_destroy(),
-        Monitor::Keep => {}
+/// Starts or stops the monitor until it is as `monitoring_enabled` says
+/// (#7982). That takes requests to the sound server, so no lock is held: one
+/// thread at a time does it, and one that comes meanwhile only leaves its
+/// change.
+fn follow_monitoring<S: Source>(source: &S) {
+    let counter = source.monitoring_changes();
+    if counter.fetch_add(1, SeqCst) > 0 {
+        return;
+    }
+    loop {
+        let changes = counter.load(SeqCst);
+        let enabled = source.monitoring_enabled();
+
+        let buffers = source.lock_audio_buf();
+        source.set_monitoring_type(&buffers, monitoring::stored_type(enabled));
+        drop(buffers);
+
+        match monitoring::monitor(source.monitoring_running(), enabled) {
+            Monitor::Create => source.monitor_create(),
+            Monitor::Destroy => source.monitor_destroy(),
+            Monitor::Keep => {}
+        }
+        source.set_monitoring_running(enabled);
+
+        if counter.compare_exchange(changes, 0, SeqCst, SeqCst).is_ok() {
+            return;
+        }
     }
 }
 

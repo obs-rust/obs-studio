@@ -16,6 +16,7 @@ use obs_source::audio_settings::{
     set_sync_offset, set_volume,
 };
 use obs_source::monitoring::{TYPE_MONITOR_AND_OUTPUT, TYPE_MONITOR_ONLY, TYPE_NONE};
+use obs_util::platform::CLongAtomic;
 use proptest::prelude::*;
 
 const NOW: u64 = 1234;
@@ -46,6 +47,12 @@ struct Fake {
     user_muted: Cell<bool>,
     monitor_only_muted: Cell<bool>,
     monitoring_enabled: Cell<bool>,
+    monitoring_changes: CLongAtomic,
+    monitoring_running: Cell<bool>,
+    /// Set by another caller while the next monitor starts or stops.
+    meanwhile: RefCell<Vec<bool>>,
+    /// The monitors that play.
+    monitors: Cell<i32>,
     /// What a handler puts in the calldata.
     volume_handler: Cell<Option<f64>>,
     sync_handler: Cell<Option<i64>>,
@@ -53,6 +60,14 @@ struct Fake {
 }
 
 impl Fake {
+    /// The other caller, before this one stores its monitor.
+    fn change_meanwhile(&self) {
+        assert!(!self.audio_buf_locked.get(), "a request under a lock");
+        for enabled in self.meanwhile.take() {
+            set_monitoring_enabled(Some(self), enabled);
+        }
+    }
+
     fn record(&self, entry: impl Into<String>) {
         self.log.borrow_mut().push(entry.into());
     }
@@ -102,8 +117,24 @@ impl Drop for Locked<'_> {
     }
 }
 
+/// `audio_actions_mutex`, held.
+struct LockedActions<'a>(&'a Fake);
+
+impl Drop for LockedActions<'_> {
+    fn drop(&mut self) {
+        if !std::thread::panicking() {
+            assert!(
+                self.0.actions_locked.replace(false),
+                "audio_actions_mutex not held"
+            );
+            self.0.record("unlock actions");
+        }
+    }
+}
+
 impl Source for Fake {
     type Buffers<'a> = Locked<'a>;
+    type Actions<'a> = LockedActions<'a>;
 
     fn valid(source: Option<&Self>, func: &'static CStr) -> bool {
         static_log(format!("valid {}", func.to_str().unwrap()));
@@ -132,20 +163,13 @@ impl Source for Fake {
         Locked(self)
     }
 
-    fn lock_actions(&self) {
+    fn lock_actions(&self) -> LockedActions<'_> {
         assert!(
             !self.actions_locked.replace(true),
             "audio_actions_mutex twice"
         );
         self.record("lock actions");
-    }
-
-    fn unlock_actions(&self) {
-        assert!(
-            self.actions_locked.replace(false),
-            "audio_actions_mutex not held"
-        );
-        self.record("unlock actions");
+        LockedActions(self)
     }
 
     fn user_volume(&self, _: &Locked<'_>) -> f32 {
@@ -214,12 +238,12 @@ impl Source for Fake {
         self.monitoring_enabled.set(value);
     }
 
-    fn push_volume_action(&self, timestamp: u64, volume: f32) {
+    fn push_volume_action(&self, _: &LockedActions<'_>, timestamp: u64, volume: f32) {
         self.need_actions("volume action");
         self.record(format!("action volume {timestamp} {volume}"));
     }
 
-    fn push_mute_action(&self, timestamp: u64, muted: bool) {
+    fn push_mute_action(&self, _: &LockedActions<'_>, timestamp: u64, muted: bool) {
         self.need_actions("mute action");
         self.record(format!("action mute {timestamp} {muted}"));
     }
@@ -257,12 +281,28 @@ impl Source for Fake {
         self.record(format!("signal audio_monitoring {monitoring_type}"));
     }
 
+    fn monitoring_changes(&self) -> &CLongAtomic {
+        &self.monitoring_changes
+    }
+
+    fn monitoring_running(&self) -> bool {
+        self.monitoring_running.get()
+    }
+
+    fn set_monitoring_running(&self, value: bool) {
+        self.monitoring_running.set(value);
+    }
+
     fn monitor_create(&self) {
+        self.change_meanwhile();
         self.record("monitor create");
+        self.monitors.set(self.monitors.get() + 1);
     }
 
     fn monitor_destroy(&self) {
+        self.change_meanwhile();
         self.record("monitor destroy");
+        self.monitors.set(self.monitors.get() - 1);
     }
 }
 
@@ -484,6 +524,7 @@ fn set_monitoring_enabled_signals_stores_then_creates() {
 fn set_monitoring_enabled_off_destroys_the_monitor() {
     let s = Fake::default();
     s.monitoring_enabled.set(true);
+    s.monitoring_running.set(true);
     set_monitoring_enabled(Some(&s), false);
     assert_eq!(
         s.take_log(),
@@ -504,6 +545,43 @@ fn set_monitoring_enabled_to_the_same_value_does_nothing() {
     let s = Fake::default();
     set_monitoring_enabled(Some(&s), false);
     assert!(s.take_log().is_empty());
+}
+
+/// #7982: whatever another caller sets while the monitor starts or stops, the
+/// last state wins, with one monitor when it is on and none when it is off.
+#[test]
+fn the_last_monitoring_state_wins() {
+    for first in [true, false] {
+        for others in [
+            vec![],
+            vec![!first],
+            vec![!first, first],
+            vec![!first, first, !first],
+        ] {
+            let s = Fake::default();
+            if !first {
+                set_monitoring_enabled(Some(&s), true);
+            }
+            let last = others.last().copied().unwrap_or(first);
+            *s.meanwhile.borrow_mut() = others.clone();
+            set_monitoring_enabled(Some(&s), first);
+
+            let case = format!("{first}, meanwhile {others:?}");
+            assert_eq!(get_monitoring_enabled(Some(&s)), last, "{case}");
+            assert_eq!(s.monitors.get(), i32::from(last), "{case}");
+            assert_eq!(s.monitoring_running.get(), last, "{case}");
+            let stored = if last {
+                TYPE_MONITOR_AND_OUTPUT
+            } else {
+                TYPE_NONE
+            };
+            assert_eq!(s.monitoring_type.get(), stored, "{case}");
+
+            // And the next change works as usual.
+            set_monitoring_enabled(Some(&s), !last);
+            assert_eq!(s.monitors.get(), i32::from(!last), "{case}");
+        }
+    }
 }
 
 #[test]

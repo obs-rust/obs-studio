@@ -115,6 +115,17 @@ struct audio_monitor *pulse_out_zero_monitor(void);
 struct audio_monitor *pulse_out_duplicate_monitor(const struct audio_monitor *monitor);
 void pulse_out_free_monitor(struct audio_monitor *monitor);
 void pulse_out_install_monitor(struct audio_monitor *monitor, const struct audio_monitor *new_monitor);
+
+/* A listed monitor to open again once the monitors' lock is released, with a
+ * reference to its source (obs-rust/obs-studio#7981). */
+struct pulse_out_reopen {
+	struct audio_monitor *monitor;
+	long opening;
+	obs_source_t *source;
+};
+/* `list` with room for `count` entries. */
+struct pulse_out_reopen *pulse_out_reopens_resize(struct pulse_out_reopen *list, size_t count);
+void pulse_out_reopens_free(struct pulse_out_reopen *list);
 void pulse_out_mark_ignored(struct audio_monitor *monitor, obs_source_t *source);
 
 /* ---- Ported decision helpers ---- */
@@ -186,7 +197,10 @@ uint64_t pulse_out_backlog_excess(struct audio_monitor *monitor, uint64_t now_ns
 int32_t pulse_out_get_server_info(struct audio_monitor *monitor, pulse_out_server_info_cb cb);
 /* monitor->opening */
 long pulse_out_opening(const struct audio_monitor *monitor);
-/* Frees what pulse_out_strdup() returned. */
+/* Gives the monitor a number no other opening has: a reopen noted with the
+ * old one no longer finds it listed (obs-rust/obs-studio#7981). */
+void pulse_out_renumber(struct audio_monitor *monitor);
+/* Frees what pulse_out_strdup() or pulse_out_copy_monitoring_device_id() returned. */
 void pulse_out_free_string(char *string);
 /* The index of the sink of this name, or PA_INVALID_INDEX if there is none.
  * Returns false when the server did not answer. */
@@ -203,11 +217,14 @@ const char *pulse_out_sample_format_name(int32_t format);
 /* ---- Stream creation, init and teardown ---- */
 
 void pulse_out_init_mutex(struct audio_monitor *monitor);
-const char *pulse_out_monitoring_device_id(void);
+char *pulse_out_copy_monitoring_device_id(void);
+bool pulse_out_device_id_is_current(const char *id);
 uint32_t pulse_out_source_output_flags(const obs_source_t *source);
 obs_data_t *pulse_out_source_settings(obs_source_t *source);
 const char *pulse_out_settings_device_id(obs_data_t *settings);
 void pulse_out_release_settings(obs_data_t *settings);
+obs_source_t *pulse_out_source_get_ref(obs_source_t *source);
+void pulse_out_source_release(obs_source_t *source);
 bool pulse_out_devices_match(const char *id1, const char *id2);
 void pulse_out_init_context(void);
 char *pulse_out_strdup(const char *str);
@@ -259,7 +276,7 @@ void pulse_out_monitors_lock(void);
 void pulse_out_monitors_unlock(void);
 size_t pulse_out_monitor_count(void);
 struct audio_monitor *pulse_out_monitor_at(size_t index);
-void pulse_out_register_monitor(struct audio_monitor *monitor);
+bool pulse_out_register_monitor_if_current(struct audio_monitor *monitor, const char *id);
 void pulse_out_unregister_monitor(struct audio_monitor *monitor);
 void pulse_out_add_capture_callback(struct audio_monitor *monitor, pulse_out_capture_cb cb);
 void pulse_out_remove_capture_callback(struct audio_monitor *monitor, pulse_out_capture_cb cb);

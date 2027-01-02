@@ -46,11 +46,9 @@ pub trait Host {
     /// The error line for an existing group that has started encoders.
     fn log_old_started(&mut self, encoder: Self::Encoder);
 
-    /// `da_erase_item(group->encoders, &encoder)`, under the group's mutex.
-    fn erase(&mut self, group: Self::Group, encoder: Self::Encoder);
-
-    /// Clear `encoder->encoder_group`.
-    fn clear_group(&mut self, encoder: Self::Encoder);
+    /// Takes the encoder out of its locked group's list (`da_erase_item`) and
+    /// clears `encoder->encoder_group`.
+    fn leave(&mut self, group: Self::Group, encoder: Self::Encoder);
 
     /// Drop the group's strong reference, under the group's mutex.
     fn release(&mut self, encoder: Self::Encoder);
@@ -61,11 +59,9 @@ pub trait Host {
     /// `obs_encoder_get_ref(encoder)`, under the destination group's mutex.
     fn get_ref(&mut self, encoder: Self::Encoder) -> Option<Self::Encoder>;
 
-    /// `da_push_back(group->encoders, &reference)`, under the group's mutex.
-    fn push_back(&mut self, group: Self::Group, reference: Self::Encoder);
-
-    /// Set `encoder->encoder_group = group`, under the group's mutex.
-    fn set_group(&mut self, encoder: Self::Encoder, group: Self::Group);
+    /// Appends the reference to the locked group's list and points the encoder at
+    /// the group.
+    fn join(&mut self, group: Self::Group, reference: Self::Encoder);
 }
 
 /// Put `encoder` into `group`, move it from its current group, or take it out
@@ -116,8 +112,7 @@ pub fn set_group<H: Host>(
             host.log_old_started(encoder);
             return false;
         }
-        host.erase(old_group, encoder);
-        host.clear_group(encoder);
+        host.leave(old_group, encoder);
         host.release(encoder);
         host.unlock(old_group);
     }
@@ -138,8 +133,7 @@ pub fn set_group<H: Host>(
         host.unlock(group);
         return false;
     };
-    host.push_back(group, reference);
-    host.set_group(encoder, group);
+    host.join(group, reference);
 
     host.unlock(group);
 

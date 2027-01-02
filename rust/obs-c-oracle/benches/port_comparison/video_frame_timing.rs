@@ -56,7 +56,8 @@ fn rust_frames(frames: &[Frame]) -> u64 {
     frames.iter().fold(0, |acc, f| {
         let f = black_box(*f);
         let tick = obs_video_frame_timing_tick(f.now, f.last, INTERVAL);
-        let stats = obs_video_frame_timing_stats(sums, f.render, f.now, f.now.wrapping_sub(tick.delta_ns));
+        let stats =
+            obs_video_frame_timing_stats(sums, f.render, f.now, f.now.wrapping_sub(tick.delta_ns));
         sums = stats.sums;
         fold(
             acc,
@@ -78,8 +79,12 @@ fn c_frames(frames: &[Frame]) -> u64 {
         // SAFETY: plain values in, structs out; the oracle keeps no state.
         let (tick, stats) = unsafe {
             let tick = oracle_obs_video_frame_timing_tick(f.now, f.last, INTERVAL);
-            let stats =
-                oracle_obs_video_frame_timing_stats(sums, f.render, f.now, f.now.wrapping_sub(tick.delta_ns));
+            let stats = oracle_obs_video_frame_timing_stats(
+                sums,
+                f.render,
+                f.now,
+                f.now.wrapping_sub(tick.delta_ns),
+            );
             (tick, stats)
         };
         sums = stats.sums;

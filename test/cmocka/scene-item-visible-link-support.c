@@ -1,9 +1,4 @@
-/* Live atomic adapter for standalone Rust-static scene consumers. */
-#include "util/threading.h"
-#include "obs-scene.h"
-
-bool obs_sceneitem_user_visible_load(const obs_sceneitem_t *item);
-bool obs_sceneitem_user_visible_load(const obs_sceneitem_t *item)
-{
-	return os_atomic_load_bool(&item->user_visible);
-}
+/* The scene item state slot accessor for standalone Rust-static scene
+ * consumers: the Rust owner of an item's user visibility, removed flag and
+ * active reference count (#7704) reaches the item's state through it. */
+#include "libobs/obs-scene-item-state-fields.c.h"

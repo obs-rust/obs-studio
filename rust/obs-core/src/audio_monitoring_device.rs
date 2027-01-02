@@ -16,10 +16,14 @@
 //!
 //! Resetting does nothing when monitoring is unavailable; otherwise it
 //! resets each live monitor once under the monitoring mutex, reading the
-//! monitor count again before each step, as the C loop does.
+//! monitor count again before each step, as the C loop does, then lets the
+//! backend finish those resets once the mutex is released: a backend that
+//! waits for its sound server does that wait there, so no other source is
+//! kept from starting or stopping monitoring meanwhile (#7981).
 //!
 //! The monitoring fields, their mutex and copies, the monitor list,
-//! `audio_monitor_reset()`, the source enumeration and the notice stay with
+//! `audio_monitor_reset()` and `audio_monitor_reset_finish()`, the source
+//! enumeration and the notice stay with
 //! the caller ([`Monitors`], [`Device`]).
 
 #![deny(
@@ -38,7 +42,8 @@ use crate::core_setup_rules::{aoc_check, monitor_missing, monitor_same};
 
 /// The live monitors as `obs_reset_audio_monitoring()` sees them:
 /// `obs_audio_monitoring_available()`, `obs->audio.monitoring_mutex`,
-/// `monitors.num` and `audio_monitor_reset(monitors.array[i])`.
+/// `monitors.num`, `audio_monitor_reset(monitors.array[i])` and
+/// `audio_monitor_reset_finish()`.
 pub trait Monitors {
     /// One call of `obs_audio_monitoring_available()`.
     fn available(&mut self) -> bool;
@@ -48,6 +53,8 @@ pub trait Monitors {
     fn count(&mut self) -> usize;
     /// Reset monitor `index`, for `index < count()`.
     fn reset(&mut self, index: usize);
+    /// `audio_monitor_reset_finish()`: finish the resets, without the lock.
+    fn reset_finish(&mut self);
 }
 
 /// The stored device and the sources, as `obs_set_audio_monitoring_device()`
@@ -85,6 +92,7 @@ pub fn reset_monitoring<M: Monitors + ?Sized>(monitors: &mut M) {
         index = index.wrapping_add(1);
     }
     monitors.unlock();
+    monitors.reset_finish();
 }
 
 /// The enumeration callback: tell an Audio Output Capture source; always

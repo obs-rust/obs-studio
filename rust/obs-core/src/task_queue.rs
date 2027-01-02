@@ -48,6 +48,11 @@ pub enum Log {
     UiNone,
     /// `obs_queue_task(.., wait true)` could not create its event.
     QueueEventFailed,
+    /// A task that is waited for came after the last graphics drain (#7995).
+    GraphicsClosed,
+    /// A caller waits for a graphics task while there is no graphics thread
+    /// (#7995).
+    NoGraphicsThread,
     /// `obs_wait_for_destroy_queue()` could not create its event.
     DestroyEventFailed,
     /// A type outside the four, with its value.
@@ -60,7 +65,10 @@ impl Log {
     pub const fn level(self) -> i32 {
         match self {
             Self::UiNone | Self::Unknown(_) => LOG_ERROR,
-            Self::QueueEventFailed | Self::DestroyEventFailed => LOG_WARNING,
+            Self::QueueEventFailed
+            | Self::GraphicsClosed
+            | Self::NoGraphicsThread
+            | Self::DestroyEventFailed => LOG_WARNING,
         }
     }
 
@@ -72,6 +80,12 @@ impl Log {
             Self::UiNone => c"UI task could not be queued, there's no UI task handler!",
             Self::QueueEventFailed => {
                 c"obs_queue_task: Failed to create the wait event, polling for the task instead"
+            }
+            Self::GraphicsClosed => {
+                c"obs_queue_task: refused a graphics task that waits: the video has shut down, nothing would run it"
+            }
+            Self::NoGraphicsThread => {
+                c"obs_queue_task: waiting for a graphics task, but there is no graphics thread: it runs after the next obs_reset_video(), or at shutdown"
             }
             Self::DestroyEventFailed => {
                 c"obs_wait_for_destroy_queue: Failed to create the wait event, polling instead"
@@ -165,6 +179,8 @@ pub trait Host {
     fn sleep_ms(&mut self, ms: u32);
     /// `pthread_mutex_lock(&<queue>->task_mutex)`.
     fn lock(&mut self, queue: Locked);
+    /// `obs->video.tasks_closed`, under the graphics task lock.
+    fn graphics_closed(&mut self) -> bool;
     /// `deque_push_back(&<queue>->tasks, &info, sizeof(info))`.
     fn push(&mut self, queue: Locked, task: Self::Task);
     /// `pthread_mutex_unlock(&<queue>->task_mutex)`.
@@ -174,7 +190,7 @@ pub trait Host {
     fn queue_destroy(&mut self, queue: Self::Queue, task: Self::Task);
     /// `os_task_queue_wait(queue)`.
     fn wait_destroy(&mut self, queue: Self::Queue) -> bool;
-    /// `obs->video.thread_initialized`.
+    /// `obs->video.thread_initialized`; written under the graphics task lock.
     fn video_thread_initialized(&mut self) -> bool;
     /// `obs->audio.audio != NULL`.
     fn has_audio(&mut self) -> bool;
@@ -256,6 +272,20 @@ fn push<H: Host>(host: &mut H, queue: Locked, task: H::Task) {
 
 /// `obs_queue_task(type, task, param, wait)`.
 pub fn queue_task<H: Host>(host: &mut H, task_type: i32, task: H::Task, wait: bool) {
+    // Only a task that is waited for can be refused.
+    let _ = submit(host, task_type, task, wait, false);
+}
+
+/// [`queue_task`]; false if the task was refused: a caller waits for it
+/// (`waited_for`), and no graphics thread will run it any more (#7995).
+#[must_use]
+fn submit<H: Host>(
+    host: &mut H,
+    task_type: i32,
+    task: H::Task,
+    wait: bool,
+    waited_for: bool,
+) -> bool {
     match route(host, task_type, wait) {
         Step::UiCall => host.call_ui_handler(task, wait),
         Step::UiNone => host.log(Log::UiNone),
@@ -267,11 +297,27 @@ pub fn queue_task<H: Host>(host: &mut H, task_type: i32, task: H::Task, wait: bo
             }
             let waiter = Waiter::new(Some(task), event);
             let wrapped = host.wait_task(&waiter);
-            queue_task(host, task_type, wrapped, false);
-            task_wait_for_callback(host, waiter.event, &waiter.done);
+            if submit(host, task_type, wrapped, false, true) {
+                task_wait_for_callback(host, waiter.event, &waiter.done);
+            } else {
+                host.log(Log::GraphicsClosed);
+            }
             host.event_destroy(waiter.event);
         }
-        Step::PushGraphics => push(host, Locked::Graphics, task),
+        Step::PushGraphics => {
+            host.lock(Locked::Graphics);
+            if waited_for && host.graphics_closed() {
+                host.unlock(Locked::Graphics);
+                return false;
+            }
+            // The wait goes on: another thread may still start the video.
+            let no_thread = waited_for && !host.video_thread_initialized();
+            host.push(Locked::Graphics, task);
+            host.unlock(Locked::Graphics);
+            if no_thread {
+                host.log(Log::NoGraphicsThread);
+            }
+        }
         Step::PushAudio => push(host, Locked::Audio, task),
         Step::PushDestroy => {
             let queue = host.destruction();
@@ -280,6 +326,7 @@ pub fn queue_task<H: Host>(host: &mut H, task_type: i32, task: H::Task, wait: bo
         Step::Unknown => host.log(Log::Unknown(task_type)),
         Step::Drop | Step::Type | Step::UiHandler | Step::InThread | Step::Wait => {}
     }
+    true
 }
 
 /// `obs_wait_for_destroy_queue()`.

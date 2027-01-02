@@ -23,6 +23,10 @@ configured tree's `compile_commands.json`, so nothing is hand-kept: a group
 whose flags change is replayed with the new flags. It builds nothing and links
 nothing.
 
+The nightly replays every group. A PR passes `--changed-since` and replays the
+groups whose files it changed (#8326), on the tree Fast Gate configures for the
+touched plugins: #8285 and #8302 reached master and broke the macOS build.
+
 A ratcheted directory the configuration compiled no group for is reported
 rather than passed silently: a target that opts in but is not in the tree's
 compdb would otherwise look clean because nothing was checked.
@@ -41,7 +45,8 @@ import sys
 import time
 from typing import TypedDict
 
-from conversion_ratchet import repo_ratcheted_dirs
+from conversion_ratchet import hit, repo_ratcheted_dirs
+from rust_scope import changed_files
 
 # Unity groups are the files CMake generates for a target's source group.
 UNITY_SUFFIX = "+.h.c"
@@ -61,6 +66,8 @@ CONVERSION_OPTIONS = frozenset(
         "-Wshorten-64-to-32",
     }
 )
+# A group lists its sources with paths from the repository root (BUILD.md).
+INCLUDE = re.compile(r'^#include "([^"]+)"', re.M)
 # Compile flags that name an output and have no meaning under -fsyntax-only.
 OUTPUT_FLAGS = frozenset({"-o", "-MF", "-MT", "-MQ", "-include-pch"})
 # Flags that only make sense when compiling, not when parsing.
@@ -121,6 +128,37 @@ def group_directory(entry: dict[str, str], root: Path) -> str:
     """
     relative = Path(entry["file"]).resolve().relative_to(root.resolve())
     return relative.parent.parent.as_posix()
+
+
+def changed_groups(
+    entries: list[dict[str, str]], changed: list[str], root: Path
+) -> list[dict[str, str]]:
+    """The unity groups whose own files a change touches (#8326).
+
+    A group that changed or includes a changed source is one. A changed header,
+    precompiled header or CMakeLists.txt is in no group's own list, so it selects
+    every group of the nearest target directory above it. Groups of another
+    target that include that header are left to the nightly, which replays all.
+    """
+    sources = {
+        entry["file"]: {
+            Path(entry["file"]).resolve().relative_to(root.resolve()).as_posix(),
+            *INCLUDE.findall(Path(entry["file"]).read_text(encoding="utf-8")),
+        }
+        for entry in entries
+    }
+    directories = {group_directory(entry, root) for entry in entries}
+    included = set().union(*sources.values())
+    targets = set()
+    for path in changed:
+        owners = [directory for directory in directories if hit(path, (directory,))]
+        if path not in included and owners:
+            targets.add(max(owners, key=len))
+    return [
+        entry
+        for entry in entries
+        if group_directory(entry, root) in targets or not sources[entry["file"]].isdisjoint(changed)
+    ]
 
 
 def clang_command(entry: dict[str, str], compiler: str = "clang") -> list[str]:
@@ -270,6 +308,11 @@ def main(argv: list[str] | None = None) -> int:
         action="store_true",
         help="report a ratcheted directory the configuration did not build without failing",
     )
+    parser.add_argument(
+        "--changed-since",
+        metavar="BASE",
+        help="replay only the groups whose files differ from this commit",
+    )
     args = parser.parse_args(argv)
     root: Path = args.root.resolve()
 
@@ -278,6 +321,13 @@ def main(argv: list[str] | None = None) -> int:
     entries = [entry for entry in repo_compdb(args.compdb) if unity_group(entry)]
     entries.sort(key=lambda entry: entry["file"])
     ratcheted = repo_ratcheted_dirs(root)
+    if args.changed_since is not None:
+        changed = changed_files(args.changed_since)
+        ratcheted = tuple(d for d in ratcheted if any(hit(path, (d,)) for path in changed))
+        entries = changed_groups(entries, changed, root)
+        if not entries:
+            print("no unity group of this tree has a changed file: nothing to replay")
+            return 0
     exempt = [entry for entry in entries if source_exemptions(entry)]
 
     started = time.monotonic()

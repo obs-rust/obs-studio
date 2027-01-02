@@ -14,7 +14,7 @@
  * scene's full lock, obs_sceneitem_addref() and obs_sceneitem_release(); the
  * export reaches them through the production adapter
  * (libobs/obs-scene-enum-items-fields.c.h, compiled here), which also reads
- * the item links and removed flags. Each call is logged with its arguments,
+ * the item links; the removed flags it reads from the items (#7704). Each call is logged with its arguments,
  * the two scenes' lock depths and every item's references; each callback
  * with its scene, item and param. The callback can stop the walk, remove an
  * item, mark it removed, move it into the other scene (a group's) or append
@@ -223,11 +223,9 @@ static void sei_rec_release(obs_sceneitem_t *item)
 #define obs_scene_enum_items_next sei_adapter_next
 #define obs_scene_enum_items_addref sei_adapter_addref
 #define obs_scene_enum_items_release sei_adapter_release
-#define obs_scene_enum_items_removed sei_adapter_removed
 #define obs_scene_enum_items_generation sei_adapter_generation
 #include "libobs/obs-scene-enum-items-fields.c.h"
 #undef obs_scene_enum_items_generation
-#undef obs_scene_enum_items_removed
 #undef obs_scene_enum_items_release
 #undef obs_scene_enum_items_addref
 #undef obs_scene_enum_items_next
@@ -370,7 +368,6 @@ static const struct oracle_scene_enum_ops sei_ops = {
 	.next = sei_adapter_next,
 	.addref = sei_adapter_addref,
 	.release = sei_adapter_release,
-	.removed = sei_adapter_removed,
 	.generation = sei_adapter_generation,
 };
 
@@ -391,7 +388,6 @@ obs_sceneitem_t *obs_scene_enum_items_first(obs_scene_t *scene);
 obs_sceneitem_t *obs_scene_enum_items_next(obs_sceneitem_t *item);
 void obs_scene_enum_items_addref(obs_sceneitem_t *item);
 void obs_scene_enum_items_release(obs_sceneitem_t *item);
-bool obs_scene_enum_items_removed(obs_sceneitem_t *item);
 int64_t obs_scene_enum_items_generation(obs_scene_t *scene);
 
 void obs_scene_enum_items_lock(obs_scene_t *scene)
@@ -432,12 +428,6 @@ void obs_scene_enum_items_release(obs_sceneitem_t *item)
 	const struct oracle_scene_enum_ops *ops = current_ops();
 	if (ops)
 		ops->release(item);
-}
-
-bool obs_scene_enum_items_removed(obs_sceneitem_t *item)
-{
-	const struct oracle_scene_enum_ops *ops = current_ops();
-	return ops ? ops->removed(item) : false;
 }
 
 int64_t obs_scene_enum_items_generation(obs_scene_t *scene)

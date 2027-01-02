@@ -11,7 +11,7 @@ ROOT = Path(__file__).resolve().parent.parent
 CMOCKA = ROOT / "test/cmocka"
 WRAPPERS = ("test_pulse_monitor_device.py", "test_pipewire_cursor_hdr.py", "test_pipewire_context_fail.py")
 FRAGMENTS = ("test_pulse_default_follow", "test_pulse_stream_restart", "test_pipewire_wrapper",
-             "test_pipewire_screencast_resume", "test_pipewire_screencast_shm")
+             "test_pipewire_screencast_resume")
 
 
 from native_test_graph import load_graph
@@ -39,6 +39,8 @@ enable_testing()
 set(OS_LINUX TRUE)
 set(ENABLE_PULSEAUDIO TRUE)
 set(HAVE_OBS_PULSEAUDIO TRUE)
+set(HAVE_OBS_FFMPEG TRUE)
+set(HAVE_OBS_FILTERS TRUE)
 set(HAVE_OBS_PIPEWIRE TRUE)
 set(HAVE_OBS_V4L2 TRUE)
 set(HAVE_PRIVATE_DAEMON_TEST_OWNER TRUE)
@@ -61,6 +63,7 @@ foreach(alias OBS::libobs OBS::pulseaudio OBS::pipewire OBS::pipewire-helpers Pu
   add_library(${alias} ALIAS fixture)
 endforeach()
 add_library(linux-pulseaudio MODULE stub.c)
+add_library(obs-filters MODULE stub.c)
 add_library(libobs-opengl MODULE stub.c)
 add_library(OBS::libobs-opengl ALIAS libobs-opengl)
 add_custom_target(cmocka-tests)

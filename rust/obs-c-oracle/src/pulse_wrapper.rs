@@ -102,6 +102,9 @@ unsafe extern "C" {
         name: *const c_char,
         userdata: *mut c_void,
     ) -> int_fast32_t;
+    pub fn oracle_pulseaudio_set_abandoned_callback(cb: Option<unsafe extern "C" fn() -> bool>);
+    pub fn oracle_pulseaudio_wake_waiters();
+
     pub fn oracle_pulseaudio_get_sink_info_list(
         cb: Option<unsafe extern "C" fn()>,
         userdata: *mut c_void,
@@ -146,6 +149,9 @@ unsafe extern "C" {
     /// empty and both scripts rewound.
     pub fn oracle_pulse_shim_reset();
     pub fn oracle_pulse_shim_set(knob: c_int, value: c_int);
+    /// Installs a hook that runs once at the next `pa_stream_connect_playback()`,
+    /// after its trace entry and before it returns.
+    pub fn oracle_pulse_shim_set_connect_hook(hook: Option<unsafe extern "C" fn()>);
     /// The states `pa_context_get_state()` reports, in order (clamped past
     /// the end); `count == 0` is a single `PA_CONTEXT_UNCONNECTED`.
     pub fn oracle_pulse_shim_context_states(states: *const c_int, count: usize);

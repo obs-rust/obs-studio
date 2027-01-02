@@ -381,6 +381,13 @@ const char *oracle_encoder_set_group_last_log_text(unsigned index)
 	return index < osg_fixture.last.log_count ? osg_fixture.last.log_text[index] : "";
 }
 
+/* A mutant's second membership of the same encoder. */
+void oracle_encoder_set_group_push_again(obs_encoder_group_t *group, obs_encoder_t *encoder);
+void oracle_encoder_set_group_push_again(obs_encoder_group_t *group, obs_encoder_t *encoder)
+{
+	da_push_back(group->encoders, &encoder);
+}
+
 /* Where the real header puts the fields the adapter and the original touch. */
 void oracle_encoder_set_group_layout(size_t *out);
 void oracle_encoder_set_group_layout(size_t *out)

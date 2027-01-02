@@ -130,6 +130,7 @@
 /* components/SourceSelectButton.cpp */
 #include "frontend/components/SourceSelectButton.hpp"
 
+#include <utility/PaintElidedLabel.hpp>
 #include <utility/ThumbnailManager.hpp>
 #include <utility/ThumbnailView.hpp>
 

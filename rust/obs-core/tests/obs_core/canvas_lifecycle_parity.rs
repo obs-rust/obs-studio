@@ -29,6 +29,15 @@
 //! marks each source as unlisted when it is done with it. The C has neither
 //! step, so the fixture does not record them; Tier 1 checks their order.
 //!
+//! A third one (#7707): the C destroy freed the canvas's mix at once
+//! (`obs_canvas_clear_mix()`), while outputs and encoders still held its
+//! `video_t` and an active texture encoder's GPU encode thread still ran on
+//! it. The Rust destroy takes the mix off the canvas's view as
+//! `obs_view_remove()` does, which detaches those, and the graphics thread
+//! stops the thread and frees the mix. The fixture has no outputs, encoders
+//! or graphics thread, so the oracle records `remove_mix` as it records the
+//! clear; `test_canvas_release_active_output` (Tier 2) checks the rest.
+//!
 //! Two more (#7763): the Rust destroy waits for the size reads that take no
 //! canvas reference, and one that begins on the graphics or audio thread while
 //! the mix list is locked goes to the destruction queue. The C has neither;

@@ -19,7 +19,9 @@ CI_TOOLING_DOC = ROOT / "docs/ci-tooling.md"
 TIER2_RUN_TEST = ROOT / "ci/test_tier2_run.py"
 
 DELL_ROUTABLE_JOBS = (
+    "macos-build",
     "rust-tests-linux",
+    "rust-lint-linux",
     "cross-compile",
     "rust-cross-lint",
     "rust-windows-link",
@@ -64,6 +66,8 @@ class DellSoldrKnobsTest(unittest.TestCase):
                 self.assertIn("'job'", val)
                 self.assertIn("'command'", val)
                 self.assertNotIn("runner.", val, "runner context is invalid in job-level env:")
+                if job == "macos-build":
+                    self.assertIn("matrix.target == 'arm64'", val)
 
     def test_dell_routable_jobs_set_zccache_staged_reflink_dir(self):
         """Dell-routable lanes share staged reflink payloads on /var/cache/obs-runner; hosted lanes leave it empty."""
@@ -79,6 +83,8 @@ class DellSoldrKnobsTest(unittest.TestCase):
                 self.assertIn("'/var/cache/obs-runner/zccache-staged-reflinks'", val)
                 self.assertIn("|| ''", val)
                 self.assertNotIn("runner.", val, "runner context is invalid in job-level env:")
+                if job == "macos-build":
+                    self.assertIn("matrix.target == 'arm64'", val)
 
     def test_workspace_perf_settings_and_guardrails(self):
         """Verify Cargo.toml perf levers and never-violate guardrails (#6885)."""
@@ -104,6 +110,8 @@ class DellSoldrKnobsTest(unittest.TestCase):
         self.assertIn("SOLDR_CACHE_LIFECYCLE=job", doc)
         self.assertIn("ZCCACHE_STAGED_REFLINK_DIR=/var/cache/obs-runner/zccache-staged-reflinks", doc)
         self.assertNotIn("`ZCCACHE_STAGED_REFLINK_DIR` remains deferred", doc)
+        self.assertIn("persistent-root", doc)
+        self.assertNotIn("s3-bucket: forge-ci", doc)
 
 
 if __name__ == "__main__":

@@ -1,31 +1,22 @@
 use super::*;
 use obs_build::validation::graph::Graph;
 
-const CASES: [&str; 3] = [
+const CASES: [&str; 4] = [
     "test_pipewire_camera_unplug",
     "test_pipewire_cursor_hdr",
+    "test_pipewire_screencast_shm",
     "test_v4l2_vmic_server",
 ];
 
 #[test]
 fn canonical_private_capture_is_registered() {
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
-    let graph = Graph::load(&root.join("test/cmocka/build/test-graph.d")).unwrap();
-    let raw: serde_json::Value = obs_build::validation::graph::Graph::read_value(
+    let graph = canonical_graph();
+    let raw: serde_json::Value = obs_build::validation::graph::Graph::read_fragments_value(
         &root.join("test/cmocka/build/test-graph.d"),
+        &CASES,
     )
     .unwrap();
-    // GCC C-reference replay failed packed_rows twice in ten runs: the
-    // unchanged fixture checks after 15 output frames, before capture is ready.
-    // Keep its original CMake coverage until that timing race is addressed.
-    let deferred = "test_pipewire_screencast_shm";
-    assert!(!graph.targets.contains_key(deferred));
-    assert!(!graph.tests.contains_key(deferred));
-    let fragment = fs::read_to_string(root.join(format!("test/cmocka/tests.d/{deferred}.cmake")))
-        .unwrap_or_default();
-    assert!(fragment.contains("add_executable("));
-    assert!(fragment.contains("add_test("));
-    assert!(!fragment.contains("test-graph.d"));
     let wanted = expected();
     for section in ["targets", "tests"] {
         for name in CASES {
@@ -82,7 +73,7 @@ fn canonical_private_capture_guards() {
                 }
                 let selected = graph.select(&facts).unwrap();
                 let count = if linux && owner == Some(true) {
-                    if display == Some(true) { 3 } else { 1 }
+                    if display == Some(true) { 4 } else { 1 }
                 } else {
                     0
                 };

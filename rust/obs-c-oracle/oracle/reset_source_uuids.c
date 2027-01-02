@@ -5,10 +5,10 @@
  *
  * The fixture core holds a pool of real struct obs_source entries, linked in
  * the core's real uthash uuid table (hh_uuid) in the case's order, each with
- * a uuid of its own. The mutex calls only count holds. bfree of a listed
- * context's uuid and os_generate_uuid() go to recorders: the uuid generator
+ * a uuid of its own. The mutex calls only count holds. The keeping of a
+ * context's old uuid and os_generate_uuid() go to recorders: the uuid generator
  * hands out a numbered, well formed uuid, the same sequence for every run.
- * Traced: every lock and unlock, every uuid free with its source, every
+ * Traced: every lock and unlock, every old uuid kept with its source, every
  * uuid generated, every other free (the tables' own, uthash_free), each with
  * a mark when the sources mutex is not held; then the final table: each
  * entry in next-link order with its uuid, the count, the tail and every
@@ -130,21 +130,31 @@ static int ru_unlock(pthread_mutex_t *mutex)
 	return 0;
 }
 
-/* 'f' and the source whose current uuid it is; 'T' for any other block
- * (the tables' own). */
-static void ru_bfree(void *ptr)
+/* obs_context_keep_uuid(): 'k' and the source whose current uuid it is. The
+ * fixture has no use for the old one, so it is freed. */
+static void ru_keep(struct obs_context_data *ctx)
 {
 	struct ru_fixture *f = ru_current;
 	ru_check_locked();
 	size_t i = 0;
-	while (i < RU_POOL && !(f->listed[i] && ptr && f->sources[i].context.uuid == ptr))
+	while (i < RU_POOL && !(f->listed[i] && ctx == &f->sources[i].context))
 		i++;
-	if (i < RU_POOL) {
-		ru_event('f');
-		ru_event(ru_name(i));
-	} else if (!f->quiet) {
-		ru_event('T');
+	ru_event('k');
+	ru_event(i < RU_POOL ? ru_name(i) : '?');
+	bfree((void *)(uintptr_t)ctx->uuid);
+}
+
+/* 'T' for a free of a table's own block, 'F' for one of a listed uuid. */
+static void ru_bfree(void *ptr)
+{
+	struct ru_fixture *f = ru_current;
+	ru_check_locked();
+	for (size_t i = 0; i < RU_POOL; i++) {
+		if (f->listed[i] && ptr && f->sources[i].context.uuid == ptr)
+			ru_event('F');
 	}
+	if (!f->quiet)
+		ru_event('T');
 	bfree(ptr);
 }
 
@@ -191,12 +201,14 @@ void oracle_obs_reset_source_uuids(void);
 #define pthread_mutex_unlock ru_unlock
 #define obs ru_read_core()
 #define bfree ru_bfree
+#define obs_context_keep_uuid ru_keep
 #define os_generate_uuid ru_generate
 #define obs_reset_source_uuids oracle_obs_reset_source_uuids
 #include "libobs/obs-reset-source-uuids.c.h"
 #undef obs_reset_source_uuids
 #include "reset-source-uuids-fields.inc"
 #undef os_generate_uuid
+#undef obs_context_keep_uuid
 #undef bfree
 #undef obs
 #undef pthread_mutex_unlock
@@ -447,13 +459,13 @@ bool oracle_reset_source_uuids_adapters(void)
 	obs_reset_source_uuids_lock();
 	ok = ok && f->depth == 1;
 	HASH_DELETE(hh_uuid, *ru_table(f), s);
-	obs_reset_source_uuids_free_uuid(s);
+	obs_reset_source_uuids_keep_uuid(s);
 	ok = ok && obs_reset_source_uuids_new_uuid(s) == s->uuid;
 	ok = ok && strcmp(s->uuid, "bbbbbbbb-0000-4000-8000-000000000001") == 0;
 	HASH_ADD_UUID(*ru_table(f), uuid, s);
 	obs_reset_source_uuids_unlock();
 	ok = ok && f->depth == 0;
-	ok = ok && strcmp(f->trace, "Lfcg1U") == 0;
+	ok = ok && strcmp(f->trace, "Lkcg1U") == 0;
 
 	ru_disarm(f);
 	free(f);

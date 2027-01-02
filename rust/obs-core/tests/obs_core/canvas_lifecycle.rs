@@ -41,9 +41,9 @@ enum Event {
     LogCreated(bool),
     Destroy,
     ClearMix,
-    Head,
-    HashClear,
-    Next(usize),
+    RemoveMix,
+    /// `usize::MAX` for an empty list.
+    Take(usize),
     WaitCanvas(usize),
     WaitGlobal(usize),
     Unlisted(usize),
@@ -97,7 +97,6 @@ struct Fixture {
     next_mix: usize,
     next_uuid: u32,
     unnamed: u32,
-    next_link: Vec<Option<usize>>,
     waits_on_canvas: Vec<usize>,
     scene: Vec<bool>,
     refs: Vec<i32>,
@@ -137,7 +136,6 @@ impl Fixture {
             next_mix: 0,
             next_uuid: 0,
             unnamed: 0,
-            next_link: Vec::new(),
             waits_on_canvas: Vec::new(),
             scene: Vec::new(),
             refs: Vec::new(),
@@ -178,12 +176,7 @@ impl Fixture {
         self.refs.push(1);
         self.freed.push(false);
         self.owns.push(None);
-        self.next_link.push(None);
         self.waits_on_canvas.push(canvas);
-        let previous = self.canvases[canvas].sources.last().copied();
-        if let Some(previous) = previous {
-            self.next_link[previous] = Some(source);
-        }
         self.canvases[canvas].sources.push(source);
     }
 
@@ -356,20 +349,24 @@ impl Host for Fixture {
             self.mixes.retain(|entry| *entry != mix);
         }
     }
-    fn source_head(&mut self, canvas: usize) -> Option<usize> {
-        self.events.push(Event::Head);
+    /// The mix leaves the canvas at once; in libobs the graphics thread
+    /// unlists and frees it later (#7707), which this fixture folds into the
+    /// call.
+    fn remove_mix(&mut self, canvas: usize) {
+        self.events.push(Event::RemoveMix);
+        if let Some(mix) = self.canvases[canvas].mix.take() {
+            self.mixes.retain(|entry| *entry != mix);
+        }
+    }
+    fn take_source(&mut self, canvas: usize) -> Option<usize> {
         assert_eq!(self.locked, Some(canvas), "the list is read unlocked");
-        self.canvases[canvas].sources.first().copied()
-    }
-    fn hash_clear_sources(&mut self, canvas: usize) {
-        self.events.push(Event::HashClear);
-        self.canvases[canvas].sources.clear();
-    }
-    fn source_next(&mut self, source: usize) -> Option<usize> {
-        self.live(source);
-        let next = self.next_link[source];
-        self.events.push(Event::Next(next.unwrap_or(usize::MAX)));
-        next
+        let sources = &mut self.canvases[canvas].sources;
+        let source = (!sources.is_empty()).then(|| sources.remove(0));
+        self.events.push(Event::Take(source.unwrap_or(usize::MAX)));
+        if let Some(source) = source {
+            self.live(source);
+        }
+        source
     }
     fn source_waits_on_canvas(&mut self, source: usize, canvas: usize) -> bool {
         self.live(source);
@@ -830,7 +827,7 @@ fn destroy_clears_mix_and_tables() {
     assert!(
         events
             .windows(2)
-            .any(|pair| pair == [Event::Destroy, Event::ClearMix])
+            .any(|pair| pair == [Event::Destroy, Event::RemoveMix])
     );
     let tail = &events[events.len() - 6..];
     assert_eq!(
@@ -874,15 +871,6 @@ fn destroy_empties_the_list_first_and_hands_the_mutex_over() {
     f.add_source(canvas, true);
     canvas_lifecycle::destroy(&mut f, canvas);
     let events = f.take_events();
-    let head = events
-        .iter()
-        .position(|event| *event == Event::Head)
-        .unwrap();
-    let clear = events
-        .iter()
-        .position(|event| *event == Event::HashClear)
-        .unwrap();
-    assert!(head < clear, "the list head is read before it is emptied");
     assert_eq!(
         events
             .iter()
@@ -891,19 +879,19 @@ fn destroy_empties_the_list_first_and_hands_the_mutex_over() {
         3,
         "each source waiting on the canvas is handed to the core mutex"
     );
-    // Every next link is read before the first release (#6439), and both
+    // Every source is taken out before the first release (#6439), and both
     // the walk and the releases are in list order.
     let walk: Vec<&Event> = events
         .iter()
-        .skip(clear)
-        .filter(|event| matches!(event, Event::Next(_) | Event::Release(_)))
+        .filter(|event| matches!(event, Event::Take(_) | Event::Release(_)))
         .collect();
     assert_eq!(
         walk,
         [
-            &Event::Next(1),
-            &Event::Next(2),
-            &Event::Next(usize::MAX),
+            &Event::Take(0),
+            &Event::Take(1),
+            &Event::Take(2),
+            &Event::Take(usize::MAX),
             &Event::Release(0),
             &Event::Release(1),
             &Event::Release(2)

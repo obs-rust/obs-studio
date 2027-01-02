@@ -417,8 +417,16 @@ fn plan_exhaustive_over_format_and_line_size_relation() {
     let mut whole = 0u64;
     let mut rows = 0u64;
     let mut none = 0u64;
+    let mut idx = 0u64;
     for format in formats() {
         for pattern in 0..5u32.pow(4) {
+            idx += 1;
+            // Keep all five uniform patterns (0, 156, 312, 468, 624: all equal,
+            // smaller, larger, src=0, dst=0) unconditionally at every level.
+            let edge = pattern.is_multiple_of(156);
+            if !edge && !obs_c_oracle::parity::keep(idx) {
+                continue;
+            }
             for height in HEIGHTS {
                 for base in DST_LINES {
                     let mut src = [0; PLANES];

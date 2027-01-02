@@ -11,7 +11,7 @@
 
 use obs_core::video_reset_repoint::{
     FreedVideo, UnboundEncoder, Videos, collect_mix_videos, outputs_starting, rebind_encoders,
-    release_freed_videos, repoint_outputs, unbind_encoders,
+    release_freed_videos, repoint_outputs, reset_canvas, unbind_encoders,
 };
 
 // Handles are dense numbers: videos from 11, canvases from 1, outputs from
@@ -42,6 +42,8 @@ enum Call {
     EncoderUnbind(u32, Vec<u32>),
     EncoderRelease(u32),
     EncoderRebind(u32, u32),
+    /// The canvas's own video reset, inside [`reset_canvas`].
+    Reset,
 }
 
 /// A canvas of the hash: the mix video it owns, the video of the mix it gets
@@ -789,4 +791,93 @@ fn release_freed_videos_releases_every_canvas_including_none() {
         vec![Call::CanvasRelease(1), Call::CanvasRelease(NO_VIDEO)]
     );
     assert_eq!(fake.canvas(1).refs, 0);
+}
+
+/// The reset a test passes to [`reset_canvas`]: logs itself and answers
+/// `result`.
+fn logged_reset(result: bool) -> impl FnOnce(&mut Fake) -> bool {
+    move |fake: &mut Fake| {
+        fake.calls.push(Call::Reset);
+        result
+    }
+}
+
+#[test]
+fn reset_canvas_moves_the_idle_outputs_and_encoders_to_the_new_mix() {
+    let mut fake = Fake {
+        canvases: vec![canvas(1, 11, 21)],
+        outputs: vec![output(101, 11), output(102, 12)],
+        encoders: vec![encoder(201, true, 11), encoder(202, true, NO_VIDEO)],
+        ..Fake::default()
+    };
+
+    assert!(reset_canvas(&mut fake, 1, logged_reset(true)));
+
+    assert_eq!(
+        fake.calls,
+        vec![
+            Call::CanvasMixVideo(1),
+            Call::CanvasRef(1),
+            Call::EncodersLock,
+            Call::Encoder(201),
+            Call::EncoderRef(201),
+            Call::Encoder(202),
+            Call::EncoderRef(202),
+            Call::EncodersUnlock,
+            Call::EncoderUnbind(201, vec![11]),
+            Call::EncoderUnbind(202, vec![11]),
+            Call::EncoderRelease(202),
+            Call::Reset,
+            Call::OutputsLock,
+            Call::Output(101),
+            Call::CanvasVideo(1),
+            Call::SetOutputVideo(101, 21),
+            Call::Output(102),
+            Call::OutputsUnlock,
+            Call::CanvasVideo(1),
+            Call::EncoderRebind(201, 21),
+            Call::EncoderRelease(201),
+            Call::CanvasRelease(1),
+        ]
+    );
+    assert_eq!(fake.output(101).video, 21);
+    assert_eq!(fake.output(102).video, 12);
+    assert_eq!(fake.encoder(201).bound, 21);
+    assert_eq!(fake.encoder(202).bound, NO_VIDEO);
+    assert_eq!(fake.canvas(1).refs, 0);
+    assert_eq!(fake.encoder(201).refs, 0);
+    assert_eq!(fake.encoder(202).refs, 0);
+}
+
+#[test]
+fn reset_canvas_without_a_mix_only_resets() {
+    let mut fake = Fake {
+        canvases: vec![canvas(1, NO_VIDEO, 21)],
+        outputs: vec![output(101, 11)],
+        encoders: vec![encoder(201, true, 11)],
+        ..Fake::default()
+    };
+
+    assert!(!reset_canvas(&mut fake, 1, logged_reset(false)));
+
+    assert_eq!(fake.calls, vec![Call::CanvasMixVideo(1), Call::Reset]);
+    assert_eq!(fake.output(101).video, 11);
+    assert_eq!(fake.canvas(1).refs, 0);
+}
+
+#[test]
+fn reset_canvas_that_fails_leaves_the_outputs_and_encoders_on_no_video() {
+    let mut fake = Fake {
+        canvases: vec![canvas(1, 11, NO_VIDEO)],
+        outputs: vec![output(101, 11)],
+        encoders: vec![encoder(201, true, 11)],
+        ..Fake::default()
+    };
+
+    assert!(!reset_canvas(&mut fake, 1, logged_reset(false)));
+
+    assert_eq!(fake.output(101).video, NO_VIDEO);
+    assert_eq!(fake.encoder(201).bound, NO_VIDEO);
+    assert_eq!(fake.canvas(1).refs, 0);
+    assert_eq!(fake.encoder(201).refs, 0);
 }

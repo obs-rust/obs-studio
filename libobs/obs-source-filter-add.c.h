@@ -13,7 +13,7 @@ void obs_source_filter_add(obs_source_t *source, obs_source_t *filter)
 	pthread_mutex_lock(&source->filter_mutex);
 
 	if (!obs_source_filter_chain_add_allowed(da_find(source->filters, &filter, 0) != DARRAY_INVALID,
-						 filter->filter_parent != NULL)) {
+						 obs_filter_link_load(&filter->filter_parent) != NULL)) {
 		blog(LOG_WARNING, "Tried to add a filter that was already "
 				  "present on the source");
 		pthread_mutex_unlock(&source->filter_mutex);
@@ -55,5 +55,5 @@ void obs_source_filter_add(obs_source_t *source, obs_source_t *filter)
 	     filter->info.id, obs_context_data_name(&source->context));
 
 	if (filter->info.filter_add)
-		filter->info.filter_add(filter->context.data, filter->filter_parent);
+		filter->info.filter_add(filter->context.data, obs_filter_link_load(&filter->filter_parent));
 }

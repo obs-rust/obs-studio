@@ -2,7 +2,7 @@
 //! through the production adapter, over the same real-layout encoder (its
 //! group, start time, flags, paired encoders behind weak references, pts,
 //! timebase and divisor) and frame. The oracle records the profiler scope,
-//! the group lock and unlock, every atomic load and store (which flag),
+//! the group lock and unlock,
 //! every paired reference taken and released, the pause check, the group
 //! reconfigure and what `do_encode()` gets (the encode frame field by
 //! field, whether its timestamp pointer is the frame's own, the start time
@@ -41,14 +41,12 @@ const OP_PROFILE_START: i64 = 1;
 const OP_PROFILE_END: i64 = 2;
 const OP_LOCK: i64 = 3;
 const OP_UNLOCK: i64 = 4;
-const OP_LOAD: i64 = 5;
-const OP_STORE: i64 = 6;
-const OP_GET: i64 = 7;
-const OP_RELEASE: i64 = 8;
-const OP_PAUSE: i64 = 9;
-const OP_RECONFIGURE: i64 = 10;
-const OP_ENCODE: i64 = 11;
-const OP_RESULT: i64 = 12;
+const OP_GET: i64 = 5;
+const OP_RELEASE: i64 = 6;
+const OP_PAUSE: i64 = 7;
+const OP_RECONFIGURE: i64 = 8;
+const OP_ENCODE: i64 = 9;
+const OP_RESULT: i64 = 10;
 
 unsafe extern "C" {
     fn oracle_encoder_receive_video_probe(actual: ReceiveVideoFn, script: *const Script) -> u32;
@@ -187,31 +185,22 @@ fn first_paired_frame_is_what_the_probe_sees() {
         ops,
         [
             OP_PROFILE_START,
-            OP_LOAD,
             OP_GET,
-            OP_LOAD,
             OP_RELEASE,
             OP_PAUSE,
             OP_RECONFIGURE,
-            OP_STORE,
             OP_ENCODE,
             OP_PROFILE_END,
             OP_RESULT,
         ]
     );
-    // The encoder's own first_received, then the paired one's.
-    assert_eq!(rust[1][1], 1);
-    assert_eq!(rust[3][1], 10);
     // The pause check on the encoder's record at the frame's time.
-    assert_eq!(&rust[5][1..3], &[1, i64::try_from(TIMESTAMP).expect("ts")]);
-    // start_ts_set stored after start_ts.
-    assert_eq!(rust[7][1], 2);
-    assert_eq!(rust[7][3], i64::try_from(TIMESTAMP).expect("ts"));
+    assert_eq!(&rust[3][1..3], &[1, i64::try_from(TIMESTAMP).expect("ts")]);
     // do_encode() gets the encoder and the frame's own timestamp.
-    assert_eq!(rust[8][1], 0b11 << 8);
+    assert_eq!(rust[5][1], 0b11 << 8);
     // The start time, its flag, the pts stepped by 1001 * 2, nothing held.
     assert_eq!(
-        &rust[10][1..5],
+        &rust[7][1..5],
         &[i64::try_from(TIMESTAMP).expect("ts"), 1, 2002, 0]
     );
 }

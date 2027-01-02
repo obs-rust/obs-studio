@@ -43,8 +43,6 @@ def top_level_jobs(text: str) -> list[str]:
     return re.findall(r"^  ([A-Za-z0-9_-]+):\s*$", body, re.M)
 
 
-NATIVE_MACOS_EXECUTION = ("rust-tests-macos", "rust-tier2-macos-build", "rust-tier2-macos-asan")
-
 
 def evaluate(condition, values, event="merge_group", skip="true", measurement=None):
     expr = condition.removeprefix("${{").removesuffix("}}")
@@ -71,12 +69,7 @@ def link_jobs(values, event="merge_group", skip="true", measurement=None):
 
     cross = job_block(BUILD, "rust-cross-lint")
     targets = re.search(r"^        target: \[(.+)\]", cross, re.M)[1].split(", ")
-    exclude = re.search(r"^        exclude: (.+)$", cross, re.M)[1]
-    omitted = evaluate(exclude, values, event, skip, measurement)
-    remaining = [target for target in targets if {"target": target} not in omitted]
-    if not remaining:
-        raise AssertionError("empty cross matrix")
-    return (remaining if selected("rust-cross-lint") else [],
+    return (targets if selected("rust-cross-lint") else [],
             selected("rust-windows-link"), selected("rust-tests-macos-build"))
 
 
@@ -94,7 +87,7 @@ class MergeQueue(unittest.TestCase):
         # Keep PR skips bound to the immutable-base admission decision.
         pr = job_block(PULL, "check-format")
         self.assertIn("github.event_name != 'merge_group'", pr)
-        self.assertIn("needs.build-project.outputs.skip_checks", pr)
+        self.assertIn("needs.format-admission.outputs.skip_checks", pr)
         formatting = (ROOT / ".github/workflows/check-format.yaml").read_text()
         swift = job_block(formatting, "swift-format")
         self.assertIn("github.event_name == 'merge_group' && needs.checks.outputs.swift == 'true'", swift)
@@ -114,9 +107,7 @@ class MergeQueue(unittest.TestCase):
             self.assertIn("github.event_name == 'pull_request'", header)
             self.assertIn("skip_rust-cross-lint", header)
             self.assertNotIn("cross_hit", header)
-        for name in ("cross-compile", "rust-windows-link", "cmocka-link", "linux-qt-frontend",
-                     "rust-tests-windows", "rust-tests-windows-wine", "rust-tests-macos", "rust-tier2-windows",
-                     "rust-linux-tier2-build"):
+        for name in ("linux-qt-frontend", "rust-linux-tier2-build"):
             header = job_block(BUILD, name).split("    steps:", 1)[0]
             self.assertIn("needs: ", header)
             self.assertIn("ci-mode", header)
@@ -152,31 +143,27 @@ class MergeQueue(unittest.TestCase):
     def test_scope_uses_merge_group_base(self):
         self.assertIn("github.event.merge_group.base_sha", job_block(BUILD, "check-event"))
 
-    def test_queue_link_fallbacks(self):
+    def test_queue_lints_both_cross_targets_and_links_nothing(self):
+        both = ["x86_64-pc-windows-msvc", "aarch64-apple-darwin"]
         flags = ("true", "false", "")
-        for mac, win, deferred, docs in product(flags, repeat=4):
-            values = dict(macos=mac, windows_link=win, deferred=deferred, docs_only=docs,
-                          windows="false", cross_lint="true")
-            dedicated = deferred == win == "true" and docs != "true"
-            targets = [] if dedicated else ["x86_64-pc-windows-msvc"]
-            if mac != "true":
-                targets.append("aarch64-apple-darwin")
+        for mac, win, lint in product(flags, repeat=3):
+            values = dict(macos=mac, windows_link=win, deferred="true", docs_only="false",
+                          windows=win, cross_lint=lint, platform="false")
             with self.subTest(**values):
-                self.assertEqual(link_jobs(values), (targets, dedicated, mac == "true"))
+                self.assertEqual(link_jobs(values), (both if lint == "true" else [], False, False))
 
     def test_cross_outside_queue_and_measurements(self):
         both = ["x86_64-pc-windows-msvc", "aarch64-apple-darwin"]
         values = dict(macos="true", windows_link="true", deferred="true", docs_only="false",
-                      windows="true", cross_lint="true")
+                      windows="true", cross_lint="true", platform="false")
         for event in ("pull_request", "push", "schedule", "workflow_dispatch", "release"):
             with self.subTest(event=event):
                 self.assertEqual(link_jobs(values, event, skip="false")[0], both)
         self.assertFalse(link_jobs(values, "pull_request")[0])
-        fallback = dict(values, macos="", windows_link="")
-        for flag in ("false", ""):
-            self.assertFalse(link_jobs(dict(fallback, cross_lint=flag))[0])
+        release = dict(values, platform="true", deferred="false")
+        self.assertEqual(link_jobs(release, "schedule", skip="false"), (both, True, True))
         for mode in ("native-cache-measurement-only", "flatpak-measurement-only"):
-            self.assertFalse(link_jobs(fallback, measurement=mode)[0])
+            self.assertFalse(link_jobs(release, measurement=mode)[0])
 
     def test_queue_producer_always_builds_workspace(self):
         producer = job_block(BUILD, "rust-tests-macos-build")
@@ -199,18 +186,12 @@ class MergeQueue(unittest.TestCase):
                 # Force every client/hosted skip output true. Queue execution
                 # must still be selected; false path scope may still skip it.
                 def allows(selected):
-                    values = {"docs_only": "false", "deferred": "true",
+                    values = {"docs_only": "false", "deferred": "true", "platform": "false",
                               "macos": selected, "windows": selected,
                               "tier2": selected, "windows_link": selected, "cross_lint": selected}
                     return evaluate(condition, values)
-                if name == "rust-cross-lint":
-                    # Both required links run in dedicated jobs for core changes.
-                    self.assertFalse(allows("true"), condition)
-                    self.assertFalse(allows("false"), condition)
-                    continue
-                if name in NATIVE_MACOS_EXECUTION:
-                    # Linux builds and links macOS in the queue; native macOS
-                    # execution runs on schedule/dispatch/release only (#5843).
+                if name not in ("rust-tests-linux", "rust-cross-lint", "rust-linux-tier2-build"):
+                    # macOS and Windows run in the nightly and for release only.
                     self.assertFalse(allows("true"), condition)
                     continue
                 self.assertTrue(allows("true"), condition)
@@ -219,10 +200,9 @@ class MergeQueue(unittest.TestCase):
         mode = job_block(BUILD, "ci-mode")
         self.assertNotIn("ci/lane_proof.py check", mode)
 
-    def test_queue_keeps_checks_and_test_links_without_repeating_rust_lints(self):
+    def test_queue_keeps_checks_and_lints_cross_targets(self):
         for job, step in (
-            ("rust-tests-linux", "Local Gate (lint) 🧪"),
-            ("rust-cross-lint", "Local Gate (cross) 🧪"),
+            ("rust-lint-linux", "Local Gate (lint) 🧪"),
             ("rust-tests-macos-build", "Run Clippy 📎"),
             ("rust-tests-windows", "Run Clippy 📎"),
         ):
@@ -230,10 +210,11 @@ class MergeQueue(unittest.TestCase):
                 block = job_block(BUILD, job).split(f"      - name: {step}\n", 1)[1]
                 block = block.split("      - ", 1)[0]
                 self.assertIn("if: github.event_name != 'merge_group'", block)
-        fast = job_block(BUILD, "rust-tests-linux")
-        self.assertIn("--lane lint --queue-checks", fast)
+        lint = job_block(BUILD, "rust-lint-linux")
+        self.assertIn("--lane lint --queue-checks", lint)
         cross = job_block(BUILD, "rust-cross-lint")
-        self.assertRegex(cross, r"--lane cross --cross-target .+ --queue-checks")
+        self.assertRegex(cross, r"--lane cross --cross-target \$\{\{ matrix\.target \}\}\n")
+        self.assertNotIn("--queue-checks", cross)
         release = job_block(BUILD, "rust-cross-lint-release")
         self.assertNotIn("github.event_name == 'merge_group'", release)
 
@@ -271,13 +252,12 @@ if __name__ == "__main__":
 
 
 class WindowsTestsRunOnLinuxInTheQueue(unittest.TestCase):
-    """#5845: the queue and PRs run Windows Rust tests under Wine; native is nightly."""
+    """#5845: Windows Rust tests run in the nightly and for release, under Wine and native."""
 
     def test_native_windows_tests_skip_queue_and_prs(self):
         header = job_block(BUILD, "rust-tests-windows").split("    steps:", 1)[0]
         condition = re.search(r"^    if: (.+)$", header, re.M).group(1)
-        self.assertIn("github.event_name != 'merge_group'", condition)
-        self.assertIn("github.event_name != 'pull_request'", condition)
+        self.assertIn("needs.check-event.outputs.platform == 'true'", condition)
 
     def test_wine_job_runs_headless_on_linux(self):
         block = job_block(BUILD, "rust-tests-windows-wine")

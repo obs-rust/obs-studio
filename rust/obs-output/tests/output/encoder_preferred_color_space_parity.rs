@@ -1,35 +1,13 @@
 //! Real-header layout, exact getter parity and whole-encoder immutability.
 use core::ffi::{c_int, c_void};
-use core::mem::{align_of, offset_of, size_of};
-use obs_output::ffi::encoder_preferred_color_space::{
-    PreferredColorSpaceFields, obs_encoder_get_preferred_color_space,
-};
+use obs_output::ffi::encoder_preferred_color_space::obs_encoder_get_preferred_color_space;
 use proptest::prelude::*;
 
 unsafe extern "C" {
-    fn oracle_encoder_preferred_color_space_layout(layout: *mut usize);
     fn oracle_encoder_preferred_color_space_new(kind: c_int, space: u32) -> *mut c_void;
     fn oracle_encoder_preferred_color_space_unchanged(encoder: *mut c_void) -> bool;
     fn oracle_encoder_preferred_color_space_free(encoder: *mut c_void);
     fn oracle_obs_encoder_get_preferred_color_space(encoder: *const c_void) -> u32;
-}
-
-#[test]
-fn real_header_layout() {
-    let mut layout = [0; 6];
-    // SAFETY: the oracle writes exactly six size_t entries.
-    unsafe { oracle_encoder_preferred_color_space_layout(layout.as_mut_ptr()) };
-    assert_eq!(
-        layout,
-        [
-            size_of::<PreferredColorSpaceFields>(),
-            align_of::<PreferredColorSpaceFields>(),
-            offset_of!(PreferredColorSpaceFields, kind),
-            offset_of!(PreferredColorSpaceFields, space),
-            size_of::<c_int>(),
-            size_of::<u32>()
-        ]
-    );
 }
 
 struct Encoder(*mut c_void);

@@ -300,14 +300,15 @@ static bool mp4_output_start(void *data)
 
 	obs_data_release(settings);
 
-	if (out->enable_bpm) {
-		info("Enabling BPM");
-		obs_output_add_packet_callback(out->output, bpm_inject, NULL);
-	}
-
 	if (!buffered_file_serializer_init(&out->serializer, out->path.array, out->buffer_size, out->chunk_size)) {
 		warn("Unable to open file '%s'", out->path.array);
 		return false;
+	}
+
+	/* The stop removes these with the same parameters (#8199). */
+	if (out->enable_bpm) {
+		info("Enabling BPM");
+		obs_output_add_packet_callback(out->output, bpm_inject, NULL);
 	}
 
 	/* Add packet callback for accurate chapter markers. */
@@ -462,7 +463,7 @@ static void mp4_mux_destroy_task(void *ptr)
 static void mp4_output_actual_stop(struct mp4_output *out, int code)
 {
 	os_atomic_set_bool(&out->active, false);
-	obs_output_remove_packet_callback(out->output, mp4_pkt_callback, NULL);
+	obs_output_remove_packet_callback(out->output, mp4_pkt_callback, (void *)out);
 
 	uint64_t start_time = os_gettime_ns();
 

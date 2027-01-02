@@ -13,7 +13,16 @@
 
 #include "obs.h"
 
-obs_source_t *obs_get_source_by_name(const char *name)
+/* Weak outside Windows: where the real Rust export is also linked it must win,
+ * even when the backend emits its whole crate as one object and this member was
+ * pulled first (Forge, 0xtlt/forge#1911). */
+#ifdef _WIN32
+#define ORACLE_FALLBACK
+#else
+#define ORACLE_FALLBACK __attribute__((weak))
+#endif
+
+ORACLE_FALLBACK obs_source_t *obs_get_source_by_name(const char *name)
 {
 	UNUSED_PARAMETER(name);
 	return NULL;

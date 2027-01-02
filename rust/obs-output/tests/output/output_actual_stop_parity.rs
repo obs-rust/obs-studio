@@ -46,6 +46,7 @@ struct Script {
     starting: u8,
     plugin_does: u8,
     busy: u8,
+    encoders: u8,
     tracks: u32,
     flags: u32,
     stop_code: i32,
@@ -119,6 +120,7 @@ fn grid() -> impl Iterator<Item = Script> {
                         plugin_does: [0, 1, 4, 0b1111, NESTED_FORCE, NESTED_STOP, NESTED_FORCE | 4]
                             [usize::from(does)],
                         busy: bit(state, 11),
+                        encoders: 0,
                         tracks,
                         flags,
                         stop_code: -4,
@@ -128,6 +130,21 @@ fn grid() -> impl Iterator<Item = Script> {
             })
         })
     })
+}
+
+/// The output's encoders and what arrived (#8296): a video encoder, an audio
+/// encoder, audio received.
+const VIDEO_ENCODER: u8 = 1 << 0;
+const AUDIO_ENCODER: u8 = 1 << 1;
+const AUDIO_RECEIVED: u8 = 1 << 2;
+
+/// The stops of an encoded output that has encoders, over every combination of
+/// the state flags: what a stop without a packet waits for (#8296).
+fn waiting_grid() -> impl Iterator<Item = Script> {
+    let all = VIDEO_ENCODER | AUDIO_ENCODER | AUDIO_RECEIVED;
+    grid()
+        .filter(|s| s.flags == ENCODED && s.tracks >> 16 == 0 && s.plugin_does <= 1)
+        .flat_map(move |script| (1..=all).map(move |encoders| Script { encoders, ..script }))
 }
 
 #[test]
@@ -145,7 +162,7 @@ fn script_layout_matches_c() {
 
 #[test]
 fn every_call_matches_c() {
-    for script in grid() {
+    for script in grid().chain(waiting_grid()) {
         assert_eq!(probe(&script), 0, "{script:?}");
     }
 }
@@ -156,10 +173,10 @@ fn every_call_matches_c() {
 fn planted_mutants_are_caught() {
     // SAFETY: reads a constant.
     let count = unsafe { oracle_output_actual_stop_mutants() };
-    assert_eq!(count, 21);
+    assert_eq!(count, 23);
     for index in 0..count {
         assert!(
-            grid().any(|script| {
+            grid().chain(waiting_grid()).any(|script| {
                 // SAFETY: as in `probe`; the index is in range.
                 let result = unsafe { oracle_output_actual_stop_mutant_probe(index, &script) };
                 result & 1 != 0
@@ -177,6 +194,7 @@ fn random_calls_match_c() {
     }, |(
         state in 0u32..1 << 12,
         plugin_does in 0u8..64,
+        encoders in 0u8..8,
         tracks in 0..=ALL_TRACKS,
         empty in 0..=ALL_TRACKS,
         flags in any::<u32>(),
@@ -198,6 +216,7 @@ fn random_calls_match_c() {
             starting: bit(state, 10),
             plugin_does,
             busy: bit(state, 11),
+            encoders,
             tracks: tracks | ((empty & tracks) << 16),
             flags,
             stop_code,

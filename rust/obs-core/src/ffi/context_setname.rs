@@ -3,12 +3,11 @@
 //! The two functions are private (`obs-internal.h`): the source, canvas and
 //! encoder renames and a canvas's own source list call them inside libobs,
 //! so the shims stay hidden (`libobs/cmake/rust-hidden.d`). The private
-//! `struct obs_context_data` fields, the rename cache, the uthash table
-//! operations, the mutex calls, the unnamed and unique-name rules and the
+//! `struct obs_context_data` fields, the rename cache, the mutex calls, the unnamed and unique-name rules and the
 //! warning stay behind the thin C adapters in
 //! `libobs/obs-context-setname-fields.c.h`; Rust mirrors no C struct layout
-//! and never reads a name. A table is the address of its head, passed
-//! through as given.
+//! and never reads a name. The address of a table's head names its registry
+//! (#7702).
 
 use core::ffi::{CStr, c_char, c_void};
 use core::marker::PhantomData;
@@ -18,7 +17,7 @@ use crate::context_setname::{self, Names, RenameHost, Renamed};
 use crate::ffi::context_names::{
     obs_context_name_deduplicate_table, obs_context_name_hints_forget,
 };
-use crate::ffi::context_registry::{self, Held, name_is_taken};
+use crate::ffi::context_registry::{self, Held, Kind, name_is_taken};
 
 /// Opaque `struct obs_context_data`.
 #[repr(C)]
@@ -60,25 +59,33 @@ unsafe extern "C" {
     fn obs_context_setname_rename_mutex(context: Context) -> Mutex;
     fn obs_context_setname_lock(mutex: Mutex);
     fn obs_context_setname_unlock(mutex: Mutex);
-    fn obs_context_setname_delete(table: *mut c_void, context: Context);
     fn obs_context_setname_name(context: *const obs_context_data) -> *mut c_char;
     fn obs_context_setname_cache_name(context: Context);
-    fn obs_context_setname_deduplicate(table: *mut c_void, name: *const c_char) -> *mut c_char;
     fn obs_context_setname_warn_duplicate(name: *const c_char, new_name: *const c_char);
     fn obs_context_setname_assign(context: Context, new_name: *mut c_char);
     fn obs_context_setname_assign_dup(context: Context, name: *const c_char);
-    fn obs_context_setname_add(table: *mut c_void, context: Context);
 }
 
 /// The live C contexts and tables. Every handle is non-null: the caller's
 /// own context, a mutex read from it, the address of its table's head, the
-/// caller's requested name or a name `obs_context_setname_deduplicate` just
+/// caller's requested name or a name the deduplication just
 /// allocated.
 struct Live<'a> {
     tables: PhantomData<&'a mut c_void>,
     /// The registry that the table of this call is now (#7702). It is only
     /// used where the hash table is: under the table's mutex.
     registry: Option<Held>,
+    /// A rename keeps the place in the registry: the canvases and a canvas's
+    /// sources, whose walks go on from places (#7702, #8020).
+    keeps_place: bool,
+}
+
+impl Live<'_> {
+    /// The registry of the table that the caller named. Every table of the core
+    /// has one.
+    fn registry(&self) -> &Held {
+        self.registry.as_ref().expect("a table without a registry")
+    }
 }
 
 // SAFETY (every call below): the shims' callers pass a live, initialized
@@ -108,14 +115,15 @@ impl RenameHost for Live<'_> {
     fn unlock(&mut self, mutex: Self::Mutex) {
         unsafe { obs_context_setname_unlock(mutex.as_ptr()) }
     }
-    fn delete(&mut self, table: Self::Table, context: Self::Context) {
-        match &self.registry {
-            Some(sources) => {
-                sources.remove(context.cast());
-                obs_context_name_hints_forget(sources.as_table());
-            }
-            None => unsafe { obs_context_setname_delete(table.as_ptr(), context.as_ptr()) },
+    fn delete(&mut self, _table: Self::Table, context: Self::Context) {
+        let listed = self.registry();
+        if self.keeps_place {
+            // Without its name until `add`.
+            listed.rename(context.cast(), None);
+        } else {
+            listed.remove(context.cast());
         }
+        obs_context_name_hints_forget(listed.as_table());
     }
     fn name(&mut self, context: Self::Context) -> Option<Self::Name> {
         NonNull::new(unsafe { obs_context_setname_name(context.as_ptr()) })
@@ -123,16 +131,10 @@ impl RenameHost for Live<'_> {
     fn cache_name(&mut self, context: Self::Context) {
         unsafe { obs_context_setname_cache_name(context.as_ptr()) }
     }
-    fn deduplicate(&mut self, table: Self::Table, name: Self::Requested) -> Option<Self::Name> {
-        NonNull::new(match &self.registry {
-            Some(sources) => unsafe {
-                obs_context_name_deduplicate_table(
-                    name.as_ptr(),
-                    Some(name_is_taken),
-                    sources.as_table(),
-                )
-            },
-            None => unsafe { obs_context_setname_deduplicate(table.as_ptr(), name.as_ptr()) },
+    fn deduplicate(&mut self, _table: Self::Table, name: Self::Requested) -> Option<Self::Name> {
+        let table = self.registry().as_table();
+        NonNull::new(unsafe {
+            obs_context_name_deduplicate_table(name.as_ptr(), Some(name_is_taken), table)
         })
     }
     fn warn_duplicate(&mut self, name: Self::Requested, new_name: Self::Name) {
@@ -145,14 +147,16 @@ impl RenameHost for Live<'_> {
         let name = name.map_or(core::ptr::null(), |name| name.as_ptr().cast_const());
         unsafe { obs_context_setname_assign_dup(context.as_ptr(), name) }
     }
-    fn add(&mut self, table: Self::Table, context: Self::Context) {
+    fn add(&mut self, _table: Self::Table, context: Self::Context) {
         let name = self.name(context).map_or(&b""[..], |name| {
             unsafe { CStr::from_ptr(name.as_ptr()) }.to_bytes()
         });
-        match &self.registry {
-            // A renamed source becomes the newest one, as in the C.
-            Some(sources) => sources.insert(context.cast(), name),
-            None => unsafe { obs_context_setname_add(table.as_ptr(), context.as_ptr()) },
+        let listed = self.registry();
+        if self.keeps_place {
+            listed.rename(context.cast(), Some(name));
+        } else {
+            // A renamed public source becomes the newest one, as in the C.
+            listed.insert(context.cast(), name);
         }
     }
 }
@@ -161,10 +165,13 @@ impl RenameHost for Live<'_> {
 /// `table` is NULL or the address of a table head; its mutex is held wherever
 /// the C uses the table.
 unsafe fn live(table: Option<NonNull<c_void>>) -> Live<'static> {
+    // SAFETY: by contract.
+    let kind = table.and_then(|table| unsafe { Kind::of_table(table) });
     Live {
         tables: PhantomData,
         // SAFETY: by contract.
-        registry: table.and_then(|table| unsafe { Held::of_table(table) }),
+        registry: kind.map(|kind| unsafe { Held::new(kind) }),
+        keeps_place: kind == Some(Kind::NamedCanvas),
     }
 }
 
@@ -252,25 +259,31 @@ pub unsafe extern "C" fn obs_context_data_setname_ht(
     }
 }
 
-/// [`obs_context_data_setname_ht`] for a caller that holds the table's lock:
-/// the context's own table mutex is not taken. A canvas's scenes need this:
-/// their context mutex is the global sources mutex, not their canvas's
-/// (`obs_context_data_insert_uuid()` sets it last), see #7742. No C symbol.
+/// [`obs_context_data_setname_ht`] for a source in its canvas's registry, whose
+/// lock the caller holds: the context's own mutex is not taken. It is the
+/// global sources mutex, not the canvas's (`obs_context_data_insert_uuid()`
+/// sets it last), see #7742. The source keeps its place in the canvas. No C
+/// symbol.
 ///
 /// # Safety
 ///
-/// As [`obs_context_data_setname_ht`], with the table locked by this thread.
-pub(crate) unsafe extern "C" fn setname_in_locked_table(
+/// As [`obs_context_data_setname_ht`], but `registry` is the address of the
+/// canvas's `sources_registry`, locked by this thread.
+pub(crate) unsafe extern "C" fn setname_in_locked_canvas(
     context: Context,
     name: *const c_char,
-    phead: *mut c_void,
+    registry: *mut c_void,
     names: *mut obs_context_names,
 ) {
-    let (Some(context), Some(table)) = (NonNull::new(context), NonNull::new(phead)) else {
-        panic!("setname_in_locked_table: NULL context or table");
+    let (Some(context), Some(table)) = (NonNull::new(context), NonNull::new(registry)) else {
+        panic!("setname_in_locked_canvas: NULL context or registry");
     };
-    // SAFETY: by contract, this thread holds the table's lock.
-    let mut host = unsafe { live(Some(table)) };
+    let mut host = Live {
+        tables: PhantomData,
+        // SAFETY: by contract, this thread holds the canvas's lock.
+        registry: Some(unsafe { Held::of_canvas(table.cast()) }),
+        keeps_place: true,
+    };
     let renamed = context_setname::setname_in_locked_table(
         &mut host,
         context,

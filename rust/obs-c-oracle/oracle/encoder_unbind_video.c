@@ -13,7 +13,7 @@
  * log gets the encoder's fields and the result. Planted mutants of the
  * original run through the same probe. No intentional differences. */
 #define _NO_CRT_STDIO_INLINE
-#include "libobs/build/libobs.pch.h"
+#include "encoder_init_lock.h"
 #include <stdlib.h>
 
 #if defined(_MSC_VER)
@@ -265,6 +265,9 @@ static size_t list_of(uint8_t list, video_t **out)
 	return shape[0];
 }
 
+/* The Rust guard of init_mutex locks through the same recorder. */
+static const struct oracle_encoder_init_lock_hooks init_hooks = {uv_lock, uv_unlock, NULL};
+
 static void run(struct uv_log *log, unbind_fn unbind, rebind_fn rebind, const struct uv_script *s)
 {
 	struct obs_encoder *encoder = calloc(1, sizeof(*encoder));
@@ -275,6 +278,7 @@ static void run(struct uv_log *log, unbind_fn unbind, rebind_fn rebind, const st
 	state->encoder = encoder;
 	state->restores = s->restores < UV_VIDEOS ? s->restores : 0;
 	current_run = state;
+	oracle_encoder_init_lock_set(&init_hooks);
 
 	encoder->info.type = (enum obs_encoder_type)s->kind;
 	encoder->orig_info.type = s->kind == OBS_ENCODER_VIDEO ? OBS_ENCODER_AUDIO : OBS_ENCODER_VIDEO;
@@ -300,6 +304,7 @@ static void run(struct uv_log *log, unbind_fn unbind, rebind_fn rebind, const st
 		       (encoder->initialized ? 10 : 0) + (int64_t)encoder->timebase_num);
 
 	current_run = NULL;
+	oracle_encoder_init_lock_set(NULL);
 	free(state);
 	free(encoder);
 }

@@ -4,7 +4,11 @@ use super::*;
 fn canonical_source_enum_filters_swap_is_registered() {
     use obs_build::validation::graph::{Graph, Source};
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
-    let mut graph = Graph::load(&root.join("test/cmocka/build/test-graph.d")).unwrap();
+    let mut graph = Graph::load_fragment(
+        &root.join("test/cmocka/build/test-graph.d"),
+        "test_source_enum_filters",
+    )
+    .unwrap();
     let name = "test_source_enum_filters";
     graph.targets.retain(|key, _| key == name);
     graph.tests.retain(|key, _| key == name);
@@ -30,7 +34,7 @@ fn canonical_source_enum_filters_swap_is_registered() {
     assert!(group.contains("#include \"libobs/obs-source-enum-filters.c.h\""));
     let hybrid = fs::read_to_string(root.join("libobs/build/libobs.core-source+.h.c")).unwrap();
     assert!(!hybrid.contains("#include \"libobs/obs-source-enum-filters.c.h\""));
-    assert!(hybrid.contains("#include \"libobs/obs-source-enum-filters-fields.c.h\""));
+    assert!(hybrid.contains("#include \"libobs/obs-source-filter-list-fields.c.h\""));
     let exports = fs::read_to_string(
         root.join("libobs/cmake/rust-exports.d/obs-source-source_enum_filters.txt"),
     )

@@ -199,12 +199,17 @@ void coreaudio_out_log_hal_initialized(struct audio_monitor *monitor, uint32_t c
 
 /* ---- device resolution ------------------------------------------------ */
 
-/* `obs->audio.monitoring_device_id`, and whether it is set at all:
- * `if (!uid || !*uid)`. */
-const char *coreaudio_out_device_id(void);
-bool coreaudio_out_has_device_id(void);
+/* Copies `obs->audio.monitoring_device_id` under `monitoring_mutex`; NULL
+ * stays NULL and an empty string stays an owned empty string. */
+char *coreaudio_out_copy_device_id(void);
+void coreaudio_out_free_device_id(char *uid);
+/* `if (!uid || !*uid)` inverted. */
+bool coreaudio_out_has_device_id(const char *uid);
 /* `strcmp(uid, "default") == 0`. */
 bool coreaudio_out_device_id_is_default(const char *uid);
+/* Under `monitoring_mutex`, whether `obs->audio.monitoring_device_id` is
+ * still the copied `uid`, comparing NULL and bytes exactly. */
+bool coreaudio_out_device_id_is_current(const char *uid);
 /* `kAudioObjectUnknown`. */
 uint32_t coreaudio_out_unknown_device(void);
 /* `device == kAudioObjectUnknown`. */
@@ -310,9 +315,10 @@ void coreaudio_out_ring_write(struct audio_monitor *monitor, uint32_t index, str
 
 /* ---- registration ----------------------------------------------------- */
 
-/* `pthread_mutex_lock()` on `obs->audio.monitoring_mutex`,
- * `da_push_back(obs->audio.monitors, &monitor)`, unlock. */
-void coreaudio_out_register_monitor(struct audio_monitor *monitor);
+/* Under `pthread_mutex_lock()` on `obs->audio.monitoring_mutex`, compare
+ * `uid` with the current monitoring device id and push `monitor` only when
+ * they are equal, then unlock. */
+bool coreaudio_out_register_monitor_if_current(struct audio_monitor *monitor, const char *uid);
 /* `pthread_mutex_lock()`, `da_erase_item(obs->audio.monitors, &monitor)`,
  * unlock. */
 void coreaudio_out_unregister_monitor(struct audio_monitor *monitor);

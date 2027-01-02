@@ -18,12 +18,14 @@
 //! domain). No intentional differences. Mutants show the probe catches each
 //! broken step.
 use core::ffi::{CStr, c_void};
+use core::ptr::NonNull;
 use obs_c_oracle::video_start_ready_encoder_groups::{
     DrainFn, ENCODERS, GROUPS, LIST, NONE, SrCase, SrResult,
     oracle_video_start_ready_encoder_groups_adapters,
     oracle_video_start_ready_encoder_groups_original,
     oracle_video_start_ready_encoder_groups_probe,
 };
+use obs_core::ffi::encoder_group::{EncoderGroup, group_of};
 use obs_core::ffi::start_ready_encoder_groups::obs_video_start_ready_encoder_groups;
 use obs_core::video_pacing::group_starts;
 use proptest::prelude::*;
@@ -34,17 +36,6 @@ unsafe extern "C" {
     fn obs_video_start_ready_encoder_groups_count(video: *const c_void) -> usize;
     fn obs_video_start_ready_encoder_groups_at(video: *const c_void, index: usize) -> *mut c_void;
     fn obs_video_start_ready_encoder_groups_clear(video: *mut c_void);
-    fn obs_video_start_ready_encoder_groups_group(encoder: *const c_void) -> *mut c_void;
-    fn obs_video_start_ready_encoder_groups_group_lock(group: *mut c_void);
-    fn obs_video_start_ready_encoder_groups_group_unlock(group: *mut c_void);
-    fn obs_video_start_ready_encoder_groups_group_started(group: *const c_void) -> u32;
-    fn obs_video_start_ready_encoder_groups_group_count(group: *const c_void) -> usize;
-    fn obs_video_start_ready_encoder_groups_group_member(
-        group: *const c_void,
-        index: usize,
-    ) -> *mut c_void;
-    fn obs_video_start_ready_encoder_groups_group_start(group: *const c_void) -> u64;
-    fn obs_video_start_ready_encoder_groups_set_group_start(group: *mut c_void, start: u64);
     fn obs_weak_encoder_get_encoder(weak: *mut c_void) -> *mut c_void;
     fn obs_weak_encoder_release(weak: *mut c_void);
     fn obs_encoder_get_ref(encoder: *mut c_void) -> *mut c_void;
@@ -255,25 +246,20 @@ unsafe fn run(video: *mut c_void, frame_time: u64, b: Breaks) {
             if b.early_release {
                 obs_encoder_release(encoder);
             }
-            let group = obs_video_start_ready_encoder_groups_group(encoder);
-            if !group.is_null() {
+            if let Some(owner) = NonNull::new(encoder).and_then(|encoder| group_of(encoder)) {
                 let mut align = Vec::new();
                 let mut start = 0;
-                obs_video_start_ready_encoder_groups_group_lock(group);
+                let members = EncoderGroup::lock(owner);
                 if b.always_start
-                    || group_starts(
-                        obs_video_start_ready_encoder_groups_group_started(group),
-                        obs_video_start_ready_encoder_groups_group_count(group),
-                        obs_video_start_ready_encoder_groups_group_start(group),
-                    )
+                    || group_starts(members.started(), members.len(), members.start_timestamp())
                 {
                     if !b.no_start_write {
-                        obs_video_start_ready_encoder_groups_set_group_start(group, frame_time);
+                        members.set_start_timestamp(frame_time);
                     }
                     start = if b.zero_timestamp { 0 } else { frame_time };
                     let mut j = 0;
-                    while j < obs_video_start_ready_encoder_groups_group_count(group) {
-                        let member = obs_video_start_ready_encoder_groups_group_member(group, j);
+                    while let Some(member) = members.member(j) {
+                        let member = member.as_ptr();
                         if !b.no_member_ref {
                             obs_encoder_get_ref(member);
                         }
@@ -281,16 +267,13 @@ unsafe fn run(video: *mut c_void, frame_time: u64, b: Breaks) {
                         j += 1;
                     }
                 }
-                if !b.align_locked {
-                    obs_video_start_ready_encoder_groups_group_unlock(group);
-                }
+                // The mutant holds the group's mutex while it aligns.
+                let held = b.align_locked.then_some(members);
                 for member in align {
                     obs_encoder_align_frame_rate_divisor(member, start);
                     obs_encoder_release(member);
                 }
-                if b.align_locked {
-                    obs_video_start_ready_encoder_groups_group_unlock(group);
-                }
+                drop(held);
             }
             if !b.early_release {
                 obs_encoder_release(encoder);

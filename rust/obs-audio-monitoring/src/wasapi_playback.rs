@@ -103,8 +103,14 @@ pub trait Host {
     fn user_volume(&mut self, source: Self::Source) -> f32;
     /// `monitor->client != NULL`.
     fn has_client(&mut self, monitor: Self::Monitor) -> bool;
-    /// `audio_monitor_init_wasapi(monitor)`: the lifecycle core's open.
-    fn init_wasapi(&mut self, monitor: Self::Monitor) -> bool;
+    /// Copies `monitor->device_id` with `playback_mutex` held (#8045).
+    fn monitoring_device_id(&mut self, monitor: Self::Monitor) -> Option<Vec<u8>>;
+    /// `monitor->ignore`.
+    fn is_ignored(&mut self, monitor: Self::Monitor) -> bool;
+    /// `audio_monitor_init_wasapi_with_id(monitor, id)`: the lifecycle
+    /// core's open over the monitor-owned device-id snapshot, called with the
+    /// playback lock held.
+    fn init_wasapi_with_id(&mut self, monitor: Self::Monitor, id: Option<&[u8]>) -> bool;
     /// `audio_monitor_free_for_reconnect(monitor)`: the stream is dropped and
     /// the monitor kept, so the next packet opens it again.
     fn free_for_reconnect(&mut self, monitor: Self::Monitor);
@@ -250,12 +256,16 @@ pub fn on_audio_playback<H: Host>(
             break 'call;
         }
 
-        if !host.has_client(monitor) {
+        while !host.has_client(monitor) {
+            if host.is_ignored(monitor) {
+                break 'call;
+            }
             let retry = host.retry(monitor);
             if retry != Retry::NONE && retry.too_early(host.now_ns()) {
                 break 'call;
             }
-            if !host.init_wasapi(monitor) {
+            let id = host.monitoring_device_id(monitor);
+            if !host.init_wasapi_with_id(monitor, id.as_deref()) {
                 host.set_stream_lost(monitor, true);
                 wait_longer(host, monitor);
                 drop_stream = true;

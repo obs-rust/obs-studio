@@ -28,6 +28,7 @@
 
 #define LIMIT_MS 20000
 #define SOURCE_ID "reset_video_graphics_tasks_source"
+#define WAITING_SOURCE_ID "reset_video_graphics_tasks_waiting_source"
 #define OUTPUT_ID "reset_video_graphics_tasks_output"
 
 /* ------------------------------------------------------------------------- */
@@ -66,6 +67,24 @@ static void wait_or_die(os_event_t *event, const char *what)
 	fprintf(stderr, "FAILED: %s after %d ms\n", what, LIMIT_MS);
 	fflush(NULL);
 	_exit(1);
+}
+
+/* Counts the warnings about a wait without a graphics thread (#7995). */
+static volatile long wait_warnings;
+static log_handler_t previous_handler;
+static void *previous_param;
+
+static void count_wait_warnings(int level, const char *format, va_list args, void *param)
+{
+	(void)param;
+	char line[512];
+	va_list copy;
+	va_copy(copy, args);
+	vsnprintf(line, sizeof(line), format, copy);
+	va_end(copy);
+	if (level == LOG_WARNING && strstr(line, "obs_queue_task") && strstr(line, "no graphics thread"))
+		os_atomic_inc_long(&wait_warnings);
+	previous_handler(level, format, args, previous_param);
 }
 
 /* What a plugin's delayed destroy does: textures, inside the context and by
@@ -359,6 +378,64 @@ static void tasks_run_at_shutdown_without_a_device(void **state)
 	assert_false(made_texture);
 }
 
+/* The wait goes on, for a thread that may still start the video, but the log
+ * says why (#7995). Only the task that is waited for is worth a warning. */
+static void a_wait_before_the_first_reset_warns(void **state)
+{
+	(void)state;
+	REQUIRE_OBS();
+
+	struct waiter w;
+	queue_tasks(&w);
+	assert_ran("");
+	const long warnings = os_atomic_load_long(&wait_warnings);
+
+	if (reset_video(30) != OBS_VIDEO_SUCCESS) {
+		obs_up = false;
+		obs_shutdown();
+		join_waiter(&w);
+		fprintf(stderr, "skipped: obs_reset_video failed\n");
+		skip();
+	}
+	join_waiter(&w);
+	wait_for_graphics_tasks();
+	assert_ran("abcd");
+	assert_int_equal(warnings, 1);
+	assert_int_equal(os_atomic_load_long(&wait_warnings), 1);
+}
+
+static void a_wait_after_a_failed_reset_warns(void **state)
+{
+	(void)state;
+	REQUIRE_OBS();
+
+	fail_to_reset_video();
+	struct waiter w;
+	queue_tasks(&w);
+	assert_ran("");
+	const long warnings = os_atomic_load_long(&wait_warnings);
+
+	assert_int_equal(reset_video(30), OBS_VIDEO_SUCCESS);
+	join_waiter(&w);
+	wait_for_graphics_tasks();
+	assert_ran("abcd");
+	assert_int_equal(warnings, 1);
+	assert_int_equal(os_atomic_load_long(&wait_warnings), 1);
+}
+
+static void a_wait_with_a_graphics_thread_does_not_warn(void **state)
+{
+	(void)state;
+	REQUIRE_OBS();
+
+	struct waiter w;
+	queue_tasks(&w);
+	join_waiter(&w);
+	wait_for_graphics_tasks();
+	assert_ran("abcd");
+	assert_int_equal(os_atomic_load_long(&wait_warnings), 0);
+}
+
 static const char *source_name(void *unused)
 {
 	(void)unused;
@@ -400,12 +477,52 @@ static void late_tasks_are_dropped_at_shutdown(void **state)
 	assert_ran("");
 }
 
+static os_event_t *destroy_returned;
+
+static void source_destroy_waits(void *data)
+{
+	(void)data;
+	obs_queue_task(OBS_TASK_GRAPHICS, note, (void *)"x", true);
+	os_event_signal(destroy_returned);
+}
+
+/* The same, but the source waits for its task. Nothing will run it, so the
+ * call has to return, and the shutdown with it (#7995). */
+static void late_tasks_that_wait_are_refused_at_shutdown(void **state)
+{
+	(void)state;
+	REQUIRE_OBS();
+
+	struct obs_source_info info = {
+		.id = WAITING_SOURCE_ID,
+		.type = OBS_SOURCE_TYPE_INPUT,
+		.get_name = source_name,
+		.create = source_create,
+		.destroy = source_destroy_waits,
+	};
+	obs_register_source(&info);
+	assert_non_null(obs_source_create_private(WAITING_SOURCE_ID, "left alive", NULL));
+	assert_int_equal(os_event_init(&destroy_returned, OS_EVENT_TYPE_MANUAL), 0);
+	assert_int_equal(os_event_init(&shutdown_done, OS_EVENT_TYPE_MANUAL), 0);
+
+	pthread_t thread;
+	obs_up = false;
+	assert_int_equal(pthread_create(&thread, NULL, shut_down, NULL), 0);
+	wait_or_die(shutdown_done, "obs_shutdown() did not return");
+	pthread_join(thread, NULL);
+	assert_int_equal(os_event_try(destroy_returned), 0);
+	os_event_destroy(shutdown_done);
+	os_event_destroy(destroy_returned);
+	assert_ran("");
+}
+
 static int setup_without_video(void **state)
 {
 	(void)state;
 	memset(ran, 0, sizeof(ran));
 	wrong_thread = false;
 	made_texture = false;
+	os_atomic_set_long(&wait_warnings, 0);
 	obs_up = obs_startup("en-US", NULL, NULL);
 	if (!obs_up) {
 		fprintf(stderr, "skipped: obs_startup failed (no display?)\n");
@@ -446,8 +563,14 @@ int main(void)
 		cmocka_unit_test_setup_teardown(shutdown_does_not_wait_for_a_task_that_waits, setup, teardown),
 		cmocka_unit_test_setup_teardown(tasks_of_the_last_frame_run_at_shutdown, setup, teardown),
 		cmocka_unit_test_setup_teardown(tasks_run_at_shutdown_without_a_device, setup_without_video, teardown),
+		cmocka_unit_test_setup_teardown(a_wait_before_the_first_reset_warns, setup_without_video, teardown),
+		cmocka_unit_test_setup_teardown(a_wait_after_a_failed_reset_warns, setup, teardown),
+		cmocka_unit_test_setup_teardown(a_wait_with_a_graphics_thread_does_not_warn, setup, teardown),
 		cmocka_unit_test_setup_teardown(late_tasks_are_dropped_at_shutdown, setup, teardown),
+		cmocka_unit_test_setup_teardown(late_tasks_that_wait_are_refused_at_shutdown, setup, teardown),
 	};
+	base_get_log_handler(&previous_handler, &previous_param);
+	base_set_log_handler(count_wait_warnings, NULL);
 	cmocka_set_test_filter(getenv("OBS_TEST_CASE"));
 	return cmocka_run_group_tests(tests, NULL, NULL);
 }

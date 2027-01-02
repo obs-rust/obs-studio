@@ -4,7 +4,8 @@
  * list, the outputs list and their two mutexes stay in C; Rust decides when
  * each is locked, read or written, in the original's order. As in the
  * original, a mix entry is read without a NULL check (the caller reads its
- * view first), and the outputs list is read under outputs_mutex. */
+ * view first), the outputs list is read under outputs_mutex and the encoders
+ * list under encoders_mutex. */
 video_t *obs_view_detach_outputs_mix_video(size_t index);
 video_t *obs_view_detach_outputs_mix_video(size_t index)
 {
@@ -45,4 +46,28 @@ void obs_view_detach_outputs_output_set_video(struct obs_output *output, video_t
 void obs_view_detach_outputs_output_set_video(struct obs_output *output, video_t *video)
 {
 	output->video = video;
+}
+
+void obs_view_detach_outputs_encoders_lock(void);
+void obs_view_detach_outputs_encoders_lock(void)
+{
+	pthread_mutex_lock(&obs->data.encoders_mutex);
+}
+
+void obs_view_detach_outputs_encoders_unlock(void);
+void obs_view_detach_outputs_encoders_unlock(void)
+{
+	pthread_mutex_unlock(&obs->data.encoders_mutex);
+}
+
+struct obs_encoder *obs_view_detach_outputs_encoder_first(void);
+struct obs_encoder *obs_view_detach_outputs_encoder_first(void)
+{
+	return (struct obs_encoder *)obs_context_registry_first(OBS_OBJ_TYPE_ENCODER);
+}
+
+struct obs_encoder *obs_view_detach_outputs_encoder_next(struct obs_encoder *encoder);
+struct obs_encoder *obs_view_detach_outputs_encoder_next(struct obs_encoder *encoder)
+{
+	return (struct obs_encoder *)obs_context_registry_next(&encoder->context);
 }

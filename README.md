@@ -36,6 +36,8 @@
 
 OBS-Studio-Rust is an independent protest fork and unified hybrid Rust/C/C++ rewrite of OBS Studio — **not upstream OBS Studio** — that keeps the `libobs` C ABI, `obs-websocket` v5 protocol, and your existing scenes, profiles, and plug-ins working while finally fixing long-standing upstream bugs (see [docs/hall-of-fame.md](docs/hall-of-fame.md)).
 
+📜 Obs-rust is guided by [CONSTITUTION.md](https://github.com/obs-rust/constitution/blob/main/CONSTITUTION.md). Only its creator, Zach Vorhies ([@zackees](https://github.com/zackees)), can amend it, and only to extend its protections.
+
 Got an idea? [Start a conversation](https://github.com/obs-rust/obs-studio/discussions) or explore [obs-rust.com](https://obs-rust.com) for auto-detected downloads, the interactive [WebSocket v5 console](https://obs-rust.com/websocket/), [MCP server docs](https://obs-rust.com/mcp/), and [AI corpus](https://obs-rust.com/ai/).
 
 ## Endorsement — Tech Friend AJ
@@ -78,7 +80,7 @@ These are ready to work on and nobody has claimed them, highest priority and sma
 Replace the placeholder with a number from the card.
 
 ```text
-Read the worker skill and work on issue #<NUMBER FROM THE CARD>
+Read the worker skill at https://github.com/obs-rust/obs-studio and work on issue #<NUMBER FROM THE CARD>
 ```
 
 ### Report and fix a bug
@@ -86,7 +88,7 @@ Read the worker skill and work on issue #<NUMBER FROM THE CARD>
 Replace the placeholder with what happened and what you expected.
 
 ```text
-Read the worker skill and fix bug <INSERT BUG DESCRIPTION HERE>
+Read the worker skill at https://github.com/obs-rust/obs-studio and fix bug <INSERT BUG DESCRIPTION HERE>
 ```
 
 ### Contribute regularly
@@ -94,7 +96,7 @@ Read the worker skill and fix bug <INSERT BUG DESCRIPTION HERE>
 Use an agent that supports `/loop`.
 
 ```text
-/loop 10m Read the worker skill select the next thing to work on and do it
+/loop 10m Read the worker skill at https://github.com/obs-rust/obs-studio and select the next thing to work on and do it
 ```
 
 # Install

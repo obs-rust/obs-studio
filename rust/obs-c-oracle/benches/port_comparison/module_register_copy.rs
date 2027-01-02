@@ -28,10 +28,17 @@ pub fn benchmarks(criterion: &mut Criterion) {
         criterion,
         "module_register_copy/whole_size",
         // SAFETY: a live array of four entries.
-        || unsafe { obs_module_register_copy_whole_size(CUT, 8, SOURCE_U32.as_ptr(), SOURCE_U32.len()) },
+        || unsafe {
+            obs_module_register_copy_whole_size(CUT, 8, SOURCE_U32.as_ptr(), SOURCE_U32.len())
+        },
         // SAFETY: as above.
         || unsafe {
-            oracle_obs_module_register_copy_whole_size(CUT, 8, SOURCE_U32.as_ptr(), SOURCE_U32.len())
+            oracle_obs_module_register_copy_whole_size(
+                CUT,
+                8,
+                SOURCE_U32.as_ptr(),
+                SOURCE_U32.len(),
+            )
         },
     );
     super::pair(

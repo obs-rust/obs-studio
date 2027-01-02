@@ -97,10 +97,23 @@ static void copy_audio_data(obs_source_t *source, const uint8_t *const data[], u
 }
 
 /* resamples/remixes new audio to the designated main audio output format */
-static void process_audio(obs_source_t *source, const struct obs_source_audio *audio)
+static void process_audio(obs_source_t *source, const struct obs_source_audio *audio, long generation)
 {
 	uint32_t frames = audio->frames;
 	bool mono_output;
+
+	/* The audio was reset since the resampler and the storage were made: the
+	 * output's format and planes may differ, so both are made again (#8195). */
+	bool output_changed = source->audio_output_generation != generation;
+	if (output_changed) {
+		source->audio_output_generation = generation;
+		/* every plane: a filter takes a plane that is set as one with audio */
+		for (size_t i = 0; i < MAX_AV_PLANES; i++) {
+			bfree(source->audio_data.data[i]);
+			source->audio_data.data[i] = NULL;
+		}
+		source->audio_storage_size = 0;
+	}
 
 	/* A packet that does not continue the previous one restarts the
 	 * resampler (#546). */
@@ -116,7 +129,8 @@ static void process_audio(obs_source_t *source, const struct obs_source_audio *a
 						source->last_async_compensation,
 						os_atomic_load_bool(&source->async_compensation) ||
 							os_atomic_load_bool(&source->own_clock_compensation),
-						discontinuous))
+						discontinuous) ||
+	    output_changed)
 		reset_resampler(source, audio);
 
 	if (audio->samples_per_sec)
@@ -174,6 +188,9 @@ void obs_source_output_audio(obs_source_t *source, const struct obs_source_audio
 		return;
 	if (!obs_ptr_valid(audio_in, "obs_source_output_audio"))
 		return;
+	/* no audio output to read, or a reset is closing it (#7877) */
+	if (!obs_audio_source_output_enter())
+		return;
 
 	/* sets unused data pointers to NULL automatically because apparently
 	 * some filter plugins aren't checking the actual channel count, and
@@ -183,7 +200,7 @@ void obs_source_output_audio(obs_source_t *source, const struct obs_source_audio
 	for (size_t i = channels; i < MAX_AUDIO_CHANNELS; i++)
 		audio.data[i] = NULL;
 
-	process_audio(source, &audio);
+	process_audio(source, &audio, obs_audio_output_generation());
 
 	pthread_mutex_lock(&source->filter_mutex);
 	output = filter_async_audio(source, &source->audio_data);
@@ -203,4 +220,5 @@ void obs_source_output_audio(obs_source_t *source, const struct obs_source_audio
 	}
 
 	pthread_mutex_unlock(&source->filter_mutex);
+	obs_audio_source_output_leave();
 }

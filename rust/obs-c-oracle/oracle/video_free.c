@@ -7,7 +7,8 @@
  * includes. Every call that leaves the module is a recording double under the
  * name the original used, so both runs land in the same log: the mix's
  * video_output_close and bfree, the render-textures step, the graphics context
- * and the handles it destroys, the ready encoder groups, the "remaining views"
+ * and the handles it destroys, each mix's GPU encoder teardown gate (#7707),
+ * the ready encoder groups, the "remaining views"
  * warning, and the mix lock and its unlock.
  *
  * bfree() is a recording no-op here (the mix and the device handles are the
@@ -63,6 +64,8 @@ struct vf_fixture {
 	struct obs_core core;
 	struct obs_core_video_mix *mix[VF_SLOTS];
 	void *video_handle[VF_SLOTS];
+	/* Mix i's teardown gate, never really created. */
+	char gate[VF_SLOTS];
 	struct vf_named named[VF_NAMES];
 	char tok[VF_NAMES];
 	size_t named_count;
@@ -183,6 +186,7 @@ void vf_gs_effect_destroy(gs_effect_t *effect);
 void vf_gs_destroy(graphics_t *graphics);
 void vf_release_encoder(obs_weak_encoder_t *encoder);
 void vf_blog(int level, const char *format, ...);
+void vf_gate_destroy(struct gpu_encode_gate *gate);
 
 /* The mix's own free: recorded and not taken, so the fields the teardown ends
  * on stay readable. The da_free inlines were parsed before this rename, so the
@@ -195,6 +199,26 @@ void vf_bfree(void *ptr)
 void vf_close_video(video_t *video)
 {
 	vf_put_slot("close", video);
+}
+
+/* `gate_destroy = 2` for mix 2's gate, `= null` or `= ?`. */
+void vf_gate_destroy(struct gpu_encode_gate *gate)
+{
+	struct vf_fixture *f = vf_f();
+
+	vf_put("gate_destroy");
+	vf_put("=");
+	if (!gate) {
+		vf_put("null");
+		return;
+	}
+	for (size_t i = 0; f && i < VF_SLOTS; i++) {
+		if ((void *)gate == (void *)&f->gate[i]) {
+			vf_put_u((unsigned long long)i);
+			return;
+		}
+	}
+	vf_put("?");
 }
 
 void vf_gs_enter(graphics_t *graphics)
@@ -282,6 +306,7 @@ static int vf_pthread_unlock(pthread_mutex_t *mutex)
 #define gs_destroy vf_gs_destroy
 #define obs_weak_encoder_release vf_release_encoder
 #define blog vf_blog
+#define obs_gpu_encode_gate_destroy vf_gate_destroy
 /* The mingw build renames every pthread function on the command line
  * (w32-pthreads): keep that name outside the original's copy. */
 #pragma push_macro("pthread_mutex_lock")
@@ -350,8 +375,7 @@ void oracle_vf_arm(const struct vf_case *c)
 		obs_encoder_t *encoder = (obs_encoder_t *)(uintptr_t)0x200;
 
 		pthread_mutex_init(&mix->gpu_encoder_mutex, NULL);
-		pthread_cond_init(&mix->gpu_encoder_teardown_cond, NULL);
-		pthread_mutex_init(&mix->gpu_encoder_lifecycle_mutex, NULL);
+		mix->gpu_encode_gate = (struct gpu_encode_gate *)(void *)&f->gate[i];
 
 		/* Sentinels: a run that does not clear them leaves them visible. */
 		f->video_handle[i] = (void *)(uintptr_t)(0x100 + i);

@@ -28,6 +28,8 @@ struct crs_fixture {
 	/* The name before the rename, kept as rename_cache keeps it. */
 	char *replaced;
 	bool has_canvas;
+	/* The Rust renames in the canvas's registry (#7702). */
+	bool registry;
 	unsigned mutate;
 	char source_signals;
 	char canvas_signals;
@@ -51,7 +53,7 @@ void oracle_obs_canvas_rename_source(obs_source_t *source, const char *name);
 #define obs_source_get_canvas(source) crs_get_canvas((source)->canvas)
 /* The source is in the canvas's list; Tier 1 and test_canvas_lifetimes cover
  * one that has left it (#7742). */
-#define obs_canvas_lists_source(canvas, source) ((void)(source), (canvas) != NULL)
+#define obs_canvas_registry_contains(registry, context) ((void)(context), (registry) != NULL)
 #define obs_canvas_release crs_release
 #define obs_context_data_setname_ht crs_setname_ht
 #define signal_handler_signal crs_signal
@@ -70,12 +72,13 @@ bool obs_canvas_rename_source_set(obs_source_t *source, const char *name, obs_ca
 				  struct obs_context_names *names, obs_canvas_rename_source_setname_t setname)
 {
 	(void)setname;
+	crs_current->registry = true;
 	return crs_adapter_set(source, name, canvas, names, crs_setname_ht);
 }
 #undef signal_handler_signal
 #undef obs_context_data_setname_ht
 #undef obs_canvas_release
-#undef obs_canvas_lists_source
+#undef obs_canvas_registry_contains
 #undef obs_source_get_canvas
 #undef obs_weak_canvas_get_canvas
 #undef obs
@@ -119,7 +122,9 @@ static void crs_setname_ht(struct obs_context_data *context, const char *name, v
 {
 	struct crs_fixture *f = crs_current;
 	crs_log(f, "setname_ht ctx=%s head=%s name=%s\n", context == &f->source.context ? "ok" : "other",
-		phead == &f->canvas.sources ? "ok" : "other", crs_or_null(name));
+		phead == (f->registry ? (void *)&f->canvas.sources_registry : (void *)&f->canvas.sources) ? "ok"
+													  : "other",
+		crs_or_null(name));
 	/* One occupied name resolves to a suffix, as the real setter does. */
 	struct dstr resolved = {0};
 	dstr_copy(&resolved, name);

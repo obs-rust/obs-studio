@@ -1,0 +1,4 @@
+# obs-video-gpu-encode-dispatch.c.h: the GPU encode thread runs one frame's
+# jobs inside libobs; declared in obs-internal.h without EXPORT, so the shim
+# stays hidden (#7707).
+obs_gpu_encode_dispatch

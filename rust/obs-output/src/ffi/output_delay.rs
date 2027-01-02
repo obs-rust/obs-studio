@@ -104,17 +104,7 @@ impl Default for encoder_packet {
     }
 }
 
-/// `struct encoder_packet_time` (`obs-encoder.h`).
-#[repr(C)]
-#[allow(non_camel_case_types)]
-#[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
-pub struct encoder_packet_time {
-    pub pts: i64,
-    pub cts: u64,
-    pub fer: u64,
-    pub ferc: u64,
-    pub pir: u64,
-}
+pub use obs_core::ffi::encoder_frames::PacketTime as encoder_packet_time;
 
 /// `struct delay_data` (`obs-internal.h`): one entry of the queue.
 #[repr(C)]
@@ -133,6 +123,12 @@ pub struct delay_data {
 #[allow(non_camel_case_types)]
 pub type encoded_callback_t =
     Option<unsafe extern "C" fn(*mut c_void, *mut encoder_packet, *mut encoder_packet_time)>;
+
+/// The callback's address, as the encoder's callback list stores it; NULL for
+/// none.
+pub(crate) fn address(callback: encoded_callback_t) -> *const c_void {
+    callback.map_or(::core::ptr::null(), |callback| callback as *const c_void)
+}
 
 /// `struct obs_output_delay_fields` (`obs-internal.h`): pointers into one
 /// `struct obs_output`. `flags` and `name` point at `info.flags` and

@@ -10,6 +10,7 @@
 
 #include <OBSApp.hpp>
 #include <utility/ObsRustUpdateManifest.hpp>
+#include <utility/UiThreadDialog.hpp>
 #include <utility/WhatsNewInfoThread.hpp>
 #include <utility/obs-rust-update.hpp>
 #include <utility/update-helpers.hpp>

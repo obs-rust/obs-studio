@@ -2,7 +2,7 @@
 //! (#6207), the lookup of a libobs data file.
 //!
 //! The host's libobs data directory is asked first (`find_libobs_data_file()`
-//! in `obs-nix.c.h`, `obs-windows.c.h` or `obs-cocoa.m.h`) and its string
+//! in `obs-nix.c.h`, [`crate::win_paths`] or `obs-cocoa.m.h`) and its string
 //! returned on a hit. Otherwise each added data path (`obs_add_data_path()`)
 //! is tried in order, the count read before each try, by building
 //! `path + file` in one scratch string and asking whether it exists
@@ -11,9 +11,8 @@
 //! returned. Each stop is the first-hit rule of
 //! [`crate::core_setup_rules::data_file_found`].
 //!
-//! The host lookup, the list and its strings, the scratch string, the probe,
-//! the log and the allocations stay in C behind [`DataFiles`]; this module
-//! decides what is asked, in which order, and when the search ends.
+//! [`DataFiles`] supplies the host lookup, list, scratch string, probe, log
+//! and allocations. This module decides the search order and when to stop.
 
 #![deny(
     clippy::arithmetic_side_effects,

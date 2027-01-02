@@ -16,6 +16,7 @@
  * the same probe. No intentional differences. */
 #define _NO_CRT_STDIO_INLINE
 #include "libobs/build/libobs.pch.h"
+#include "encoder_fps_override.h"
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -341,7 +342,9 @@ static void run(struct sv_log *log, set_fn fn, const struct sv_script *s)
 	void *saved_param;
 	base_get_log_handler(&saved_handler, &saved_param);
 	base_set_log_handler(sv_log_handler, NULL);
+	oracle_encoder_fps_override_set_calls(sv_create, sv_free);
 	fn(s->null ? NULL : encoder, next ? (video_t *)&state->videos[next] : NULL);
+	oracle_encoder_fps_override_set_calls(NULL, NULL);
 	base_set_log_handler(saved_handler, saved_param);
 
 	record(OP_FIELDS, encoder->media, encoder->fps_override, encoder->timebase_num, encoder->timebase_den);

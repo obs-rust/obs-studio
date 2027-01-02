@@ -13,16 +13,14 @@ use crate::audio_encoder_worker::{
 use crate::encoder_receive_audio::MAX_AV_PLANES;
 use crate::ffi::encoder_receive_audio::{AudioData, receive_audio_sync};
 use core::ffi::{c_char, c_int, c_ulonglong, c_void};
-use core::ptr;
+use core::ptr::{self, NonNull};
+use obs_core::ffi::encoder_frames::EncoderFrames;
+use obs_core::ffi::encoder_timing::EncoderTiming;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, LazyLock, Mutex, RwLock};
 use std::thread::{self, JoinHandle};
 
 unsafe extern "C" {
-    fn obs_encoder_receive_audio_first_received(encoder: *mut c_void) -> bool;
-    fn obs_encoder_receive_audio_set_first_raw_ts(encoder: *mut c_void, timestamp: u64);
-    fn obs_encoder_receive_audio_mark_first_received(encoder: *mut c_void);
-    fn obs_encoder_receive_audio_input_free(encoder: *mut c_void, plane: usize);
     fn obs_encoder_get_name(encoder: *const c_void) -> *const c_char;
     fn blog(level: c_int, format: *const c_char, ...);
 }
@@ -267,15 +265,16 @@ pub(crate) unsafe fn try_enqueue(encoder: *mut c_void, input: *const AudioData) 
     // enqueuing (while the worker is still idle on an empty ring), so paired
     // video encoders immediately see first_received == true and never drop
     // their initial keyframe waiting for the worker thread to wake.
-    // SAFETY: `encoder` is a live connected audio encoder and no packets have
-    // been sent to the worker yet when `!first_received`.
-    if unsafe { !obs_encoder_receive_audio_first_received(encoder) } {
-        unsafe {
-            obs_encoder_receive_audio_set_first_raw_ts(encoder, timestamp);
-            obs_encoder_receive_audio_mark_first_received(encoder);
-            for p in 0..planes {
-                obs_encoder_receive_audio_input_free(encoder, p);
-            }
+    // SAFETY: `encoder` is a live connected audio encoder, and the worker has no
+    // packet yet when `!first_received`.
+    let timing = NonNull::new(encoder).map(|encoder| unsafe { EncoderTiming::of(encoder) });
+    if let Some(timing) = timing.filter(|timing| !timing.first_received()) {
+        timing.set_first_raw_ts(timestamp);
+        timing.mark_first_received();
+        // SAFETY: as above; the timing has a non-NULL encoder.
+        let frames = unsafe { EncoderFrames::of(NonNull::new_unchecked(encoder)) };
+        for p in 0..planes {
+            frames.free_input(p);
         }
     }
 

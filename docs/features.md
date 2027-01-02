@@ -49,6 +49,13 @@ not get a line.
   `GetVirtualCamAudioStatus` request. *All*, pending merge.
   Issue [#8066](https://github.com/obs-rust/obs-studio/issues/8066).
 
+- **Plugins of an upstream OBS Studio installation load.** Many plugin
+  installers put the plugin into upstream OBS Studio's own folder. OBS now also
+  searches that folder, so those plugins work here too. Before, Plugin Manager
+  listed them all as Missing and scenes lost their filters and sources. Portable
+  mode does not search it. *Windows*, pending merge.
+  Issue [#8380](https://github.com/obs-rust/obs-studio/issues/8380).
+
 - **Plugin load failure details.** Plugin Manager shows the operating-system loader's failure reason for a third-party plugin when one is available, instead of only a generic error status. *All*, 2026-12-23. Issue [#7270](https://github.com/obs-rust/obs-studio/issues/7270), PR [#7571](https://github.com/obs-rust/obs-studio/pull/7571).
 
 - **[Backdrop sampling](backdrop-sampling.md).** Plugin authors can add background blur or refraction behind an SDR overlay while keeping text and logos sharp. Each sampling overlay costs one copy of the canvas, not a full-canvas render pass. *All*, 2026-12-20. Issues [#7398](https://github.com/obs-rust/obs-studio/issues/7398), [#7451](https://github.com/obs-rust/obs-studio/issues/7451), PR [#7401](https://github.com/obs-rust/obs-studio/pull/7401).
@@ -321,6 +328,9 @@ not get a line.
 
 ### Video capture
 
+- **Async video pacing.** Small timestamp reversals no longer reset the source clock.
+  *All*, pending merge. Issue [#8163](https://github.com/obs-rust/obs-studio/issues/8163).
+
 - **V4L2 settings updates preserve the running camera format.** Changing a live
   option keeps the negotiated resolution and framerate, including when their
   setting is Unchanged. Timeout and automatic reset changes apply while capture
@@ -341,7 +351,19 @@ not get a line.
   [#3065](https://github.com/obs-rust/obs-studio/issues/3065), PRs
   [#3047](https://github.com/obs-rust/obs-studio/pull/3047),
   [#3066](https://github.com/obs-rust/obs-studio/pull/3066).
+- **PipeWire screen capture reads the cursor only where the compositor put it.**
+  A cursor image larger than the room the compositor gave it is no longer read
+  past that room (the capture hides the cursor and logs it once), and a cursor
+  whose rows are padded is drawn straight instead of sheared. *Linux*, pending
+  merge. Issue [#7694](https://github.com/obs-rust/obs-studio/issues/7694).
+- **PipeWire screen capture on a PipeWire server older than 0.3.40 gives up
+  DMA-BUF modifiers that fail.** After a frame the GPU could not import, the
+  format is offered again without modifiers, as intended, instead of again with
+  the modifier that had just failed, and a format the GPU has no
+  modifiers for no longer crashes the capture. *Linux*, pending merge. Issue
+  [#7694](https://github.com/obs-rust/obs-studio/issues/7694).
 - **reject duplicate inputs after scaler reentry.** One disconnect removes a video input even when scaler creation reenters registration. *All*, 2026-10-20. Issue [#1529](https://github.com/obs-rust/obs-studio/issues/1529), PR [#1534](https://github.com/obs-rust/obs-studio/pull/1534).
+- A Video Capture Device (V4L2) saved by its stable `/dev/v4l/by-id/...` link lets the camera go when it is unplugged and captures it again when it comes back, also under another `/dev/videoN` or when it was away at startup; the setting keeps the link. *Linux*. Issue [#8369](https://github.com/obs-rust/obs-studio/issues/8369).
 - Virtual camera output resumes at the correct byte after a short device write. *Linux*.
 - Virtual camera writes NV12 to v4l2loopback devices that accept it, skipping the per-frame CPU YUY2 conversion; YUYV stays the fallback (#6565). *Linux*.
 - Virtual Camera uses less CPU when a video app requests a different resolution (#6565). *Windows*.
@@ -383,6 +405,9 @@ not get a line.
 - **Video scaler buffer ownership.** A video input replaced during scaling cannot inherit the old registration's scaler buffers. *All*, 2026-10-20. Issue [#1540](https://github.com/obs-rust/obs-studio/issues/1540), PR [#1544](https://github.com/obs-rust/obs-studio/pull/1544).
 
 ### Audio
+
+- **Three-band equalizer.** An invalid sample no longer corrupts later audio on that channel.
+  *All*, pending merge. Issue [#8161](https://github.com/obs-rust/obs-studio/issues/8161).
 
 - JACK timestamp fallback uses the active server sample rate instead of an uninitialized zero rate. *Linux*.
 
@@ -468,8 +493,30 @@ not get a line.
   drift compensation starts correcting it. The audio is bit for bit the
   same. *All*, pending merge. Issue
   [#6571](https://github.com/obs-rust/obs-studio/issues/6571).
+- **A sound server that stops answering no longer freezes monitoring of other
+  sources.** When a monitoring device was removed, the monitoring device was
+  changed, the sound server restarted or a monitoring stream failed, OBS
+  opened the monitors again while holding the lock every source needs to
+  start or stop monitoring. If PulseAudio or PipeWire did not answer that
+  request, turning monitoring on or off for any source, or stopping a monitor
+  being reopened, waited for it. Turning off the last monitored source while
+  such a request waits no longer waits for the server either: the request is
+  given up. *Linux, FreeBSD*, pending merge.
+  Issue [#7981](https://github.com/obs-rust/obs-studio/issues/7981).
+
+- **Changing the monitoring device while a source starts monitoring no
+  longer leaves it on the old one.** If the audio monitoring device was
+  changed at the same moment a source started monitoring, or a monitor whose
+  device had been lost reopened, OBS could keep playing that source to the
+  old device until the next device change, or crash. Now the monitor opened
+  for the old device is dropped and the source plays on the one selected
+  last. *All*, pending merge.
+  Issue [#8045](https://github.com/obs-rust/obs-studio/issues/8045).
 
 ### Encoding, streaming and recording
+
+- **Multitrack recording start.** The first keyframe decision now accounts for every audio track.
+  *All*, pending merge. Issue [#8165](https://github.com/obs-rust/obs-studio/issues/8165).
 
 - Simple streaming offers hardware VAAPI H.264 when registered and supported
   by the streaming service. Switching encoder choices preserves an unsaved
@@ -532,7 +579,13 @@ not get a line.
   HEVC when it was disabled at build time. *Linux*, pending merge. PR
   [#1333](https://github.com/obs-rust/obs-studio/pull/1333).
 
-- **wake buffered producers after disk errors.** Buffered recording producers wake and report failure after a disk write error. *All*, 2026-10-20. Issue [#1533](https://github.com/obs-rust/obs-studio/issues/1533), PR [#1536](https://github.com/obs-rust/obs-studio/pull/1536).
+- **Buffered recording errors.** Buffered recordings stop if a disk write
+  fails or the file cannot seek to the requested position. This prevents
+  a failed seek from putting a header update in the wrong place. *All*,
+  2026-10-20. Issues [#1533](https://github.com/obs-rust/obs-studio/issues/1533)
+  and [#8165](https://github.com/obs-rust/obs-studio/issues/8165), PRs
+  [#1536](https://github.com/obs-rust/obs-studio/pull/1536) and
+  [#8393](https://github.com/obs-rust/obs-studio/pull/8393).
 
 - **Enhanced Broadcasting encoder controls.** Enhanced Broadcasting stream
   settings can turn off B-frames and lookahead and set the preset and
@@ -563,6 +616,12 @@ not get a line.
   warning says so and suggests installing the system's CA certificates. A
   server certificate that does not verify stops the start instead. Custom servers are unchanged. *All*, pending merge. Issue
   [#2205](https://github.com/obs-rust/obs-studio/issues/2205).
+- **NVENC on NVIDIA drivers before 570.** NVENC works again with drivers from
+  551.76 (Windows) and 550.54.14 (Linux), which upstream OBS 32.2 dropped.
+  10-bit H.264, four-way split encoding and HDR mastering data in the video
+  stream still need 570. The log shows the NVENC version in use.
+  *Windows, Linux*, pending merge. Issue
+  [#4853](https://github.com/obs-rust/obs-studio/issues/4853).
 
 ### Sources and filters
 
@@ -644,7 +703,11 @@ not get a line.
   512-frame chunks instead of reusing one timestamp per callback (fixing fake
   async clock-drift warping on larger quanta), PipeWire capture clamps
   negotiated channels to its initialized ring count, and PipeWire audio output
-  sizes its buffers for server quanta up to 8192 frames. On macOS, CoreAudio
+  sizes its buffers for server quanta up to 8192 frames. PipeWire audio capture
+  and output stay inside the memory the server describes: a capture drops a
+  buffer whose data runs past its block and reads no more from each channel
+  than the smallest holds, and an output writes no more than every channel's
+  block holds (#7694). On macOS, CoreAudio
   capture now stops its AudioUnit cleanly on disconnect or teardown, honors the
   `CoreAudio (Legacy AudioQueue)` override, maps multi-channel layouts via
   `convert_ca_speaker_layout`, and CoreAudio HAL monitoring resamples to the
@@ -750,6 +813,39 @@ not get a line.
   [#6489](https://github.com/obs-rust/obs-studio/issues/6489),
   [#6487](https://github.com/obs-rust/obs-studio/issues/6487),
   [#4119](https://github.com/obs-rust/obs-studio/issues/4119).
+- **An encoder on a removed view no longer points at freed memory.** When a
+  plugin removes a view (`obs_view_remove()`), a video encoder it had given
+  that view's video is detached as the view's outputs already were: its
+  width and height read 0 instead of freed memory. *Windows, Linux, macOS*,
+  pending merge. Issue
+  [#7707](https://github.com/obs-rust/obs-studio/issues/7707), PR
+  [#8378](https://github.com/obs-rust/obs-studio/pull/8378).
+- **A GPU encoder on a removed view no longer leaves a thread behind.** When
+  a plugin removes a view while a hardware (texture) encoder is still
+  recording or streaming from it, the view's GPU encode thread and its encode
+  textures are now freed with the view instead of waiting forever. *Windows,
+  Linux, macOS*, pending merge. Issue
+  [#7707](https://github.com/obs-rust/obs-studio/issues/7707).
+- **Outputs and encoders survive the canvas they record.** When a plugin
+  releases a canvas while an output or encoder still uses its video, the
+  output and encoder now let go of it, report no size and can be started
+  again on another video. Before, they kept the freed video, and a hardware
+  (texture) encoder left the canvas's GPU encode thread running. *Windows,
+  Linux, macOS*, pending merge. Issue
+  [#7707](https://github.com/obs-rust/obs-studio/issues/7707).
+- **Outputs and encoders follow a canvas's video reset.** When a plugin
+  resets a canvas's video (`obs_canvas_reset_video()`), the outputs and
+  encoders set up on the canvas's video now move to its new video, report
+  the new size and start on it, as they already did for a full video reset.
+  Before, they kept the freed video. *Windows, Linux, macOS*, pending merge.
+  Issue [#7707](https://github.com/obs-rust/obs-studio/issues/7707).
+- **An encoder with a frame rate divisor lets go of a removed view.** When a
+  plugin removes a view or releases a canvas whose video an encoder with a
+  frame rate divisor uses (`obs_encoder_set_frame_rate_divisor()`), the
+  encoder now reports no video instead of the reduced-rate video it had made
+  of the freed one, and can be given another video. *Windows, Linux, macOS*,
+  pending merge. Issue
+  [#7707](https://github.com/obs-rust/obs-studio/issues/7707).
 
 ### Scenes and UI
 
@@ -1409,6 +1505,12 @@ not get a line.
   so `apt install` no longer fails over `/usr/bin/obs-nvenc-test` when
   Ubuntu's obs-studio is installed, in either order.
   *Linux*, 2026-10-24. Issue [#2296](https://github.com/obs-rust/obs-studio/issues/2296).
+- **The .deb starts on every x86-64 CPU.** The Ubuntu 26.04 package is
+  built for baseline x86-64 again, so CPUs without AVX2 (AMD FX, older
+  Intel) no longer stop at "CPU ISA level is lower than required", and a
+  release refuses a .deb whose programs need more (upstream obs-studio
+  issue 14417). *Linux*, 2027-01-02.
+  Issue [#8443](https://github.com/obs-rust/obs-studio/issues/8443).
 
 ## Fixed upstream bugs
 
@@ -1898,6 +2000,13 @@ area.
   rest of the capture, so later hook errors never reached the OBS log. The
   pipe server is now Rust and reads such a message whole. *Windows*, pending
   merge. Issue [#7695](https://github.com/obs-rust/obs-studio/issues/7695).
+- Game capture no longer can crash OBS while it stops or retries a capture.
+  The pipe that carries the graphics hook's log could finish one last read
+  after its thread had ended, and the hook's next message then overwrote
+  that thread's stack. The thread now cancels and waits for its own read
+  before it ends. *Windows*, pending merge. Issue
+  [#8272](https://github.com/obs-rust/obs-studio/issues/8272), upstream
+  [obsproject/obs-studio#14393](https://github.com/obsproject/obs-studio/pull/14393).
 
 ### Audio
 
@@ -2063,6 +2172,12 @@ area.
   [#2271](https://github.com/obs-rust/obs-studio/pull/2271), upstream
   [obsproject/obs-studio#4828](https://github.com/obsproject/obs-studio/issues/4828),
   [obsproject/obs-studio#3211](https://github.com/obsproject/obs-studio/issues/3211).
+- Desktop Audio set to "Default" on PipeWire also comes back after a headset
+  is unplugged and plugged in again. PipeWire sometimes does not say that it is
+  the default output again, and OBS then recorded silence until the source was
+  restarted. OBS now checks by itself, so it takes about a second in that case.
+  *Linux*, pending merge. Issue
+  [#4944](https://github.com/obs-rust/obs-studio/issues/4944).
 - A browser source playing sound through WebAudio (alert boxes and the like)
   no longer goes silent for good when Chromium's audio service process dies;
   its sound comes back about 3 s later, without a page refresh or toggling
@@ -2206,6 +2321,10 @@ area.
   [#225](https://github.com/obs-rust/obs-studio/issues/225), PR
   [#226](https://github.com/obs-rust/obs-studio/pull/226), upstream
   [obsproject/obs-studio#13970](https://github.com/obsproject/obs-studio/issues/13970).
+- When OBS renders on the CPU, the GPU dialog no longer marks a GPU as
+  "OBS Active", and the status light's tooltip says that OBS renders on the
+  CPU. *All platforms*, pending merge. Issue
+  [#8332](https://github.com/obs-rust/obs-studio/issues/8332).
 - When a stream fails to start, OBS shuts down its encoders and releases
   hardware encoder sessions such as NVENC. *All*, 2026-10-11. Issue
   [#236](https://github.com/obs-rust/obs-studio/issues/236), PR
@@ -2236,6 +2355,10 @@ area.
   [#310](https://github.com/obs-rust/obs-studio/issues/310), PR
   [#311](https://github.com/obs-rust/obs-studio/pull/311), upstream
   [obsproject/obs-studio#13785](https://github.com/obsproject/obs-studio/issues/13785).
+- When OBS draws on the processor with Mesa's llvmpipe, the GPU status dialog
+  and the log say that this can crash OBS in rare cases, because of a bug in
+  Mesa. *Linux*, pending merge. Issue
+  [#8331](https://github.com/obs-rust/obs-studio/issues/8331).
 - With Rescale Output on, Stats counts frames skipped due to encoding lag
   and the status bar warns about encoder overload. *All*, 2026-10-12. Issue
   [#336](https://github.com/obs-rust/obs-studio/issues/336), PR
@@ -2255,6 +2378,16 @@ area.
   [#359](https://github.com/obs-rust/obs-studio/issues/359), PR
   [#360](https://github.com/obs-rust/obs-studio/pull/360), upstream
   [obsproject/obs-studio#13249](https://github.com/obsproject/obs-studio/issues/13249).
+- Another way for OBS to hang is gone: listing the scenes of a canvas, as
+  saving, removing a scene and plugins do, no longer keeps other threads from
+  using the canvas until it is done. A scene that was just removed is no longer
+  visited, and a renamed scene keeps its place in the list. *All*, pending
+  merge. Issues [#8020](https://github.com/obs-rust/obs-studio/issues/8020) and
+  [#7702](https://github.com/obs-rust/obs-studio/issues/7702).
+- A plugin that goes through all canvases can now delete or rename them on the
+  way. Deleting the next one could crash OBS, and renaming each one made OBS
+  hang. *All*, pending merge. Issue
+  [#7702](https://github.com/obs-rust/obs-studio/issues/7702).
 - In Advanced output mode, "Ignore streaming service setting
   recommendations" keeps your encoder settings, such as CQP or CRF. *All*,
   2026-10-12. Issue
@@ -2311,6 +2444,10 @@ area.
   [#487](https://github.com/obs-rust/obs-studio/issues/487),
   [#686](https://github.com/obs-rust/obs-studio/issues/686), PR
   [#704](https://github.com/obs-rust/obs-studio/pull/704).
+- **HDR in P416 has the right colors.** Saturated colors were too strong: pure
+  blue came out almost twice as bright. White and gray were right.
+  *All platforms*, pending merge.
+  Issue [#8319](https://github.com/obs-rust/obs-studio/issues/8319).
 - A RIST stream that fails to open no longer can crash OBS by freeing its
   credentials twice. *All*, 2026-10-14. Issues
   [#482](https://github.com/obs-rust/obs-studio/issues/482),
@@ -2335,6 +2472,10 @@ area.
 - With bitrate limiting on, the VideoToolbox encoder on macOS gets the
   configured limit values; before, it got wrong values. *macOS*, 2026-10-16.
   PR [#996](https://github.com/obs-rust/obs-studio/pull/996).
+- **Docks are easier to resize.** The mouse grabs the line between two docks
+  in 6 pixels instead of 2 to 4, and the System theme highlights it under the
+  pointer. *All platforms*, pending merge.
+  Issue [#8318](https://github.com/obs-rust/obs-studio/issues/8318).
 - An SRT stream that fails to connect no longer disconnects the other SRT
   streams and Media Sources in OBS. *All*, 2026-10-16. Issue
   [#1101](https://github.com/obs-rust/obs-studio/issues/1101), PR
@@ -2368,6 +2509,9 @@ area.
   2026-10-19. Issue
   [#1423](https://github.com/obs-rust/obs-studio/issues/1423), PR
   [#1475](https://github.com/obs-rust/obs-studio/pull/1475).
+- **Low-latency audio outputs play the mix.** With "Output Monitoring Mix"
+  off, the PipeWire and JACK outputs were silent. *Linux*, pending merge.
+  Issue [#8315](https://github.com/obs-rust/obs-studio/issues/8315).
 - Automatic file splitting by time splits Hybrid MP4 recordings again: the
   next file starts at the first keyframe after the split time, as for MKV
   and MP4. Before, the recording stayed in one file unless a keyframe fell
@@ -2415,6 +2559,10 @@ area.
   [#1509](https://github.com/obs-rust/obs-studio/issues/1509), PRs
   [#1562](https://github.com/obs-rust/obs-studio/pull/1562) and
   [#1565](https://github.com/obs-rust/obs-studio/pull/1565).
+- **Small-format plugin textures are right at every width.** With OpenGL, a
+  mask or another texture of 1 or 2 bytes per pixel came out skewed at most
+  odd widths. *Linux, macOS (OpenGL)*, pending merge.
+  Issue [#8314](https://github.com/obs-rust/obs-studio/issues/8314).
 - With a stream delay, a stream started again after it stopped on its own
   (the connection dropped with Automatically Reconnect off, or an encoder
   error) shows as streaming again. Before, OBS and obs-websocket never
@@ -2457,6 +2605,11 @@ area.
   a caption track behind in the slot it could not take. *All*, pending
   merge. Issue
   [#2491](https://github.com/obs-rust/obs-studio/issues/2491).
+- **10-bit RGB capture has all its greens.** Green from a DeckLink card in
+  10-bit RGB had 64 levels instead of 1024, which shows as banding. Very
+  bright pixels no longer overflow in I010 output, and opaque 12-bit video
+  with alpha is fully opaque. *All platforms*, pending merge.
+  Issue [#8311](https://github.com/obs-rust/obs-studio/issues/8311).
 - A Windows stream to an `rtmps://` service keeps "Enable network
   optimizations" and low-latency mode instead of turning both off with a log
   line. The optimized socket loop now waits for the TLS layer (a full buffer
@@ -2487,6 +2640,10 @@ area.
   with a frame rate divisor resumes its video instead of staying paused. In
   both cases the output can be paused again. *All*, 2026-10-30. Issue
   [#3033](https://github.com/obs-rust/obs-studio/issues/3033).
+- **WHIP streams end where you stop them.** The last 0.8 s were missing: a
+  stop closed the connection before the encoder had given out its last
+  frames. A forced stop still ends at once. *All platforms*, pending merge.
+  Issue [#8310](https://github.com/obs-rust/obs-studio/issues/8310).
 - A stream or recording that the CPU converts to a 4:2:0 format (NV12,
   I420, P010 and the like) at an odd output height no longer has a
   wrong-coloured bottom row: the scaler now copies the last chroma row it
@@ -2511,6 +2668,11 @@ area.
   not started yet. Such a recording now stops at once and can start
   again. *All*, 2026-11-06. Issue
   [#3739](https://github.com/obs-rust/obs-studio/issues/3739).
+- **The stream bitrate that OBS shows counts every audio track.** RTMP left
+  out all but the first, for example Twitch's track for past broadcasts. And
+  dynamic bitrate no longer raises the bitrate on a slow connection, or sets
+  it to 0, with some bitrate tables of a service. *All platforms*, pending
+  merge. Issue [#8166](https://github.com/obs-rust/obs-studio/issues/8166).
 - OBS no longer crashes when a recording stops or fails right after it was
   started, before it got any data, with an older Source Record filter
   (before 0.5.0): such a stop sent the output's stop signal twice, and the
@@ -2544,6 +2706,11 @@ area.
   merge. Issue [#6139](https://github.com/obs-rust/obs-studio/issues/6139),
   upstream
   [obsproject/obs-studio#14283](https://github.com/obsproject/obs-studio/issues/14283).
+- **SRT and RIST streams end where you stop them.** The last second was
+  missing: a stop closed the connection before the encoder had given out its
+  last frames. A forced stop still ends at once. *All platforms*, pending
+  merge. Issue
+  [#8307](https://github.com/obs-rust/obs-studio/issues/8307).
 - When a streaming server rejects the stream (for example TikTok after a
   stale stream key), the output error now gives the server's reason and says
   to check the stream key, instead of failing without one. *All*, pending
@@ -2569,6 +2736,11 @@ area.
   at each resume; stereo float and multichannel formats no longer get a
   shuffled first block. *All*, pending merge. Issue
   [#6502](https://github.com/obs-rust/obs-studio/issues/6502).
+- **Intel Quick Sync takes bitrates over 65535 kbps.** The settings allowed
+  them, but the encoder got the value cut to 16 bits: 34464 instead of 100000
+  kbps. It also was told 54.41 fps instead of 119.88. *Windows and Linux*,
+  pending merge. Issue
+  [#8301](https://github.com/obs-rust/obs-studio/issues/8301).
 - Two outputs with the same Rescale Output size that start at the same
   moment (a stream and a recording started together, say) no longer leave
   one of them on a rescale mix that is freed when the other stops, which
@@ -2597,6 +2769,11 @@ area.
   after the new start set it, so the failed start could look like a normal
   stop with no error shown. *All*, pending merge. Issue
   [#7086](https://github.com/obs-rust/obs-studio/issues/7086).
+- **AMD encoder: recordings at 59.94, 29.97 and 23.976 fps keep their frames.**
+  With B-frames, which are on by default for H.264 where the card has them, most
+  packets got a wrong decode time, and the file lost these frames without an
+  error. *Windows*, pending merge. Issue
+  [#8164](https://github.com/obs-rust/obs-studio/issues/8164).
 - Stopping two outputs that share GPU encoding at the same moment (a
   stream and a recording with hardware encoders, stopped together) no
   longer can crash OBS: the last one to stop freed the GPU encoding pool
@@ -2639,6 +2816,10 @@ area.
   before its start returned, the attempt before it could report the next,
   longer delay instead. *All*, pending merge. Issue
   [#7014](https://github.com/obs-rust/obs-studio/issues/7014).
+- An output that is stopped by force while it does not run, by a plugin or a
+  script for example, no longer hangs OBS at its next start or its release.
+  *All*, pending merge. Issue
+  [#8298](https://github.com/obs-rust/obs-studio/issues/8298).
 - NVENC HEVC and AV1 HDR (Rec. 2100 PQ or HLG) recordings and streams
   carry the right P3-D65 mastering display primaries. Before, the red,
   green and blue coordinates were each written into the next primary's
@@ -2646,6 +2827,10 @@ area.
   *Windows, Linux*, pending merge. Issue
   [#7393](https://github.com/obs-rust/obs-studio/issues/7393), upstream
   [obsproject/obs-studio#14354](https://github.com/obsproject/obs-studio/issues/14354).
+- An RTMP stream whose encoder reports no header data stops with an encoding
+  error that names the encoder. Before, OBS reconnected again and again without a
+  reason. *All*, pending merge. Issue
+  [#8033](https://github.com/obs-rust/obs-studio/issues/8033).
 - An RTMP stream or FLV recording whose video encoder runs at a fraction of
   the OBS frame rate, as Enhanced Broadcasting can ask for, announces the
   encoder's frame rate in its metadata. Before, it announced the full OBS
@@ -2664,6 +2849,11 @@ area.
   freed memory, and Nimo TV no longer crashes if URL-escaping the stream
   key fails. *All*, pending merge. Issue
   [#7539](https://github.com/obs-rust/obs-studio/issues/7539).
+- **A very short recording keeps its frames.** A recording that was stopped
+  before the encoder had given out its first packet left no file, and no error:
+  with SVT-AV1 anything under about 2.5 s at 30 fps, with x264 under about 1 s.
+  Stopping now waits for these packets. *All*, pending merge. Issue
+  [#8296](https://github.com/obs-rust/obs-studio/issues/8296).
 - OBS no longer hangs or crashes on exit when a script or plugin keeps a
   reference to an active output, such as the replay buffer: outputs still
   running at exit stop while video and audio still run. *All*, pending
@@ -2689,11 +2879,20 @@ area.
 - When a replay could not be saved, the status bar says so. Before, only the log
   did. The replay buffer keeps running. *All*, pending merge. Issue
   [#8015](https://github.com/obs-rust/obs-studio/issues/8015).
+- **A recording that joins a running encoder starts at once with AV1 VA-API and
+  OpenH264 too.** OBS asks these encoders for a keyframe now, instead of waiting
+  for the next one. A profile with a rate control that the VA-API encoders do
+  not know uses CBR; OBS crashed on it. *Linux* (OpenH264: *All*), pending merge.
+  Issue [#8164](https://github.com/obs-rust/obs-studio/issues/8164).
 - Recordings that put the index at the start of the file, through the custom
   muxer settings `movflags=faststart` (MP4, MOV), `cues_to_front=1` (MKV) or
   `flvflags=add_keyframe_index` (FLV), no longer lose or damage the end of
   the recording. Mostly short recordings were affected. *All*, pending merge.
   Issue [#7970](https://github.com/obs-rust/obs-studio/issues/7970).
+- A Hybrid MP4 or MOV recording still opens when its H.264 or HEVC encoder
+  reports no header data. Before, players refused the whole file, the sound
+  included. The log names the encoder. *All*, pending merge. Issue
+  [#8033](https://github.com/obs-rust/obs-studio/issues/8033).
 - A recording that could not be completed at its end, for example because the
   disk was full, is reported as a recording error instead of as saved. A
   recording split into several files goes on with the next file. *All*, pending
@@ -2701,17 +2900,38 @@ area.
 - An FLV recording with H.264 video no longer leaks the video header of its
   first track (about 60 bytes per recording). *All*, pending merge. Issue
   [#8039](https://github.com/obs-rust/obs-studio/issues/8039).
+- In an FLV recording with several tracks, a video encoder that reports no
+  header data no longer costs the other tracks their headers, without which they
+  cannot be played. The log names the encoder. *All*, pending merge. Issue
+  [#8033](https://github.com/obs-rust/obs-studio/issues/8033).
 - A replay buffer save requested while the previous replay was still being
   prepared is no longer dropped when the earlier save starts. Requests are
   matched by their microsecond timestamp, not a sequence number, so two
   requests with the same timestamp can still coalesce; this is not a
   separate-save guarantee for every keypress. *All*, pending merge. Issue
   [#8046](https://github.com/obs-rust/obs-studio/issues/8046).
+- **A recording of a second canvas has its own colors and frame rate.** The
+  standard recording, the replay buffer and HLS wrote the color space, color
+  range and frame rate of the main canvas into the file. If the second canvas
+  uses other colors, a player that trusts the file showed them wrong. An encoder
+  that takes only every second frame was marked with the full rate. An HDR
+  stream of a second canvas over Enhanced RTMP sends its own HDR values too.
+  *All*, pending merge. Issue
+  [#8164](https://github.com/obs-rust/obs-studio/issues/8164).
 - A chapter set just before a Hybrid MP4 or MOV recording stopped could be
   missing from the chapter list, and the chapter before it could end too
   early. This happened mostly when the encoder used B-frames.
   *All*, pending merge. Issue
   [#7887](https://github.com/obs-rust/obs-studio/issues/7887).
+- **A moving region of interest no longer uses more and more memory with
+  x264.** Each time a plugin changed the regions that get extra quality, the
+  x264 encoder lost the map of the ones before: about 32 KB at 1080p, or 2 MB a
+  second for a region that follows something at 60 fps. *All*, pending merge.
+  Issue [#8164](https://github.com/obs-rust/obs-studio/issues/8164).
+- A stream could go live without ever sending a packet: when a recording on the
+  same encoder stopped while the stream was still connecting, the encoder was
+  shut down and the stream did not start it again. *All*, pending merge.
+  Issue [#8375](https://github.com/obs-rust/obs-studio/issues/8375).
 
 ### Sources and filters
 
@@ -3107,6 +3327,14 @@ area.
   merge. Issue
   [#7268](https://github.com/obs-rust/obs-studio/issues/7268), PR
   [obs-rust/obs-browser#23](https://github.com/obs-rust/obs-browser/pull/23).
+- Browser sources no longer flicker or stay black on X11 with browser hardware
+  acceleration on. The browser now submits each frame to the GPU before OBS
+  reads it. When OBS renders on a GPU that cannot read the browser's pictures,
+  the source is painted on the CPU instead, and the log says so. *Linux*,
+  pending merge. Issue
+  [#7208](https://github.com/obs-rust/obs-studio/issues/7208), PR
+  [obs-rust/obs-browser#24](https://github.com/obs-rust/obs-browser/pull/24),
+  [obs-rust/obs-browser#25](https://github.com/obs-rust/obs-browser/pull/25).
 - Plugins that upload DXT-compressed textures (for example HAP video) show
   their image with the OpenGL renderer instead of black, including textures
   whose width or height is not a multiple of 4. *Linux, macOS*, pending
@@ -3131,9 +3359,19 @@ area.
   such as Yamaha's BasicFX, opens at a default size instead of not opening
   at all. *All*, pending merge. Issue
   [#8186](https://github.com/obs-rust/obs-studio/issues/8186).
+- A Stinger or Media Source preloaded into memory whose file has an audio
+  track with no sound in it plays to its end instead of crashing OBS there.
+  *All*, pending merge. Issue
+  [#8266](https://github.com/obs-rust/obs-studio/issues/8266).
 
 ### Scenes and UI
 
+- On Wayland, the keypad's Home, End, arrow, Page Up, Page Down, Insert,
+  Delete and 5 keys can be set as hotkeys with Num Lock off. Settings >
+  Hotkeys stayed empty when you pressed one; each now counts as its twin in
+  the main block (keypad 1 is End). *Linux (Wayland)*, pending merge. Issue
+  [#8425](https://github.com/obs-rust/obs-studio/issues/8425), upstream
+  [obsproject/obs-studio#9244](https://github.com/obsproject/obs-studio/issues/9244).
 - Edit > Undo is no longer clickable when there is nothing to undo; it was
   enabled again after loading a scene collection or closing the Filters
   dialog, even with an empty history. *All*, 2026-10-24. Issue
@@ -3275,11 +3513,17 @@ area.
   [#608](https://github.com/obs-rust/obs-studio/issues/608), PR
   [#609](https://github.com/obs-rust/obs-studio/pull/609), upstream
   [obsproject/obs-studio#9860](https://github.com/obsproject/obs-studio/issues/9860).
+- OBS finishes starting before it shows its tray icon. macOS once never
+  answered that request, and OBS then hung before its window appeared. A tray
+  icon that is turned off no longer appears for a moment at startup. *All*,
+  pending merge. Issue
+  [#3241](https://github.com/obs-rust/obs-studio/issues/3241).
 - Show Transition and Hide Transition from the Sources context menu apply to
   all selected sources, not only one. *All*, 2026-10-14. Issue
   [#757](https://github.com/obs-rust/obs-studio/issues/757), PR
   [#758](https://github.com/obs-rust/obs-studio/pull/758), upstream
   [obsproject/obs-studio#10448](https://github.com/obsproject/obs-studio/issues/10448).
+- **Long source names end in an ellipsis.** A name that is too long for the Sources list was cut in the middle of a letter. *All platforms*, pending merge. Issue [#7798](https://github.com/obs-rust/obs-studio/issues/7798).
 - The Replay Buffer memory estimate in Settings > Output goes back to the
   normal colour when it is under the limit again. *All*, 2026-10-14. Issue
   [#759](https://github.com/obs-rust/obs-studio/issues/759), PR
@@ -3430,6 +3674,11 @@ area.
   [#5245](https://github.com/obs-rust/obs-studio/pull/5245),
   [#5362](https://github.com/obs-rust/obs-studio/pull/5362),
   [#5411](https://github.com/obs-rust/obs-studio/pull/5411).
+- Docks that share a tab group keep their sizes too. A click on a tab
+  resized the docks beside it after a separator had been dragged, and a
+  dock area with a tab group stayed small after the window had been narrow,
+  for example in a tiling window manager. *All*, pending merge. Issue
+  [#7665](https://github.com/obs-rust/obs-studio/issues/7665).
 
 - A layout saved before the dock sizes existed (a `BasicWindow/DockState`
   with no `BasicWindow/DockSizes` next to it) that hides every dock is what
@@ -3533,16 +3782,30 @@ area.
   frees the scene item while the audio mix is still reading it, which could
   crash OBS. *All*, pending merge. Issue
   [#7764](https://github.com/obs-rust/obs-studio/issues/7764).
+- In a window that is smaller than its minimum size, which a tiling window
+  manager can cause, the docks no longer cover each other and the status bar.
+  What does not fit is cut off at the right and the bottom. *All*, pending
+  merge. Issue [#7799](https://github.com/obs-rust/obs-studio/issues/7799).
 - Pressing F2 in a source's Filters window while its filter list is empty no
   longer crashes OBS. *All*, pending merge. Issue
   [#7893](https://github.com/obs-rust/obs-studio/issues/7893)
   (obsproject/obs-studio#14379).
+- In the Add Source dialog, hovering a source or scene shows its whole name,
+  so sources whose names start the same can be told apart; the name under
+  the thumbnail is cut off. Screen readers get the new name after a rename.
+  *All*, pending merge. Issue
+  [#8209](https://github.com/obs-rust/obs-studio/issues/8209)
+  (obsproject/obs-studio#14391).
 - A spin box no longer cuts off its own text when its window is made small:
   at the main window's minimum size, Scene Transitions showed `300 r`
   instead of `300 ms`. A spin box is now never narrower than Qt's own
   minimum for it, so the main window's minimum width goes from 719 to
   765 px at the default density, and a narrower saved window opens at
   765 px. *All*, pending merge. Issue
+  [#7798](https://github.com/obs-rust/obs-studio/issues/7798).
+- The tabs of two docks in one tab group both fit in a narrow dock. Before,
+  the second name was cut off and Qt added scroll arrows. *All platforms*,
+  pending merge. Issue
   [#7798](https://github.com/obs-rust/obs-studio/issues/7798).
 
 ### Scripting
@@ -3635,6 +3898,10 @@ area.
   [#1416](https://github.com/obs-rust/obs-studio/issues/1416), PR
   [#1417](https://github.com/obs-rust/obs-studio/pull/1417), upstream
   [obsproject/obs-studio#3385](https://github.com/obsproject/obs-studio/issues/3385).
+- A Python script that calls obs_enter_graphics no longer freezes OBS when
+  the graphics thread calls another Python signal handler at that moment.
+  *All platforms*, pending merge. Issue
+  [#8201](https://github.com/obs-rust/obs-studio/issues/8201).
 - A script or plugin can no longer lose or misplace a scene item through the
   scene order calls: an unknown order movement leaves the item where it is,
   a reorder list that leaves items out, repeats them or names items from
@@ -4121,6 +4388,14 @@ area.
   undo then, and held the same lock as in the size question above. *All*,
   pending merge.
   Issue [#7921](https://github.com/obs-rust/obs-studio/issues/7921).
+- A filter that you remove while OBS asks a source's filters for their color
+  space is no longer freed while it is still in use, which could crash OBS.
+  Upstream frees it. Issue
+  [#8352](https://github.com/obs-rust/obs-studio/issues/8352).
+- A filter that you remove is no longer freed at the moment OBS starts to draw
+  it for an async filter such as Video Delay (Async), which could crash OBS.
+  Upstream has the same gap. Issue
+  [#7703](https://github.com/obs-rust/obs-studio/issues/7703).
 - With a YouTube account connected, OBS no longer freezes (often seconds
   after launch, or while logging in) when the YouTube Live Control Panel
   dock navigates: the dock reacts to the new address after the browser has
@@ -4381,6 +4656,17 @@ area.
   A plugin that answers late no longer causes a second "stop" signal. *All*,
   pending merge. Issue
   [#7927](https://github.com/obs-rust/obs-studio/issues/7927).
+- A program or plugin that resets the audio (`obs_reset_audio()`,
+  `obs_reset_audio2()`) while sources send audio no longer crashes: the
+  reset waits for the audio packets already on their way, and a packet sent
+  while the audio is closed is dropped. Before, a packet could read the
+  freed audio output. *All*, pending merge. Issue
+  [#7877](https://github.com/obs-rust/obs-studio/issues/7877).
+- After the audio is reset to another sample rate or speaker layout (for
+  example stereo to 5.1 in Settings > Audio), a source that keeps sending
+  audio in its old format no longer crashes OBS: its next packet is converted
+  to the new format. *All*, pending merge. Issue
+  [#8195](https://github.com/obs-rust/obs-studio/issues/8195).
 - Stopping a stream at the very moment its connection drops now stops it.
   Before, OBS could reconnect a few seconds later and go on streaming after
   the stop. *All*, pending merge. Issue
@@ -4402,6 +4688,10 @@ area.
   the scene's lock is never held while the old canvas's other scenes are
   locked. *All*, pending merge. Issue
   [#8021](https://github.com/obs-rust/obs-studio/issues/8021).
+- One way for OBS to hang is gone: listing all sources, as the audio mixer,
+  scripts and obs-websocket do, no longer keeps other threads from using the
+  list until it is done. *All*, pending merge. Issue
+  [#8020](https://github.com/obs-rust/obs-studio/issues/8020).
 - When two obs-websocket clients, plugins or scripts add to the same scene at
   the same time, every item gets its own id; before, two items could get the
   same one, and a request with that id reached only one of them. *All*,
@@ -4416,6 +4706,7 @@ area.
   program output, recording and streaming; that window skips frames instead.
   *Linux* (X11 and XWayland), pending merge. Issue
   [#7275](https://github.com/obs-rust/obs-studio/issues/7275).
+- **A plugin's audio capture callback can add or remove callbacks.** When a plugin did that from inside the callback, for the same source, the audio of that source stopped for good and OBS could freeze. *All platforms*, pending merge. Issue [#7708](https://github.com/obs-rust/obs-studio/issues/7708).
 
 ### Security hardening
 
@@ -4704,6 +4995,7 @@ area.
 - **Browser source in the AppImage.** The Linux x86_64 AppImage ships the browser source (Chromium 156, like the .deb and the Flatpak), so overlays and alert boxes work without another package. The download grows from about 113 MB to 270 MB. *Linux (AppImage)*, pending merge. Issue [#1865](https://github.com/obs-rust/obs-studio/issues/1865).
 
 - **Hybrid MP4/MOV recordings finish with less work.** At stop and at a file split, the muxer reserves its final index once and writes it in blocks, and each fragment's header is built once in a buffer that is kept, instead of twice in a new one. The files are the same byte for byte. Issue [#7454](https://github.com/obs-rust/obs-studio/issues/7454).
+- **Hybrid MP4/MOV recordings leave nothing behind.** Each recording left a callback that ran for every packet of all later recordings until OBS was closed or the recording output was created again. *All platforms*, pending merge. Issue [#8199](https://github.com/obs-rust/obs-studio/issues/8199).
 - **Animated GIFs decode once and mask-filter uploads only on frame change.** Animated GIFs are decoded once into the frame cache instead of being decoded a second time on the first playback loop; the decoder and compressed file stay alive until free() so the allocation count matches the C. The mask filter uploads the texture only when a frame actually changes, not 60 times a second. Issue [#7452](https://github.com/obs-rust/obs-studio/issues/7452).
 
 
@@ -4718,6 +5010,8 @@ area.
 - **No leftover monitoring streams on the sound server.** On Linux and FreeBSD, when OBS replaced its audio monitoring stream before PulseAudio or PipeWire had finished creating it (for example when a dock added several outputs at once), the old stream stayed in the sound mixer, paused, until monitoring stopped. It now ends as soon as the server has created it. *Linux, FreeBSD*, pending merge. Issue [#7639](https://github.com/obs-rust/obs-studio/issues/7639).
 
 - **Changing the video settings no longer loses work meant for the graphics thread.** When OBS restarted its video (new resolution, frame rate or profile) while a plugin had just handed a task to the graphics thread, that task was thrown away: a plugin waiting for it hung for good, and a window capture, monitor capture or NVIDIA filter removed at that moment was never cleaned up. The tasks now wait for the new graphics thread and run once, in order; tasks still left when OBS closes run before the plugins are unloaded (#7953).
+- **A plugin can no longer hang OBS at the very end of closing.** When a source was still alive after the video had shut down, and its plugin waited for a graphics task while the source was removed, OBS never finished closing. Such a task is refused now, with a warning in the log. None of the plugins that come with OBS do this. *All platforms*, pending merge. Issue [#7995](https://github.com/obs-rust/obs-studio/issues/7995).
+- **The log says why a plugin waits for the graphics thread.** When a plugin waited for a graphics task before the video had started, or after starting it had failed, OBS could hang without a word. The wait is the same as before, but the log now has a warning. *All platforms*, pending merge. Issue [#7995](https://github.com/obs-rust/obs-studio/issues/7995).
 
 - **The monitoring device list in Settings is filled again.** Since 1.1.1 betas of 2026-12-15, Settings > Audio showed an empty Monitoring Device list unless the Advanced page had been opened first. On Windows, "Disable Windows audio ducking" showed as off there and its change was not saved. The Network options on the Advanced page are locked again during a stream or recording, also when the Output page was not opened. Issue [#7661](https://github.com/obs-rust/obs-studio/issues/7661).
 
@@ -4736,15 +5030,20 @@ area.
 - **Audio monitoring no longer falls silent for good after another source stopped being monitored.** When the only monitored source was removed at the moment another one started monitoring, OBS could lose the part that opens a broken monitoring stream again, so the new source stayed silent after the sound server ended its stream or its sound device was unplugged. *Linux, FreeBSD*, pending merge. Issue [#7905](https://github.com/obs-rust/obs-studio/issues/7905).
 
 - **No monitoring stream comes back while monitoring stops.** When a sound device was plugged in or removed at the moment a source's audio monitoring stopped, OBS could open a new stream for the monitor it was already removing, which could crash it. *Linux, FreeBSD*, pending merge. Issue [#7866](https://github.com/obs-rust/obs-studio/issues/7866).
+- **Turning audio monitoring off always turns it off.** When a source's monitoring was switched off while it was still starting (for example in the mixer and by an obs-websocket client at the same time), the source could stay audible, and OBS could later crash when a sound device changed. The last setting wins now, also when monitoring is switched on while it stops. *All platforms*, pending merge. Issue [#7982](https://github.com/obs-rust/obs-studio/issues/7982).
 - **Saving a scene collection while a source is being destroyed no longer crashes.** When a script or plugin released the last reference to a source while OBS saved the scene collection, or did it in the save's own callback, OBS could save the source from memory that was already freed. The save now keeps every source it saves alive, and leaves out one that is already being destroyed. Listing the sources from a script or plugin that destroys them meanwhile is safe too. Looking a source up stays fast with many sources. *All platforms*, pending merge. Issue [#7702](https://github.com/obs-rust/obs-studio/issues/7702).
+- **Saving a scene while items are added to it no longer crashes.** When a script or plugin saved a scene (`obs_save_source`) while another thread added items to it, the save could free the scene's saved hotkey bindings while the new item was still reading them, and OBS could crash. The save now swaps the bindings under the hotkey lock, and adding an item keeps its own reference while it reads them. Upstream OBS has the same problem. *All platforms*, pending merge. Issue [#8421](https://github.com/obs-rust/obs-studio/issues/8421).
 - **Removing a source's last filter no longer blanks it for a frame.** When the last filter of a source was removed while the source was being drawn, that frame could show nothing where the source should be, and a script or plugin counting the filters at that moment got the old count. The draw and the count now wait for the change to finish. *All platforms*, pending merge. Issue [#7746](https://github.com/obs-rust/obs-studio/issues/7746).
 - **A manual event releases every thread waiting on it.** When two or more threads waited on the same manual `os_event_t` (`OS_EVENT_TYPE_MANUAL`), one `os_event_signal()` woke only one of them, and the others slept on although the event stayed signalled. Now all of them return, as on Windows. Automatic events still release one waiter per signal. *Linux, macOS, FreeBSD*, pending merge. Issue [#7860](https://github.com/obs-rust/obs-studio/issues/7860).
 - **The replay buffer no longer hangs on a packet past its limit on its own.** A keyframe or frame larger than the replay buffer's maximum size, or one more than its maximum time after the newest buffered keyframe, made OBS drop packets forever: the replay buffer stopped, a recording or stream on the same encoder got no more packets, stopping waited forever and one CPU core stayed busy. The buffer now keeps the group of frames such a packet belongs to, so a saved replay still starts at a keyframe, and a keyframe past the limit starts a fresh buffer. Upstream OBS has the same problem. *All platforms*, pending merge. Issue [#8028](https://github.com/obs-rust/obs-studio/issues/8028).
+- **OBS closes while it offers or downloads an update.** When Windows shut down or signed out while the "New update available" dialog was open, OBS hung and Windows ended it. The next start showed "Crash Detected", offered the update again, and so on at every start. Closing OBS during an update download also froze it until the download was done. OBS now closes at once, installs nothing, and offers the update again at the next start. Upstream OBS has the same problem with the dialog. *All platforms, mostly Windows*, pending merge. Issue [#8381](https://github.com/obs-rust/obs-studio/issues/8381).
 - **The taskbar overlay no longer crashes OBS when Windows cannot create its COM object or convert its icon.** OBS keeps running and leaves the overlay unchanged, and releases the taskbar object exactly once on every return path. *Windows*, pending merge. Issue [#7872](https://github.com/obs-rust/obs-studio/issues/7872).
+- **Stopping an HLS stream sends the end of it.** When the upload was behind, OBS threw away what was still queued at the stop and reported success. It now goes on writing for up to 5 seconds, and reports an error if the end was lost. A recording that shares the encoder no longer waits for the stream to stop. *All platforms*, pending merge. Issue [#8440](https://github.com/obs-rust/obs-studio/issues/8440).
 - **Changing the video settings no longer races an output start or reconnect.** A video reset could pass its checks while an output was between idle and starting, or while a delayed or reconnect start was preparing to use the current video, and free the video that output was about to use. The reset now checks for active video again after checking outputs. Output starts take the reset lock only for admission (revalidating the gates and publishing `starting` before plugin work) and publication (taking the frame baseline or clearing `starting`), not through stopping waits, end-thread joins, encoder initialization, plugin starts or graphics acquisition, so a reset sees `starting` and is refused without serializing unrelated outputs or reopening the start/reconnect race; a delayed start from the public start runs its prior join outside the lock and revalidates the output under it before initializing encoders. Upstream OBS has the same problem. *All platforms*, pending merge. Issue [#8049](https://github.com/obs-rust/obs-studio/issues/8049), PR [#8092](https://github.com/obs-rust/obs-studio/pull/8092).
 
 - **Long MP4/MOV recordings keep their full track duration.** In a recording whose track lasts more than 2^32 timescale units (about 20 hours of 59.94 fps video or 24.9 hours of 48 kHz audio), the `mdhd` track header held only the low 32 bits of the duration. Players that read it could show the wrong length or seek to the wrong place. The full duration is written now. *All platforms*, pending merge. Issue [#7875](https://github.com/obs-rust/obs-studio/issues/7875).
 - **Audio stays in sync after an encoder stall.** When an audio encoder took longer than about 1.4 seconds for one call, OBS lost audio without a message, and all later audio of the stream or recording was too early by that much. The lost part is now silent, the audio after it is at its right place, and the log has a warning. *All platforms*, pending merge. Issue [#8173](https://github.com/obs-rust/obs-studio/issues/8173).
 - **The fixed preview zoom says which pixels it counts.** At a fixed zoom the preview scaling box showed an unqualified size such as "Scaled (960x540)", while the preview is drawn in the screen's device pixels, so on a monitor with display scaling it looked smaller than the size suggested. The box now reads "Scaled (960x540 device pixels)", and the box and the zoom percentage explain in a tooltip that 100% puts one canvas pixel on one device pixel. The preview itself and the saved zoom are unchanged. *All platforms*, pending merge. Issue [#7801](https://github.com/obs-rust/obs-studio/issues/7801).
+- **Closed previews and projectors no longer use graphics memory on X11.** Every closed preview, projector or Studio Mode program view kept its window buffers until OBS exited. *Linux with X11*, pending merge. Issue [#8041](https://github.com/obs-rust/obs-studio/issues/8041).
 - **Settings opens faster.** The widgets of the Stream, Output, Audio and Advanced pages are built when a page is first used instead of every time Settings opens. The first visit of these pages takes longer instead. *All platforms*, pending merge. Issue [#7797](https://github.com/obs-rust/obs-studio/issues/7797).
 - **The "Automatically remux to mp4" setting says when it records as mkv.** In the Simple output mode with the MP4 or MOV format, "(record as mkv)" was missing after the Output page of Settings had been opened. *All platforms*, pending merge. Issue [#8182](https://github.com/obs-rust/obs-studio/issues/8182).

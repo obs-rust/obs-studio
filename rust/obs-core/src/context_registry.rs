@@ -1,11 +1,11 @@
 //! The core's object registries (#7702): the outputs, the encoders, the
-//! services and the sources that exist, in creation order, with an index by
+//! services, the sources and the canvases that exist, in creation order, with an index by
 //! name.
 //!
 //! One [`Registry`] replaces the intrusive list of one type
 //! (`obs->data.first_output`, `first_encoder`, `first_service`) or one hash
-//! table of sources (`obs->data.sources`, whose names are UUIDs, and
-//! `public_sources`). It stores handles and never looks through one. An object is in it from its creation
+//! table of sources or canvases (`obs->data.sources` and `canvases`, whose names
+//! are UUIDs, `public_sources` and `named_canvases`). It stores handles and never looks through one. An object is in it from its creation
 //! until its destroy takes it out, so a listed object may already have lost
 //! its last reference: whoever hands one out must first get a strong reference
 //! ([`crate::ffi::context_registry`] does).

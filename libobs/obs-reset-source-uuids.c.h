@@ -12,7 +12,7 @@ void obs_reset_source_uuids(void)
 	HASH_ITER (hh_uuid, ht, ctx, tmp) {
 		HASH_DELETE(hh_uuid, ht, ctx);
 
-		bfree((void *)(uintptr_t)ctx->uuid);
+		obs_context_keep_uuid(ctx);
 		ctx->uuid = os_generate_uuid();
 
 		HASH_ADD_UUID(new_ht, uuid, ctx);

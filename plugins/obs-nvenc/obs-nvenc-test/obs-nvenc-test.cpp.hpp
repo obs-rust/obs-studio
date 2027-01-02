@@ -11,8 +11,12 @@ using namespace std::chrono_literals;
 static CudaFunctions *cu = nullptr;
 static NvencFunctions *nvenc = nullptr;
 
-NV_ENCODE_API_FUNCTION_LIST nv = {NV_ENCODE_API_FUNCTION_LIST_VER};
-static constexpr uint32_t NVENC_CONFIGURED_VERSION = (NVENCAPI_MAJOR_VERSION << 4) | NVENCAPI_MINOR_VERSION;
+uint32_t nvenc_version = 0;
+NV_ENCODE_API_FUNCTION_LIST nv = {};
+
+/* What the driver supports, 0 when it does not say. */
+static uint32_t driver_nvenc_version = 0;
+static bool outdated_driver = false;
 
 /* NVML stuff */
 #define NVML_SUCCESS 0
@@ -268,9 +272,26 @@ static bool init_nvenc()
 		return false;
 	}
 
+	/* The version has to be known before anything is created with it. */
+	if (nvenc->NvEncodeAPIGetMaxSupportedVersion(&driver_nvenc_version) != NV_ENC_SUCCESS) {
+		driver_nvenc_version = 0;
+	}
+
+	nvenc_version = nvenc_negotiate_version(NVCODEC_CONFIGURED_VERSION, NVENC_OLDEST_VERSION, driver_nvenc_version);
+	outdated_driver = !nvenc_version;
+	/* Go on, to report the driver and the GPUs if it lets us. */
+	if (outdated_driver) {
+		nvenc_version = NVCODEC_CONFIGURED_VERSION;
+	}
+
+	nv.version = NV_ENCODE_API_FUNCTION_LIST_VER;
 	NVENCSTATUS res = nvenc->NvEncodeAPICreateInstance(&nv);
 	if (res != NV_ENC_SUCCESS) {
-		printf("reason=nvenc_init_%d\n", res);
+		if (outdated_driver && driver_nvenc_version) {
+			printf("reason=outdated_driver\n");
+		} else {
+			printf("reason=nvenc_init_%d\n", res);
+		}
 		return false;
 	}
 
@@ -361,6 +382,11 @@ static bool get_adapter_caps(int adapter_idx, codec_caps_map &caps, device_info 
 		device_info.caps[codec_name]["codec_supported"] = 1;
 
 		for (const auto &[cap, name] : capabilities) {
+#if NVENCAPI_MAJOR_VERSION >= 13
+			if (cap == NV_ENC_CAPS_SUPPORT_YUV422_ENCODE && !nvenc_version_has_13_0(nvenc_version)) {
+				continue;
+			}
+#endif
 			int v;
 			param.capsToQuery = cap;
 			if (nv.nvEncGetEncodeCaps(nvSession.ptr, *guid, &param, &v) != NV_ENC_SUCCESS) {
@@ -409,7 +435,6 @@ bool nvenc_checks(codec_caps_map &caps, vector<device_info> &device_infos)
 	/* --------------------------------------------------------- */
 	/* obtain adapter compatibility information                  */
 
-	uint32_t nvenc_ver;
 	int cuda_driver_ver;
 	int cuda_devices = 0;
 	int nvenc_devices = 0;
@@ -440,8 +465,8 @@ bool nvenc_checks(codec_caps_map &caps, vector<device_info> &device_infos)
 	}
 
 	/* NVENC API version */
-	if (nvenc->NvEncodeAPIGetMaxSupportedVersion(&nvenc_ver) == NV_ENC_SUCCESS) {
-		printf("nvenc_ver=%d.%d\n", nvenc_ver >> 4, nvenc_ver & 0xf);
+	if (driver_nvenc_version) {
+		printf("nvenc_ver=%u.%u\n", driver_nvenc_version >> 4, driver_nvenc_version & 0xf);
 	} else {
 		printf("reason=no_nvenc_version\n");
 		return false;
@@ -461,7 +486,7 @@ bool nvenc_checks(codec_caps_map &caps, vector<device_info> &device_infos)
 		return false;
 	}
 
-	if (nvenc_ver < NVENC_CONFIGURED_VERSION) {
+	if (outdated_driver) {
 		printf("reason=outdated_driver\n");
 		return false;
 	}

@@ -118,7 +118,8 @@ class CookProfilesTest(unittest.TestCase):
         renders blank on a hosted runner, which keeps the hosted key unchanged.
         """
         workflow = jobs(ROOT / ".github/workflows/build-project.yaml")
-        # Fast Gate is always hosted, even when the heavy jobs select the Dell.
+        # Fast Gate routes to Forge Dell via inputs.mq-heavy-labels, but only
+        # compiles the host test profile so it needs no extra prebuild-deps-recipes.
         self.assertNotIn("prebuild-deps-recipes:", workflow["rust-tests-linux"])
         guard = "inputs.mq-heavy-labels != ''"
         expected = {

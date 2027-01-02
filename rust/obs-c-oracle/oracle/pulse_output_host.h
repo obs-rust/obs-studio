@@ -63,6 +63,8 @@ const char *oracle_pulse_output_obs_source_get_name(const obs_source_t *source);
 obs_data_t *oracle_pulse_output_obs_source_get_settings(const obs_source_t *source);
 const char *oracle_pulse_output_obs_data_get_string(obs_data_t *data, const char *name);
 void oracle_pulse_output_obs_data_release(obs_data_t *data);
+obs_source_t *oracle_pulse_output_obs_source_get_ref(obs_source_t *source);
+void oracle_pulse_output_obs_source_release(obs_source_t *source);
 void oracle_pulse_output_obs_source_add_audio_capture_callback(obs_source_t *source,
 							       obs_source_audio_capture_t callback, void *param);
 void oracle_pulse_output_obs_source_remove_audio_capture_callback(obs_source_t *source,
@@ -82,3 +84,4 @@ void oracle_pulse_output_os_sleep_ms(uint32_t ms);
 os_task_queue_t *oracle_pulse_output_os_task_queue_create(void);
 void oracle_pulse_output_os_task_queue_destroy(os_task_queue_t *queue);
 bool oracle_pulse_output_os_task_queue_queue_task(os_task_queue_t *queue, os_task_t task, void *param);
+bool oracle_pulse_output_os_task_queue_inside(os_task_queue_t *queue);

@@ -67,6 +67,20 @@ bool oracle_source_push_unchanged(const void *source)
 	       fixture->snapshot + offsetof(struct obs_source, audio_mutex), sizeof(pthread_mutex_t));
 	return memcmp(current, fixture->snapshot, sizeof(current)) == 0;
 }
+/* Holds and releases the fixture's audio_mutex with the pthread library the
+ * C side uses, so a test can make a Rust query wait for C (#7897). */
+void oracle_source_push_lock(void *source);
+void oracle_source_push_lock(void *source)
+{
+	struct source_push_fixture *fixture = source;
+	pthread_mutex_lock(&fixture->source.audio_mutex);
+}
+void oracle_source_push_unlock(void *source);
+void oracle_source_push_unlock(void *source)
+{
+	struct source_push_fixture *fixture = source;
+	pthread_mutex_unlock(&fixture->source.audio_mutex);
+}
 void oracle_source_push_free(void *source);
 void oracle_source_push_free(void *source)
 {

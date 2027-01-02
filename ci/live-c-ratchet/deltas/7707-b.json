@@ -1,0 +1,11 @@
+{
+  "reason": "bug fix: output_frames() stops the GPU encode thread and frees the encode pool of a removed view's mix, which a detached texture encoder's stop no longer reaches; the Rust-owned mix of #7707 replaces it",
+  "areas": {
+    "core": {
+      "other": {
+        "files": 0,
+        "lines": 12
+      }
+    }
+  }
+}

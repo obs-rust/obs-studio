@@ -1,7 +1,14 @@
 //! Converts the private C audio-capture list to the safe ordered-registry
 //! interface. The source mutex, darray and bmem storage stay in C.
-use super::callback_list::{self, Adapters};
-use crate::audio_capture_callbacks;
+//!
+//! Intentional difference from C (#7708): a capture callback can call both
+//! entries for its own source. The thread of the walk holds the mutex already,
+//! so the entry does not lock, and the walk follows what leaves the list
+//! ([`super::source_signal_audio_data`]). Any other thread waits for the walk,
+//! as in the C.
+use super::callback_list::{self, Adapters, Locked};
+use super::source_signal_audio_data::{erased, held};
+use crate::audio_capture_callbacks::{self, Registry};
 use core::ffi::c_void;
 use obs_util::ffi::darray::darray;
 
@@ -31,10 +38,38 @@ const ADAPTERS: Adapters = Adapters {
     lock: obs_source_audio_capture_callback_lock,
     unlock: obs_source_audio_capture_callback_unlock,
 };
+/// The source's list, with its mutex held.
+struct List {
+    source: *mut c_void,
+    locked: Locked<Pair>,
+}
+impl Registry for List {
+    type Pair = Pair;
+    fn count(&self) -> usize {
+        self.locked.count()
+    }
+    fn pair(&self, index: usize) -> Pair {
+        self.locked.pair(index)
+    }
+    fn append(&mut self, pair: Pair) {
+        self.locked.append(pair);
+    }
+    fn erase(&mut self, index: usize) {
+        self.locked.erase(index);
+        erased(self.source, index);
+    }
+}
 unsafe fn update(source: *mut c_void, pair: Pair, add: bool) {
-    // SAFETY: caller supplies a live source or NULL; NULL takes no adapter.
-    let mut locked = unsafe { callback_list::lock::<Pair>(source, &ADAPTERS) };
-    audio_capture_callbacks::update(locked.as_mut(), pair, add, callback_list::log);
+    let locked = if held(source) {
+        // SAFETY: a walk of this thread over the live source holds the mutex
+        // until after this call.
+        Some(unsafe { callback_list::held(source, &ADAPTERS) })
+    } else {
+        // SAFETY: caller supplies a live source or NULL; NULL takes no adapter.
+        unsafe { callback_list::lock(source, &ADAPTERS) }
+    };
+    let mut list = locked.map(|locked| List { source, locked });
+    audio_capture_callbacks::update(list.as_mut(), pair, add, callback_list::log);
 }
 /// # Safety
 /// A non-null source must be live; callback and param follow the C API contract.

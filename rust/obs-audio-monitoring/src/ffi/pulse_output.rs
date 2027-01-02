@@ -8,10 +8,11 @@
 //! fields - and every other libobs service is one method of [`Libobs`], so
 //! the Tier 3 oracle runs this same host on its fake libobs.
 //!
-//! `audio_monitor_create()`, `audio_monitor_reset()` and
-//! `audio_monitor_destroy()` are the C names `obs-internal.h` declares
-//! without `EXPORT`; the existing hidden-symbol list
-//! (`obs-audio-monitoring-wasapi_monitor.txt`) covers all three. They need
+//! `audio_monitor_create()`, `audio_monitor_reset()`,
+//! `audio_monitor_reset_finish()` and `audio_monitor_destroy()` are the C
+//! names `obs-internal.h` declares without `EXPORT`; the existing
+//! hidden-symbol list (`obs-audio-monitoring-wasapi_monitor.txt`) covers all
+//! four. They need
 //! libobs itself, so they come with the `libobs-adapters` feature.
 
 #![cfg(all(
@@ -35,12 +36,12 @@ use super::libpulse::{
 };
 use super::pulse_context::{
     self, Callback, get_default_id, pulseaudio_context_good, pulseaudio_get_server_info,
-    pulseaudio_get_sink_info, pulseaudio_init, pulseaudio_lock,
+    pulseaudio_get_sink_info, pulseaudio_init, pulseaudio_lock, pulseaudio_set_abandoned_callback,
     pulseaudio_set_context_failed_callback, pulseaudio_signal, pulseaudio_subscribe_sinks,
-    pulseaudio_unlock, pulseaudio_unref,
+    pulseaudio_unlock, pulseaudio_unref, pulseaudio_wake_waiters,
 };
 use super::pulse_format::{pulseaudio_channel_map, pulseaudio_monitor_process_volume};
-use super::pulse_monitor_state::{AudioMonitor, Config, Playback as PlaybackState};
+use super::pulse_monitor_state::{AudioMonitor, Config, NotedReset, Playback as PlaybackState};
 pub use super::pulse_monitor_state::{RawLock, SinkEvents};
 use super::pulse_stream::{Buffer, Stream};
 use crate::pulse_format::{self, DropSplit};
@@ -84,8 +85,13 @@ pub unsafe trait Libobs: 'static {
     /// original one with its arguments.
     const BLOG: unsafe extern "C" fn(level: c_int, format: *const c_char, ...);
 
-    /// `obs->audio.monitoring_device_id`.
-    fn monitoring_device_id() -> *const c_char;
+    /// Copies `obs->audio.monitoring_device_id` under `monitoring_mutex`.
+    fn copy_monitoring_device_id() -> *mut c_char;
+    /// Frees a copy returned by [`Self::copy_monitoring_device_id`].
+    fn free_monitoring_device_id(id: *mut c_char);
+    /// Under `monitoring_mutex`, whether the current monitoring device id is
+    /// exactly `id` (NULL only matches NULL).
+    fn device_id_is_current(id: *const c_char) -> bool;
     /// `audio_output_get_info(obs->audio.audio)`.
     fn audio_output_info() -> *const audio_output_info;
     /// `obs_reset_audio_monitoring()`.
@@ -98,8 +104,9 @@ pub unsafe trait Libobs: 'static {
     fn monitor_count() -> usize;
     /// `obs->audio.monitors.array[index]`.
     fn monitor_at(index: usize) -> *mut c_void;
-    /// `da_push_back(obs->audio.monitors, &monitor)`.
-    fn register_monitor(monitor: *mut c_void);
+    /// Under `monitoring_mutex`, pushes `monitor` only while the current
+    /// monitoring device id is exactly `id`.
+    fn register_monitor_if_current(monitor: *mut c_void, id: *const c_char) -> bool;
     /// `da_erase_item(obs->audio.monitors, &monitor)`.
     fn unregister_monitor(monitor: *mut c_void);
 
@@ -117,6 +124,10 @@ pub unsafe trait Libobs: 'static {
     fn settings_device_id(settings: *mut c_void) -> *const c_char;
     /// `obs_data_release(settings)`.
     fn release_settings(settings: *mut c_void);
+    /// `obs_source_get_ref(source)`.
+    fn source_get_ref(source: *mut c_void) -> *mut c_void;
+    /// `obs_source_release(source)`.
+    fn source_release(source: *mut c_void);
     /// `obs_source_add_audio_capture_callback(source, callback, param)`.
     fn add_capture_callback(source: *mut c_void, callback: CaptureCallback, param: *mut c_void);
     /// `obs_source_remove_audio_capture_callback(source, callback, param)`.
@@ -145,6 +156,8 @@ pub unsafe trait Libobs: 'static {
     fn queue_destroy(queue: *mut c_void);
     /// `os_task_queue_queue_task(queue, task, param)`.
     fn queue_task(queue: *mut c_void, task: Task, param: *mut c_void);
+    /// `os_task_queue_inside(queue)`.
+    fn queue_inside(queue: *mut c_void) -> bool;
 }
 
 /// `struct audio_monitor *`: a live allocation of [`Adapter::new_monitor`].
@@ -180,6 +193,11 @@ impl Monitor {
     fn lock(&self) -> &RawLock {
         // SAFETY: a live monitor; the lock is never written after creation.
         unsafe { &(*self.0).playback_lock }
+    }
+
+    fn opening(&self) -> &AtomicU64 {
+        // SAFETY: a live monitor; the atomic is shared by every thread.
+        unsafe { &(*self.0).opening }
     }
 
     fn config<R>(self, read: impl FnOnce(&Config) -> R) -> R {
@@ -231,6 +249,9 @@ impl<L: Libobs> Adapter<L> {
     }
 }
 
+/// The next opening number: one no other opening has.
+static OPENINGS: AtomicU64 = AtomicU64::new(1);
+
 /// The bytes of a string C lends, copied.
 fn owned(string: *const c_char) -> Option<Vec<u8>> {
     if string.is_null() {
@@ -249,6 +270,26 @@ fn c_ptr(string: &Option<CString>) -> *const c_char {
     string
         .as_ref()
         .map_or(ptr::null(), |string| string.as_ptr())
+}
+
+/// Exact comparison of two optional C strings, NULL only matching NULL.
+fn same_c_str(a: *const c_char, b: *const c_char) -> bool {
+    if a.is_null() || b.is_null() {
+        return a == b;
+    }
+    // SAFETY: both are NUL-terminated strings lent for this call.
+    unsafe { CStr::from_ptr(a) == CStr::from_ptr(b) }
+}
+
+/// Calls `f` with `id` as a C string, preserving NULL and empty.
+fn with_c_id<R>(id: Option<&[u8]>, f: impl FnOnce(*const c_char) -> R) -> R {
+    match id {
+        None => f(ptr::null()),
+        Some(id) => {
+            let id = CString::new(id).expect("monitoring device id contains NUL");
+            f(id.as_ptr())
+        }
+    }
 }
 
 /// Every `pa_*_cb_t` crosses the wrapper as [`Callback`].
@@ -276,11 +317,14 @@ impl<L: Libobs> Host for Adapter<L> {
     type Info = Info;
 
     fn new_monitor(&mut self) -> Monitor {
-        static OPENINGS: AtomicU64 = AtomicU64::new(1);
         let monitor = Monitor(Box::into_raw(Box::default()));
-        let opening = OPENINGS.fetch_add(1, Relaxed);
-        monitor.set_config(|config| config.opening = opening);
+        self.renumber(monitor);
         monitor
+    }
+
+    fn renumber(&mut self, monitor: Monitor) {
+        let opening = OPENINGS.fetch_add(1, Relaxed);
+        monitor.opening().store(opening, Relaxed);
     }
 
     fn duplicate_monitor(&mut self, monitor: Monitor) -> Monitor {
@@ -295,6 +339,9 @@ impl<L: Libobs> Host for Adapter<L> {
         let playback = new_monitor.playback(mem::take);
         monitor.set_config(|old| *old = config);
         monitor.playback(|old| *old = playback);
+        monitor
+            .opening()
+            .store(new_monitor.opening().load(Relaxed), Relaxed);
     }
 
     fn release_monitor(&mut self, monitor: Monitor) {
@@ -311,6 +358,8 @@ impl<L: Libobs> Host for Adapter<L> {
             };
         });
         monitor.playback(|playback| *playback = PlaybackState::default());
+        // `*monitor = (struct audio_monitor){...}` zeroes the opening too.
+        monitor.opening().store(0, Relaxed);
     }
 
     fn source(&mut self, monitor: Monitor) -> Option<Source> {
@@ -458,7 +507,7 @@ impl<L: Libobs> Host for Adapter<L> {
     }
 
     fn opening(&mut self, monitor: Monitor) -> u64 {
-        monitor.config(|config| config.opening)
+        monitor.opening().load(Relaxed)
     }
 
     fn fallback(&mut self, monitor: Monitor) -> bool {
@@ -825,7 +874,14 @@ impl<L: Libobs> Host for Adapter<L> {
     fn init_mutex(&mut self, _monitor: Monitor) {}
 
     fn monitoring_device_id(&mut self) -> Option<Vec<u8>> {
-        owned(L::monitoring_device_id())
+        let id = L::copy_monitoring_device_id();
+        let copy = owned(id);
+        L::free_monitoring_device_id(id);
+        copy
+    }
+
+    fn device_id_is_current(&mut self, id: Option<&[u8]>) -> bool {
+        with_c_id(id, L::device_id_is_current)
     }
 
     fn source_output_flags(&mut self, source: Source) -> u32 {
@@ -842,6 +898,47 @@ impl<L: Libobs> Host for Adapter<L> {
 
     fn release_settings(&mut self, settings: Settings) {
         L::release_settings(settings.0);
+    }
+
+    fn source_get_ref(&mut self, source: Source) -> Option<Source> {
+        let source = L::source_get_ref(source.0);
+        (!source.is_null()).then_some(Source(source))
+    }
+
+    fn source_release(&mut self, source: Source) {
+        L::source_release(source.0);
+    }
+
+    fn note_reset(&mut self, monitor: Monitor, opening: u64, source: Source) {
+        let reset = NotedReset {
+            monitor: monitor.0.cast(),
+            opening,
+            source: source.0,
+        };
+        Self::events()
+            .resets
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .push(reset);
+    }
+
+    fn take_resets(&mut self) -> Vec<(Monitor, u64, Source)> {
+        let resets = mem::take(
+            &mut *Self::events()
+                .resets
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner),
+        );
+        resets
+            .into_iter()
+            .map(|reset| {
+                (
+                    Monitor(reset.monitor.cast()),
+                    reset.opening,
+                    Source(reset.source),
+                )
+            })
+            .collect()
     }
 
     fn devices_match(&mut self, id1: Option<&[u8]>, id2: Option<&[u8]>) -> bool {
@@ -998,6 +1095,7 @@ impl<L: Libobs> Host for Adapter<L> {
     }
 
     fn create_queue(&mut self) {
+        pulseaudio_set_abandoned_callback(Some(on_retiring_queue::<L>));
         Self::events().queue.store(L::queue_create(), Relaxed);
     }
 
@@ -1006,8 +1104,30 @@ impl<L: Libobs> Host for Adapter<L> {
         (!queue.is_null()).then_some(Queue(queue))
     }
 
+    /// Destroying the queue joins its task. A task that waits for a server
+    /// that does not answer (a reopen's sink lookup) gives its request up, so
+    /// that the last monitor's stop does not wait for the server (#7981).
+    /// The monitor is gone already: what the task opens it closes again.
     fn destroy_queue(&mut self, queue: Option<Queue>) {
-        L::queue_destroy(queue.map_or(ptr::null_mut(), |queue| queue.0));
+        let Some(Queue(queue)) = queue else {
+            L::queue_destroy(ptr::null_mut());
+            return;
+        };
+        let retiring = &Self::events().retiring;
+        retiring
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .push(queue.expose_provenance());
+
+        pulseaudio_wake_waiters();
+        L::queue_destroy(queue);
+
+        let mut list = retiring
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        if let Some(index) = list.iter().position(|&q| q == queue.addr()) {
+            list.swap_remove(index);
+        }
     }
 
     fn event_new(&mut self, event: u32, idx: u32) -> Event {
@@ -1089,8 +1209,10 @@ impl<L: Libobs> Host for Adapter<L> {
         Monitor(L::monitor_at(index).cast())
     }
 
-    fn register_monitor(&mut self, monitor: Monitor) {
-        L::register_monitor(monitor.0.cast());
+    fn register_monitor_if_current(&mut self, monitor: Monitor, id: Option<&[u8]>) -> bool {
+        with_c_id(id, |id| {
+            L::register_monitor_if_current(monitor.0.cast(), id)
+        })
     }
 
     fn unregister_monitor(&mut self, monitor: Monitor) {
@@ -1452,6 +1574,17 @@ pub unsafe fn reset<L: Libobs>(monitor: *mut c_void) {
     core::reset(&mut Adapter::<L>::new(), Monitor(monitor.cast()));
 }
 
+/// `audio_monitor_reset_finish()` on libobs `L`: opens the monitors [`reset`]
+/// noted again.
+///
+/// # Safety
+///
+/// The caller does not hold the monitors' lock, or holds it knowing that the
+/// reopen waits for the server with it.
+pub unsafe fn reset_finish<L: Libobs>() {
+    core::reset_finish(&mut Adapter::<L>::new());
+}
+
 /// `audio_monitor_destroy()` on libobs `L`.
 ///
 /// # Safety
@@ -1463,10 +1596,21 @@ pub unsafe fn destroy<L: Libobs>(monitor: *mut c_void) {
     core::destroy(&mut Adapter::<L>::new(), monitor);
 }
 
+/// `pulse_out_on_retiring_queue()`, asked with the mainloop locked: whether
+/// this thread is the task of a queue that is being destroyed.
+extern "C" fn on_retiring_queue<L: Libobs>() -> bool {
+    L::sink_events()
+        .retiring
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+        .iter()
+        .any(|&queue| L::queue_inside(ptr::with_exposed_provenance_mut(queue)))
+}
+
 /// libobs itself, and the C names it calls.
 #[cfg(feature = "libobs-adapters")]
 mod live {
-    use super::{CaptureCallback, Libobs, SinkEvents, Task};
+    use super::{CaptureCallback, Libobs, SinkEvents, Task, same_c_str};
     use std::ffi::{c_char, c_int, c_long, c_void};
     use std::ptr;
 
@@ -1474,8 +1618,9 @@ mod live {
     use obs_media_io::ffi::audio_resampler::{
         audio_resampler_create, audio_resampler_destroy, audio_resampler_resample,
     };
+    use obs_util::ffi::bmem::{bfree, bmalloc};
     use obs_util::ffi::task::{
-        os_task_queue_create, os_task_queue_destroy, os_task_queue_queue_task,
+        os_task_queue_create, os_task_queue_destroy, os_task_queue_inside, os_task_queue_queue_task,
     };
 
     use crate::pulse_output::MAX_AV_PLANES;
@@ -1490,6 +1635,8 @@ mod live {
         fn obs_reset_audio_monitoring();
         fn obs_source_get_name(source: *const c_void) -> *const c_char;
         fn obs_source_get_settings(source: *const c_void) -> *mut c_void;
+        fn obs_source_get_ref(source: *mut c_void) -> *mut c_void;
+        fn obs_source_release(source: *mut c_void);
         fn obs_source_add_audio_capture_callback(
             source: *mut c_void,
             callback: CaptureCallback,
@@ -1530,11 +1677,42 @@ mod live {
 
         const BLOG: unsafe extern "C" fn(level: c_int, format: *const c_char, ...) = blog;
 
-        fn monitoring_device_id() -> *const c_char {
-            let mut id = ptr::null();
-            // SAFETY: a local out parameter; the name is not asked for.
-            unsafe { obs_get_audio_monitoring_device(ptr::null_mut(), &mut id) };
-            id
+        fn copy_monitoring_device_id() -> *mut c_char {
+            // SAFETY: the monitoring lock keeps the device id alive while it
+            // is copied; the copy is released by `free_monitoring_device_id`.
+            unsafe {
+                obs_audio_monitoring_device_lock();
+                let mut id = ptr::null();
+                obs_get_audio_monitoring_device(ptr::null_mut(), &mut id);
+                let copy = if id.is_null() {
+                    ptr::null_mut()
+                } else {
+                    let len = std::ffi::CStr::from_ptr(id).to_bytes_with_nul().len();
+                    let copy = bmalloc(len).cast::<c_char>();
+                    ptr::copy_nonoverlapping(id, copy, len);
+                    copy
+                };
+                obs_audio_monitoring_device_unlock();
+                copy
+            }
+        }
+
+        fn free_monitoring_device_id(id: *mut c_char) {
+            // SAFETY: a copy from `copy_monitoring_device_id`, or NULL.
+            unsafe { bfree(id.cast()) };
+        }
+
+        fn device_id_is_current(id: *const c_char) -> bool {
+            // SAFETY: the monitoring lock guards the current device id while
+            // it is compared; `id` is a snapshot owned by the core.
+            unsafe {
+                obs_audio_monitoring_device_lock();
+                let mut current = ptr::null();
+                obs_get_audio_monitoring_device(ptr::null_mut(), &mut current);
+                let same = same_c_str(id, current);
+                obs_audio_monitoring_device_unlock();
+                same
+            }
         }
 
         fn audio_output_info() -> *const audio_output_info {
@@ -1567,9 +1745,20 @@ mod live {
             unsafe { obs_audio_monitoring_device_monitor_at(index) }
         }
 
-        fn register_monitor(monitor: *mut c_void) {
-            // SAFETY: with the monitors' lock held.
-            unsafe { obs_audio_monitoring_device_register_monitor(monitor) };
+        fn register_monitor_if_current(monitor: *mut c_void, id: *const c_char) -> bool {
+            // SAFETY: the monitoring lock serializes the comparison and push;
+            // `id` is a snapshot owned by the core.
+            unsafe {
+                obs_audio_monitoring_device_lock();
+                let mut current = ptr::null();
+                obs_get_audio_monitoring_device(ptr::null_mut(), &mut current);
+                let same = same_c_str(id, current);
+                if same {
+                    obs_audio_monitoring_device_register_monitor(monitor);
+                }
+                obs_audio_monitoring_device_unlock();
+                same
+            }
         }
 
         fn unregister_monitor(monitor: *mut c_void) {
@@ -1619,6 +1808,18 @@ mod live {
         fn release_settings(settings: *mut c_void) {
             // SAFETY: released once.
             unsafe { obs_data_release(settings) };
+        }
+
+        fn source_get_ref(source: *mut c_void) -> *mut c_void {
+            // SAFETY: a source libobs has not freed yet: a listed monitor's,
+            // with the monitors' lock held. NULL once its last reference is
+            // gone.
+            unsafe { obs_source_get_ref(source) }
+        }
+
+        fn source_release(source: *mut c_void) {
+            // SAFETY: a reference `source_get_ref` took, released once.
+            unsafe { obs_source_release(source) };
         }
 
         fn add_capture_callback(
@@ -1695,6 +1896,11 @@ mod live {
             // SAFETY: a live queue; the task owns its parameter.
             unsafe { os_task_queue_queue_task(queue.cast(), Some(task), param) };
         }
+
+        fn queue_inside(queue: *mut c_void) -> bool {
+            // SAFETY: a live queue: its destroy has not returned.
+            unsafe { os_task_queue_inside(queue.cast()) }
+        }
     }
 
     /// `audio_monitor_create()`.
@@ -1718,6 +1924,17 @@ mod live {
     pub unsafe extern "C" fn audio_monitor_reset(monitor: *mut c_void) {
         // SAFETY: the caller's contract.
         unsafe { super::reset::<Live>(monitor) };
+    }
+
+    /// `audio_monitor_reset_finish()`.
+    ///
+    /// # Safety
+    ///
+    /// The core is live; the caller does not hold `monitoring_mutex`.
+    #[unsafe(no_mangle)]
+    pub unsafe extern "C" fn audio_monitor_reset_finish() {
+        // SAFETY: the caller's contract.
+        unsafe { super::reset_finish::<Live>() };
     }
 
     /// `audio_monitor_destroy()`.

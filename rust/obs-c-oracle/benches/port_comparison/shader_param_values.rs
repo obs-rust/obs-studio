@@ -21,7 +21,10 @@ use std::hint::black_box;
 /// The float defaults of a shader, each token's text running on into the
 /// source, and whether a `-` token came first.
 const FLOATS: &[(&CStr, bool)] = &[
-    (c"1.164384, 0.0, 1.792741, -0.972945};\nuniform float2 size;", false),
+    (
+        c"1.164384, 0.0, 1.792741, -0.972945};\nuniform float2 size;",
+        false,
+    ),
     (c"0.0, 1.792741, -0.972945};\nuniform float2 size;", false),
     (c"1.792741, -0.972945};\nuniform float2 size;", false),
     (c"0.972945};\nuniform float2 size;", true),
@@ -58,7 +61,10 @@ macro_rules! numbers {
         for &(text, len) in COUNTS {
             let mut count = 0_i32;
             let valid = $count(black_box(text).as_ptr(), black_box(len), &raw mut count);
-            acc = fold(fold(acc, u64::from(valid)), u64::from(count.cast_unsigned()));
+            acc = fold(
+                fold(acc, u64::from(valid)),
+                u64::from(count.cast_unsigned()),
+            );
         }
         acc
     }};
