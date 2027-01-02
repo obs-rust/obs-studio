@@ -6,6 +6,8 @@ mod audio_format;
 mod audio_format_parity;
 mod audio_layout;
 mod audio_parity;
+mod audio_settings;
+mod audio_settings_parity;
 mod frame_layout;
 mod frame_pacing;
 mod parity;
