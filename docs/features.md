@@ -392,6 +392,9 @@ not get a line.
 
 ### Audio
 
+- **Three-band equalizer.** An invalid sample no longer corrupts later audio on that channel.
+  *All*, pending merge. Issue [#8161](https://github.com/obs-rust/obs-studio/issues/8161).
+
 - JACK timestamp fallback uses the active server sample rate instead of an uninitialized zero rate. *Linux*.
 
 - Unchanged JACK source settings no longer restart audio capture. *Linux*.
