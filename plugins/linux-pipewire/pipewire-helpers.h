@@ -248,6 +248,38 @@ bool obs_pipewire_version_parse(const char *text, struct obs_pipewire_version *v
 /* Whether `version` is major.minor.micro or newer. */
 bool obs_pipewire_version_at_least(const struct obs_pipewire_version *version, int major, int minor, int micro);
 
+/* What the cursor meta of a buffer says: struct spa_meta_cursor and the
+ * struct spa_meta_bitmap it points to. `has_bitmap`: the meta points to a
+ * bitmap (bitmap_offset is not 0), so the one shown so far goes. The bitmap
+ * fields are 0 when there is none, when it has no pixels, or when its header
+ * or the start of its pixels does not lie inside the meta. `format` is an
+ * enum spa_video_format; `data_offset` is where the pixels start and
+ * `data_room` the bytes from there to the end of the meta. */
+struct obs_pipewire_cursor {
+	uint32_t id;
+	int32_t x;
+	int32_t y;
+	int32_t hotspot_x;
+	int32_t hotspot_y;
+	bool has_bitmap;
+	uint32_t format;
+	uint32_t width;
+	uint32_t height;
+	int32_t stride;
+	uint32_t data_offset;
+	uint32_t data_room;
+};
+
+/* Reads the cursor in the `size` bytes at `meta` (a SPA_META_Cursor meta).
+ * False, with `cursor` unchanged, when they are too few for one or its id is
+ * 0 (spa_meta_cursor_is_valid). */
+bool obs_pipewire_cursor_read(const void *meta, uint32_t size, struct obs_pipewire_cursor *cursor);
+
+/* The bytes from one row of the cursor's bitmap to the next, with `bpp` bytes
+ * a pixel: its stride, and never less than a row without padding. 0 when it
+ * has no bitmap or its rows do not all lie inside the meta. */
+uint32_t obs_pipewire_cursor_pitch(const struct obs_pipewire_cursor *cursor, uint32_t bpp);
+
 #ifdef __cplusplus
 }
 #endif

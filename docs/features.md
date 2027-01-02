@@ -351,6 +351,11 @@ not get a line.
   [#3065](https://github.com/obs-rust/obs-studio/issues/3065), PRs
   [#3047](https://github.com/obs-rust/obs-studio/pull/3047),
   [#3066](https://github.com/obs-rust/obs-studio/pull/3066).
+- **PipeWire screen capture reads the cursor only where the compositor put it.**
+  A cursor image larger than the room the compositor gave it is no longer read
+  past that room (the capture hides the cursor and logs it once), and a cursor
+  whose rows are padded is drawn straight instead of sheared. *Linux*, pending
+  merge. Issue [#7694](https://github.com/obs-rust/obs-studio/issues/7694).
 - **reject duplicate inputs after scaler reentry.** One disconnect removes a video input even when scaler creation reenters registration. *All*, 2026-10-20. Issue [#1529](https://github.com/obs-rust/obs-studio/issues/1529), PR [#1534](https://github.com/obs-rust/obs-studio/pull/1534).
 - A Video Capture Device (V4L2) saved by its stable `/dev/v4l/by-id/...` link lets the camera go when it is unplugged and captures it again when it comes back, also under another `/dev/videoN` or when it was away at startup; the setting keeps the link. *Linux*. Issue [#8369](https://github.com/obs-rust/obs-studio/issues/8369).
 - Virtual camera output resumes at the correct byte after a short device write. *Linux*.
