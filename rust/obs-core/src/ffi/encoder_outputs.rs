@@ -5,7 +5,7 @@
 //!
 //! The list stays a `DARRAY` in `struct obs_encoder`, with no copy here: the
 //! unchanged C tests read and write it ("C-stored" in the ownership rules of
-//! `docs/rust-port/testing-policy.md`), and the GPU encode loop, still C, reads it.
+//! `docs/rust-port/testing-policy.md`).
 //!
 //! [`EncoderOutputs`] is the way to it. [`EncoderOutputs::lock`] takes the
 //! encoder's own `outputs_mutex`, [`EncoderOutputs::try_lock`] only if nobody

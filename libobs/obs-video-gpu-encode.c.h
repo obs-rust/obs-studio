@@ -37,20 +37,8 @@ static void gpu_encode_mark_shared_outputs(struct darray *output_refs_da, struct
 	refs.da = *output_refs_da;
 	da_resize(refs, 0);
 
-	for (size_t j = 0; j < num_jobs; j++) {
-		obs_encoder_t *encoder = jobs[j].encoder;
-		pthread_mutex_lock(&encoder->outputs_mutex);
-		for (size_t o = 0; o < encoder->outputs.num; o++) {
-			struct obs_output *out = encoder->outputs.array[o];
-			struct gpu_encode_output_ref ref = {
-				.output = out,
-				.job_index = j,
-				.non_interleaved = (out->info.flags & OBS_OUTPUT_AUDIO) == 0,
-			};
-			da_push_back(refs, &ref);
-		}
-		pthread_mutex_unlock(&encoder->outputs_mutex);
-	}
+	for (size_t j = 0; j < num_jobs; j++)
+		obs_gpu_encode_add_outputs(jobs[j].encoder, j, &refs.da);
 
 	obs_gpu_encode_mark_shared(refs.array, refs.num);
 	for (size_t r = 0; r < refs.num; r++) {
