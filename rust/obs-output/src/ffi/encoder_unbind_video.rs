@@ -5,16 +5,15 @@
 use crate::encoder_unbind_video::{self as core, Encoder};
 use ::core::ffi::{c_int, c_void};
 use ::core::ptr::NonNull;
+use obs_core::ffi::encoder_media::EncoderMedia;
 use obs_core::ffi::encoder_state::EncoderState;
 
 unsafe extern "C" {
     fn obs_encoder_unbind_video_type(encoder: *const c_void) -> c_int;
     fn obs_encoder_unbind_video_lock(encoder: *mut c_void);
     fn obs_encoder_unbind_video_unlock(encoder: *mut c_void);
-    fn obs_encoder_unbind_video_media(encoder: *const c_void) -> *mut c_void;
     fn obs_encoder_unbind_video_shut_down(encoder: *mut c_void);
     fn obs_encoder_unbind_video_set(encoder: *mut c_void, video: *mut c_void);
-    fn obs_encoder_unbind_video_clear_original(encoder: *mut c_void);
 }
 
 /// A `video_t *`, as the caller's array holds it.
@@ -26,6 +25,12 @@ pub struct Video(*mut c_void);
 struct Live(*mut c_void);
 
 impl Live {
+    /// The output that the encoder is bound to.
+    fn media_owner(&self) -> EncoderMedia {
+        // SAFETY: the caller's live encoder, never NULL.
+        unsafe { EncoderMedia::of(NonNull::new_unchecked(self.0)) }
+    }
+
     /// The encoder's state flags.
     fn state(&self) -> EncoderState {
         // SAFETY: the caller's live encoder, never NULL.
@@ -49,8 +54,7 @@ impl Encoder for Live {
         unsafe { obs_encoder_unbind_video_unlock(self.0) }
     }
     fn media(&mut self) -> Option<Video> {
-        // SAFETY: as in kind(); the init mutex is held.
-        let media = unsafe { obs_encoder_unbind_video_media(self.0) };
+        let media = self.media_owner().media();
         (!media.is_null()).then_some(Video(media))
     }
     fn active(&mut self) -> bool {
@@ -71,8 +75,8 @@ impl Encoder for Live {
         unsafe { obs_encoder_unbind_video_set(self.0, video) }
     }
     fn clear_original(&mut self) {
-        // SAFETY: as in media().
-        unsafe { obs_encoder_unbind_video_clear_original(self.0) }
+        self.media_owner()
+            .set_original_video(::core::ptr::null_mut());
     }
 }
 

@@ -4,6 +4,7 @@
 use crate::encoder_set_audio::{self as core, Encoder};
 use ::core::ffi::{CStr, c_char, c_int, c_void};
 use ::core::ptr::NonNull;
+use obs_core::ffi::encoder_media::EncoderMedia;
 use obs_core::ffi::encoder_state::EncoderState;
 use obs_core::ffi::encoder_timebase::EncoderTimebase;
 
@@ -14,7 +15,6 @@ unsafe extern "C" {
     fn obs_encoder_set_audio_valid(encoder: *mut c_void) -> bool;
     fn obs_encoder_set_audio_type(encoder: *const c_void) -> c_int;
     fn obs_encoder_set_audio_name(encoder: *const c_void) -> *const c_char;
-    fn obs_encoder_set_audio_media(encoder: *mut c_void, audio: *mut c_void);
     fn obs_encoder_set_audio_sample_rate(audio: *const c_void) -> u32;
     fn blog(level: c_int, format: *const c_char, ...);
 }
@@ -27,6 +27,12 @@ pub struct Audio(*mut c_void);
 struct Live(*mut c_void);
 
 impl Live {
+    /// The output that the encoder is bound to.
+    fn media_owner(&self) -> EncoderMedia {
+        // SAFETY: the caller's live encoder, which valid() found not to be NULL.
+        unsafe { EncoderMedia::of(NonNull::new_unchecked(self.0)) }
+    }
+
     /// The encoder's state flags.
     fn state(&self) -> EncoderState {
         // SAFETY: the caller's live encoder, which valid() found not to be NULL.
@@ -66,8 +72,7 @@ impl Encoder for Live {
     }
     fn set_media(&mut self, audio: Option<Audio>) {
         let audio = audio.map_or(::core::ptr::null_mut(), |audio| audio.0);
-        // SAFETY: as in kind(); the caller holds the encoder for writing.
-        unsafe { obs_encoder_set_audio_media(self.0, audio) }
+        self.media_owner().set_media(audio);
     }
     fn sample_rate(&mut self, audio: Audio) -> u32 {
         // SAFETY: the audio is the caller's live, non-NULL audio_t.

@@ -15,10 +15,10 @@ void receive_audio(void *param, size_t mix_idx, struct audio_data *in);
 void receive_video(void *param, struct video_data *frame);
 
 int obs_encoder_remove_connection_entry_type(const obs_encoder_t *encoder);
-void obs_encoder_remove_connection_entry_disconnect_audio(obs_encoder_t *encoder);
+void obs_encoder_remove_connection_entry_disconnect_audio(obs_encoder_t *encoder, audio_t *audio);
 bool obs_encoder_remove_connection_entry_gpu_encode(const obs_encoder_t *encoder);
 void obs_encoder_remove_connection_entry_stop_gpu_encode(obs_encoder_t *encoder);
-void obs_encoder_remove_connection_entry_stop_raw_video(obs_encoder_t *encoder);
+void obs_encoder_remove_connection_entry_stop_raw_video(obs_encoder_t *encoder, video_t *video);
 void obs_encoder_remove_connection_entry_shutdown(obs_encoder_t *encoder);
 
 int obs_encoder_remove_connection_entry_type(const obs_encoder_t *encoder)
@@ -26,9 +26,9 @@ int obs_encoder_remove_connection_entry_type(const obs_encoder_t *encoder)
 	return (int)encoder->info.type;
 }
 
-void obs_encoder_remove_connection_entry_disconnect_audio(obs_encoder_t *encoder)
+void obs_encoder_remove_connection_entry_disconnect_audio(obs_encoder_t *encoder, audio_t *audio)
 {
-	audio_output_disconnect(encoder->media, encoder->mixer_idx, receive_audio, encoder);
+	audio_output_disconnect(audio, encoder->mixer_idx, receive_audio, encoder);
 }
 
 bool obs_encoder_remove_connection_entry_gpu_encode(const obs_encoder_t *encoder)
@@ -41,9 +41,9 @@ void obs_encoder_remove_connection_entry_stop_gpu_encode(obs_encoder_t *encoder)
 	stop_gpu_encode(encoder);
 }
 
-void obs_encoder_remove_connection_entry_stop_raw_video(obs_encoder_t *encoder)
+void obs_encoder_remove_connection_entry_stop_raw_video(obs_encoder_t *encoder, video_t *video)
 {
-	stop_raw_video(encoder->media, receive_video, encoder);
+	stop_raw_video(video, receive_video, encoder);
 }
 
 void obs_encoder_remove_connection_entry_shutdown(obs_encoder_t *encoder)

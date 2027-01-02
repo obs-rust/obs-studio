@@ -21,12 +21,12 @@ void receive_video(void *param, struct video_data *frame);
 
 int obs_encoder_add_connection_entry_type(const obs_encoder_t *encoder);
 void obs_encoder_add_connection_entry_audio_info(const obs_encoder_t *encoder, struct audio_convert_info *info);
-void obs_encoder_add_connection_entry_connect_audio(obs_encoder_t *encoder);
+void obs_encoder_add_connection_entry_connect_audio(obs_encoder_t *encoder, audio_t *audio);
 void obs_encoder_add_connection_entry_video_info(obs_encoder_t *encoder, struct video_scale_info *info);
 bool obs_encoder_add_connection_entry_gpu_encode(const obs_encoder_t *encoder);
 void obs_encoder_add_connection_entry_start_gpu_encode(obs_encoder_t *encoder);
-void obs_encoder_add_connection_entry_start_raw_video(obs_encoder_t *encoder, const struct video_scale_info *info,
-						      uint32_t divisor);
+void obs_encoder_add_connection_entry_start_raw_video(obs_encoder_t *encoder, video_t *video,
+						      const struct video_scale_info *info, uint32_t divisor);
 void obs_encoder_add_connection_entry_add_ready_group(obs_encoder_t *encoder);
 
 int obs_encoder_add_connection_entry_type(const obs_encoder_t *encoder)
@@ -40,12 +40,12 @@ void obs_encoder_add_connection_entry_audio_info(const obs_encoder_t *encoder, s
 }
 
 /* The original's audio route: the info starts zeroed. */
-void obs_encoder_add_connection_entry_connect_audio(obs_encoder_t *encoder)
+void obs_encoder_add_connection_entry_connect_audio(obs_encoder_t *encoder, audio_t *audio)
 {
 	struct audio_convert_info audio_info = {0};
 	get_audio_info(encoder, &audio_info);
 
-	audio_output_connect(encoder->media, encoder->mixer_idx, &audio_info, receive_audio, encoder);
+	audio_output_connect(audio, encoder->mixer_idx, &audio_info, receive_audio, encoder);
 }
 
 void obs_encoder_add_connection_entry_video_info(obs_encoder_t *encoder, struct video_scale_info *info)
@@ -63,10 +63,10 @@ void obs_encoder_add_connection_entry_start_gpu_encode(obs_encoder_t *encoder)
 	start_gpu_encode(encoder);
 }
 
-void obs_encoder_add_connection_entry_start_raw_video(obs_encoder_t *encoder, const struct video_scale_info *info,
-						      uint32_t divisor)
+void obs_encoder_add_connection_entry_start_raw_video(obs_encoder_t *encoder, video_t *video,
+						      const struct video_scale_info *info, uint32_t divisor)
 {
-	start_raw_video(encoder->media, info, divisor, receive_video, encoder);
+	start_raw_video(video, info, divisor, receive_video, encoder);
 }
 
 void obs_encoder_add_connection_entry_add_ready_group(obs_encoder_t *encoder)

@@ -81,8 +81,8 @@ fn check(
 
 #[test]
 fn header_derived_layout() {
-    let mut c = [0; 9];
-    // SAFETY: C writes exactly nine size_t values into this array.
+    let mut c = [0; 8];
+    // SAFETY: C writes exactly eight size_t values into this array.
     unsafe { oracle_encoder_media_layout(c.as_mut_ptr()) };
     assert_eq!(
         c,
@@ -90,7 +90,6 @@ fn header_derived_layout() {
             size_of::<Fields>(),
             align_of::<Fields>(),
             offset_of!(Fields, encoder_type),
-            offset_of!(Fields, media),
             offset_of!(Fields, name),
             size_of::<c_int>(),
             align_of::<c_int>(),

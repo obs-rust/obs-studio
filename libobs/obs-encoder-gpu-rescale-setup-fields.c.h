@@ -9,14 +9,11 @@
  * (obs-encoder-video-request-fields.c.h, #7706). Hidden in libobs: not EXPORT. */
 void obs_encoder_set_up_gpu_rescale(obs_encoder_t *encoder);
 
-bool obs_encoder_gpu_rescale_setup_wanted(const obs_encoder_t *encoder,
-					  const struct obs_encoder_gpu_rescale_request *request);
-void obs_encoder_gpu_rescale_setup_target(const obs_encoder_t *encoder,
-					  const struct obs_encoder_gpu_rescale_request *request,
+bool obs_encoder_gpu_rescale_setup_wanted(const video_t *video, const struct obs_encoder_gpu_rescale_request *request);
+void obs_encoder_gpu_rescale_setup_target(const video_t *video, const struct obs_encoder_gpu_rescale_request *request,
 					  struct obs_encoder_gpu_rescale_output *target);
-struct obs_core_video_mix *obs_encoder_gpu_rescale_setup_current_mix(const obs_encoder_t *encoder);
+struct obs_core_video_mix *obs_encoder_gpu_rescale_setup_current_mix(video_t *video);
 bool obs_encoder_gpu_rescale_setup_encoder_only(const struct obs_core_video_mix *mix);
-void obs_encoder_gpu_rescale_setup_store_original_video(obs_encoder_t *encoder);
 void obs_encoder_gpu_rescale_setup_lock_mixes(void);
 size_t obs_encoder_gpu_rescale_setup_mix_count(void);
 bool obs_encoder_gpu_rescale_setup_matches(int scale_type, size_t idx, const struct obs_core_video_mix *current_mix,
@@ -44,34 +41,27 @@ static inline struct obs_encoder_gpu_rescale_output gpu_rescale_setup_output(con
 	return output;
 }
 
-bool obs_encoder_gpu_rescale_setup_wanted(const obs_encoder_t *encoder,
-					  const struct obs_encoder_gpu_rescale_request *request)
+bool obs_encoder_gpu_rescale_setup_wanted(const video_t *video, const struct obs_encoder_gpu_rescale_request *request)
 {
-	return obs_encoder_gpu_rescale_wanted(encoder->media != NULL, request);
+	return obs_encoder_gpu_rescale_wanted(video != NULL, request);
 }
 
-void obs_encoder_gpu_rescale_setup_target(const obs_encoder_t *encoder,
-					  const struct obs_encoder_gpu_rescale_request *request,
+void obs_encoder_gpu_rescale_setup_target(const video_t *video, const struct obs_encoder_gpu_rescale_request *request,
 					  struct obs_encoder_gpu_rescale_output *target)
 {
-	const struct video_output_info *info = video_output_get_info(encoder->media);
-	const struct obs_encoder_gpu_rescale_output video = gpu_rescale_setup_output(info);
-	*target = obs_encoder_gpu_rescale_target(request, &video);
+	const struct video_output_info *info = video_output_get_info(video);
+	const struct obs_encoder_gpu_rescale_output output = gpu_rescale_setup_output(info);
+	*target = obs_encoder_gpu_rescale_target(request, &output);
 }
 
-struct obs_core_video_mix *obs_encoder_gpu_rescale_setup_current_mix(const obs_encoder_t *encoder)
+struct obs_core_video_mix *obs_encoder_gpu_rescale_setup_current_mix(video_t *video)
 {
-	return get_mix_for_video(encoder->media);
+	return get_mix_for_video(video);
 }
 
 bool obs_encoder_gpu_rescale_setup_encoder_only(const struct obs_core_video_mix *mix)
 {
 	return mix->encoder_only_mix;
-}
-
-void obs_encoder_gpu_rescale_setup_store_original_video(obs_encoder_t *encoder)
-{
-	encoder->original_video = encoder->media;
 }
 
 void obs_encoder_gpu_rescale_setup_lock_mixes(void)

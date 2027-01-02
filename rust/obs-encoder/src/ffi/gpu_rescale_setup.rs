@@ -7,6 +7,7 @@
 use crate::gpu_rescale_setup::{Encoder, Output, set_up};
 use ::core::ffi::{c_int, c_void};
 use ::core::ptr::NonNull;
+use obs_core::ffi::encoder_media::EncoderMedia;
 use obs_core::ffi::encoder_video_request::EncoderVideoRequest;
 
 /// `struct obs_encoder_gpu_rescale_request` of `obs-encoder-gpu-rescale.h`.
@@ -21,18 +22,14 @@ struct Request {
 }
 
 unsafe extern "C" {
-    fn obs_encoder_gpu_rescale_setup_wanted(
-        encoder: *const c_void,
-        request: *const Request,
-    ) -> bool;
+    fn obs_encoder_gpu_rescale_setup_wanted(video: *const c_void, request: *const Request) -> bool;
     fn obs_encoder_gpu_rescale_setup_target(
-        encoder: *const c_void,
+        video: *const c_void,
         request: *const Request,
         target: *mut Output,
     );
-    fn obs_encoder_gpu_rescale_setup_current_mix(encoder: *const c_void) -> *mut c_void;
+    fn obs_encoder_gpu_rescale_setup_current_mix(video: *mut c_void) -> *mut c_void;
     fn obs_encoder_gpu_rescale_setup_encoder_only(mix: *const c_void) -> bool;
-    fn obs_encoder_gpu_rescale_setup_store_original_video(encoder: *mut c_void);
     fn obs_encoder_gpu_rescale_setup_lock_mixes();
     fn obs_encoder_gpu_rescale_setup_mix_count() -> usize;
     fn obs_encoder_gpu_rescale_setup_matches(
@@ -59,6 +56,12 @@ unsafe extern "C" {
 struct Live(*mut c_void);
 
 impl Live {
+    /// The output that the encoder is bound to.
+    fn media_owner(&self) -> EncoderMedia {
+        // SAFETY: the live encoder of the impl below, which is never NULL.
+        unsafe { EncoderMedia::of(NonNull::new_unchecked(self.0)) }
+    }
+
     fn video_request(&self) -> EncoderVideoRequest {
         // SAFETY: the caller's live encoder, never NULL, which nobody configures
         // while it is set up.
@@ -90,25 +93,33 @@ impl Encoder for Live {
 
     fn wanted(&mut self) -> bool {
         // SAFETY: see the impl.
-        unsafe { obs_encoder_gpu_rescale_setup_wanted(self.0, &self.request()) }
+        unsafe { obs_encoder_gpu_rescale_setup_wanted(self.media_owner().media(), &self.request()) }
     }
     fn target(&mut self) -> Output {
         let mut target = Output::default();
         // SAFETY: see the impl; wanted() found the media the adapter reads.
-        unsafe { obs_encoder_gpu_rescale_setup_target(self.0, &self.request(), &mut target) };
+        unsafe {
+            obs_encoder_gpu_rescale_setup_target(
+                self.media_owner().media(),
+                &self.request(),
+                &mut target,
+            )
+        };
         target
     }
     fn current_mix(&mut self) -> Option<NonNull<c_void>> {
         // SAFETY: see the impl.
-        NonNull::new(unsafe { obs_encoder_gpu_rescale_setup_current_mix(self.0) })
+        NonNull::new(unsafe {
+            obs_encoder_gpu_rescale_setup_current_mix(self.media_owner().media())
+        })
     }
     fn encoder_only(&mut self, mix: NonNull<c_void>) -> bool {
         // SAFETY: see the impl.
         unsafe { obs_encoder_gpu_rescale_setup_encoder_only(mix.as_ptr()) }
     }
     fn store_original_video(&mut self) {
-        // SAFETY: see the impl.
-        unsafe { obs_encoder_gpu_rescale_setup_store_original_video(self.0) }
+        let own = self.media_owner();
+        own.set_original_video(own.media());
     }
     fn lock_mixes(&mut self) {
         // SAFETY: the core's mixes mutex, initialized with the core.

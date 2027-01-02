@@ -7,6 +7,7 @@ use crate::shutdown::{Encoder, MixStep, shutdown};
 use ::core::ffi::{c_int, c_void};
 use ::core::ptr::NonNull;
 use obs_core::ffi::encoder_frames::EncoderFrames;
+use obs_core::ffi::encoder_media::EncoderMedia;
 use obs_core::ffi::encoder_timing::EncoderTiming;
 
 unsafe extern "C" {
@@ -17,8 +18,8 @@ unsafe extern "C" {
     fn obs_encoder_shutdown_entry_reset_timing(encoder: *mut c_void);
     fn obs_encoder_shutdown_entry_lock_mixes();
     fn obs_encoder_shutdown_entry_mix_count() -> usize;
-    fn obs_encoder_shutdown_entry_mix_step(encoder: *const c_void, idx: usize) -> c_int;
-    fn obs_encoder_shutdown_entry_restore_original_video(encoder: *mut c_void);
+    fn obs_encoder_shutdown_entry_mix_step(video: *const c_void, idx: usize) -> c_int;
+    fn obs_encoder_shutdown_entry_restore_original_video(encoder: *mut c_void, video: *mut c_void);
     fn obs_encoder_shutdown_entry_release_mix_ref(idx: usize) -> bool;
     fn obs_encoder_shutdown_entry_erase_mix(idx: usize);
     fn obs_encoder_shutdown_entry_unlock_mixes();
@@ -37,6 +38,12 @@ const RELEASE_DROP: c_int = 2;
 struct Live(*mut c_void);
 
 impl Live {
+    /// The output that the encoder is bound to.
+    fn media_owner(&self) -> EncoderMedia {
+        // SAFETY: the live encoder of the impl below, which is never NULL.
+        unsafe { EncoderMedia::of(NonNull::new_unchecked(self.0)) }
+    }
+
     /// The encoder's pairing and start times.
     #[inline]
     fn timing(&self) -> EncoderTiming {
@@ -86,15 +93,16 @@ impl Encoder for Live {
     }
     fn mix_step(&mut self, idx: usize) -> MixStep {
         // SAFETY: see the impl; idx is below mix_count().
-        match unsafe { obs_encoder_shutdown_entry_mix_step(self.0, idx) } {
+        match unsafe { obs_encoder_shutdown_entry_mix_step(self.media_owner().media(), idx) } {
             RELEASE_STOP => MixStep::Stop,
             RELEASE_DROP => MixStep::Drop,
             _ => MixStep::Skip,
         }
     }
     fn restore_original_video(&mut self) {
+        let video = self.media_owner().original_video();
         // SAFETY: see the impl.
-        unsafe { obs_encoder_shutdown_entry_restore_original_video(self.0) }
+        unsafe { obs_encoder_shutdown_entry_restore_original_video(self.0, video) }
     }
     fn release_mix_ref(&mut self, idx: usize) -> bool {
         // SAFETY: see the impl; idx is below mix_count().

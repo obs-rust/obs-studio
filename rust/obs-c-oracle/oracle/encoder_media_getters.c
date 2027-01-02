@@ -67,12 +67,11 @@ void oracle_encoder_media_layout(size_t *layout)
 	layout[0] = sizeof(struct obs_encoder_media_getters_fields);
 	layout[1] = _Alignof(struct obs_encoder_media_getters_fields);
 	layout[2] = offsetof(struct obs_encoder_media_getters_fields, type);
-	layout[3] = offsetof(struct obs_encoder_media_getters_fields, media);
-	layout[4] = offsetof(struct obs_encoder_media_getters_fields, name);
-	layout[5] = sizeof(int);
-	layout[6] = _Alignof(int);
-	layout[7] = OBS_ENCODER_AUDIO;
-	layout[8] = OBS_ENCODER_VIDEO;
+	layout[3] = offsetof(struct obs_encoder_media_getters_fields, name);
+	layout[4] = sizeof(int);
+	layout[5] = _Alignof(int);
+	layout[6] = OBS_ENCODER_AUDIO;
+	layout[7] = OBS_ENCODER_VIDEO;
 }
 
 struct encoder_media_log {

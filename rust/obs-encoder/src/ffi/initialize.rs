@@ -7,11 +7,11 @@
 use crate::initialize::{Encoder, initialize};
 use ::core::ffi::{c_char, c_int, c_void};
 use ::core::ptr::NonNull;
+use obs_core::ffi::encoder_media::EncoderMedia;
 use obs_core::ffi::encoder_state::EncoderState;
 
 unsafe extern "C" {
     fn obs_encoder_initialize_entry_lock_init(encoder: *mut c_void);
-    fn obs_encoder_initialize_entry_has_media(encoder: *const c_void) -> bool;
     fn obs_encoder_initialize_entry_log_no_media(encoder: *const c_void);
     fn obs_encoder_initialize_entry_shutdown(encoder: *mut c_void);
     fn obs_encoder_initialize_entry_gpu_rescale(encoder: *mut c_void);
@@ -23,7 +23,7 @@ unsafe extern "C" {
     fn obs_encoder_initialize_entry_type(encoder: *const c_void) -> c_int;
     fn obs_encoder_initialize_entry_has_encode(encoder: *const c_void) -> bool;
     fn obs_encoder_initialize_entry_gpu_encode_available(encoder: *const c_void) -> bool;
-    fn obs_encoder_initialize_entry_format_name(encoder: *const c_void) -> *const c_char;
+    fn obs_encoder_initialize_entry_format_name(video: *const c_void) -> *const c_char;
     fn obs_encoder_initialize_entry_log_texture_only(encoder: *const c_void, format: *const c_char);
     fn obs_encoder_initialize_entry_texture_only_error(encoder: *mut c_void, format: *const c_char);
     fn obs_encoder_initialize_entry_orig_type(encoder: *const c_void) -> c_int;
@@ -35,6 +35,12 @@ unsafe extern "C" {
 struct Live(*mut c_void);
 
 impl Live {
+    /// The output that the encoder is bound to.
+    fn media_owner(&self) -> EncoderMedia {
+        // SAFETY: the live encoder of the impl below, which is never NULL.
+        unsafe { EncoderMedia::of(NonNull::new_unchecked(self.0)) }
+    }
+
     /// The encoder's state flags.
     fn state(&self) -> EncoderState {
         // SAFETY: the live encoder of the impl below, which is never NULL.
@@ -51,8 +57,7 @@ impl Encoder for Live {
         unsafe { obs_encoder_initialize_entry_lock_init(self.0) }
     }
     fn has_media(&mut self) -> bool {
-        // SAFETY: see the impl.
-        unsafe { obs_encoder_initialize_entry_has_media(self.0) }
+        !self.media_owner().media().is_null()
     }
     fn log_no_media(&mut self) {
         // SAFETY: see the impl.
@@ -107,7 +112,7 @@ impl Encoder for Live {
     }
     fn format_name(&mut self) -> *const c_char {
         // SAFETY: see the impl; the name is a static string.
-        unsafe { obs_encoder_initialize_entry_format_name(self.0) }
+        unsafe { obs_encoder_initialize_entry_format_name(self.media_owner().media()) }
     }
     fn log_texture_only(&mut self, format: *const c_char) {
         // SAFETY: see the impl; format is the static name format_name()

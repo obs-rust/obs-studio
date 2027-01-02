@@ -33,6 +33,7 @@
 #include "libobs/obs-encoder-initialize-fields.c.h"
 #include "libobs/obs-encoder-interleave-info-fields.c.h"
 #include "libobs/obs-encoder-last-error-fields.c.h"
+#include "libobs/obs-encoder-media-fields.c.h"
 #include "libobs/obs-encoder-media-getters-fields.c.h"
 #include "libobs/obs-encoder-metadata-fields.c.h"
 #include "libobs/obs-encoder-module-fields.c.h"

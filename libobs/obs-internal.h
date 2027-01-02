@@ -3536,6 +3536,15 @@ extern video_t **obs_encoder_fps_override_of(obs_encoder_t *encoder);
 extern video_t *obs_encoder_fps_override_create(video_t *video, uint32_t divisor);
 extern void obs_encoder_fps_override_free(video_t *video);
 
+/* obs-encoder-media-fields.c.h: where the outputs that an encoder is bound to are,
+ * for their Rust owner only (obs-core, ffi/encoder_media.rs, #7706). Every access is
+ * atomic. */
+struct obs_encoder_media {
+	void **media;
+	video_t **original_video;
+};
+extern struct obs_encoder_media obs_encoder_media_of(obs_encoder_t *encoder);
+
 /* obs-encoder-state-fields.c.h: where an encoder's state flags are, for their Rust
  * owner only (obs-core, ffi/encoder_state.rs, #7706). Every access is atomic. */
 struct obs_encoder_state {
@@ -3667,7 +3676,6 @@ struct obs_weak_encoder_identity_fields obs_weak_encoder_identity_fields(const o
 /* Borrowed dimension field addresses, with no allocation or value conversion. */
 struct obs_encoder_dimensions_fields {
 	const enum obs_encoder_type *type;
-	void *const *media;
 	char *const *name;
 };
 struct obs_encoder_dimensions_fields obs_encoder_dimensions_fields(const obs_encoder_t *encoder);
@@ -3688,7 +3696,6 @@ void obs_encoder_audio_buffers_initialize(struct obs_encoder_audio_buffers_view 
 /* Borrowed audio field addresses, without allocation or value conversion. */
 struct obs_encoder_audio_getters_fields {
 	const enum obs_encoder_type *type;
-	void *const *media;
 	const size_t *mixer_index;
 	char *const *name;
 };
@@ -3712,7 +3719,6 @@ extern void obs_encoder_regions_unlock(obs_encoder_t *encoder);
 /* What adding and listing regions of interest read beside the list; not public ABI. */
 struct obs_encoder_roi_list_fields {
 	const uint32_t *caps;
-	void *const *media;
 	void (*video_size)(void *media, uint32_t *width, uint32_t *height);
 };
 struct obs_encoder_roi_list_fields obs_encoder_roi_list_fields(obs_encoder_t *encoder);
@@ -3852,7 +3858,6 @@ struct obs_encoder_frame_rate_divisor_fields obs_encoder_frame_rate_divisor_fiel
 /* Borrowed writable configuration fields. Caller rejects NULL first. */
 struct obs_encoder_configuration_fields {
 	const enum obs_encoder_type *kind;
-	void *media;
 	const char *name;
 };
 struct obs_encoder_configuration_fields obs_encoder_configuration_fields(obs_encoder_t *encoder);

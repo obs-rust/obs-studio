@@ -10,7 +10,6 @@ bool obs_encoder_set_video_valid(obs_encoder_t *encoder);
 int obs_encoder_set_video_type(const obs_encoder_t *encoder);
 const char *obs_encoder_set_video_name(const obs_encoder_t *encoder);
 void obs_encoder_set_video_fps(video_t *video, uint32_t *fps_num, uint32_t *fps_den);
-void obs_encoder_set_video_media(obs_encoder_t *encoder, video_t *video);
 
 bool obs_encoder_set_video_valid(obs_encoder_t *encoder)
 {
@@ -32,9 +31,4 @@ void obs_encoder_set_video_fps(video_t *video, uint32_t *fps_num, uint32_t *fps_
 	const struct video_output_info *voi = video_output_get_info(video);
 	*fps_num = voi->fps_num;
 	*fps_den = voi->fps_den;
-}
-
-void obs_encoder_set_video_media(obs_encoder_t *encoder, video_t *video)
-{
-	encoder->media = video;
 }
