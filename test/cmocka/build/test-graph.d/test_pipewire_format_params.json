@@ -1,0 +1,49 @@
+{
+  "schema": 1,
+  "targets": {
+    "test_pipewire_format_params": {
+      "sources": [
+        "test/cmocka/test_pipewire_format_params.c",
+        "plugins/linux-pipewire/formats.c.h",
+        "plugins/linux-pipewire/frame-layout.c.h"
+      ],
+      "libraries": [
+        "OBS::libobs",
+        "OBS::pipewire-helpers",
+        "OBS::glad",
+        "PipeWire::PipeWire",
+        "gio::gio",
+        "OBS::native-test-glib",
+        "OBS::native-test-cmocka"
+      ],
+      "includes": [
+        ".",
+        "plugins/linux-pipewire"
+      ],
+      "requires": {
+        "all": [
+          "OS_LINUX",
+          "HAVE_PIPEWIRE_HEADLESS_SDK",
+          "HAVE_PIPEWIRE_LOOP_TEST_SDK"
+        ]
+      },
+      "header_libraries": [
+        "Libdrm::Libdrm"
+      ],
+      "watch_inputs": [
+        "plugins/linux-pipewire/build/linux-pipewire-nix.pch.h",
+        "plugins/linux-pipewire/pipewire.c.h"
+      ],
+      "link_options": [
+        "-Wl,--wrap=pw_thread_loop_lock",
+        "-Wl,--wrap=pw_thread_loop_unlock",
+        "-Wl,--wrap=pw_stream_update_params"
+      ]
+    }
+  },
+  "tests": {
+    "test_pipewire_format_params": {
+      "target": "test_pipewire_format_params"
+    }
+  }
+}

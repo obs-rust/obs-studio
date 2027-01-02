@@ -6,7 +6,7 @@
 //! try again. [`audio_layout`] finds the samples of an audio buffer for the
 //! capture and the output, [`audio_clock`] times the chunks the capture
 //! hands to libobs, and [`audio_settings`] lists the devices a user can pick
-//! and clamps the settings. [`video_view`] sizes, turns and flips a video
+//! and clamps the settings. [`format_params`] chooses the formats a video stream offers, [`video_view`] sizes, turns and flips a video
 //! stream as it is drawn and reads the server version, and [`cursor`] reads the
 //! cursor a server sends with a frame. None of them calls
 //! PipeWire. The C calls [`ffi`].
@@ -20,6 +20,7 @@ pub mod audio_settings;
 pub mod cursor;
 #[allow(unsafe_code)] // the C ABI shim
 pub mod ffi;
+pub mod format_params;
 pub mod frame_layout;
 pub mod frame_pacing;
 pub mod modifiers;

@@ -10,6 +10,8 @@ mod audio_settings;
 mod audio_settings_parity;
 mod cursor;
 mod cursor_parity;
+mod format_params;
+mod format_params_parity;
 mod frame_layout;
 mod frame_pacing;
 mod modifiers;
