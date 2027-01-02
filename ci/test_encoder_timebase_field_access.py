@@ -11,7 +11,6 @@ other ones that name them:
 
 - REFERENCE: the original C, compiled for `libobs-c-reference` and the Tier 3
   oracle, never in the hybrid build.
-- LIVE_C: the GPU encode loop, still C, which only reads them (#7707).
 - CMOCKA_FIELD_USERS: the C tests that name the fields, or fields of a model with
   the same names. They are why the fields are C-stored.
 """
@@ -45,9 +44,8 @@ REFERENCE = (
     "libobs/obs-encoder-set-audio.c.h",
     "libobs/obs-encoder-set-video.c.h",
     "libobs/obs-gpu-encode-accept.c.h",
+    "libobs/obs-gpu-encode-job.c.h",
 )
-
-LIVE_C = ("libobs/obs-video-gpu-encode.c.h",)
 
 CMOCKA_FIELD_USERS = (
     "test/cmocka/output_interleave_fields_stub.c",
@@ -89,7 +87,7 @@ class EncoderTimebaseFieldAccess(unittest.TestCase):
     def test_only_the_owner_and_the_listed_c_name_the_fields(self) -> None:
         sources = [p for p in (ROOT / "libobs").rglob("*.[ch]*") if p.is_file()]
         self.assertEqual(
-            sorted((OWNER, *REFERENCE, *LIVE_C)),
+            sorted((OWNER, *REFERENCE)),
             users(sources),
             "an encoder's timebase and divisor are Rust-owned: go through "
             "rust/obs-core/src/ffi/encoder_timebase.rs (issue #7706)",

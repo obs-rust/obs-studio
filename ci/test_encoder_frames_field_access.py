@@ -14,7 +14,6 @@ other ones that name them:
 - LIFECYCLE: C that lends the buffers to `obs-output`'s `encoder_audio_buffers`,
   which sets them up and frees them while the encoder has no connection, and the
   destroy, which frees the packet times.
-- LIVE_C: the GPU encode loop, still C.
 - CMOCKA_FIELD_USERS: the C tests that name the fields, or fields of a model
   with the same names. They are why the fields are C-stored.
 """
@@ -43,14 +42,13 @@ REFERENCE = (
     "libobs/obs-encoder-send-packets.c.h",
     "libobs/obs-encoder-shutdown.c.h",
     "libobs/obs-encoder-start.c.h",
+    "libobs/obs-gpu-encode-job.c.h",
 )
 
 LIFECYCLE = (
     "libobs/obs-encoder-audio-buffers-fields.c.h",
     "libobs/obs-encoder-destroy-fields.c.h",
 )
-
-LIVE_C = ("libobs/obs-video-gpu-encode.c.h",)
 
 CMOCKA_FIELD_USERS = (
     "test/cmocka/test_encoder_audio_buffers.c",
@@ -89,7 +87,7 @@ class EncoderFramesFieldAccess(unittest.TestCase):
     def test_only_the_owner_and_the_listed_c_name_the_fields(self) -> None:
         sources = [p for p in (ROOT / "libobs").rglob("*.[ch]*") if p.is_file()]
         self.assertEqual(
-            sorted((OWNER, *REFERENCE, *LIFECYCLE, *LIVE_C)),
+            sorted((OWNER, *REFERENCE, *LIFECYCLE)),
             users(sources),
             "what an encoder keeps between frames is Rust-owned: go through "
             "rust/obs-core/src/ffi/encoder_frames.rs (issue #7706)",

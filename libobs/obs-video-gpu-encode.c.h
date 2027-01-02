@@ -22,7 +22,6 @@ _Static_assert(OBS_ENCODER_GPU_GATES_WAIT_FRAMES_FLUSHED == NUM_ENCODE_TEXTURE_F
 _Static_assert(OBS_ENCODER_GPU_GATES_FORMAT_P010 == VIDEO_FORMAT_P010, "VIDEO_FORMAT_P010");
 
 #define NBSP "\xC2\xA0"
-static const char *gpu_encode_frame_name = "gpu_encode_frame";
 static const uint32_t gpu_encode_invalid_handle = UINT32_MAX;
 
 struct gpu_encode_job {
@@ -31,105 +30,6 @@ struct gpu_encode_job {
 	struct encoder_packet pkt;
 	struct gpu_encode_job_state state;
 };
-
-static void gpu_encode_send_off(struct gpu_encode_job *job)
-{
-	obs_encoder_t *encoder = job->encoder;
-
-	send_off_encoder_packet(encoder, job->state.success, job->state.received, &job->pkt);
-	encoder->cur_pts =
-		obs_encoder_audio_start_video_pts(encoder->cur_pts, encoder->timebase_num, encoder->frame_rate_divisor);
-}
-
-static void gpu_encode_run_job(struct gpu_encode_job *job, struct gpu_encode_sync *sync, size_t job_index)
-{
-	obs_encoder_t *encoder = job->encoder;
-	uint64_t next_key = job->state.expected_next_key;
-	bool received = false;
-	bool success = false;
-
-	/* Get the frame encode request timestamp. This
-	 * needs to be read just before the encode request.
-	 */
-	uint64_t fer_ts = os_gettime_ns();
-
-	profile_start(gpu_encode_frame_name);
-	const uint64_t profiler_start = obs_encoder_profiler_begin();
-	if (encoder->info.encode_texture2) {
-		struct encoder_texture tex = {0};
-
-		tex.handle = job->tf.handle;
-		tex.tex[0] = job->tf.tex;
-		tex.tex[1] = job->tf.tex_uv;
-		tex.tex[2] = NULL;
-		success = encoder->info.encode_texture2(encoder->context.data, &tex, encoder->cur_pts,
-							job->state.lock_key, &next_key, &job->pkt, &received);
-	} else {
-		success = encoder->info.encode_texture(encoder->context.data, job->tf.handle, encoder->cur_pts,
-						       job->state.lock_key, &next_key, &job->pkt, &received);
-	}
-	obs_encoder_profiler_end(encoder, profiler_start);
-	profile_end(gpu_encode_frame_name);
-
-	/* Read before the key is advanced below. A packet received by the same
-	 * call is an older frame's. */
-	const bool discarded = success && next_key == job->state.lock_key;
-
-	/* On keyed-mutex hosts (shared handle valid, sync given), if an encoder
-	 * returns without advancing the keyed mutex while a downstream encoder
-	 * waits on expected_next_key (= lock_key + 1), wait for predecessors to
-	 * finish their encode calls and advance the keyed mutex so downstream
-	 * encoders cannot deadlock. */
-	if (sync) {
-		if (next_key != job->state.expected_next_key && job->state.has_successor) {
-			obs_gpu_encode_sync_wait_predecessor(sync, job_index);
-
-			struct obs_tex_frame advance = job->tf;
-			advance.lock_key = job->state.lock_key;
-			obs_enter_graphics();
-			obs_host_tex_frame_acquire(&advance);
-			obs_host_tex_frame_release(&advance);
-			obs_leave_graphics();
-			next_key = job->state.expected_next_key;
-		}
-
-		obs_gpu_encode_sync_done(sync, job_index);
-	}
-
-	job->state.actual_next_key = next_key;
-	job->state.success = success;
-	job->state.received = received;
-
-	/* Generate and enqueue the frame timing metrics, namely
-	 * the CTS (composition time), FER (frame encode request), FERC
-	 * (frame encode request complete) and current PTS. PTS is used to
-	 * associate the frame timing data with the encode packet. A discarded
-	 * input never gets a packet, so its entry would never be removed. */
-	if (!discarded && obs_encoder_gpu_gates_record_timing(job->tf.timestamp)) {
-		struct encoder_packet_time *ept = da_push_back_new(encoder->encoder_packet_times);
-		// Get the frame encode request complete timestamp
-		if (success) {
-			ept->ferc = os_gettime_ns();
-		} else {
-			// Encode had error, set ferc to 0
-			ept->ferc = 0;
-		}
-
-		ept->pts = encoder->cur_pts;
-		ept->cts = job->tf.timestamp;
-		ept->fer = fer_ts;
-	}
-
-	/* Disjoint outputs and successful interleaved AV outputs deliver in
-	 * parallel. Shared non-interleaved outputs (default_encoded_callback
-	 * has no mutex) and failures on a shared output (full_stop writes
-	 * output->stop_code) run sequentially on gpu_encode_thread after join. */
-	bool defer_send_off = job->state.shares_non_interleaved_output || (!success && job->state.shares_output);
-	if (!defer_send_off) {
-		gpu_encode_send_off(job);
-		job->state.send_off_done = true;
-	}
-}
 
 static void gpu_encode_mark_shared_outputs(struct darray *output_refs_da, struct gpu_encode_job *jobs, size_t num_jobs)
 {
@@ -184,7 +84,8 @@ static void gpu_encode_frame_mark_shared(void *param)
 static void gpu_encode_frame_run_job(void *param, size_t index, struct gpu_encode_sync *sync, bool pooled)
 {
 	struct gpu_encode_frame *frame = param;
-	gpu_encode_run_job(&frame->jobs[index], sync, index);
+	struct gpu_encode_job *job = &frame->jobs[index];
+	obs_gpu_encode_run_job(job->encoder, &job->tf, &job->pkt, &job->state, sync, index);
 	/* A worker thread, as each worker did after its job */
 	if (pooled && index != 0)
 		profile_reenable_thread();
@@ -193,7 +94,8 @@ static void gpu_encode_frame_run_job(void *param, size_t index, struct gpu_encod
 static void gpu_encode_frame_send_off(void *param, size_t index)
 {
 	struct gpu_encode_frame *frame = param;
-	gpu_encode_send_off(&frame->jobs[index]);
+	struct gpu_encode_job *job = &frame->jobs[index];
+	obs_gpu_encode_send_off(job->encoder, &job->pkt, &job->state);
 }
 
 static void *gpu_encode_thread(void *data)

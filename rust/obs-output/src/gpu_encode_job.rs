@@ -19,7 +19,7 @@
 //!   output without audio, whose callback takes no mutex, and after an error on any
 //!   shared output, because `full_stop()` writes the output's stop code.
 //!
-//! [`send_off`] hands the result on and steps the pts ([`crate::encoder_audio_start::video_pts`]).
+//! [`send_off`] hands the result on and steps the pts ([`audio_start::video_pts`]).
 //! Every read, write and call goes through [`GpuEncodeJob`].
 
 #![deny(
@@ -29,10 +29,13 @@
     clippy::unwrap_used,
     clippy::expect_used,
     clippy::panic,
+    clippy::todo,
     clippy::unimplemented,
     clippy::unreachable
 )]
 
+use crate::encoder_audio_start as audio_start;
+use crate::encoder_gpu_gates as gates;
 use obs_core::gpu_encode_dispatch::JobState;
 
 /// What the plugin's texture encode returned.
@@ -80,12 +83,43 @@ pub trait GpuEncodeJob {
 
 /// Encodes the frame and, when this job may, sends off its packet.
 pub fn run_job<J: GpuEncodeJob>(job: &mut J, state: &mut JobState) {
-    let _ = (job, state);
-    todo!()
+    let fer = job.now();
+    let pts = job.pts();
+    let encoded = job.encode(pts, state.lock_key, state.expected_next_key);
+    let discarded = encoded.success && encoded.next_key == state.lock_key;
+
+    let mut next_key = encoded.next_key;
+    if job.synced() {
+        if next_key != state.expected_next_key && state.has_successor {
+            job.wait_predecessor();
+            job.advance_key(state.lock_key);
+            next_key = state.expected_next_key;
+        }
+        job.done();
+    }
+
+    state.actual_next_key = next_key;
+    state.success = encoded.success;
+    state.received = encoded.received;
+
+    let cts = job.timestamp();
+    if !discarded && gates::record_timing(cts) {
+        let ferc = if encoded.success { job.now() } else { 0 };
+        job.push_time(pts, cts, fer, ferc);
+    }
+
+    let after_join =
+        state.shares_non_interleaved_output || (!encoded.success && state.shares_output);
+    if !after_join {
+        send_off(job, state);
+        state.send_off_done = true;
+    }
 }
 
 /// Hands on the result of the job's encode and steps the encoder's pts.
 pub fn send_off<J: GpuEncodeJob>(job: &mut J, state: &JobState) {
-    let _ = (job, state);
-    todo!()
+    job.send_packet(state.success, state.received);
+    let pts = job.pts();
+    let next = audio_start::video_pts(pts, job.timebase_num(), job.frame_rate_divisor());
+    job.set_pts(next);
 }
