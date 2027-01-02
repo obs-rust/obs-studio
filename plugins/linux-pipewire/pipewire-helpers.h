@@ -129,6 +129,32 @@ uint32_t obs_pipewire_audio_speakers(uint32_t channels);
  * frames, otherwise 128. */
 uint32_t obs_pipewire_audio_quantum(int64_t raw);
 
+/* What a capture configured for `configured` channels reads of a negotiated
+ * format of `format_channels`, F32P when `planar`: no more channels than it
+ * was configured for, or than libobs has when `configured` is not 1 to
+ * OBS_PIPEWIRE_MAX_AUDIO_CHANNELS. */
+struct obs_pipewire_audio_capture obs_pipewire_audio_negotiated(uint32_t configured, uint32_t format_channels,
+								bool planar);
+
+/* The buffers a stream asks for once its format is set: `blocks` blocks
+ * each, of `stride` bytes a frame, from `min_size` to `max_size` bytes (the
+ * size asked for), so that a block holds the most frames a server hands over
+ * at once (#7669). */
+struct obs_pipewire_audio_buffers {
+	int32_t blocks;
+	int32_t stride;
+	int32_t min_size;
+	int32_t max_size;
+};
+
+/* The buffers a capture asks for, for a format of `src_channels` (one when it
+ * has none): a block per channel when `planar`, otherwise one block of whole
+ * frames. */
+struct obs_pipewire_audio_buffers obs_pipewire_audio_capture_buffers(uint32_t src_channels, bool planar);
+
+/* The buffers an output of `channels` planar channels asks for. */
+struct obs_pipewire_audio_buffers obs_pipewire_audio_output_buffers(uint32_t channels);
+
 #ifdef __cplusplus
 }
 #endif

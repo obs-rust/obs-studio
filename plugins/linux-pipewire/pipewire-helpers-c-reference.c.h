@@ -459,3 +459,48 @@ uint32_t obs_pipewire_audio_quantum(int64_t raw)
 		return 128;
 	}
 }
+
+/* The C backend's negotiated format and buffer requests:
+ * pw_capture_on_param_changed and pw_output_on_param_changed before the Rust
+ * port (#7694). */
+
+struct obs_pipewire_audio_capture obs_pipewire_audio_negotiated(uint32_t configured, uint32_t format_channels,
+								bool planar)
+{
+	const uint32_t max_ch = (configured > 0 && configured <= OBS_PIPEWIRE_MAX_AUDIO_CHANNELS)
+					? configured
+					: OBS_PIPEWIRE_MAX_AUDIO_CHANNELS;
+	const uint32_t ch = format_channels > max_ch ? max_ch : format_channels;
+	const struct obs_pipewire_audio_capture capture = {ch, format_channels, planar};
+	return capture;
+}
+
+enum {
+	OBS_PIPEWIRE_AUDIO_MAX_SERVER_QUANTUM = 8192,
+};
+
+struct obs_pipewire_audio_buffers obs_pipewire_audio_capture_buffers(uint32_t src_channels, bool planar)
+{
+	const uint32_t wire_ch = src_channels > 0 ? src_channels : 1u;
+	const int32_t blocks = (planar && src_channels > 0) ? (int32_t)src_channels : 1;
+	const int32_t stride = planar ? (int32_t)sizeof(float) : (int32_t)(sizeof(float) * wire_ch);
+	const struct obs_pipewire_audio_buffers buffers = {
+		blocks,
+		stride,
+		32 * stride,
+		OBS_PIPEWIRE_AUDIO_MAX_SERVER_QUANTUM * stride,
+	};
+	return buffers;
+}
+
+struct obs_pipewire_audio_buffers obs_pipewire_audio_output_buffers(uint32_t channels)
+{
+	const int32_t stride = (int32_t)sizeof(float);
+	const struct obs_pipewire_audio_buffers buffers = {
+		(int32_t)channels,
+		stride,
+		32 * stride,
+		OBS_PIPEWIRE_AUDIO_MAX_SERVER_QUANTUM * stride,
+	};
+	return buffers;
+}

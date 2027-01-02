@@ -4,6 +4,7 @@
 use core::ffi::c_long;
 
 use crate::audio_clock::{self, Clock};
+use crate::audio_format::{self, Buffers};
 use crate::audio_layout::{self, Capture, Layout};
 use crate::frame_layout::{self, Block, Frame, MAX_PLANES, Plane};
 use crate::frame_pacing::{FRAME_NONE, FramePacer};
@@ -152,6 +153,31 @@ pub extern "C" fn obs_pipewire_audio_speakers(channels: u32) -> u32 {
 #[unsafe(no_mangle)]
 pub extern "C" fn obs_pipewire_audio_quantum(raw: i64) -> u32 {
     audio_clock::quantum(raw)
+}
+
+/// `struct obs_pipewire_audio_capture obs_pipewire_audio_negotiated(uint32_t
+/// configured, uint32_t format_channels, bool planar)`.
+#[unsafe(no_mangle)]
+pub extern "C" fn obs_pipewire_audio_negotiated(
+    configured: u32,
+    format_channels: u32,
+    planar: bool,
+) -> Capture {
+    audio_format::negotiated(configured, format_channels, planar)
+}
+
+/// `struct obs_pipewire_audio_buffers
+/// obs_pipewire_audio_capture_buffers(uint32_t src_channels, bool planar)`.
+#[unsafe(no_mangle)]
+pub extern "C" fn obs_pipewire_audio_capture_buffers(src_channels: u32, planar: bool) -> Buffers {
+    audio_format::capture_buffers(src_channels, planar)
+}
+
+/// `struct obs_pipewire_audio_buffers
+/// obs_pipewire_audio_output_buffers(uint32_t channels)`.
+#[unsafe(no_mangle)]
+pub extern "C" fn obs_pipewire_audio_output_buffers(channels: u32) -> Buffers {
+    audio_format::output_buffers(channels)
 }
 
 /// `void obs_pw_frame_pacer_init(struct obs_pw_frame_pacer *pacer)`.
