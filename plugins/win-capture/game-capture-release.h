@@ -27,10 +27,15 @@ struct obs_gc_release_inputs {
 static inline bool obs_gc_should_release_target(const struct obs_gc_release_inputs *in, float seconds,
 						float *background_time)
 {
-	(void)in;
-	(void)seconds;
-	(void)background_time;
-	return false;
+	const bool in_background = in->foreground_pid != 0 && in->foreground_pid != in->target_pid;
+
+	if (!in->any_fullscreen || in->capturing || in->injector_running || !in_background) {
+		*background_time = 0.0f;
+		return false;
+	}
+
+	*background_time += seconds;
+	return *background_time >= OBS_GC_RELEASE_DELAY;
 }
 
 /* Ends the capture of a target that never presented. stop() signals the hook's
@@ -40,8 +45,7 @@ static inline bool obs_gc_should_release_target(const struct obs_gc_release_inpu
 static inline void obs_gc_release_target(void **hook_stop, void (*close_event)(void **), void (*stop)(void *),
 					 void *capture)
 {
-	(void)hook_stop;
-	(void)close_event;
+	close_event(hook_stop);
 	stop(capture);
 }
 

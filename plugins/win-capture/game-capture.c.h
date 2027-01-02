@@ -157,6 +157,7 @@ struct game_capture {
 	wchar_t *app_sid;
 	int retrying;
 	float cursor_check_time;
+	float background_time;
 
 	union {
 		struct {
@@ -351,6 +352,7 @@ static void stop_capture(struct game_capture *gc)
 	gc->copy_texture = NULL;
 	gc->wait_for_target_startup = false;
 	gc->active = false;
+	gc->background_time = 0.0f;
 
 	if (gc->retrying)
 		gc->retrying--;
@@ -1674,6 +1676,35 @@ static void check_foreground_window(struct game_capture *gc, float seconds)
 	}
 }
 
+static bool should_release_target(struct game_capture *gc, float seconds)
+{
+	DWORD foreground_process_id = 0;
+	if (!gc->capturing)
+		GetWindowThreadProcessId(GetForegroundWindow(), &foreground_process_id);
+
+	const struct obs_gc_release_inputs in = {
+		.any_fullscreen = gc->config.mode == CAPTURE_MODE_ANY,
+		.capturing = gc->capturing,
+		.injector_running = gc->injector_process != NULL,
+		.target_pid = gc->process_id,
+		.foreground_pid = foreground_process_id,
+	};
+	return obs_gc_should_release_target(&in, seconds, &gc->background_time);
+}
+
+static void stop_released_capture(void *data)
+{
+	stop_capture(data);
+}
+
+static void release_target(struct game_capture *gc)
+{
+	obs_gc_release_target(&gc->hook_stop, close_handle, stop_released_capture, gc);
+
+	/* The next target may be a game that is still starting. */
+	gc->wait_for_target_startup = true;
+}
+
 static void game_capture_tick(void *data, float seconds)
 {
 	struct game_capture *gc = data;
@@ -1792,6 +1823,10 @@ static void game_capture_tick(void *data, float seconds)
 			info("capture window no longer exists, "
 			     "terminating capture");
 			stop_capture(gc);
+		} else if (should_release_target(gc, seconds)) {
+			info("hooked process has not presented a frame and is in the background, "
+			     "looking for another");
+			release_target(gc);
 		} else {
 			if (gc->copy_texture) {
 				obs_enter_graphics();

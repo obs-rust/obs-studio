@@ -2001,6 +2001,11 @@ area.
   before it ends. *Windows*, pending merge. Issue
   [#8272](https://github.com/obs-rust/obs-studio/issues/8272), upstream
   [obsproject/obs-studio#14393](https://github.com/obsproject/obs-studio/pull/14393).
+- Game Capture set to "Capture any fullscreen application" finds the next
+  game after it hooked a fullscreen app that gives it no picture. It used to
+  stay on that app, with an empty source, until the app closed. It now lets go
+  once another program has been in front for 2 seconds. *Windows*, pending
+  merge. Issue [#8358](https://github.com/obs-rust/obs-studio/issues/8358).
 
 ### Audio
 
